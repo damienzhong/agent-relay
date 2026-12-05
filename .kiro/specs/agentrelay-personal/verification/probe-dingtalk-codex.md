@@ -39,3 +39,20 @@
 - **任务 4**：取消时按 task-1.md 的结论处理：对进程组发 SIGINT，用 `WaitDelay` 兜底。探针用的是 `exec.CommandContext` 加 `Setpgid`，`Cancel` 发 SIGINT。这次没有触发取消。
 - **任务 6**：SDK 回调能拿到组织、发送人、员工 ID、机器人 ID、单聊类型和 `MsgId`，可以作为绑定校验和去重的字段来源。`sessionWebhook` 有过期时间（`sessionWebhookExpiredTime`），只适合临时回复，正式的任务状态仍按设计走互动卡片和 `CardBizId`。
 - 未测：断线重连（这次连接一直稳定，每个进程只出现一次 `connect success`）、群聊拒绝、其他发送人、重复投递的真实触发、长任务和取消。
+
+## 可运行的最小链路（feat/dingtalk-codex-mvp）
+
+主人要求尽快能用钉钉连 Codex，因此在任务 2 之前先做了一条最小链路。它不按任务顺序推进，不勾选任何任务。
+
+- `agentrelay dingtalk-setup`：Client Secret 通过隐藏输入录入，经 `security -i` 的 stdin 写入钥匙串（服务名 `agentrelay.dingtalk`）。工作区目录解析真实路径后需要确认。
+- `agentrelay codex-login`：使用 AgentRelay 专属的 `CODEX_HOME`（`~/Library/Application Support/AgentRelay/codex-home`），运行官方 `codex login`。
+- `agentrelay run --accept-codex-subagent-risk`：前台运行。不加这个参数时拒绝启动，因为子 agent 的沙箱边界尚未证明（R6.1）。未绑定时，终端会显示一次性绑定码，10 分钟内有效。只接受绑定本人的单聊，按 `msgId` 去重。同一时间只运行一个任务，队列上限 5，发「停止」可以中止当前任务。每个任务都会生成快照，剔除隐藏目录、`AGENTS.md`、凭据类文件、符号链接、多硬链接文件和二进制文件，用完删除。回复经过凭据筛查，长度截断到 3000 字。
+
+实测（真实 Codex 0.174.0，`CODEX_HOME=~/.codex`，测试文件已删除）：
+- 读快照内唯一标记成功。
+- 越界读取和写入的组合命令被拒绝，越界标记没有泄露，快照和 `/private/tmp` 都没有写入。
+- 运行 25 秒后取消，返回 `cancelled`，没有残留进程。
+
+单元测试覆盖：快照过滤与上限、钥匙串读写、执行器 JSONL 解析与版本门禁、对独立进程组的子进程的回收（关闭回收后测试会失败）、绑定码（错码、群聊、过期、重放）、本人校验、去重、停止。
+
+尚未完成：互动卡片和 `CardBizId`、SQLite 持久化（重启后去重记录和队列会丢失）、launchd 后台、钉钉断线重连实测、子 agent 的边界。
