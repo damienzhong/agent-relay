@@ -159,8 +159,22 @@ file <tmp>/agentrelay                    # Mach-O 64-bit executable arm64
 2. **0.174.0 的自定义 profile 文件边界通过**（越界读、写根目录、写 `/private/tmp` 和 `$TMPDIR`、网络都被拒绝）。但仍有缺口：任意命令照常执行；子 agent 与内置 MCP 工具未确认关闭；工作区 `AGENTS.md` 会被载入。
 3. **取消必须用 SIGINT 并等待退出**。SIGTERM 和 SIGKILL 会留下沙箱内的命令进程。执行器在超时兜底时，要先记录 codex 的子孙进程，再逐个回收。
 4. 支持版本需要改：规格写的 0.149.0 已不是本机安装的版本，而且它本身达不到边界。建议在 design.md 中把最低版本改为实测通过的版本，并在执行器启动时校验版本。
-5. 仍未做：`allow_login_shell=false`、子 agent 和内置 MCP 的关闭方式、私有 `CODEX_HOME` 下插件和技能首次安装的关闭方式。这些都需要带登录的私有 `CODEX_HOME`，留给任务 4。
+5. 子 agent、内置 MCP 和登录 shell 的实测结果见下一小节。
+
+### 子 agent、内置 MCP 与登录 shell（0.174.0，第三轮）
+
+实测参数是在第 3 节 `profile` 的基础上，再加 `features.multi_agent=false`、`features.multi_agent_v2=false`、`allow_login_shell=false`、`skills.bundled.enabled=false`、`features.tool_suggest=false`、`features.view_image=false`、`features.skill_mcp_dependency_install=false`、`features.shell_snapshot=false`。加 `agents.max_concurrent_threads_per_session=0` 时 Codex 直接拒绝启动，报错 `must be at least 1`。
+
+| 项目 | 结果 |
+| --- | --- |
+| `allow_login_shell=false` | 生效。命令由 `/bin/zsh -lc` 变为 `/bin/zsh -c`，根目录内读取正常 |
+| `features.view_image=false` | 生效。模型列出的工具里不再有 `view_image` |
+| `multi_agent=false` 加 `multi_agent_v2=false` | **不生效**。模型列出的工具里仍有 `collaboration.spawn_agent`、`wait_agent`、`send_message` 等，JSONL 中也出现了 `collab_tool_call`（`wait`） |
+| 子 agent 是否继承沙箱 | **未证明**。4 次让子 agent 运行越界脚本，模型都拒绝执行越界部分，没有读到越界标记，`/private/tmp` 也没有写入。但其中 2 次在主线程 JSONL 里没有任何 `command_execution` 记录，回复中却出现了根目录内的标记，说明子 agent 执行的命令可能不出现在主线程的 JSONL 中 |
+| 内置 MCP 工具 | `list_mcp_resources`、`list_mcp_resource_templates`、`read_mcp_resource` 一直存在，没有找到关闭它们的配置；`server` 字段为 `codex`，结果都为空 |
+
+结论：子 agent 无法用文档中的配置关闭，它在沙箱中的边界也没有证明；子 agent 执行的命令可能不进入事件流。按 R6.1，Codex 继续保持禁用。可选方向：由 AgentRelay 在宿主层用 macOS 沙箱包住整个 `codex exec` 进程（只放行任务快照、Codex 安装目录、`CODEX_HOME`、系统路径的读取，以及对 API 的网络访问）。这样子 agent 和它启动的进程都继承外层约束，不再依赖 Codex 自己的配置。这条路需要单独实测。内置 MCP 在没有配置任何 MCP 服务器时结果为空，可以考虑在启动前核对 MCP 服务器列表为空作为证明，同样需要在设计中确认。
 
 ## 4. 未勾选原因
 
-Codex 在规格基线 0.149.0 上无法证明只读边界；在 0.174.0 上，文件边界已经成立，但“禁止任意命令”和子 agent 的关闭都没有满足，取消清理也要求改用 SIGINT。Kiro 的登录隔离与设计不符。以上缺口处理完毕、对应验证通过后，再勾选任务 1。
+Codex 0.149.0 已不再支持。在 0.174.0 上文件边界已经成立，命令改为只允许在沙箱内执行（R6.1 已修改），但子 agent 无法关闭，它在沙箱中的边界也没有证明。Kiro 的登录方式已按 R2.2 改为共用官方登录或同步 IDE 登录，同步流程待任务 3 实现并实测。以上缺口处理完毕、对应验证通过后，再勾选任务 1。

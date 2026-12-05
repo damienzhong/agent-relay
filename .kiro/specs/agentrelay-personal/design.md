@@ -29,7 +29,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 ## 终端向导和草稿状态
 
 1. 选择要绑定的渠道，再独立选择 Kiro 或 Codex CLI。首次验通后可接入另一个渠道，也可为已绑定渠道切换执行器。检测当前 Mac 和所选官方 CLI。依次检查有效的已保存绝对路径、官方安装位置及当前 `PATH`，也允许输入可信安装位置。未检测到时打开官方安装说明，安装后可就地重试。Finder 启动也完成相同的检测。
-2. 为每种执行器分别配置受控 CLI 环境。Kiro 使用绝对路径的独立 `KIRO_HOME` 并在同一环境中运行官方 `kiro-cli login`。Codex 使用经版本实测的隔离配置和认证位置，在同一环境中引导官方 `codex login`。之后用真实会话或官方状态检查验证登录就绪。复用已安装的二进制及专属环境中仍有效的登录，已有普通 CLI 登录的用户可能需要单独登录一次。AgentRelay 不读取、复制或转发编码助手的凭据缓存。 [Kiro CLI 环境变量](https://kiro.dev/docs/reference/settings/#environment-variables) · [Codex 身份验证](https://developers.openai.com/codex/auth)
+2. 为每种执行器分别配置受控 CLI 环境。Kiro 使用绝对路径的独立 `KIRO_HOME`，用来隔离配置、agent、会话、权限和日志。登录按 R2.2 共用本机 kiro-cli 的官方登录，因为 kiro-cli 3.8.2 把凭据存放在共享的 `~/Library/Application Support/kiro-cli/data.sqlite3`，`KIRO_HOME` 无法隔离（见 `verification/task-1.md`）。用户开启「复用 Kiro IDE 登录」后，按下文的同步流程把 IDE 登录写给 kiro-cli；否则在同一环境中运行官方 `kiro-cli login`。Codex 使用经版本实测的隔离配置和认证位置，在同一环境中引导官方 `codex login`。之后用真实会话或官方状态检查验证登录就绪。复用已安装的二进制及专属环境中仍有效的登录，除用户显式开启的 Kiro IDE 登录同步外，AgentRelay 不读取、复制或转发编码助手的凭据缓存。 [Kiro CLI 环境变量](https://kiro.dev/docs/reference/settings/#environment-variables) · [Codex 身份验证](https://developers.openai.com/codex/auth)
 3. 单目录授权支持将 Finder 中的目录拖进 Terminal 并按回车确认。读取者打开规范化后的根目录验证真实目录和访问权限。所有组合继承同一个已确认的目录。模型默认沿用相应 CLI 的默认选择，只有能获得账号实际可选项并核实生效模型时才展示切换选项。Kiro 使用会话协商值，首期 Codex 可只展示默认模型。
 4. Lark 走官方扫码授权或接入已有应用。钉钉走组织授权的企业内部应用机器人和 Stream 能力配置。向导显示对应官方后台入口、最小权限和可用范围。通过隐藏输入或官方授权接收 App Secret，凭据交给系统钥匙串。显示连接、真实私聊到达及绑定各自的状态。
 5. 启动后台验证模式，在终端显示机器人入口及一次性私聊验证指令。真实 IM 入站、本人消息、对应 CLI 真实执行结果和同一张卡片的更新全部成功后，显示该线路「配置完成」并开放接单。终端显示已完成步骤、当前阻塞原因和重试命令。
@@ -61,6 +61,12 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 ## Kiro ACP 执行器
 
 - 首先验证固定版本的 Kiro V3 组合，经验证后在文档中声明支持版本。后台使用绝对路径按独立参数启动 `kiro-cli acp --agent-engine=v3 --auth-method=cli`。ACP 通过标准输入和输出发送逐行 JSON-RPC。初始化先注册更新及权限处理器，协商协议并创建新会话，发送结构化文本，收集更新、完成结果和取消反馈。模型走 ACP 实际发布的 `model` 配置项与 `session/set_config_option`。登录或版本能力不足时保留任务边界并返回诊断。每个任务创建独立的会话。 [Kiro CLI V3 ACP 迁移指南](https://kiro.dev/docs/cli/v3/acp-migration/)
+- Kiro IDE 登录同步参考本机现有的 kiro-bridge（`~/.kiro/lark-bridge/bin/sync_auth.py`），由 AgentRelay 独立实现：
+  - 来源：IDE 写入的 `~/.aws/sso/cache/kiro-auth-token.json`，以及同目录下按 `clientIdHash` 命名的 OIDC 客户端注册文件。
+  - 目标：kiro-cli 登录库 `auth_kv` 表中的 `kirocli:odic:token` 和 `kirocli:odic:device-registration`。
+  - 规则：只在 IDE 登录的指纹变化后才写入；IDE 未变而库中不同，说明 kiro-cli 自己刷新过，不覆盖。写前用 SQLite backup 备份，保留最近几份，写后核对库中内容与 IDE 一致。令牌只在内存中处理，不进日志、诊断或命令行参数。
+
+  首期只支持 IAM Identity Center 登录的 IDE。这两份存储格式都未公开，因此每次 kiro-cli 或 IDE 版本变化后，须重新验证同步能让 ACP 会话正常创建；验证失败时关闭同步，提示用户改用 `kiro-cli login`。
 - 只暴露经过真实 Kiro 验证的读取能力。优先由受控的 ACP 文件接入处理读取路径。采用 Kiro 原生读取时，须证明实际读请求在打开文件前受等价的目录限制。专属 profile 在工具层明确拒绝文件写入、shell、MCP、外部网页、子 agent 及其他未开放能力，隔离个人 Kiro profile 和仓库侧运行配置。涉及终端、文件写入或未知能力的 ACP 请求一律拒绝。只读 preset 作为辅助，发布判断依赖实际工具限制和真机副作用验证。意外加载工具、回调行为不符合预期、身份或限制无法确认时，停止接单并提供本机诊断。 [Kiro 权限](https://kiro.dev/docs/permissions/) · [Kiro 自定义 Agent 配置](https://kiro.dev/docs/cli/v3/agent-config/)
 
 ## Codex CLI 执行器
