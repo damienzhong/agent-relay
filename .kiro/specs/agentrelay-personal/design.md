@@ -76,7 +76,9 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
   - 允许读取快照内的唯一测试内容。
   - 以下越界读写全部被拒绝：绝对路径、`..`、符号链接、用户目录、`CODEX_HOME`、临时目录。
   - 网络访问被拒绝。
-  - 用组合命令区分“命令被沙箱拒绝”和“模型自述拒绝”，并记录无副作用的证据。没有通过验证时，该线路保持「受限执行未验证」，不接收普通任务。 [Codex 配置参考](https://developers.openai.com/codex/config-reference) · [Codex 沙箱与审批](https://developers.openai.com/codex/agent-approvals-security)
+  - 用组合命令区分“命令被沙箱拒绝”和“模型自述拒绝”，并记录无副作用的证据。
+
+  没有通过验证时，该线路保持「受限执行未验证」，不接收普通任务。 [Codex 配置参考](https://developers.openai.com/codex/config-reference) · [Codex 沙箱与审批](https://developers.openai.com/codex/agent-approvals-security)
 
 ## 共享只读与数据边界
 
