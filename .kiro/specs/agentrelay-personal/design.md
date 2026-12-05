@@ -65,13 +65,22 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 ## Codex CLI 执行器
 
-- 首期只支持经过只读验证的 Codex 版本，已验证列表目前只有 `codex-cli 0.174.0`。该版本提供 `codex exec --json --cd <目录>`、从 stdin 读取 prompt，以及 `permissions.<name>` 自定义权限 profile。`0.149.0` 实测不满足只读边界，不予支持：`--sandbox read-only` 下可读取整个磁盘，自定义权限 profile 下 `/private/tmp` 仍可写（见 `verification/task-1.md`）。Homebrew 等安装方式会在后台升级 CLI，2026-12-05 实测发生过。因此每次启动任务前都要用解析后的真实路径读取版本；版本不在已验证列表中时，该执行器显示「受限执行未验证」并停止接单，直到在该版本上重新通过只读验证。使用绝对路径和固定参数列表启动，每项任务启动一次独立的 `exec`，只从 stdin 传入任务数据，`--cd` 指向 AgentRelay 控制的任务目录。使用官方 `codex login` 和专属 `CODEX_HOME` 等经实测的隔离位置，运行及登录使用相同认证位置。受控配置明确关闭无需开放的能力，阻止工作区配置、插件、技能、钩子和个人配置影响远程执行。运行凭据仍由 Codex 管理。 [Codex 非交互执行](https://developers.openai.com/codex/noninteractive) · [Codex CLI 参数](https://developers.openai.com/codex/cli/reference) · [Codex 配置参考](https://developers.openai.com/codex/config-reference)
-- 按行读取有大小上限的 NDJSON，分离标准错误，按实际版本与协议夹具识别 `item.*`、`turn.completed`、`turn.failed` 和 `error`。将进度映射为统一事件，终态由协议结果、最终可用摘要与实际进程退出状态共同确定。取消或超时时终止受管进程组并等待回收，再报告停止结果。无法确认退出时按中断处理，禁止重跑。 [Codex 的 JSON Lines 事件](https://developers.openai.com/codex/noninteractive)
-- `read-only` 启动参数只作为基线。路线启用须另行证明文件与工具边界在目标 macOS 组合上生效，模型无法访问通用 shell、写工具、MCP、网页和子 agent。实现探测优先验证官方配置能够关闭命令执行等能力，并用独立的宿主文件或进程限制约束允许的读取。任何路径都须通过允许测试文件读取和禁止越界读取、修改、shell、外部工具运行的对照检查，记录无副作用的证据。没有通过验证时，该线路保持「受限执行未验证」，不接收普通任务。 [Codex 配置参考](https://developers.openai.com/codex/config-reference) · [Codex 沙箱与审批](https://developers.openai.com/codex/agent-approvals-security)
+- 首期只支持经过只读验证的 Codex 版本，已验证列表目前只有 `codex-cli 0.174.0`。该版本提供 `codex exec --json --cd <目录>`、从 stdin 读取 prompt，以及 `permissions.<name>` 自定义权限 profile。`0.149.0` 实测不满足只读边界，不予支持：`--sandbox read-only` 下可读取整个磁盘，自定义权限 profile 下 `/private/tmp` 仍可写（见 `verification/task-1.md`）。Homebrew 等安装方式会在后台升级 CLI，2026-12-05 实测发生过。因此每次启动任务前都要用解析后的真实路径读取版本，启动时也使用这个真实路径（通过 `/opt/homebrew/bin/codex` 这类符号链接启动时，Codex 会在加载 `AGENTS.md` 时被自身沙箱拦住）；版本不在已验证列表中时，该执行器显示「受限执行未验证」并停止接单，直到在该版本上重新通过只读验证。使用绝对路径和固定参数列表启动，每项任务启动一次独立的 `exec`，只从 stdin 传入任务数据，`--cd` 指向 AgentRelay 控制的任务目录。使用官方 `codex login` 和专属 `CODEX_HOME` 等经实测的隔离位置，运行及登录使用相同认证位置。受控配置明确关闭无需开放的能力，阻止工作区配置、插件、技能、钩子和个人配置影响远程执行。运行凭据仍由 Codex 管理。 [Codex 非交互执行](https://developers.openai.com/codex/noninteractive) · [Codex CLI 参数](https://developers.openai.com/codex/cli/reference) · [Codex 配置参考](https://developers.openai.com/codex/config-reference)
+- 按行读取有大小上限的 NDJSON，分离标准错误，按实际版本与协议夹具识别 `item.*`、`turn.completed`、`turn.failed` 和 `error`。将进度映射为统一事件，终态由协议结果、最终可用摘要与实际进程退出状态共同确定。取消时向 `codex exec` 发送 SIGINT 并等待退出。Codex 把工具命令放在独立的进程组中，实测 SIGTERM 或 SIGKILL 会留下孤儿命令进程。因此运行期间要持续记录 codex 的子孙进程，等待超时后逐个回收，确认全部退出后再报告停止结果。无法确认退出时按中断处理，禁止重跑。 [Codex 的 JSON Lines 事件](https://developers.openai.com/codex/noninteractive)
+- `read-only` 启动参数只作为基线，实测不足以约束读取。按 R6.1，首期允许 Codex 在 macOS 沙箱内执行命令，用来读取和搜索任务快照。受控配置用 `default_permissions` 指定自定义权限 profile，内容如下：
+  - 文件系统只开放三处读取：`:minimal`、Codex 安装目录的真实路径、任务快照目录。
+  - 显式拒绝 `/private/tmp` 和 `/private/var/folders`。
+  - 关闭网络。
+
+  任务快照放在当前用户的应用数据目录下，不能放在 `:minimal` 覆盖的位置，例如 `/private/tmp`。同时设置 `allow_login_shell=false`，并关闭无需开放的能力，包括 hooks、plugins、apps、multi_agent、browser_use、computer_use、image_generation、memories 和 web_search。子 agent 和内置 MCP 工具优先用配置关闭；无法关闭时，须证明它们受同一沙箱约束，否则线路保持禁用。启用前须通过对照检查：
+  - 允许读取快照内的唯一测试内容。
+  - 以下越界读写全部被拒绝：绝对路径、`..`、符号链接、用户目录、`CODEX_HOME`、临时目录。
+  - 网络访问被拒绝。
+  - 用组合命令区分“命令被沙箱拒绝”和“模型自述拒绝”，并记录无副作用的证据。没有通过验证时，该线路保持「受限执行未验证」，不接收普通任务。 [Codex 配置参考](https://developers.openai.com/codex/config-reference) · [Codex 沙箱与审批](https://developers.openai.com/codex/agent-approvals-security)
 
 ## 共享只读与数据边界
 
-- 两个执行器只接收从已授权根目录获得的项目文本只读视图。执行 cwd、运行配置和临时文件由 AgentRelay 控制并与真实项目分开。Go 使用能抵御路径穿越的方式从选定根打开文件，只选普通文本，跳过符号链接、多硬链接文件、特殊文件、凭据、版本目录、隐藏目录以及会自动生效的项目配置。对单文件和整次任务设置容量上限，超限时反馈给用户。视图在执行后清理，实际项目目录保持原样。测试覆盖读取前链接或目录发生替换的情形。 [Go 路径穿越防护文件接口](https://go.dev/blog/osroot)
+- 两个执行器只接收从已授权根目录获得的项目文本只读视图。执行 cwd、运行配置和临时文件由 AgentRelay 控制并与真实项目分开。Go 使用能抵御路径穿越的方式从选定根打开文件，只选普通文本，跳过符号链接、多硬链接文件、特殊文件、凭据、版本目录、隐藏目录以及会自动生效的项目配置，包括 `AGENTS.md`、`.kiro/` 和 `.codex/`（两种 CLI 实测都会载入工作区的 `AGENTS.md`）。对单文件和整次任务设置容量上限，超限时反馈给用户。视图在执行后清理，实际项目目录保持原样。测试覆盖读取前链接或目录发生替换的情形。 [Go 路径穿越防护文件接口](https://go.dev/blog/osroot)
 - 用户消息、文件内容及模型输出统一按数据处理。权限和工具选择由宿主及执行层决定，消息原文只进入执行器协议或 stdin。IM 卡片仅回传脱敏、限长摘要和本机任务编号，完整日志、原文件及凭据保留在相应受控位置。向导说明相应编码助手可能将获准的任务和代码上下文发送到其服务，IM 会保存私聊内容及回包摘要。
 
 ## 任务、卡片及崩溃恢复
