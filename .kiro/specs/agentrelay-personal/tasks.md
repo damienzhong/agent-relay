@@ -6,7 +6,7 @@
   - 按 `design.md` 的实现参考来源执行。使用官方文档、已安装的 CLI 和实测协议行为。较早的原型不作为实现、迁移或验证基线。
   - 建立最小 Go 项目、纯 Go SQLite 构建和测试入口。定义独立的渠道与执行器接口和注册入口，给两者分别准备测试夹具。证明核心可以按配置将同一个渠道夹具接到任一执行器，也可将同一个执行器接到任一渠道。完成 macOS arm64 构建检查。
   - 核对 Kiro V3、官方登录、ACP 握手、模型能力、取消和只读工具限制。用独立 `KIRO_HOME`、隔离临时工作区和无敏感内容的夹具验证允许读取及禁止操作。
-  - 用本机 Codex CLI `0.149.0` 的 `codex --version`、`codex exec --help` 和 `codex login --help` 建立参考基线。验证实际 JSONL、独立认证、项目隔离、越界读取限制、禁止任意命令与写入，以及取消和超时后的子进程清理。`--sandbox read-only` 和 `--cd` 是启动参数，须单独证明完整边界。
+  - 用本机 Codex CLI `0.174.0` 的 `codex --version`、`codex exec --help` 和 `codex login --help` 建立参考基线。验证实际 JSONL、独立认证、项目隔离、越界读取限制、禁止任意命令与写入，以及取消和超时后的子进程清理。`--sandbox read-only` 和 `--cd` 是启动参数，须单独证明完整边界。
   - 对任一无法证明只读边界的执行器保持远程禁用，记录具体缺口。其余接口和接入可以使用模拟夹具验证。运行 `go test ./...` 及 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`。
   - _Requirements: R1, R2, R6, R8_
 
