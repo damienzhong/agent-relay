@@ -235,7 +235,8 @@ func TestParseShortstat(t *testing.T) {
 }
 
 // Concurrent creates on one repository, half through a symlinked path, all
-// succeed because add is serialised per real repository path.
+// succeed because add is serialised per real repository path; without the
+// mutex the hook below reports an overlap.
 func TestConcurrentCreate(t *testing.T) {
 	repo := newRepo(t)
 	link := filepath.Join(tempDir(t), "link")
@@ -244,6 +245,13 @@ func TestConcurrentCreate(t *testing.T) {
 	}
 	base := run(t, repo, "rev-parse", "main")
 	root := filepath.Join(tempDir(t), "worktrees")
+	// The post-checkout hook run by `worktree add` fails if another add is
+	// inside it at the same time, so overlapping creates are detected.
+	inflight := filepath.Join(tempDir(t), "inflight")
+	hook := fmt.Sprintf("#!/bin/sh\nmkdir %q 2>/dev/null || { echo overlap >&2; exit 1; }\nsleep 0.1\nrmdir %q\n", inflight, inflight)
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	const n = 8
 	var wg sync.WaitGroup
