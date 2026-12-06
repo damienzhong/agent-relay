@@ -26,7 +26,7 @@ type Notifier interface {
 }
 
 // Intent is one of TaskCard, TaskPutBack, Superseded, ApprovalCard,
-// ConflictCard, Reminder and Reply.
+// ConflictCard, Reminder, Reply and IDENotice.
 type Intent interface{ intent() }
 
 // Chat is where a card or reply goes: a binding's private chat.
@@ -57,6 +57,10 @@ const (
 	NotePushUnknown   = "push_unknown"    // 推送结果不明，回到电脑看一下
 	NoteRequeued      = "requeued"        // the background process restarted; the round runs again once
 	NoteReplyAgain    = "reply_again"     // 可以长按回复接着做 / 再发一次
+	// NoteSessionSummary is set by Sessions (task 18) on the first round of
+	// an imported session that could not be continued: 原会话没法直接续上，
+	// 已把最近几轮的内容带过去.
+	NoteSessionSummary = "session_summary"
 )
 
 // Error codes of the scheduler itself (TaskCard.ErrorCode); the executors
@@ -234,6 +238,11 @@ const (
 	ReplyNoChoice          ReplyKind = "no_choice"          // Number: no conflict card waits for a choice
 	ReplySessions          ReplyKind = "sessions"           // Text: /list, /use and IDE replies, rendered by Sessions (task 18)
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
+	// ReplyNotice is a message of internal/ops in the notification chat
+	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
+	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
+	// out as a new message.
+	ReplyNotice ReplyKind = "notice"
 )
 
 // Refusal reasons (Reply.Reason) of put-back and undo replies.
@@ -274,6 +283,20 @@ type Reply struct {
 	Text            string
 }
 
+// IDENotice is an IDE completion push (R9.3), a new message in the
+// notification chat: 「IDE 里的「<Title>」做完了：<Conclusion>」. The renderer
+// pages and screens Conclusion like a full reply and records the platform
+// ID of the message on CardID (a card of kind ide_notice that carries the
+// session), so a long-press reply on it reaches Sessions.FromNotice.
+type IDENotice struct {
+	Chat       Chat
+	CardID     int64
+	SessionID  string // the IDE session, for diagnostics only
+	Workspace  string // the workspace's name
+	Title      string
+	Conclusion string // the session's last assistant reply
+}
+
 func (TaskCard) intent()     {}
 func (TaskPutBack) intent()  {}
 func (Superseded) intent()   {}
@@ -281,3 +304,4 @@ func (ApprovalCard) intent() {}
 func (ConflictCard) intent() {}
 func (Reminder) intent()     {}
 func (Reply) intent()        {}
+func (IDENotice) intent()    {}

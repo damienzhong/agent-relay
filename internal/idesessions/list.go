@@ -1,0 +1,154 @@
+package idesessions
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// maxList is how many sessions /list shows (R9.1).
+const maxList = 10
+
+// listed is one line of /list.
+type listed struct {
+	id        string
+	title     string // display title
+	workspace string // the workspace's name
+	cwd       string // Codex: the thread's working directory
+	updated   time.Time
+}
+
+// List implements scheduler.Sessions: the latest sessions of the added
+// workspaces, of the chat's executor (Kiro: Kiro's own records; Codex:
+// app-server's thread/list), numbered in the chat's /list cache.
+func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error) {
+	exec, err := s.lineExecutor(ctx, chat.BindingID)
+	if err != nil {
+		return "", err
+	}
+	if exec == "" {
+		return textNoLine, nil
+	}
+	live, err := s.store.Workspaces(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(live) == 0 {
+		return "还没有添加工作区，先在引导页添加。", nil
+	}
+	var items []listed
+	switch exec {
+	case task.Kiro:
+		items, err = s.kiroList(live)
+	case task.Codex:
+		if s.cfg.Codex == nil {
+			return "这台 Mac 上现在列不出 Codex 会话。", nil
+		}
+		items, err = s.codexList(ctx, live)
+		if err != nil {
+			s.logf("idesessions: codex thread/list: %v", err)
+			return "现在列不出 Codex 会话，稍后再试一次。", nil
+		}
+	default:
+		return textNoLine, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(items) > maxList {
+		items = items[:maxList]
+	}
+	cache := listCache{Executor: exec}
+	for i, it := range items {
+		cache.Items = append(cache.Items, cacheItem{N: i + 1, ID: it.id, Title: it.title, Cwd: it.cwd})
+	}
+	if err := s.saveCache(ctx, chat.BindingID, cache); err != nil {
+		return "", err
+	}
+	name := executorNames[exec]
+	if len(items) == 0 {
+		return "已添加的工作区里还没有 " + name + " 会话。", nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
+	for i, it := range items {
+		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, s.when(it.updated))
+	}
+	b.WriteString("发 /use 编号 接手一个会话，在副本里接着做，原来的会话不会被改动。")
+	return b.String(), nil
+}
+
+// when formats an update time for the list.
+func (s *Service) when(t time.Time) string {
+	t, now := t.In(s.loc), s.now().In(s.loc)
+	switch {
+	case sameDay(t, now):
+		return "今天 " + t.Format("15:04")
+	case sameDay(t, now.AddDate(0, 0, -1)):
+		return "昨天 " + t.Format("15:04")
+	case t.Year() == now.Year():
+		return t.Format("01-02 15:04")
+	}
+	return t.Format("2006-01-02")
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+// kiroList reads the owner's Kiro sessions whose workspacePaths contain an
+// added workspace's real path, newest first (messages.jsonl's time, else
+// session.json's).
+func (s *Service) kiroList(live []task.WorkspaceInfo) ([]listed, error) {
+	all, err := s.owner.All()
+	if err != nil {
+		return nil, err
+	}
+	var out []listed
+	for _, ks := range all {
+		w, ok := matchWorkspace(live, ks.WorkspacePaths)
+		if !ok {
+			continue
+		}
+		out = append(out, listed{id: ks.ID, title: displayTitle(ks.Title, ks.ID), workspace: w.Name, updated: ks.Updated})
+		if len(out) == maxList {
+			break // All is sorted newest first
+		}
+	}
+	return out, nil
+}
+
+// codexList asks app-server for the threads of the added workspaces. The
+// title is the thread's name, else the start of its preview.
+func (s *Service) codexList(ctx context.Context, live []task.WorkspaceInfo) ([]listed, error) {
+	cwds := make([]string, 0, len(live))
+	for _, w := range live {
+		cwds = append(cwds, w.RealPath)
+	}
+	threads, err := s.cfg.Codex.List(ctx, cwds)
+	if err != nil {
+		return nil, err
+	}
+	var out []listed
+	for _, t := range threads {
+		w, ok := matchWorkspace(live, []string{filepath.Clean(t.Cwd)})
+		if !ok {
+			continue
+		}
+		title := t.Name
+		if strings.TrimSpace(title) == "" {
+			title = t.Preview
+		}
+		out = append(out, listed{id: t.ID, title: displayTitle(title, t.ID), workspace: w.Name, cwd: t.Cwd, updated: t.Updated})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].updated.After(out[j].updated) })
+	return out, nil
+}

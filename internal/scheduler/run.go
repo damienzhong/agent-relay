@@ -216,7 +216,8 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 // restart note for a replay), or for a Kiro continuation the owner's
 // decision (and PushProxy's result for an approved push). The first run of
 // a round also gets messages Codex never received in the last round and
-// the paths of the owner's files.
+// the paths of the owner's files; a Sessions with SessionPrompts adds what
+// an imported session's first round needs.
 func (s *Scheduler) prompt(ctx context.Context, rs *runState) string {
 	info := rs.info
 	db := context.WithoutCancel(ctx)
@@ -235,6 +236,17 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) string {
 		}
 		for _, p := range paths {
 			prompt += "\n主人发来了文件：" + p + "（只读）"
+		}
+	}
+	if sp, ok := s.cfg.Sessions.(SessionPrompts); ok {
+		var notes []string
+		prompt, notes = sp.Prompt(db, info, rs.copy.workDir, prompt)
+		if len(notes) > 0 {
+			s.editRound(info.RoundID, func(m *roundMem) {
+				for _, n := range notes {
+					m.notes = addNote(m.notes, n)
+				}
+			})
 		}
 	}
 	return prompt

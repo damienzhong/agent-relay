@@ -54,6 +54,16 @@ type Sessions interface {
 	FromNotice(ctx context.Context, chat Chat, session, dedupKey string) (taskID int64, reply string, err error)
 }
 
+// SessionPrompts is implemented by a Sessions that prepares the runs of
+// an imported session's task (task 18): the first round is told it works
+// in the copy and, when the session could not be continued, gets the
+// original's last turns. Prompt returns the run's prompt (unchanged for
+// any other run) and the notes for the round's card. It is called just
+// before the executor starts, outside the sandbox.
+type SessionPrompts interface {
+	Prompt(ctx context.Context, info task.RunInfo, copyPath, prompt string) (string, []string)
+}
+
 // AttachmentJob is a round's files to fetch into the task's inbox.
 type AttachmentJob struct {
 	Chat    Chat
