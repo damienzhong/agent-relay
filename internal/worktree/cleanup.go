@@ -92,11 +92,6 @@ func (c Candidate) clean(ctx context.Context) (keep string, err error) {
 			return "", err
 		}
 	}
-	unlock, err := lockRepo(c.Dir)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
 	if err := c.checkPaths(); err != nil {
 		return "", err
 	}
@@ -126,6 +121,13 @@ func (c Candidate) clean(ctx context.Context) (keep string, err error) {
 			return "", err
 		}
 	}
+	// Only the removal is serialised with other adds and removals: a merge
+	// can take a minute on a large repository.
+	unlock, err := lockRepo(c.Dir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	if err := os.RemoveAll(c.Path); err != nil {
 		return "", err
 	}
