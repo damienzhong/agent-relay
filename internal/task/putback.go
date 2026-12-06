@@ -54,17 +54,18 @@ type PutBackResult struct {
 // the put_back row in the same transaction; the partial unique index
 // put_back(task_id) WHERE state IN ('writing','waiting_choice') keeps one
 // live put back per task. It is refused for removed workspaces, git
-// workspaces, older cards, tasks with active or queued rounds and pending
-// conflict choices.
+// workspaces, older cards, tasks with active or queued rounds, pending
+// conflict choices and undos being written (ErrPutBackBusy).
 func (s *Store) RequestPutBack(ctx context.Context, in PutBackInput) (PutBackResult, error) {
 	if in.Source != "button" && in.Source != "reply" {
 		return PutBackResult{}, errors.New("task: invalid put back source")
 	}
 	return s.putBackDecision(ctx, in, func(tx *sql.Tx, t taskRow, latest, now int64, out *PutBackResult) error {
-		var busy, choice bool
+		var busy, choice, writing bool
 		if err := tx.QueryRowContext(ctx, `SELECT
 			EXISTS (SELECT 1 FROM round WHERE task_id=? AND state IN ('queued', 'accepted', 'running', 'waiting_approval')),
-			EXISTS (SELECT 1 FROM put_back WHERE task_id=? AND state='waiting_choice')`, t.id, t.id).Scan(&busy, &choice); err != nil {
+			EXISTS (SELECT 1 FROM put_back WHERE task_id=? AND state='waiting_choice'),
+			EXISTS (SELECT 1 FROM put_back WHERE task_id=? AND state='writing')`, t.id, t.id, t.id).Scan(&busy, &choice, &writing); err != nil {
 			return err
 		}
 		if busy {
@@ -72,6 +73,12 @@ func (s *Store) RequestPutBack(ctx context.Context, in PutBackInput) (PutBackRes
 		}
 		if choice {
 			return ErrChoicePending
+		}
+		// A put back being written leaves the task requested, which the
+		// update below does not match; an undo being written leaves it as
+		// it was.
+		if writing && t.putBackState != PutBackRequested {
+			return ErrPutBackBusy
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE task SET put_back_state='requested', last_activity_at=?
 			WHERE id=? AND put_back_state IN ('offered', 'not_now')`, now, t.id)
@@ -144,7 +151,7 @@ func (s *Store) putBackDecision(ctx context.Context, in PutBackInput,
 				return ErrNotLatestRound, nil
 			}
 			if err := fn(tx, t, latest, now, &out); err != nil {
-				if errors.Is(err, ErrRoundInProgress) || errors.Is(err, ErrChoicePending) {
+				if errors.Is(err, ErrRoundInProgress) || errors.Is(err, ErrChoicePending) || errors.Is(err, ErrPutBackBusy) {
 					return err, nil
 				}
 				return nil, err

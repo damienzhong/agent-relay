@@ -26,7 +26,7 @@ const (
 	KeepRecent  KeepReason = "recent"  // last activity within RetentionPeriod
 	KeepRounds  KeepReason = "rounds"  // a round is in progress or queued
 	KeepUndo    KeepReason = "undo"    // a put-back can still be undone
-	KeepChanges KeepReason = "changes" // files/ differs from base/: changes not put back
+	KeepChanges KeepReason = "changes" // changes not put back (Dirty)
 	KeepError   KeepReason = "error"   // checking or removing failed; see the returned error
 )
 
@@ -46,8 +46,9 @@ type CleanupResult struct {
 
 // Cleanup removes the copy, and the task's inbox with it, when the task's
 // last activity is more than RetentionPeriod before now, no round is in
-// progress or queued, no put-back can still be undone, and files/ equals
-// base/ (Dirty is false). A missing copy counts as clean, so an inbox left
+// progress or queued, no put-back can still be undone, and the copy has no
+// changes put-back would write (Dirty is false); differences put-back never
+// writes go with the copy. A missing copy counts as clean, so an inbox left
 // behind by an interrupted cleanup goes on the next run. Errors are joined;
 // the other candidates proceed.
 //

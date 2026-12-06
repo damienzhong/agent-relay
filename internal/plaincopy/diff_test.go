@@ -191,6 +191,23 @@ func TestPutBackable(t *testing.T) {
 		{Entry{".g\u200cit/hooks/pre-commit", Added, Regular, None}, false},
 		{Entry{"\ufeff.git/config", Added, Regular, None}, false},
 		{Entry{"x/.gi\u200dt\u202e/config", Added, Regular, None}, false},
+		// What Kiro and Codex load from a workspace: hooks, settings,
+		// agents and the Codex configuration, at any depth and in any case.
+		{Entry{".kiro/hooks/x.json", Added, Regular, None}, false},
+		{Entry{".kiro/settings/mcp.json", Modified, Regular, Regular}, false},
+		{Entry{".kiro/agents/a.json", Deleted, None, Regular}, false},
+		{Entry{".kiro/hooks", Added, Regular, None}, false},
+		{Entry{"sub/.kiro/hooks/x.json", Added, Regular, None}, false},
+		{Entry{".KIRO/Hooks/x.json", Added, Regular, None}, false},
+		{Entry{".ki\u200cro/agents/a.json", Added, Regular, None}, false},
+		{Entry{".codex/config.toml", Added, Regular, None}, false},
+		{Entry{".codex", Added, Regular, None}, false},
+		{Entry{"sub/.Codex/config.toml", Modified, Regular, Regular}, false},
+		{Entry{".kiro/steering/notes.md", Added, Regular, None}, true},
+		{Entry{".kiro/hooksx/x.json", Added, Regular, None}, true},
+		{Entry{"kiro/hooks/x.json", Added, Regular, None}, true},
+		{Entry{"hooks/.kiro", Added, Regular, None}, true},
+		{Entry{".codexrc", Added, Regular, None}, true},
 	} {
 		if got := PutBackable(c.e); got != c.want {
 			t.Errorf("PutBackable(%+q) = %v, want %v", c.e, got, c.want)
