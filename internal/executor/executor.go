@@ -47,6 +47,11 @@ type Request struct {
 	SessionID string
 	// Prompt goes to stdin or the executor protocol, never into argv.
 	Prompt string
+	// Images are the owner's images of the round, saved in Inbox
+	// (absolute paths; Prompt names them too). Codex gets them as
+	// localImage input of turn/start, since its view_image tool is off;
+	// Kiro reads them from the paths in Prompt.
+	Images []string
 	// Env is the base environment. The executor process gets KiroEnv or
 	// CodexEnv as its whole environment.
 	Env Env

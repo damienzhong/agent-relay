@@ -52,6 +52,11 @@ func flowTimeout(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	checkf(t, got.State == task.Expired && got.Source == task.SourceTimeout, "approval %+v", got)
 	if c.ex == task.Kiro {
 		checkf(t, cont.req.Prompt == kiro.DeclinedPrompt(a.Summary), "timeout prompt %q", cont.req.Prompt)
+	} else {
+		// Codex: decline, with the same words as Kiro's continuation for
+		// turn/steer (design「确认请求」).
+		js := cont.judgements()
+		checkf(t, len(js) == 1 && js[0].Verdict == executor.Decline && js[0].Message == kiro.DeclinedPrompt(a.Summary), "timeout verdicts %+v", js)
 	}
 	cards := f.rec.approvalCards()
 	checkf(t, cards[len(cards)-1].State == task.Expired && cards[len(cards)-1].Source == task.SourceTimeout, "approval card %+v", cards[len(cards)-1])

@@ -80,7 +80,7 @@ func TestProcessCwdEnvAndArgs(t *testing.T) {
 	for _, want := range []string{`default_permissions="agentrelay"`, "permissions.agentrelay.network.enabled=true",
 		"features.hooks=false", "features.plugins=false", "features.apps=false", "features.browser_use=false",
 		"features.computer_use=false", "features.image_generation=false", "features.memories=false",
-		"allow_login_shell=false", `web_search="disabled"`,
+		"features.view_image=false", "allow_login_shell=false", `web_search="disabled"`,
 		`"` + h.env.copy + `/.codex"="read"`, `"` + h.env.inbox + `"="read"`, `"` + h.env.data + `"="deny"`,
 		`"` + h.env.home + `/.ssh"="deny"`, `"` + h.env.gitDir + `/refs/heads/ar/1"="write"`} {
 		if !strings.Contains(o, want) {
@@ -126,6 +126,46 @@ func TestThreadAndTurnParams(t *testing.T) {
 		if !strings.Contains(string(input), `"text":"synthetic prompt"`) || up["threadId"] != "00000000-0000-0000-0000-000000000001" {
 			t.Errorf("turn/start params %s", tu.Params)
 		}
+	}
+}
+
+// The owner's images go to turn/start as localImage input after the text
+// (the view_image tool is off); an image outside the task's inbox is
+// refused before app-server starts.
+func TestLocalImageInput(t *testing.T) {
+	h := newHarness(t, executor.WorkspaceGit)
+	req := h.env.request("")
+	img1, img2 := filepath.Join(h.env.inbox, "7-1-photo.png"), filepath.Join(h.env.inbox, "7-2-scan.jpg")
+	req.Images = []string{img1, img2}
+	h.startReq(req)
+	p := h.f.next()
+	h.opening(p, h.configResult())
+	p.reply(p.expect("thread/start"), string(h.basic.result(t, "thread/start", 0)))
+	tu := p.expect("turn/start")
+	p.reply(tu, string(h.basic.result(t, "turn/start", 0)))
+	finish(t, h, p)
+	var up struct {
+		Input []map[string]any `json:"input"`
+	}
+	json.Unmarshal(tu.Params, &up)
+	want := []map[string]any{
+		{"type": "text", "text": "synthetic prompt", "text_elements": []any{}},
+		{"type": "localImage", "path": img1},
+		{"type": "localImage", "path": img2},
+	}
+	if !sameJSON(mustJSON(up.Input), mustJSON(want)) {
+		t.Errorf("turn/start input %s", mustJSON(up.Input))
+	}
+
+	for _, bad := range []string{filepath.Join(h.env.root, "secret.png"), h.env.inbox + "/../2/x.png", "relative.png", h.env.inbox} {
+		env := newTestEnv(t, executor.WorkspaceGit)
+		f := newFake(t, "0.174.0")
+		req := env.request("")
+		req.Images = []string{bad}
+		if _, err := env.executor(f.bin).Run(context.Background(), req, executor.Callbacks{}); err == nil {
+			t.Errorf("image %q accepted", bad)
+		}
+		f.none(200 * time.Millisecond)
 	}
 }
 
