@@ -36,7 +36,9 @@ var (
 )
 
 // stagePrefix names the private directory in the shared object store where
-// MergeObjects stages copies. git reads only xx/, pack/ and info/ there.
+// MergeObjects stages copies. git reads only xx/, pack/ and info/ there;
+// git prune deletes tmp_* entries (git gc only those two weeks old), which
+// clears what a crash leaves behind.
 const stagePrefix = "tmp_agentrelay_"
 
 // MergeObjects verifies the objects in the task's object directory and
