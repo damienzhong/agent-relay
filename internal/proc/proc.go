@@ -6,7 +6,8 @@
 // signalling the executor's group alone leaves them running. A Tracker
 // records every descendant and group member while the run is alive; after
 // the executor exits, Reap kills the recorded ones that are still the same
-// process (same PID and start time).
+// process (same PID and start time). Until then Managed counts the tree as
+// managed, so the local sockets can refuse peers from it.
 package proc
 
 import (
@@ -61,12 +62,15 @@ func Start(cmd *exec.Cmd) (*Group, error) {
 		return nil, err
 	}
 	pid := cmd.Process.Pid
-	g := &Group{cmd: cmd, tracker: Track(pid), exited: make(chan struct{})}
-	if t, err := StartTime(pid); err == nil {
+	g := &Group{cmd: cmd, exited: make(chan struct{})}
+	start, err := lstart(pid)
+	if t, perr := parseStart(start); err == nil && perr == nil {
 		g.startedAt = t
 	} else {
+		start = ""
 		g.startedAt = time.Now() // already exited; identity no longer matters
 	}
+	g.tracker = track(pid, start)
 	go func() {
 		g.waitErr = cmd.Wait()
 		close(g.exited)
@@ -126,15 +130,23 @@ func (g *Group) finish() Exit {
 type Tracker struct {
 	root int
 	mu   sync.Mutex
-	seen map[int]string // pid -> start time
-	done chan struct{}
-	wg   sync.WaitGroup
-	once sync.Once
+	// rootStart is root's start time as ps reports it, "" until known.
+	rootStart string
+	seen      map[int]string // pid -> start time
+	done      chan struct{}
+	wg        sync.WaitGroup
+	once      sync.Once
 }
 
-// Track starts recording the descendants of root.
+// Track starts recording the descendants of root. Until Reap confirms every
+// recorded process gone, Managed counts root's tree as managed.
 func Track(root int) *Tracker {
-	t := &Tracker{root: root, seen: map[int]string{}, done: make(chan struct{})}
+	return track(root, "")
+}
+
+func track(root int, rootStart string) *Tracker {
+	t := &Tracker{root: root, rootStart: rootStart, seen: map[int]string{}, done: make(chan struct{})}
+	register(t)
 	t.wg.Add(1)
 	go t.run()
 	return t
@@ -170,6 +182,9 @@ func (t *Tracker) scan() {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if p, ok := tab[t.root]; ok && t.rootStart == "" {
+		t.rootStart = p.start
+	}
 	for changed := true; changed; {
 		changed = false
 		for pid, p := range tab {
@@ -189,8 +204,17 @@ func (t *Tracker) scan() {
 }
 
 // Reap SIGKILLs every recorded process that is still the same process and
-// returns the PIDs it could not confirm gone. Zombies count as gone.
+// returns the PIDs it could not confirm gone. Zombies count as gone. Once
+// none is left, the tree no longer counts as managed.
 func (t *Tracker) Reap() []int {
+	survivors := t.reap()
+	if len(survivors) == 0 {
+		unregister(t)
+	}
+	return survivors
+}
+
+func (t *Tracker) reap() []int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var alive []int
@@ -220,11 +244,21 @@ func (t *Tracker) Reap() []int {
 
 // StartTime returns the start time ps reports for pid.
 func StartTime(pid int) (time.Time, error) {
-	out, err := ps("-o", "lstart=", "-p", strconv.Itoa(pid))
+	s, err := lstart(pid)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return parseStart(strings.TrimSpace(string(out)))
+	return parseStart(s)
+}
+
+// lstart returns pid's start time as ps prints it, with spaces normalized
+// as in table, so the two can be compared.
+func lstart(pid int) (string, error) {
+	out, err := ps("-o", "lstart=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(strings.Fields(string(out)), " "), nil
 }
 
 func parseStart(s string) (time.Time, error) {

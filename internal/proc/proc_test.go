@@ -26,16 +26,11 @@ func running(marker string) string {
 }
 
 // waitDetached waits until the detached child exists and the tracker has
-// had time to record it.
+// had time to record it. It looks for argv[0] only: the leader's script
+// also contains the marker.
 func waitDetached(t *testing.T, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for running(marker) == "" {
-		if time.Now().After(deadline) {
-			t.Fatal("detached child did not start")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	pidOf(t, marker)
 	time.Sleep(2 * scanInterval)
 }
 
