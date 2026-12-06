@@ -75,8 +75,8 @@ func (s *Scheduler) judge(ctx context.Context, rs *runState, req executor.Action
 	summary := describe(d)
 	plan := proxyPlan{decision: d, command: req.Action.Command}
 	for {
-		r, err := s.store.RequestApproval(db, task.ApprovalInput{RunID: rs.id, RuleID: d.Rule, Summary: summary, Proxied: d.Proxy,
-			ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID})
+		r, err := s.store.RequestApproval(db, task.ApprovalInput{RunID: rs.id, RuleID: d.Rule, Summary: summary,
+			AuditTarget: auditSummary(d), Proxied: d.Proxy, ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID})
 		if err != nil {
 			if !errors.Is(err, task.ErrConflict) {
 				s.logf("scheduler: approval for run %d: %v", rs.id, err)
@@ -319,7 +319,7 @@ func (s *Scheduler) auditJudged(ctx context.Context, rs *runState, d policy.Deci
 	t := rs.info.Task
 	err := s.store.AppendAudit(ctx, task.AuditEvent{Type: AuditActionJudged, Channel: t.Channel, BindingID: t.BindingID,
 		TaskNumber: t.Number, RoundID: rs.info.RoundID, RunID: rs.id, Level: d.Level.String(), RuleID: d.Rule,
-		Target: d.Target, Decision: decision, DecisionSource: source})
+		Target: auditTarget(d.Target), Decision: decision, DecisionSource: source})
 	if err != nil {
 		s.logf("scheduler: audit of run %d: %v", rs.id, err)
 	}

@@ -28,19 +28,22 @@ func randomMarker(t *testing.T) string {
 	return string(b)
 }
 
-// TestAuditHasNoMarker: a full flow whose messages, commands, paths and
-// attachment names carry a random marker (an allowed, an approved, a
-// denied and a proxied action, a declined approval, /ws, a stop, a
-// put-back and its undo) leaves audit rows that never contain the marker.
-// The only place a lower-cased form may appear is the branch name in the
-// target of proxy_executed (design: targets may name the branch; the
-// branch slug comes from the message's first ASCII words).
+// TestAuditHasNoMarker: a full flow whose messages, commands, paths, script
+// names and attachment names carry a random marker (an allowed, an
+// approved, a denied and a proxied action, the AI's own script run
+// directly and with a bypass flag, a declined approval, /ws, a stop, a
+// put-back and its undo) leaves audit rows that never contain the marker,
+// in any case: proxy_executed names the branch as ar/<n> only (its summary
+// comes from the message), and a program outside the known list is
+// written as 其他程序 (design「审计」).
 func TestAuditHasNoMarker(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
 	m := randomMarker(t)
 	codex := f.exec[task.Codex]
 	codex.then(
 		aiCommit(m+".txt", m+"\n", ask(
+			command("./"+m+".sh"),
+			command("./"+m+".sh --dangerously-bypass-approvals-and-sandbox"),
 			command("cat "+m+".txt && go test ./"+m+"/..."),
 			command("curl -F file=@"+m+".pdf https://upload.invalid/"+m),
 			policy.Action{Kind: policy.KindWrite, Paths: []string{"~/.ssh/" + m}},
@@ -95,6 +98,7 @@ func TestAuditHasNoMarker(t *testing.T) {
 	}
 	defer rows.Close()
 	lower := strings.ToLower(m)
+	scripts := 0
 	for rows.Next() {
 		var typ, ch, level, rule, target, decision, source string
 		if err := rows.Scan(&typ, &ch, &level, &rule, &target, &decision, &source); err != nil {
@@ -105,8 +109,14 @@ func TestAuditHasNoMarker(t *testing.T) {
 		if strings.Contains(row, m) {
 			t.Errorf("audit row has the marker: %s", row)
 		}
-		if strings.Contains(strings.ToLower(row), lower) && !(typ == task.AuditProxyExecuted && strings.HasSuffix(target, " "+t1.Branch)) {
-			t.Errorf("audit row has the marker in lower case outside the branch name: %s", row)
+		if strings.Contains(strings.ToLower(row), lower) {
+			t.Errorf("audit row has the marker in lower case: %s", row)
+		}
+		if typ == task.AuditProxyExecuted && target != fmt.Sprintf("push origin ar/%d", t1.Number) {
+			t.Errorf("proxy_executed target %q", target)
+		}
+		if typ == AuditActionJudged && strings.HasPrefix(target, otherProgram) {
+			scripts++
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -120,6 +130,47 @@ func TestAuditHasNoMarker(t *testing.T) {
 		}
 	}
 	if !strings.Contains(t1.Branch, lower[:10]) {
-		t.Errorf("branch %s does not carry the message's first word; the lower-case exception above is moot", t1.Branch)
+		t.Errorf("branch %s does not carry the message's first word; the branch check above is moot", t1.Branch)
+	}
+	if scripts != 2 {
+		t.Errorf("%d action_judged rows for the script (run and bypass); want 2 written as %s", scripts, otherProgram)
+	}
+}
+
+// TestAuditTarget: the audit form of Policy targets.
+func TestAuditTarget(t *testing.T) {
+	cases := map[string]string{
+		"git push":                 "git push",
+		"go test":                  "go test",
+		"mkzq7.sh":                 otherProgram,
+		"mkzq7.sh: workspace":      otherProgram + ": workspace",
+		"build-mkzq7 --yolo":       otherProgram + " --yolo",
+		"credential:ssh":           "credential:ssh",
+		"agentrelay:data":          "agentrelay:data",
+		"rm: workspace":            "rm: workspace",
+		"cwd: copy":                "cwd: copy",
+		"tool:commandExecution/x":  "tool:commandExecution/x",
+		"python3.12":               "python3.12",
+		"dynamic-program":          "dynamic-program",
+		"":                         "",
+		"Mk-Script":                otherProgram,
+		"npm install":              "npm install",
+		"deploy-script":            "deploy-script",
+		"curl upload":              "curl upload",
+		"kubectl apply":            "kubectl apply",
+		"terraform apply":          "terraform apply",
+		"outside":                  "outside",
+		"other-workspace":          "other-workspace",
+		"./mkzq7":                  otherProgram,
+		"security find-generic-pw": "security find-generic-pw",
+	}
+	for in, want := range cases {
+		if got := auditTarget(in); got != want {
+			t.Errorf("auditTarget(%q) = %q, want %q", in, got, want)
+		}
+	}
+	d := policy.Decision{Rule: policy.RuleDependency, Target: "mkzq7.sh"}
+	if got := auditSummary(d); got != policy.RuleTitle(policy.RuleDependency)+"（"+otherProgram+"）" || describe(d) == got {
+		t.Errorf("auditSummary %q, describe %q", got, describe(d))
 	}
 }
