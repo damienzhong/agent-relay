@@ -74,7 +74,7 @@ func TestEveryChannelReachesEveryExecutor(t *testing.T) {
 					}
 				}
 				got := f.execs[ex].Requests()[0]
-				if got.Prompt != "read README" || got.Workdir != "/view" || got.TaskID != "t1" {
+				if got.Prompt != "read README" || got.Worktree != "/view" {
 					t.Errorf("request = %+v", got)
 				}
 				for id, c := range f.chans {
@@ -122,8 +122,8 @@ func TestSwitchExecutorAndShareExecutor(t *testing.T) {
 			t.Fatalf("%s calls = %d, want %d", id, len(got), len(tasks))
 		}
 		for i, task := range tasks {
-			if got[i].TaskID != task {
-				t.Errorf("%s call %d = %s, want %s", id, i, got[i].TaskID, task)
+			if got[i].Prompt != task {
+				t.Errorf("%s call %d = %s, want %s", id, i, got[i].Prompt, task)
 			}
 		}
 	}

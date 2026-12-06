@@ -19,11 +19,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/proc"
 )
 
 // VerifiedVersions lists Codex versions whose sandbox boundary was tested.
@@ -91,7 +91,7 @@ func Env(codexHome string) []string {
 
 const preamble = "你是只读代码阅读助手。当前目录是用户项目的只读快照。只能阅读和分析，不要尝试修改文件、联网或访问当前目录以外的位置。用中文简洁回答。\n\n用户任务：\n"
 
-func (e *Executor) Run(ctx context.Context, req executor.Request, progress func(executor.Progress)) (executor.Result, error) {
+func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
 	bin, version, err := Resolve(e.Bin)
 	if err != nil {
 		return executor.Result{}, err
@@ -106,8 +106,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, progress func(
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.Command(bin, Args(bin, req.Workdir)...)
-	cmd.Dir = req.Workdir
+	cmd := exec.Command(bin, Args(bin, req.Worktree)...)
+	cmd.Dir = req.Worktree
 	cmd.Env = Env(e.CodexHome)
 	cmd.Stdin = strings.NewReader(preamble + req.Prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -124,11 +124,10 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, progress func(
 		return executor.Result{}, fmt.Errorf("codex: start: %w", err)
 	}
 	pw.Close()
-	tracker := newTracker(cmd.Process.Pid)
-	go tracker.run()
+	tracker := proc.Track(cmd.Process.Pid)
 
 	parsed := make(chan state, 1)
-	go func() { parsed <- parse(pr, progress) }()
+	go func() { parsed <- parse(pr, cb.OnStep) }()
 
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -144,8 +143,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, progress func(
 			waitErr = <-exited
 		}
 	}
-	tracker.stop()
-	tracker.reap()
+	tracker.Stop()
+	tracker.Reap()
 	var st state
 	select {
 	case st = <-parsed:
@@ -156,19 +155,19 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, progress func(
 
 	switch {
 	case ctx.Err() != nil:
-		return executor.Result{Outcome: executor.Cancelled, Summary: st.last}, nil
+		return executor.Result{Outcome: executor.Cancelled, Conclusion: st.last}, nil
 	case runCtx.Err() != nil:
-		return executor.Result{Outcome: executor.Failed, Summary: "执行超时"}, nil
+		return executor.Result{Outcome: executor.Failed, Conclusion: "执行超时"}, nil
 	case st.completed && waitErr == nil:
-		return executor.Result{Outcome: executor.Succeeded, Summary: st.last}, nil
+		return executor.Result{Outcome: executor.Succeeded, Conclusion: st.last}, nil
 	case st.failure != "":
-		return executor.Result{Outcome: executor.Failed, Summary: st.failure}, nil
+		return executor.Result{Outcome: executor.Failed, Conclusion: st.failure}, nil
 	default:
 		msg := "Codex 异常退出"
 		if waitErr != nil {
 			msg += "：" + waitErr.Error()
 		}
-		return executor.Result{Outcome: executor.Failed, Summary: msg}, nil
+		return executor.Result{Outcome: executor.Failed, Conclusion: msg}, nil
 	}
 }
 
@@ -179,7 +178,7 @@ type state struct {
 }
 
 // parse reads Codex JSONL. Lines longer than maxLine or not JSON are skipped.
-func parse(r io.Reader, progress func(executor.Progress)) state {
+func parse(r io.Reader, step func(executor.Step)) state {
 	var st state
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
@@ -206,7 +205,7 @@ func parse(r io.Reader, progress func(executor.Progress)) state {
 		switch ev.Type {
 		case "item.started":
 			if ev.Item.Type == "command_execution" {
-				progress(executor.Progress{Text: "正在读取代码"})
+				step(executor.Step{Text: "正在读取代码"})
 			}
 		case "item.completed":
 			if ev.Item.Type == "agent_message" && ev.Item.Text != "" {
@@ -247,104 +246,5 @@ func readLine(br *bufio.Reader, max int) ([]byte, error) {
 			return nil, nil
 		}
 		return bytes.TrimRight(buf, "\r\n"), nil
-	}
-}
-
-// tracker records every descendant of root while it runs. Codex puts tool
-// commands in their own process groups, so killing codex's group leaves them
-// behind; reap kills the recorded ones that are still the same process.
-type tracker struct {
-	root int
-	mu   sync.Mutex
-	seen map[int]string // pid -> start time
-	done chan struct{}
-	wg   sync.WaitGroup
-}
-
-func newTracker(root int) *tracker {
-	t := &tracker{root: root, seen: map[int]string{}, done: make(chan struct{})}
-	t.wg.Add(1)
-	return t
-}
-
-func (t *tracker) run() {
-	defer t.wg.Done()
-	tick := time.NewTicker(300 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		t.scan()
-		select {
-		case <-t.done:
-			return
-		case <-tick.C:
-		}
-	}
-}
-
-func (t *tracker) stop() {
-	close(t.done)
-	t.wg.Wait()
-	t.scan()
-}
-
-type proc struct {
-	ppid  int
-	start string
-}
-
-func table() map[int]proc {
-	out, err := exec.Command("/bin/ps", "-axo", "pid=,ppid=,lstart=").Output()
-	if err != nil {
-		return nil
-	}
-	res := map[int]proc{}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(f[0])
-		ppid, err2 := strconv.Atoi(f[1])
-		if err1 == nil && err2 == nil {
-			res[pid] = proc{ppid: ppid, start: strings.Join(f[2:], " ")}
-		}
-	}
-	return res
-}
-
-func (t *tracker) scan() {
-	tab := table()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for changed := true; changed; {
-		changed = false
-		for pid, p := range tab {
-			if _, ok := t.seen[pid]; ok {
-				continue
-			}
-			if _, parentSeen := t.seen[p.ppid]; p.ppid == t.root || parentSeen {
-				t.seen[pid] = p.start
-				changed = true
-			}
-		}
-	}
-}
-
-func (t *tracker) reap() {
-	for range 3 {
-		tab := table()
-		t.mu.Lock()
-		alive := 0
-		for pid, start := range t.seen {
-			if p, ok := tab[pid]; ok && p.start == start {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-				alive++
-			}
-		}
-		t.mu.Unlock()
-		if alive == 0 {
-			return
-		}
-		time.Sleep(200 * time.Millisecond)
 	}
 }

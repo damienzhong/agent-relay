@@ -64,8 +64,8 @@ func (d *Dispatcher) Handle(ctx context.Context, taskID string, msg im.DirectMes
 	if err := ch.UpdateCard(ctx, ref, im.Card{TaskID: taskID, State: im.CardRunning}); err != nil {
 		return fmt.Errorf("core: update card: %w", err)
 	}
-	res, runErr := ex.Run(ctx, executor.Request{TaskID: taskID, Workdir: d.workdir, Prompt: msg.Text}, func(executor.Progress) {})
-	final := im.Card{TaskID: taskID, State: cardState(res.Outcome, runErr), Summary: res.Summary}
+	res, runErr := ex.Run(ctx, executor.Request{Worktree: d.workdir, Prompt: msg.Text}, executor.Callbacks{})
+	final := im.Card{TaskID: taskID, State: cardState(res.Outcome, runErr), Summary: res.Conclusion}
 	if err := ch.UpdateCard(context.WithoutCancel(ctx), ref, final); err != nil {
 		return fmt.Errorf("core: update card: %w", err)
 	}

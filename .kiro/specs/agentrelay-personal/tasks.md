@@ -52,7 +52,7 @@ main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingt
   - 验证：`go test ./internal/worktree/...`，测试仓库建在 `t.TempDir()`。
   - _Requirements: R2.4, R5.2_
 
-- [ ] 5. 改造执行器接口和进程回收
+- [x] 5. 改造执行器接口和进程回收
   - 依赖任务 1 的结论。修改 `internal/executor` 接口：请求带任务 worktree、会话 ID（续接时）、prompt 和环境；回调上报进度步骤和待判定动作；结果带结论、会话 ID、测试命令结果和是否因确认暂停。把 `codex` 包的 `tracker` 移到 `internal/proc`，补「SIGTERM 进程组、等待、SIGKILL、回收脱离进程组的子孙进程」的统一取消流程。更新 `executortest` 夹具。
   - 验证：`go test ./internal/executor/... ./internal/proc/...`；`proc` 的回收测试启动一个把子进程放进独立进程组的夹具，关闭回收逻辑时测试失败。
   - _Requirements: R5.7, R6.2_
