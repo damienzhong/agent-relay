@@ -1,0 +1,29 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "做完了"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "做完了"
+    },
+    "template": "green"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "修好了回调重复入账，测试全部通过。\n\n<font color='blue'>~ 修改　payment/callback.go</font>\n<font color='blue'>~ 修改　payment/retry.go</font>\n\n<font color='grey'>分支 ar/14/payment-dedup · 本地提交 2 个 · +38 −6 行</font>\n<font color='grey'>go test 通过</font>\n<font color='grey'>已代为推送到 origin 的 ar/14/payment-dedup</font>\n<font color='grey'>分支已推送，PR 还没开</font><font color='grey'>：</font>[在网页上开 PR](https://github.com/example/shop/compare/main...ar/14/payment-dedup?expand=1)\n\n回到电脑合并：在「repo」的默认分支上运行\n```\ngit merge ar/14/payment-dedup\n```"
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#14 · Codex · 6 分 12 秒 · 长按回复可接着改</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

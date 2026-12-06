@@ -1,0 +1,29 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "排队中"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "排队中"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>接着 #12 做 · 同一份副本</font>\n排在 #12 正在做的那一轮之后，那一轮做完就开始。"
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#12 · Kiro</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

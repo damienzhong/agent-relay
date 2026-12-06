@@ -138,16 +138,3 @@ func TestStopCancelsCurrent(t *testing.T) {
 		t.Fatalf("final reply = %q", s)
 	}
 }
-
-func TestRedactAndTruncate(t *testing.T) {
-	in := "a eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc sk-abcdefghijklmnopqrstu password: hunter22 b"
-	out := Redact(in)
-	for _, bad := range []string{"eyJhbGci", "sk-abcdef", "hunter22"} {
-		if strings.Contains(out, bad) {
-			t.Errorf("%q not redacted: %s", bad, out)
-		}
-	}
-	if got := Truncate("一二三四", 2); got != "一二…（已截断）" {
-		t.Errorf("Truncate = %q", got)
-	}
-}

@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "等你确认：推送和 PR（git push）"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "**#15 想做：**推送和 PR（git push）  \n实际要做：把分支 ar/15/invoices 推到 origin 的同名分支（不强推），再开一个合到 main 的 PR  \n影响　分支会推到远端仓库，别人能看到  \n原因　推送和开 PR 要先问你\n\n同意后，这一轮里其他需要确认的动作也会直接做。\n\n**长按这张卡片回复「同意」或「不同意」**（或发「同意 #15」「不同意 #15」）",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#15 · 30 分钟内没回就当不同意（15:00 前）",
+      "id": "markdown_2"
+    }
+  ]
+}

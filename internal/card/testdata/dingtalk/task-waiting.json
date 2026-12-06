@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "等你确认 ↓"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "✓ 复制了一份「工作资料」，在副本里做  \n✓ 整理好了 4 张发票  \n● **等你确认：**上传到网络服务（curl）（确认卡片另发了一条）",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#15 · Codex · 已 2 分钟 · 长按回复「停止」可停下（或发「停止 #15」）",
+      "id": "markdown_2"
+    }
+  ]
+}

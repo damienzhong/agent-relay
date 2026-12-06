@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "已选：都保留我的 · 14:32"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "这些文件在 AI 做事期间，你在电脑上也改过：  \n**报价汇总.xlsx**（你在 12月7日 14:30 改过）\n\n已按你的选择处理。",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#14",
+      "id": "markdown_2"
+    }
+  ]
+}

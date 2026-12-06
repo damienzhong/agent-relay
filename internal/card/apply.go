@@ -1,0 +1,377 @@
+package card
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strings"
+
+	"agentrelay/internal/card/dingtalk"
+	"agentrelay/internal/card/lark"
+	"agentrelay/internal/im"
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+const (
+	// larkReserve and dingReserve keep room in a task card for what it may
+	// show later (a put-back's outcome, files not sent) beside the reply's
+	// first page, which is sized once.
+	larkReserve = 4 * 1024
+	dingReserve = 300
+	// The first page gets at least this much room.
+	minFirstBytes = 2 * 1024
+	minFirstRunes = 200
+)
+
+// apply takes one item in order.
+func (n *Notifier) apply(ctx context.Context, it item) {
+	if it.fn != nil {
+		it.fn(ctx)
+		return
+	}
+	switch in := it.intent.(type) {
+	case scheduler.TaskCard:
+		n.applyTask(ctx, in)
+	case scheduler.TaskPutBack:
+		if s := n.known(ctx, in.CardID); s != nil && s.env.Task != nil {
+			s.env.Task.mergePutBack(in, n.screen)
+			n.want(ctx, s, false, false)
+		}
+	case scheduler.Superseded:
+		if s := n.known(ctx, in.CardID); s != nil && s.env.Task != nil && !s.env.Task.Super {
+			s.env.Task.Super = true
+			n.want(ctx, s, false, true)
+		}
+	case scheduler.ApprovalCard:
+		s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
+			return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardApproval, TaskID: in.TaskID, ApprovalID: in.ApprovalID,
+				Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
+		})
+		if err != nil {
+			n.logf("card: approval %d: %v", in.ApprovalID, err)
+			return
+		}
+		if s.env.Approval == nil {
+			s.env.Approval = &approvalView{}
+		}
+		s.env.Approval.merge(in, n.screen)
+		n.want(ctx, s, false, false)
+	case scheduler.ConflictCard:
+		s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
+			return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardConflict, TaskID: in.TaskID, PutBackID: in.PutBackID,
+				Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
+		})
+		if err != nil {
+			n.logf("card: conflict of put-back %d: %v", in.PutBackID, err)
+			return
+		}
+		if s.env.Conflict == nil {
+			s.env.Conflict = &conflictView{}
+		}
+		s.env.Conflict.merge(in, n.clock.Now(), n.screen)
+		n.want(ctx, s, false, false)
+	case scheduler.Reminder:
+		n.applyReminder(ctx, in)
+	case scheduler.Reply:
+		n.applyReply(in)
+	}
+}
+
+// known is a card the scheduler names, if there is one.
+func (n *Notifier) known(ctx context.Context, id int64) *slot {
+	if id == 0 {
+		return nil
+	}
+	s, err := n.slotFor(ctx, id, nil)
+	if err != nil {
+		n.logf("card %d: %v", id, err)
+		return nil
+	}
+	return s
+}
+
+func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
+	s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
+		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardTask, TaskID: in.TaskID, RoundID: in.RoundID,
+			Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
+	})
+	if err != nil {
+		n.logf("card: task card of round %d: %v", in.RoundID, err)
+		return
+	}
+	n.byRound[in.RoundID] = s.id
+	if s.env.ReplyTo == "" {
+		s.env.ReplyTo = in.ReplyTo
+	}
+	if s.env.Task == nil {
+		s.env.Task = &taskView{}
+	}
+	v := s.env.Task
+	if v.Workspace == "" {
+		v.Workspace = n.workspaceName(ctx, in.TaskID)
+	}
+	v.mergeTask(in, n.screen)
+	ended := in.State == scheduler.CardDone || in.State == scheduler.CardNotDone
+	if ended && !v.Paged {
+		n.pageReply(ctx, s, v, in)
+	}
+	n.want(ctx, s, in.State == scheduler.CardQueued || in.State == scheduler.CardRunning, false)
+}
+
+func (n *Notifier) workspaceName(ctx context.Context, taskID int64) string {
+	t, err := n.store.Task(ctx, taskID)
+	if err != nil {
+		return ""
+	}
+	w, err := n.store.Workspace(ctx, t.WorkspaceID)
+	if err != nil {
+		return ""
+	}
+	return oneLine(n.screen(w.Name), 40)
+}
+
+// pageReply takes the final reply apart once: the files to send back, the
+// first page for the task card and continuation page cards for the rest
+// (registered now, sent after the task card's next revision, each after
+// the one before).
+func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in scheduler.TaskCard) {
+	v.Paged = true
+	body, files := extractFiles(in.Reply)
+	v.Out = files
+	if len(files) > 0 {
+		n.sendFiles(s, v, in)
+	}
+	body = strings.TrimSpace(n.screen(body))
+	if body == "" {
+		return
+	}
+	d := dialectOf(s.channel)
+	md := d.reply(body)
+	first, rest := n.taskLimits(s, v)
+	pages, cut := paginate(md, first, rest)
+	if len(pages) == 0 {
+		return
+	}
+	for i := range pages {
+		pages[i] = n.screen(pages[i])
+	}
+	v.First, v.Pages, v.Cut = pages[0], len(pages), cut
+	after, afterRev := s.id, s.desired+1
+	for k := 1; k < len(pages); k++ {
+		id, err := n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardPage, TaskID: in.TaskID, Channel: string(s.channel), ChatID: s.chatID})
+		if err != nil {
+			n.logf("card: page %d of round %d: %v", k+1, in.RoundID, err)
+			return
+		}
+		ps, err := n.slotFor(ctx, id, nil)
+		if err != nil {
+			n.logf("card %d: %v", id, err)
+			return
+		}
+		ps.env.ReplyCard, ps.env.After, ps.env.AfterRev = s.id, after, afterRev
+		ps.env.Page = &pageView{TaskID: in.TaskID, Number: in.Number, Text: pages[k], Page: k + 1, Pages: len(pages)}
+		n.want(ctx, ps, false, false)
+		v.PageCards = append(v.PageCards, id)
+		after, afterRev = id, 1
+	}
+}
+
+// taskLimits are the page limits of a task card's reply on its platform:
+// the first page shares the card with the rest of the card and room for
+// later changes; the others fill a page card.
+func (n *Notifier) taskLimits(s *slot, v *taskView) (first, rest limit) {
+	p := n.pen(s.channel)
+	probe := *v
+	probe.First, probe.Pages, probe.Cut = "x", 99, 0
+	c := p.task(&probe)
+	pc := p.page(&pageView{Number: v.Number, Text: "x", Page: 99, Pages: 99})
+	return n.limitsOf(s, c, pc)
+}
+
+// limitsOf measures the cards around a page ("x" stands for it).
+func (n *Notifier) limitsOf(s *slot, fc, rc im.Card) (first, rest limit) {
+	if s.channel == Lark {
+		over := func(x im.Card) int {
+			size, err := lark.BodySize(s.chatID, s.env.Key, x)
+			if err != nil {
+				return lark.BodyBudget
+			}
+			return size - lark.TextCost("x")
+		}
+		first = limit{runes: lark.MaxPageRunes, bytes: max(lark.BodyBudget-over(fc)-larkReserve, minFirstBytes), tables: lark.MaxTables}
+		rest = limit{runes: lark.MaxPageRunes, bytes: lark.BodyBudget - over(rc), tables: lark.MaxTables}
+		return first, rest
+	}
+	first = limit{runes: max(dingtalk.MaxCardRunes-(dingtalk.Runes(fc)-1)-dingReserve, minFirstRunes)}
+	rest = limit{runes: dingtalk.MaxCardRunes - (dingtalk.Runes(rc) - 1)}
+	return first, rest
+}
+
+// sendFiles hands the reply's files to task 13 once the task card's next
+// revision is on the platform, then lists the refused ones on the card.
+// Without Files every file is listed as not sent.
+func (n *Notifier) sendFiles(s *slot, v *taskView, in scheduler.TaskCard) {
+	if n.cfg.Files == nil {
+		for _, f := range v.Out {
+			v.Unsent = append(v.Unsent, Unsent{Name: path.Base(n.screen(f.Path)), Reason: "这个版本还不能发回文件"})
+		}
+		return
+	}
+	job := FileJob{Chat: in.Chat, TaskID: in.TaskID, Number: in.Number, RoundID: in.RoundID, Files: append([]OutFile(nil), v.Out...)}
+	id := s.id
+	s.hooks = append(s.hooks, hook{rev: s.desired + 1, fn: func(ok bool, platform string) {
+		if ok {
+			job.ReplyTo = platform
+		}
+		unsent, err := n.cfg.Files.Send(context.Background(), job)
+		if err != nil {
+			n.logf("card %d: send files: %v", id, err)
+		}
+		if len(unsent) == 0 {
+			return
+		}
+		n.push(item{fn: func(ctx context.Context) {
+			cs := n.known(ctx, id)
+			if cs == nil || cs.env.Task == nil {
+				return
+			}
+			for _, u := range unsent {
+				cs.env.Task.Unsent = append(cs.env.Task.Unsent, Unsent{Name: oneLine(n.screen(u.Name), 80), Reason: oneLine(n.screen(u.Reason), 80)})
+			}
+			n.want(ctx, cs, false, false)
+		}})
+	}})
+}
+
+func (n *Notifier) applyReminder(ctx context.Context, in scheduler.Reminder) {
+	s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
+		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardReminder, TaskID: in.TaskID, Channel: string(in.Chat.Channel),
+			ChatID: in.Chat.ChatID})
+	})
+	if err != nil {
+		n.logf("card: reminder of round %d: %v", in.RoundID, err)
+		return
+	}
+	if s.env.Line != nil {
+		return // a reminder is sent once
+	}
+	taskCard := n.byRound[in.RoundID]
+	if taskCard == 0 {
+		taskCard, _ = taskCardOf(ctx, n.db, in.RoundID)
+	}
+	var tv *taskView
+	if tc := n.known(ctx, taskCard); tc != nil {
+		tv = tc.env.Task
+		s.env.ReplyCard, s.env.After, s.env.AfterRev = tc.id, tc.id, tc.desired
+		if tv != nil && len(tv.PageCards) > 0 {
+			s.env.After, s.env.AfterRev = tv.PageCards[len(tv.PageCards)-1], 1
+		}
+	}
+	text := ""
+	switch {
+	case in.Done:
+		text = fmt.Sprintf("#%d 做完了", in.Number)
+		if c := plainLine(n.screen(in.Conclusion), 60); c != "" {
+			text += "：" + c
+		}
+		if tv != nil && tv.Kind == task.KindPlain && tv.putBackState() == task.PutBackOffered {
+			text += "，等你决定放不放回"
+		}
+	case isPause(in.Reason):
+		text = fmt.Sprintf("#%d 没做完：%s，回到电脑后双击 AgentRelay 处理", in.Number, ownerReason(in.Reason, in.ErrorCode, execOf(tv)))
+	default:
+		text = fmt.Sprintf("#%d 没做完：%s", in.Number, strings.TrimSuffix(notDoneReason(in.Reason, in.ErrorCode), "。"))
+	}
+	s.env.Line = &lineView{Text: n.screen(text)}
+	n.want(ctx, s, false, false)
+}
+
+func execOf(v *taskView) string {
+	if v == nil {
+		return ""
+	}
+	return v.Executor
+}
+
+func isPause(reason string) bool {
+	switch reason {
+	case task.PauseLoginExpired, task.PauseVersionUnverified, task.PauseGuardSelfcheckFailed, task.PauseConfigCheckFailed,
+		task.PauseDependencyMissing:
+		return true
+	}
+	return false
+}
+
+// applyReply queues a text reply.
+func (n *Notifier) applyReply(r scheduler.Reply) {
+	n.queueText(r.Chat, r.ReplyTo, replyText(r))
+}
+
+// queueText screens a text and queues it, paged to the platform's length.
+func (n *Notifier) queueText(chat scheduler.Chat, replyTo, text string) {
+	text = strings.TrimSpace(n.screen(text))
+	if text == "" {
+		return
+	}
+	lim := limit{runes: lark.MaxPageRunes}
+	if chat.Channel == DingTalk {
+		lim = limit{runes: dingtalk.MaxCardRunes}
+	}
+	pages, _ := paginate(text, lim, lim)
+	for i := range pages {
+		pages[i] = n.screen(pages[i])
+	}
+	n.texts = append(n.texts, &textJob{channel: chat.Channel, chatID: chat.ChatID, replyTo: replyTo, pages: pages,
+		first: n.clock.Now()})
+}
+
+// applyNotice registers and sends an IDE completion push.
+func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error) {
+	title := oneLine(n.screen(in.Title), 60)
+	if title == "" {
+		title = "会话"
+	}
+	d := dialectOf(in.Chat.Channel)
+	body := strings.TrimSpace(n.screen(in.Conclusion))
+	if body == "" {
+		body = "（没有回复内容）"
+	}
+	p := n.pen(in.Chat.Channel)
+	register := func() (int64, error) {
+		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: in.Session,
+			Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
+	}
+	firstID, err := register()
+	if err != nil {
+		return 0, err
+	}
+	s, err := n.slotFor(ctx, firstID, nil)
+	if err != nil {
+		return 0, err
+	}
+	first, rest := n.limitsOf(s, p.notice(&noticeView{Title: title, Text: "x", Page: 1, Pages: 99}),
+		p.notice(&noticeView{Title: title, Text: "x", Page: 99, Pages: 99}))
+	pages, _ := paginate(d.reply(body), first, rest)
+	if len(pages) == 0 {
+		pages = []string{""}
+	}
+	prev := int64(0)
+	for k, text := range pages {
+		ps := s
+		if k > 0 {
+			id, err := register()
+			if err != nil {
+				return firstID, err
+			}
+			if ps, err = n.slotFor(ctx, id, nil); err != nil {
+				return firstID, err
+			}
+			ps.env.After, ps.env.AfterRev = prev, 1
+		}
+		ps.env.Notice = &noticeView{Session: in.Session, Title: title, Text: n.screen(text), Page: k + 1, Pages: len(pages)}
+		n.want(ctx, ps, false, false)
+		prev = ps.id
+	}
+	return firstID, nil
+}

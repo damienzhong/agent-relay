@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "正在做"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "✓ 复制了一份「工作资料」，在副本里做  \n✓ 读了 3 份会议记录  \n● 正在写周报",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#12 · Kiro · 已 1 分钟 · 长按回复「停止」可停下（或发「停止 #12」）",
+      "id": "markdown_2"
+    }
+  ]
+}

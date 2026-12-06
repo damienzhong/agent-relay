@@ -1,0 +1,61 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "等你确认 ↓"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "等你确认 ↓"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "<font color='green'>✓</font> 复制了一份「工作资料」，在副本里做\n<font color='green'>✓</font> 整理好了 4 张发票\n<font color='orange'>●</font> **等你确认：**上传到网络服务（curl）（确认卡片另发了一条）"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "停止"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "stop",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#15 · Codex · 已 2 分钟</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

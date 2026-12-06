@@ -1,0 +1,29 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "IDE 里的「重构支付回调」做完了"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "IDE 里的「重构支付回调」做完了"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "改完了：\n- 去掉了重复入账\n- 补了 3 个测试"
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>长按回复，可以在手机上接着这个会话做</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

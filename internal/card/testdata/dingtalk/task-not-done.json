@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "没做完"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "**你让我停下了。**  \n已做的改动留在副本里（分支 ar/18/contract-check），没有提交，也没有推送，涉及 1 个文件。  \n长按这张卡片回复，可以接着做（或发「#18 内容」）。",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#18 · Kiro · 30 秒 · 0.1 credits · 长按回复可接着改（或发「#18 内容」）",
+      "id": "markdown_2"
+    }
+  ]
+}

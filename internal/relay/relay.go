@@ -11,13 +11,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im/dingtalk"
+	"agentrelay/internal/redact"
 	"agentrelay/internal/snapshot"
 )
 
@@ -178,7 +178,7 @@ func (r *Relay) runJob(ctx context.Context, j job) {
 	dur := time.Since(start).Round(time.Second)
 	if err != nil {
 		r.Log.Printf("任务 %s 无法执行：%v", j.id, err)
-		r.send(j.reply, fmt.Sprintf("任务 %s 无法执行：%s", j.id, Redact(err.Error())))
+		r.send(j.reply, fmt.Sprintf("任务 %s 无法执行：%s", j.id, redact.Redact(err.Error())))
 		return
 	}
 	r.Log.Printf("任务 %s 结束：%s，用时 %s，快照 %d 个文件", j.id, res.Outcome, dur, st.Files)
@@ -191,11 +191,11 @@ func (r *Relay) runJob(ctx context.Context, j job) {
 	default:
 		head = fmt.Sprintf("任务 %s 失败（%s）", j.id, dur)
 	}
-	body := Redact(res.Reply)
+	body := redact.Redact(res.Reply)
 	if body == "" {
 		body = "（没有输出）"
 	}
-	r.send(j.reply, head+"\n\n"+Truncate(body, maxReply)+note)
+	r.send(j.reply, head+"\n\n"+redact.Truncate(body, maxReply)+note)
 }
 
 func (r *Relay) send(reply dingtalk.Reply, text string) {
@@ -210,23 +210,6 @@ func newID() string {
 	b := make([]byte, 3)
 	rand.Read(b)
 	return "T" + time.Now().Format("0102") + "-" + hex.EncodeToString(b)
-}
-
-var secretPatterns = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*` +
-	`|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}` +
-	`|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----` +
-	`|(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,})`)
-
-// Redact masks common credential shapes before text leaves the machine.
-func Redact(s string) string { return secretPatterns.ReplaceAllString(s, "[已隐藏]") }
-
-// Truncate limits s to n runes.
-func Truncate(s string, n int) string {
-	rs := []rune(s)
-	if len(rs) <= n {
-		return s
-	}
-	return string(rs[:n]) + "…（已截断）"
 }
 
 // EnsureDir creates a private directory.

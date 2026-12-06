@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "IDE 里的「重构支付回调」做完了"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "改完了：  \n- 去掉了重复入账  \n- 补了 3 个测试",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "长按回复，可以在手机上接着这个会话做",
+      "id": "markdown_2"
+    }
+  ]
+}
