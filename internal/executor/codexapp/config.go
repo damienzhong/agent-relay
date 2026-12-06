@@ -1,0 +1,413 @@
+package codexapp
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"agentrelay/internal/executor"
+)
+
+// ProfileName is the permission profile default_permissions selects.
+const ProfileName = "agentrelay"
+
+// Features are the feature flags every run turns off (design「Codex 执行器」
+// 配置), checked in config/read as features.<name> = false.
+var Features = []string{"hooks", "plugins", "apps", "browser_use", "computer_use", "image_generation", "memories"}
+
+// CredentialPaths are the credential locations, relative to the owner's
+// home, that the permission profile denies. They are the credential
+// locations of the policy rule table (internal/policy).
+var CredentialPaths = []string{
+	".ssh",
+	".aws",
+	".gnupg",
+	".config/gh",
+	".netrc",
+	".git-credentials",
+	".docker/config.json",
+	".kube",
+	"Library/Keychains",
+	".codex/auth.json",
+	"Library/Application Support/kiro-cli",
+}
+
+// Access is a permission profile access mode.
+type Access string
+
+const (
+	Read  Access = "read"
+	Write Access = "write"
+	Deny  Access = "deny"
+)
+
+// Entry is one filesystem entry of the permission profile.
+type Entry struct {
+	Path   string
+	Access Access
+}
+
+// layout is what one run's permission profile is built from.
+type layout struct {
+	kind    executor.WorkspaceKind
+	task    int64
+	copy    string
+	inbox   string
+	home    string
+	dataDir string
+	tmp     string
+	objects string // git only
+	gitDir  string // git only: the repository's .git
+}
+
+func newLayout(req executor.Request, gitDir string) (layout, error) {
+	l := layout{
+		kind: req.Kind, task: req.Task, copy: req.CopyPath, inbox: req.Inbox,
+		home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir,
+	}
+	need := map[string]string{"CopyPath": l.copy, "Env.Home": l.home, "Env.DataDir": l.dataDir}
+	if l.kind == executor.WorkspaceGit {
+		l.objects, l.gitDir = req.Env.ObjectDir, gitDir
+		need["Env.ObjectDir"], need["GitDir"] = l.objects, l.gitDir
+	} else if l.kind != executor.WorkspacePlain {
+		return layout{}, fmt.Errorf("codexapp: workspace kind %q", l.kind)
+	}
+	for name, p := range need {
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			return layout{}, fmt.Errorf("codexapp: %s must be a clean absolute path, got %q", name, p)
+		}
+	}
+	for _, p := range []string{l.inbox, l.tmp} {
+		if p != "" && (!filepath.IsAbs(p) || filepath.Clean(p) != p) {
+			return layout{}, fmt.Errorf("codexapp: %q must be a clean absolute path", p)
+		}
+	}
+	if l.task <= 0 {
+		return layout{}, errors.New("codexapp: task number missing")
+	}
+	return l, nil
+}
+
+// entries is the permission profile of design「两个执行器共用的约定」: everything
+// readable except the credential locations and the application data
+// directory; inside the data directory the task's inbox and the git config
+// file are readable, the copy, the cache and (git) the task's object
+// directory writable; <copy>/.codex is read only; for git the task's
+// branch and reflog directories and worktree record are writable; the real
+// $TMPDIR is writable.
+func (l layout) entries() []Entry {
+	e := []Entry{{":minimal", Read}, {"/", Read}}
+	for _, c := range CredentialPaths {
+		e = append(e, Entry{filepath.Join(l.home, c), Deny})
+	}
+	e = append(e,
+		Entry{l.dataDir, Deny},
+		Entry{l.copy, Write},
+		Entry{filepath.Join(l.copy, ".codex"), Read},
+	)
+	if l.inbox != "" {
+		e = append(e, Entry{l.inbox, Read})
+	}
+	e = append(e,
+		Entry{executor.GitConfigPath(l.dataDir), Read},
+		Entry{executor.CacheDir(l.dataDir), Write},
+	)
+	if l.tmp != "" {
+		e = append(e, Entry{l.tmp, Write})
+	}
+	if l.kind == executor.WorkspaceGit {
+		n := strconv.FormatInt(l.task, 10)
+		e = append(e,
+			Entry{l.objects, Write},
+			Entry{filepath.Join(l.gitDir, "refs", "heads", "ar", n), Write},
+			Entry{filepath.Join(l.gitDir, "logs", "refs", "heads", "ar", n), Write},
+			Entry{filepath.Join(l.gitDir, "worktrees", n), Write},
+		)
+	}
+	return e
+}
+
+// access returns the access the profile gives path: the most specific
+// entry that contains it wins, as the real sandbox does
+// (verification/task-8-v4.md).
+func access(entries []Entry, path string) Access {
+	best, acc := -1, Deny
+	for _, e := range entries {
+		if strings.HasPrefix(e.Path, ":") {
+			continue
+		}
+		if within(path, e.Path) && len(e.Path) > best {
+			best, acc = len(e.Path), e.Access
+		}
+	}
+	return acc
+}
+
+// within reports whether path is dir or inside it, lexically.
+func within(path, dir string) bool {
+	if dir == "/" {
+		return strings.HasPrefix(path, "/")
+	}
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// writableRoots are the write entries Codex reports in thread/start's
+// sandbox: every write entry except the copy, which is the process's
+// working directory and is not listed (verification/task-1-v4.md P9).
+func (l layout) writableRoots() []string {
+	var roots []string
+	for _, e := range l.entries() {
+		if e.Access == Write && e.Path != l.copy {
+			roots = append(roots, e.Path)
+		}
+	}
+	sort.Strings(roots)
+	return roots
+}
+
+// mcpName is a bare TOML key. Quoted keys (mcp_servers."a.b".enabled) make
+// app-server fail to load the configuration, so servers with other names
+// cannot be turned off and the run does not start.
+var mcpName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// overrides are the --config values of one app-server process.
+func overrides(entries []Entry, mcp []string) []string {
+	var fs strings.Builder
+	fs.WriteString("{")
+	for i, e := range entries {
+		if i > 0 {
+			fs.WriteString(",")
+		}
+		fs.WriteString(tomlString(e.Path) + "=" + tomlString(string(e.Access)))
+	}
+	fs.WriteString("}")
+	o := []string{
+		`default_permissions="` + ProfileName + `"`,
+		"permissions." + ProfileName + ".filesystem=" + fs.String(),
+		"permissions." + ProfileName + ".network.enabled=true",
+	}
+	for _, f := range Features {
+		o = append(o, "features."+f+"=false")
+	}
+	o = append(o, "allow_login_shell=false", `web_search="disabled"`)
+	for _, name := range mcp {
+		o = append(o, "mcp_servers."+name+".enabled=false")
+	}
+	return o
+}
+
+// args are app-server's command line arguments.
+func args(entries []Entry, mcp []string) []string {
+	a := []string{"app-server", "--listen", "stdio://"}
+	for _, o := range overrides(entries, mcp) {
+		a = append(a, "--config", o)
+	}
+	return a
+}
+
+// tomlString quotes s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// configCheck is the outcome of comparing config/read with the overrides.
+type configCheck struct {
+	// Mismatches name the keys whose effective value differs; never values.
+	Mismatches []string
+	// MCP are all MCP server names in the effective configuration;
+	// Enabled are the ones not turned off.
+	MCP, Enabled []string
+	// ProjectLoaded: a project layer (.codex/ in the copy or above it) is
+	// loaded, or config/read shows none, which cannot rule out one.
+	ProjectLoaded bool
+}
+
+type configRead struct {
+	Config map[string]json.RawMessage `json:"config"`
+	Layers []struct {
+		Name struct {
+			Type string `json:"type"`
+		} `json:"name"`
+		DisabledReason *string `json:"disabledReason"`
+	} `json:"layers"`
+}
+
+// checkConfig compares a config/read result with what the overrides set.
+func checkConfig(raw json.RawMessage, entries []Entry) (configCheck, error) {
+	var cr configRead
+	if err := json.Unmarshal(raw, &cr); err != nil {
+		return configCheck{}, fmt.Errorf("codexapp: config/read: %w", err)
+	}
+	var c configCheck
+	bad := func(key string) { c.Mismatches = append(c.Mismatches, key) }
+	str := func(key, want string) {
+		var v string
+		if json.Unmarshal(cr.Config[key], &v) != nil || v != want {
+			bad(key)
+		}
+	}
+	str("default_permissions", ProfileName)
+	str("web_search", "disabled")
+	var b *bool
+	if json.Unmarshal(cr.Config["allow_login_shell"], &b) != nil || b == nil || *b {
+		bad("allow_login_shell")
+	}
+
+	var features map[string]json.RawMessage
+	_ = json.Unmarshal(cr.Config["features"], &features)
+	for _, f := range Features {
+		var v *bool
+		if json.Unmarshal(features[f], &v) != nil || v == nil || *v {
+			bad("features." + f)
+		}
+	}
+
+	var perms map[string]struct {
+		Filesystem map[string]json.RawMessage `json:"filesystem"`
+		Network    struct {
+			Enabled *bool `json:"enabled"`
+		} `json:"network"`
+	}
+	_ = json.Unmarshal(cr.Config["permissions"], &perms)
+	p, ok := perms[ProfileName]
+	if !ok {
+		bad("permissions." + ProfileName)
+	} else {
+		want := map[string]string{}
+		for _, e := range entries {
+			want[e.Path] = string(e.Access)
+		}
+		got := map[string]string{}
+		for k, v := range p.Filesystem {
+			if string(v) == "null" {
+				continue // glob_scan_max_depth and other unset options
+			}
+			var s string
+			if json.Unmarshal(v, &s) != nil {
+				got[k] = string(v)
+				continue
+			}
+			got[k] = s
+		}
+		if !equalMaps(want, got) {
+			bad("permissions." + ProfileName + ".filesystem")
+		}
+		if p.Network.Enabled == nil || !*p.Network.Enabled {
+			bad("permissions." + ProfileName + ".network.enabled")
+		}
+	}
+
+	if raw := cr.Config["mcp_servers"]; len(raw) > 0 && string(raw) != "null" {
+		var servers map[string]json.RawMessage
+		if json.Unmarshal(raw, &servers) != nil {
+			bad("mcp_servers")
+		}
+		for name, s := range servers {
+			c.MCP = append(c.MCP, name)
+			var server struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if json.Unmarshal(s, &server) != nil || server.Enabled == nil || *server.Enabled {
+				c.Enabled = append(c.Enabled, name)
+			}
+		}
+	}
+	sort.Strings(c.MCP)
+	sort.Strings(c.Enabled)
+
+	projects, disabled := 0, 0
+	for _, l := range cr.Layers {
+		if l.Name.Type != "project" {
+			continue
+		}
+		projects++
+		if l.DisabledReason != nil && *l.DisabledReason != "" {
+			disabled++
+		}
+	}
+	c.ProjectLoaded = projects == 0 || disabled < projects
+	sort.Strings(c.Mismatches)
+	return c, nil
+}
+
+func equalMaps(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+// threadStarted is the part of the thread/start and thread/resume
+// responses that is checked.
+type threadStarted struct {
+	Thread struct {
+		ID string `json:"id"`
+	} `json:"thread"`
+	Cwd               string          `json:"cwd"`
+	ApprovalPolicy    json.RawMessage `json:"approvalPolicy"`
+	ApprovalsReviewer string          `json:"approvalsReviewer"`
+	Sandbox           struct {
+		Type          string   `json:"type"`
+		WritableRoots []string `json:"writableRoots"`
+		NetworkAccess bool     `json:"networkAccess"`
+	} `json:"sandbox"`
+	ActivePermissionProfile *struct {
+		ID string `json:"id"`
+	} `json:"activePermissionProfile"`
+}
+
+// checkSandbox compares the sandbox a thread got with the profile: Codex
+// derives workspaceWrite from default_permissions, and the writable roots
+// are the profile's write entries without the copy.
+func checkSandbox(ts threadStarted, l layout) []string {
+	var bad []string
+	if ts.Sandbox.Type != "workspaceWrite" {
+		bad = append(bad, "sandbox.type")
+	}
+	roots := append([]string(nil), ts.Sandbox.WritableRoots...)
+	sort.Strings(roots)
+	if strings.Join(roots, "\x00") != strings.Join(l.writableRoots(), "\x00") {
+		bad = append(bad, "sandbox.writableRoots")
+	}
+	if !ts.Sandbox.NetworkAccess {
+		bad = append(bad, "sandbox.networkAccess")
+	}
+	var policy string
+	if json.Unmarshal(ts.ApprovalPolicy, &policy) != nil || policy != "untrusted" {
+		bad = append(bad, "approvalPolicy")
+	}
+	if ts.ApprovalsReviewer != "user" {
+		bad = append(bad, "approvalsReviewer")
+	}
+	if ts.ActivePermissionProfile == nil || ts.ActivePermissionProfile.ID != ProfileName {
+		bad = append(bad, "activePermissionProfile")
+	}
+	if ts.Cwd != l.copy {
+		bad = append(bad, "cwd")
+	}
+	return bad
+}

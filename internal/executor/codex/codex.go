@@ -23,11 +23,13 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/proc"
 )
 
-// VerifiedVersions lists Codex versions whose sandbox boundary was tested.
-var VerifiedVersions = map[string]bool{"0.174.0": true}
+// VerifiedVersions is codexapp.VerifiedVersions; the version gate moved
+// there with Resolve.
+var VerifiedVersions = codexapp.VerifiedVersions
 
 // Executor runs Codex. Bin may be a symlink; it is resolved before use.
 type Executor struct {
@@ -38,22 +40,8 @@ type Executor struct {
 
 func (e *Executor) ID() executor.ID { return "codex" }
 
-// Resolve returns the real binary path and its version.
-func Resolve(bin string) (path, version string, err error) {
-	path, err = filepath.EvalSymlinks(bin)
-	if err != nil {
-		return "", "", fmt.Errorf("codex: resolve %s: %w", bin, err)
-	}
-	out, err := exec.Command(path, "--version").Output()
-	if err != nil {
-		return "", "", fmt.Errorf("codex: %s --version: %w", path, err)
-	}
-	f := strings.Fields(string(out))
-	if len(f) < 2 {
-		return "", "", fmt.Errorf("codex: unexpected version output %q", strings.TrimSpace(string(out)))
-	}
-	return path, f[len(f)-1], nil
-}
+// Resolve returns the real binary path and its version (codexapp.Resolve).
+func Resolve(bin string) (path, version string, err error) { return codexapp.Resolve(bin) }
 
 // Args returns the fixed codex arguments for one run in view.
 func Args(realBin, view string) []string {
