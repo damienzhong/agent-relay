@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"agentrelay/internal/im"
@@ -71,8 +70,9 @@ func (f *fixture) stopTask(c combo, t task.TaskInfo) {
 	f.send(f.quoting(chatA, f.cardOf(f.lastRoundOf(t.ID)), "停止"))
 }
 
-// paused waits until the run is no longer running: a Kiro run ended paused,
-// or a Codex judge is held on the approval.
+// settled waits until the run waits for the owner: a Kiro run ended
+// paused, or a Codex judge is held on the approval with the round clock
+// stopped.
 func (f *fixture) settled(c combo, l *live) {
 	f.t.Helper()
 	if c.ex == task.Kiro {
@@ -95,8 +95,6 @@ func (f *fixture) continued(c combo, l *live) *live {
 	}
 	return l
 }
-
-func hasPrefix(s, p string) bool { return strings.HasPrefix(s, p) }
 
 func checkf(t *testing.T, ok bool, format string, args ...any) {
 	t.Helper()

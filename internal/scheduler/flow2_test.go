@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +145,4 @@ func flowProxyPush(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	checkf(t, len(end.Proxies) == 1 && end.Proxies[0].State == task.ProxySucceeded && end.Proxies[0].Branch == t2.Branch, "proxies %+v", end.Proxies)
 	checkf(t, end.Git != nil && end.Git.Commits >= 1, "git stats %+v", end.Git)
 	checkf(t, f.count(`SELECT COUNT(*) FROM proxy_action`) == 1, "proxy actions %d", f.count(`SELECT COUNT(*) FROM proxy_action`))
-	_ = fmt.Sprint
 }
