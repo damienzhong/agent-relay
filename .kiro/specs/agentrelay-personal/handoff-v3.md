@@ -5,15 +5,13 @@
 ## 0. 开工
 
 1. 读仓库根目录的 `AGENTS.md`，以及 `.kiro/specs/agentrelay-personal/` 下的 `requirements.md`、`design.md`、`tasks.md` 和 `verification/*.md`。
-2. 这个仓库有别的会话在并行工作（例如 worktree `../agent-relay-wt/relay-stop-test`）。按 git worktree 并行约定，从最新的 main 开自己的 worktree 和分支：
-   `git fetch` 后，`git worktree add ../agent-relay-wt/spec-write-mode -b spec/write-mode-v3 origin/main`，如果没有 remote 就基于本地 main。
-3. 主工作区里有 4 个未跟踪的文件，复制到你的 worktree 后作为第一个提交：
+2. 这个仓库有别的会话在并行工作（例如 worktree `../agent-relay-wt/relay-stop-test`）。按 git worktree 并行约定，从本地 main 开自己的 worktree 和分支（仓库没有 remote）：
+   `git worktree add ../agent-relay-wt/spec-write-mode -b spec/write-mode-v3 main`
+3. `.kiro/specs/agentrelay-personal/` 下这几个文件已经提交在 main 上：
    - `prototype.html`：配置流程原型，以及两个 IM 的调研依据（`#research` 一节）
    - `daily-v2.html`：只读版的日常交互（已被 v3 取代，保留作对照）
    - `interaction-v3.html`：**本次的交互依据**
    - `handoff-v3.md`：本文件
-
-   以上都在 `.kiro/specs/agentrelay-personal/` 下。
 4. 用浏览器打开 `interaction-v3.html` 和 `prototype.html` 看一遍。
 
 ## 1. 主人已经确认的
