@@ -75,11 +75,15 @@ CREATE UNIQUE INDEX setup_profile_one_effective ON setup_profile(binding_id) WHE
 
 -- One row per bound private chat. new_task_next is consumed with a
 -- conditional update so that only one message opens the new task.
+-- workspace_moved: the current workspace was removed and the chat moved to
+-- the first remaining one; the next message's reply says so (consumed the
+-- same way).
 CREATE TABLE chat_state (
 	binding_id           INTEGER PRIMARY KEY REFERENCES binding(id),
 	current_task_id      INTEGER REFERENCES task(id),
 	new_task_next        INTEGER NOT NULL DEFAULT 0 CHECK (new_task_next IN (0, 1)),
 	current_workspace_id INTEGER REFERENCES workspace(id),
+	workspace_moved      INTEGER NOT NULL DEFAULT 0 CHECK (workspace_moved IN (0, 1)),
 	list_cache           TEXT    NOT NULL DEFAULT '', -- /list: number -> session ID
 	list_cached_at       INTEGER,
 	updated_at           INTEGER NOT NULL
