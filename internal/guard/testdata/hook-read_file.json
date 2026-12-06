@@ -1,0 +1,1 @@
+{"session_id":"sess_00000000-0000-4000-8000-000000000001","hook_event_name":"PreToolUse","cwd":"{{COPY}}","tool_name":"read_file","tool_input":{"path":"{{COPY}}/notes.txt","offset":null,"limit":null}}

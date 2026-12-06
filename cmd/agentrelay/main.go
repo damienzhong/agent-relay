@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor/codex"
+	"agentrelay/internal/guard"
 	"agentrelay/internal/im/dingtalk"
 	"agentrelay/internal/relay"
 	"agentrelay/internal/secret"
@@ -83,6 +84,9 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "guard":
+		// Kiro's PreToolUse hook; kiro-cli takes exit code 2 as a block.
+		os.Exit(guard.Main(os.Stdin, os.Stderr, os.Getenv))
 	case "version":
 		fmt.Println("agentrelay", version)
 	case "dingtalk-setup":

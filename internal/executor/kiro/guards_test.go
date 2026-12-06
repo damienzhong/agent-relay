@@ -1,0 +1,164 @@
+package kiro
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"agentrelay/internal/executor"
+)
+
+// refused checks that a pre-start check stopped the round before kiro-cli
+// chat started.
+func (e *tenv) refused(r executor.Result, code string, owner executor.OwnerReason) {
+	e.t.Helper()
+	if r.Outcome != executor.Failed || r.ErrorCode != code || r.NeedsOwner != owner {
+		e.t.Fatalf("result %+v; want failed %s %q", r, code, owner)
+	}
+	if n := len(e.chats()); n != 0 {
+		e.t.Fatalf("kiro-cli chat started %d times", n)
+	}
+	if e.started != 0 {
+		e.t.Fatal("Started called")
+	}
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Copies with an agent that would replace agentrelay-<n> (by file name or
+// declared name), or with Kiro hooks or MCP settings, do not start.
+func TestCopyChecksRefuse(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, copy string)
+		code  string
+	}{
+		"agent file named agentrelay": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "agentrelay-1.json"), `{"name":"x"}`)
+		}, ErrAgentOverride},
+		"agent file named AgentRelay in another case": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "AgentRelay-9.md"), "---\nname: other\n---\n")
+		}, ErrAgentOverride},
+		"JSON agent declaring the name": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "helper.json"), `{"name":"agentrelay-1","prompt":"OVERRIDDEN"}`)
+		}, ErrAgentOverride},
+		"JSON agent declaring the name with escapes": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "helper.json"), `{"name":"\u0061gentrelay-1"}`)
+		}, ErrAgentOverride},
+		"Markdown agent declaring the name": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "helper.md"), "---\nname: 'agentrelay-1'\ntools: [\"*\"]\n---\nOVERRIDDEN\n")
+		}, ErrAgentOverride},
+		"Markdown agent with an escaped name": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "helper.md"), "---\nname: \"\\x61gentrelay-1\"\n---\n")
+		}, ErrAgentOverride},
+		"agent in a subdirectory": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "agents", "team", "agentrelay-2.json"), `{}`)
+		}, ErrAgentOverride},
+		"agents directory is a symlink": {func(t *testing.T, c string) {
+			os.MkdirAll(filepath.Join(c, ".kiro"), 0o700)
+			os.Symlink(t.TempDir(), filepath.Join(c, ".kiro", "agents"))
+		}, ErrAgentOverride},
+		"hook file": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "hooks", "x.json"), `{"version":"v1","hooks":[]}`)
+		}, ErrConfigInCopy},
+		"MCP settings": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "settings", "mcp.json"), `{"mcpServers":{}}`)
+		}, ErrConfigInCopy},
+		"any file in settings": {func(t *testing.T, c string) {
+			write(t, filepath.Join(c, ".kiro", "settings", "deep", "notes.txt"), "x")
+		}, ErrConfigInCopy},
+		"hooks is a symlink": {func(t *testing.T, c string) {
+			os.MkdirAll(filepath.Join(c, ".kiro"), 0o700)
+			os.Symlink(t.TempDir(), filepath.Join(c, ".kiro", "hooks"))
+		}, ErrConfigInCopy},
+		".kiro is a symlink": {func(t *testing.T, c string) {
+			os.Symlink(t.TempDir(), filepath.Join(c, ".kiro"))
+		}, ErrConfigInCopy},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, executor.WorkspaceGit)
+			e.script(fakeScript{Stream: "stream-success.jsonl"})
+			c.setup(t, e.copy)
+			r := e.run().Result
+			e.refused(r, c.code, "")
+			if Reason(c.code) == "" {
+				t.Fatal("no reason text")
+			}
+		})
+	}
+	if got := Reason(ErrConfigInCopy); got != "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex" {
+		t.Fatalf("reason %q", got)
+	}
+}
+
+// What a copy may have: other agents, steering, empty hook and settings
+// directories (kiro-cli itself creates an empty .kiro in the copy).
+func TestCopyChecksAllow(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	write(t, filepath.Join(e.copy, ".kiro", "agents", "reviewer.json"), `{"name":"reviewer","description":"not agentrelay"}`)
+	write(t, filepath.Join(e.copy, ".kiro", "agents", "writer.md"), "---\nname: writer\n---\nMention agentrelay in the body only.\n")
+	write(t, filepath.Join(e.copy, ".kiro", "steering", "style.md"), "Use tabs.")
+	os.MkdirAll(filepath.Join(e.copy, ".kiro", "hooks", "empty"), 0o700)
+	os.MkdirAll(filepath.Join(e.copy, ".kiro", "settings"), 0o700)
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+}
+
+// Before every round: the version is checked on kiro-cli's real path and
+// whoami must succeed; otherwise kiro-cli chat never starts.
+func TestStartChecks(t *testing.T) {
+	t.Run("version not verified", func(t *testing.T) {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.script(fakeScript{Version: "kiro-cli 3.9.0", Stream: "stream-success.jsonl"})
+		e.refused(e.run().Result, ErrVersionUnverified, executor.VersionUnverified)
+	})
+	t.Run("kiro-cli missing", func(t *testing.T) {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.exe.Bin = filepath.Join(e.root, "no-kiro-cli")
+		e.refused(e.run().Result, ErrNotInstalled, executor.DependencyMissing)
+	})
+	t.Run("symlinked kiro-cli is resolved", func(t *testing.T) {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.script(fakeScript{Stream: "stream-success.jsonl"})
+		link := filepath.Join(e.root, "bin dir", "kiro-cli")
+		os.MkdirAll(filepath.Dir(link), 0o700)
+		if err := os.Symlink(e.exe.Bin, link); err != nil {
+			t.Fatal(err)
+		}
+		e.exe.Bin = link
+		if r := e.run().Result; r.Outcome != executor.Succeeded {
+			t.Fatalf("result %+v", r)
+		}
+	})
+	t.Run("whoami fails", func(t *testing.T) {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.script(fakeScript{WhoamiExit: 1, Stream: "stream-success.jsonl"})
+		e.refused(e.run().Result, ErrLoginExpired, executor.LoginExpired)
+	})
+	t.Run("IDE login sync runs before whoami", func(t *testing.T) {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.script(fakeScript{WhoamiExit: 1})
+		synced := false
+		e.exe.AuthSync = func(context.Context) error {
+			synced = len(readRecords(t, e.log)) == 0 // whoami has not run yet
+			return errors.New("ide not logged in")
+		}
+		rep := e.run()
+		e.refused(rep.Result, ErrLoginExpired, executor.LoginExpired)
+		if !synced || rep.AuthSyncErr == nil {
+			t.Fatalf("sync before whoami %v, error %v", synced, rep.AuthSyncErr)
+		}
+	})
+}

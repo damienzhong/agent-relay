@@ -1,0 +1,1 @@
+[warn] failed to set effort 'turbo': engine did not apply the requested level for model 'claude-haiku-5.5' (offers: low, medium, high, xhigh, max)

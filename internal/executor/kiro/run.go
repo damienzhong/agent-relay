@@ -1,0 +1,355 @@
+package kiro
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/guard"
+	"agentrelay/internal/proc"
+)
+
+// sandboxWait is how long a hook call waits for kiro-cli's first
+// sandboxStatus before it is blocked. kiro-cli reports it before the first
+// tool call; the wait only covers stdout being read a little late.
+const sandboxWait = 3 * time.Second
+
+const msgSandboxUnconfirmed = "这一步没有执行：Kiro 的本地命令沙箱没有确认激活。不要再执行任何操作，现在结束这一轮。"
+
+var effortWarning = regexp.MustCompile(`failed to set effort '[^']*'.*\(offers: ([^)]*)\)`)
+
+// RunReport runs one round's run and also returns what only Kiro reports.
+// The checks before the start, in order: the request; the version
+// (VersionUnverified); the IDE login sync, when enabled; kiro-cli whoami
+// (LoginExpired); the copy's .kiro (ErrConfigInCopy, ErrAgentOverride);
+// the agent configuration, sandbox.json and cli.json are written; steering
+// and skills are synced; the hook self-check (GuardSelfcheckFailed); the
+// agent configuration and sandbox.json still hash as written
+// (ConfigCheckFailed). Then kiro-cli runs, registered with the guard.
+func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb executor.Callbacks) (Report, error) {
+	var rep Report
+	if e.Guard == nil || e.KiroHome == "" || !filepath.IsAbs(e.KiroHome) {
+		return rep, errors.New("kiro: Guard and an absolute KiroHome are required")
+	}
+	if err := validate(req); err != nil {
+		return rep, err
+	}
+	if !plainArgs(req) {
+		rep.Result = fail(ErrBadRequest, "")
+		return rep, nil
+	}
+	cancelled := func() (Report, error) {
+		rep.Result = executor.Result{Outcome: executor.Cancelled}
+		return rep, nil
+	}
+	env := req.KiroEnv(e.KiroHome, e.Guard.Path())
+	real, version, err := Resolve(ctx, e.Bin, env)
+	switch {
+	case ctx.Err() != nil:
+		return cancelled()
+	case errors.Is(err, os.ErrNotExist):
+		rep.Result, rep.Check = fail(ErrNotInstalled, executor.DependencyMissing), "resolve"
+		return rep, nil
+	case err != nil || !e.verified(version):
+		rep.Result, rep.Check = fail(ErrVersionUnverified, executor.VersionUnverified), "version"
+		return rep, nil
+	}
+	if e.AuthSync != nil {
+		rep.AuthSyncErr = e.AuthSync(ctx)
+	}
+	if !whoami(ctx, real, req.CopyPath, env) {
+		if ctx.Err() != nil {
+			return cancelled()
+		}
+		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
+		return rep, nil
+	}
+	if code := checkCopy(req.CopyPath); code != "" {
+		rep.Result, rep.Check = fail(code, ""), "copy"
+		return rep, nil
+	}
+	sc, err := e.realScope(req, e.Guard.Executable())
+	if err != nil {
+		return rep, err
+	}
+	agent, err := sc.agentJSON()
+	if err != nil {
+		if err.Error() == ErrPathUnsupported {
+			rep.Result, rep.Check = fail(ErrPathUnsupported, ""), "paths"
+			return rep, nil
+		}
+		return rep, err
+	}
+	agentFile, err := writeFile(AgentFile(e.KiroHome, req.Task), agent)
+	if err != nil {
+		return rep, err
+	}
+	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxJSON)
+	if err != nil {
+		return rep, err
+	}
+	if _, err := writeFile(CLIFile(e.KiroHome), cliJSON); err != nil {
+		return rep, err
+	}
+	if rep.SyncNote, err = e.syncContext(req.Env.Home); err != nil {
+		return rep, err
+	}
+	hookCmd, err := hookCommandOf(agent)
+	if err != nil {
+		return rep, err
+	}
+	if err := selfCheck(ctx, e.Guard, req.Task, hookCmd, req.CopyPath, env); err != nil {
+		if ctx.Err() != nil {
+			return cancelled()
+		}
+		rep.Result, rep.Check = fail(ErrSelfCheck, executor.GuardSelfcheckFailed), "selfcheck: "+err.Error()
+		return rep, nil
+	}
+	for _, w := range []written{agentFile, sandboxFile} {
+		if err := w.check(); err != nil {
+			rep.Result, rep.Check = fail(ErrConfigChanged, executor.ConfigCheckFailed), "hash: "+filepath.Base(w.path)
+			return rep, nil
+		}
+	}
+	return e.launch(ctx, req, cb, real, env, rep)
+}
+
+func (e *Executor) syncContext(home string) (string, error) {
+	steering, skills := e.SteeringDir, e.SkillsDir
+	if steering == "" {
+		steering = filepath.Join(home, ".kiro", "steering")
+	}
+	if skills == "" {
+		skills = filepath.Join(home, ".kiro", "skills")
+	}
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
+	return syncContext([]syncPair{
+		{name: "steering", src: steering, dst: filepath.Join(e.KiroHome, "steering")},
+		{name: "skills", src: skills, dst: filepath.Join(e.KiroHome, "skills")},
+	})
+}
+
+// launch starts kiro-cli, registers it with the guard, hands it the prompt
+// and reads its stream until it ends.
+func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor.Callbacks, real string, env []string, rep Report) (Report, error) {
+	cmd := exec.Command(real, args(req)...)
+	cmd.Dir, cmd.Env = req.CopyPath, env
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		return rep, err
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		stdinR.Close()
+		stdinW.Close()
+		return rep, err
+	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		for _, f := range []*os.File{stdinR, stdinW, stdoutR, stdoutW} {
+			f.Close()
+		}
+		return rep, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
+	g, err := proc.Start(cmd)
+	stdinR.Close()
+	stdoutW.Close()
+	stderrW.Close()
+	if err != nil {
+		stdinW.Close()
+		stdoutR.Close()
+		stderrR.Close()
+		return rep, err
+	}
+	stop := func() proc.Exit {
+		stdinW.Close()
+		return g.Stop(proc.Grace)
+	}
+	if err := cb.OnStarted(g.Pid(), g.StartedAt()); err != nil {
+		stop()
+		stdoutR.Close()
+		stderrR.Close()
+		return rep, err
+	}
+
+	st := newStream()
+	var paused atomic.Bool
+	judge := func(jctx context.Context, ar executor.ActionRequest) executor.Judgement {
+		// No tool runs before kiro-cli has reported an active sandbox.
+		select {
+		case <-st.sandboxNow:
+		case <-time.After(sandboxWait):
+		case <-jctx.Done():
+			return executor.Judgement{Verdict: executor.Cancel}
+		}
+		if !st.sandboxActive() {
+			return executor.Judgement{Verdict: executor.Decline, Message: msgSandboxUnconfirmed}
+		}
+		j := cb.OnJudge(jctx, ar)
+		if j.Paused {
+			paused.Store(true)
+		}
+		return j
+	}
+	unreg, err := e.Guard.Register(guard.Run{
+		Task: req.Task, Key: strconv.FormatInt(req.Run, 10),
+		Process: guard.Process{PID: g.Pid(), Start: g.StartedAt()},
+		Judge:   judge, Context: ctx,
+	})
+	if err != nil {
+		stop()
+		stdoutR.Close()
+		stderrR.Close()
+		return rep, err
+	}
+	defer unreg()
+
+	// The prompt goes to stdin only now, after the registration.
+	go func() {
+		io.WriteString(stdinW, req.Prompt)
+		stdinW.Close()
+	}()
+
+	aborts := make(chan abort, 1)
+	stdoutDone := make(chan struct{})
+	go func() {
+		defer close(stdoutDone)
+		readLines(stdoutR, func(line []byte) {
+			cb.OnOutput()
+			if a := st.line(line, func(s string) { cb.OnStep(executor.Step{Text: s}) }); a != "" {
+				select {
+				case aborts <- a:
+				default:
+				}
+			}
+		})
+		stdoutR.Close()
+	}()
+	var stderrMu sync.Mutex
+	var offers []string
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		readLines(stderrR, func(line []byte) {
+			if m := effortWarning.FindSubmatch(line); m != nil {
+				stderrMu.Lock()
+				offers = splitOffers(string(m[1]))
+				stderrMu.Unlock()
+			}
+		})
+		stderrR.Close()
+	}()
+
+	var exit proc.Exit
+	var aborted abort
+	cancelled := false
+	select {
+	case <-g.Exited():
+		exit = g.Wait()
+	case <-ctx.Done():
+		cancelled = true
+		exit = stop()
+	case aborted = <-aborts:
+		exit = stop()
+	}
+	<-stdoutDone
+	<-stderrDone
+	stderrMu.Lock()
+	rep.EffortOffers = offers
+	stderrMu.Unlock()
+
+	res := executor.Result{SessionID: st.sessionID, Reply: st.reply(), Test: st.test, Credits: st.credits}
+	switch {
+	case !exit.Clean():
+		res.Outcome = executor.Interrupted
+	case aborted != "":
+		res.Outcome, res.ErrorCode, res.NeedsOwner = executor.Failed, string(aborted), executor.ConfigCheckFailed
+	case cancelled:
+		res.Outcome = executor.Cancelled
+	case st.failed != nil:
+		res.Outcome, res.ErrorCode = executor.Failed, errorCode(st.failed)
+		if st.failed.Stage == "auth" {
+			res.NeedsOwner = executor.LoginExpired
+		}
+	case st.finished == nil || st.finished.Status != "success":
+		res.Outcome, res.ErrorCode = executor.Failed, ErrNoResult
+	case !st.sandboxActive():
+		// It finished without ever reporting the sandbox: the guard
+		// blocked every tool, but this kiro-cli is not what was verified.
+		res.Outcome, res.ErrorCode, res.NeedsOwner = executor.Failed, ErrSandboxInactive, executor.ConfigCheckFailed
+	case paused.Load():
+		res.Outcome = executor.PausedForApproval
+	default:
+		res.Outcome = executor.Succeeded
+	}
+	rep.Result = res
+	return rep, nil
+}
+
+// errorCode maps runError (P41 and the recorded InvalidModelError).
+func errorCode(e *runError) string {
+	switch {
+	case e.Stage == "auth":
+		return ErrLoginExpired
+	case e.ErrorType == "InvalidModelError":
+		return ErrInvalidModel
+	case e.ErrorType == "ServerConnectionResetError":
+		return ErrConnectionReset
+	default:
+		return ErrKiro
+	}
+}
+
+func splitOffers(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// readLines calls fn for every line of r. Lines longer than MaxLine are
+// reported as an empty line (it still counts as output) and skipped.
+func readLines(r io.Reader, fn func([]byte)) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var line []byte
+	tooLong := false
+	for {
+		chunk, isPrefix, err := br.ReadLine()
+		if len(chunk) > 0 || isPrefix || err == nil {
+			if !tooLong {
+				if len(line)+len(chunk) > MaxLine {
+					tooLong, line = true, line[:0]
+				} else {
+					line = append(line, chunk...)
+				}
+			}
+			if !isPrefix {
+				if tooLong {
+					fn(nil)
+				} else {
+					fn(line)
+				}
+				line, tooLong = line[:0], false
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}

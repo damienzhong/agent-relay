@@ -3,6 +3,7 @@ module agentrelay
 go 1.27.4
 
 require (
+	github.com/ebitengine/purego v0.11.3
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0

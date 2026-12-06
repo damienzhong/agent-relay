@@ -1,0 +1,196 @@
+package kiro
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
+)
+
+func readAgent(t *testing.T, e *tenv) agentConfig {
+	t.Helper()
+	b, err := os.ReadFile(AgentFile(e.kiroHome, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a agentConfig
+	if err := json.Unmarshal(b, &a); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(AgentFile(e.kiroHome, 1))
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("agent file mode %v", fi.Mode())
+	}
+	return a
+}
+
+func ruleFor(a agentConfig, capability string, match string) *rule {
+	for i, r := range a.Permissions.Rules {
+		if r.Capability == capability && len(r.Match) > 0 && r.Match[0] == match {
+			return &a.Permissions.Rules[i]
+		}
+	}
+	return nil
+}
+
+// The dedicated agent of design「Kiro 执行器」: three tools, no MCP, no
+// powers, the v3 hook calling the app's agentrelay, and the permission
+// rules that give the sandbox its boundary.
+func TestAgentConfig(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	a := readAgent(t, e)
+	if a.Name != "agentrelay-1" || !reflect.DeepEqual(a.Tools, []string{"read", "write", "shell"}) ||
+		a.IncludeMCPJSON || a.IncludePowers || len(a.MCPServers) != 0 {
+		t.Fatalf("agent %+v", a)
+	}
+	wantHook := hook{Name: "agentrelay-guard", Trigger: "PreToolUse", Matcher: "*",
+		Action: hookAction{Type: "command", Command: HookCommand(e.srv.Executable())}, Timeout: 150}
+	if len(a.Hooks) != 1 || a.Hooks[0] != wantHook {
+		t.Fatalf("hooks %+v", a.Hooks)
+	}
+	cred := filepath.Join(e.home, ".ssh")
+	for _, c := range []string{"fs_read", "fs_write"} {
+		r := ruleFor(a, c, cred)
+		if r == nil || r.Effect != "deny" || !contains(r.Match, filepath.Join(e.home, "Library/Application Support/kiro-cli")) {
+			t.Fatalf("%s credential rule %+v", c, r)
+		}
+	}
+	read := ruleFor(a, "fs_read", e.appData)
+	if read == nil || read.Effect != "deny" {
+		t.Fatalf("app data read rule %+v", read)
+	}
+	for _, p := range []string{e.copy, e.inbox, e.objects, executor.CacheDir(e.appData), executor.GitConfigPath(e.appData)} {
+		if !contains(read.Exclude, p) {
+			t.Fatalf("app data read rule does not exclude %s: %v", p, read.Exclude)
+		}
+	}
+	write := ruleFor(a, "fs_write", e.appData)
+	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, e.copy) {
+		t.Fatalf("app data write rule %+v", write)
+	}
+	if r := ruleFor(a, "fs_write", e.inbox); r == nil || r.Effect != "deny" {
+		t.Fatalf("inbox write rule %+v", r)
+	}
+	all := ruleFor(a, "fs_write", "/**")
+	if all == nil || all.Effect != "deny" {
+		t.Fatalf("/** rule %+v", all)
+	}
+	wantWritable := []string{e.copy, e.objects, e.tmp, executor.CacheDir(e.appData),
+		filepath.Join(e.gitDir, "refs/heads/ar/1"), filepath.Join(e.gitDir, "logs/refs/heads/ar/1"), filepath.Join(e.gitDir, "worktrees/1")}
+	for _, p := range wantWritable {
+		if !contains(all.Exclude, p) || !contains(all.Exclude, p+"/**") {
+			t.Fatalf("/** rule does not exclude %s: %v", p, all.Exclude)
+		}
+	}
+	if len(all.Exclude) != 2*len(wantWritable) {
+		t.Fatalf("/** rule excludes more than the writable range: %v", all.Exclude)
+	}
+	if r := ruleFor(a, "fs_write", filepath.Join(e.copy, ".kiro")); r == nil || r.Effect != "deny" {
+		t.Fatalf("copy .kiro rule %+v", r)
+	}
+	for file, want := range map[string]string{
+		SandboxFile(e.kiroHome): `{"enabled":true,"fsMode":"allow","networkAccess":"DEFAULT_ALLOWED"}`,
+		CLIFile(e.kiroHome):     `{"app.disableAutoupdates":true}`,
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got any
+		json.Unmarshal(b, &got)
+		compact, _ := json.Marshal(got)
+		if string(compact) != want {
+			t.Fatalf("%s = %s; want %s", filepath.Base(file), compact, want)
+		}
+	}
+}
+
+// A plain copy has no git parts in its writable range.
+func TestAgentConfigPlain(t *testing.T) {
+	e := newEnv(t, executor.WorkspacePlain)
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	all := ruleFor(readAgent(t, e), "fs_write", "/**")
+	want := trees(e.copy, e.tmp, executor.CacheDir(e.appData))
+	if all == nil || !reflect.DeepEqual(all.Exclude, want) {
+		t.Fatalf("/** excludes %v; want %v", all.Exclude, want)
+	}
+}
+
+// Paths with Kiro pattern syntax cannot be written as literal rules: a
+// deny rule would not match and the round would run unprotected.
+func TestGlobCharactersRefused(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	e.req.Env.Home = filepath.Join(e.root, "home[1]")
+	os.MkdirAll(e.req.Env.Home, 0o700)
+	e.refused(e.run().Result, ErrPathUnsupported, "")
+}
+
+// The hook command survives paths with spaces and quotes: /bin/sh reads
+// back the same path.
+func TestHookCommandQuoting(t *testing.T) {
+	for _, p := range []string{
+		"/Applications/AgentRelay.app/Contents/MacOS/agentrelay",
+		"/Users/a b/Applications/Agent Relay.app/Contents/MacOS/agentrelay",
+		"/tmp/it's here/agentrelay", `/tmp/$(touch x)/a"b` + "`c`",
+	} {
+		cmd := strings.TrimSuffix(HookCommand(p), " guard")
+		out, err := exec.Command("/bin/sh", "-c", "printf %s "+cmd).Output()
+		if err != nil || string(out) != p {
+			t.Fatalf("%q quoted as %s reads back %q (%v)", p, cmd, out, err)
+		}
+		if !strings.HasSuffix(HookCommand(p), " guard") {
+			t.Fatal("no guard argument")
+		}
+	}
+}
+
+// The credential locations of the rules are Policy's 凭据位置.
+func TestCredentialsMatchPolicy(t *testing.T) {
+	home := t.TempDir()
+	p, err := policy.New(policy.Env{Home: home, AppDataDir: filepath.Join(home, "ad"), WorkspaceKind: policy.WorkspacePlain,
+		Workspace: filepath.Join(home, "ws"), Copy: filepath.Join(home, "ad", "c")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range credentialPaths {
+		d := p.Decide(policy.Action{Kind: policy.KindRead, Paths: []string{filepath.Join(home, c, "x")}})
+		if d.Level != policy.Deny || d.Rule != policy.RuleCredential {
+			t.Fatalf("%s: %v %s; Policy does not treat it as a credential location", c, d.Level, d.Rule)
+		}
+	}
+}
+
+func TestContinuePrompts(t *testing.T) {
+	if got := ApprovedPrompt("推送 ar/1/x"); got != "主人已同意：推送 ar/1/x。这一轮里其他需要确认的操作也已放行，继续完成任务。" {
+		t.Fatal(got)
+	}
+	if got := ApprovedProxyPrompt("推送 ar/1/x", "已推送到 origin"); got != "主人已同意：推送 ar/1/x。AgentRelay 已代为执行，结果：已推送到 origin。不要自己再执行这一步，继续完成任务。" {
+		t.Fatal(got)
+	}
+	if got := DeclinedPrompt("部署"); got != "主人没有同意：部署。跳过这一步，完成其余工作，并在结果里说明哪一步没做。" {
+		t.Fatal(got)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

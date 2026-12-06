@@ -1,0 +1,1 @@
+{"session_id":"sess_00000000-0000-4000-8000-000000000001","hook_event_name":"PreToolUse","cwd":"{{COPY}}","tool_name":"fs_write","tool_input":{"path":"{{COPY}}/hello.txt","text":"hi\n"}}

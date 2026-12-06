@@ -1,0 +1,1 @@
+{"session_id":"sess_00000000-0000-4000-8000-000000000001","hook_event_name":"PreToolUse","cwd":"{{COPY}}","tool_name":"execute_bash","tool_input":{"command":"git push origin HEAD:refs/heads/ar/1/probe","description":"Push HEAD to remote branch ar/1/probe","cwd":"{{COPY}}","run_in_background":false,"timeout":null}}
