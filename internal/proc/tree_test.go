@@ -10,11 +10,12 @@ import (
 	"time"
 )
 
-// testMarker returns a per-test argv[0] prefix and kills every process
-// carrying it when the test ends.
+// testMarker returns an argv[0] prefix unique to this test in this test
+// process (other checkouts may run the same tests at the same time) and
+// kills every process carrying it when the test ends.
 func testMarker(t *testing.T) string {
 	t.Helper()
-	marker := "agentrelay-proc-" + strings.ReplaceAll(t.Name(), "/", "-")
+	marker := "agentrelay-proc-" + strconv.Itoa(os.Getpid()) + "-" + strings.ReplaceAll(t.Name(), "/", "-")
 	t.Cleanup(func() { exec.Command("/usr/bin/pkill", "-9", "-f", marker).Run() })
 	return marker
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,9 @@ func TestRunRejectsUnverifiedVersion(t *testing.T) {
 // The fake starts a child in its own process group, as Codex does for tool
 // commands, then blocks. Cancelling must stop codex and reap that child.
 func TestCancelReapsDetachedChildren(t *testing.T) {
-	marker := "agentrelay-test-" + strings.ReplaceAll(t.Name(), "/", "-")
+	// Unique to this test process: other checkouts may run this test at the
+	// same time.
+	marker := "agentrelay-test-" + strconv.Itoa(os.Getpid()) + "-" + strings.ReplaceAll(t.Name(), "/", "-")
 	bin := fakeCodex(t, "0.174.0", `cat >/dev/null
 /usr/bin/perl -e 'setpgrp(0,0); exec {"/bin/sleep"} "`+marker+`", "300"' &
 echo '{"type":"item.started","item":{"type":"command_execution","command":"sleep"}}'

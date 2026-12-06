@@ -13,8 +13,7 @@ import (
 // child's argv[0] is a per-test marker so the test can find it.
 func fixture(t *testing.T, tail string) (*exec.Cmd, string) {
 	t.Helper()
-	marker := "agentrelay-proc-" + strings.ReplaceAll(t.Name(), "/", "-")
-	t.Cleanup(func() { exec.Command("/usr/bin/pkill", "-9", "-f", marker).Run() })
+	marker := testMarker(t)
 	script := `/usr/bin/perl -e 'setpgrp(0,0); exec {"/bin/sleep"} "` + marker + `", "300"' &
 ` + tail
 	return exec.Command("/bin/sh", "-c", script), marker
