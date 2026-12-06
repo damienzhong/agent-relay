@@ -45,9 +45,11 @@ func remoteURL(ctx context.Context, r worktree.Repo, remote string) string {
 // --no-follow-tags and --recurse-submodules=no override the user's config
 // (a pre-push hook, push.gpgSign, push.followTags, push.recurseSubmodules),
 // so nothing but the task branch leaves and no gpg prompt can block.
+// core.askPass is cleared as well: there is no terminal or user to answer,
+// and the credential helper from the system config stays in effect.
 func pushArgs(remote, branch string) []string {
 	ref := "refs/heads/" + branch
-	return []string{"push", "--porcelain", "--no-verify", "--no-signed", "--no-follow-tags",
+	return []string{"-c", "core.askPass=", "push", "--porcelain", "--no-verify", "--no-signed", "--no-follow-tags",
 		"--recurse-submodules=no", remote, ref + ":" + ref}
 }
 

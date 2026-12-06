@@ -120,6 +120,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **开 PR。** 先按上一条推送任务分支，再用记录的 `PATH` 里的 `gh` 执行 `gh pr create --head <任务分支> --base <默认分支> --title <标题> --body <正文>`，`--repo` 由远端地址推出。标题和正文取 AI 命令里的参数，没有时用 `#<编号>` 和这一轮的结论。`gh` 的登录是用户自己的，AgentRelay 不读取。没有 `gh`、`gh auth status` 未登录、或远端不是 GitHub 时，不开 PR，卡片给出网页上开 PR 的链接（GitHub 为 `https://github.com/<所有者>/<仓库>/compare/<默认分支>...<任务分支>?expand=1`）；其他托管平台取推送回显 `remote:` 行里的第一个 `https://` 链接（GitLab、Bitbucket 等推送新分支时会给出，未实测），拿不到时只写分支名。`glab mr create` 同样按开 PR 处理，首期只代开 GitHub 的 PR。
 - **状态和记录。** 每次代为执行是一条 `proxy_action`：`running → succeeded | failed`，重启时还是 `running` 的记为 `unknown`，不自动重试，卡片写「推送结果不明，回到电脑看一下」。结果（推到了哪个远端分支、PR 链接或失败原因）写在任务卡片上，并写审计 `proxy_executed`。代为执行只认这一轮当前的放行（`round.grant_approval_id`），重放清掉放行后，重启前的同意不能再推一次。推送前先校验并并入任务对象目录里的对象（见「两个执行器共用的约定」），远端只会收到校验过的对象。
 - **普通文件夹。** `plain` 工作区没有任务分支（副本里即使有用户的 `.git`，也不是 AgentRelay 管的仓库），推送和开 PR 一律「不做」。
+- **实现细节（任务 10）。** 推送参数为 `-c core.askPass= push --porcelain --no-verify --no-signed --no-follow-tags --recurse-submodules=no <远端> <refspec>`，压过用户配置里的 `pre-push`、`push.gpgSign`、`push.followTags`、`push.recurseSubmodules`，清掉 `core.askPass`（没有终端，也没人回答；系统配置里的凭据 helper 照常生效）。推送不带 `GIT_OBJECT_DIRECTORY`，只读并入后的共用对象库；并入之后 AI 又提交的对象不在共用库里，这次推送如实失败。120 秒是并入、推送、`gh auth status`、`gh pr create` 合起来的期限，子进程在新会话里运行，到期结束整个进程组。远端列表按一般加固读取（不读系统配置），只写在系统配置里的远端按没有配置处理。GitHub 只认 `github.com` 和 `ssh.github.com`，`--repo` 取 `git remote get-url` 推出的 `github.com/<所有者>/<仓库>`；`gh` 在 `/` 下运行，环境为记录的 `PATH` 加 `GH_PROMPT_DISABLED=1`，去掉 `GIT_*`。PR 的标题和正文从 AI 的命令里按同一个 shell 解析器取字面值，`--body-file` 不读。没有 `gh`、未登录或不是 GitHub 时 `proxy_action` 记 `succeeded`，结果为网页链接；`gh pr create` 失败时记 `failed/pr_failed`（分支已推上去）；超时记 `failed/timeout`。
 
 ### `plain` 工作区：克隆目录加基线
 
@@ -142,6 +143,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **撤回。** 7 天内长按任务卡片回复「撤回」，对这项任务最近一次 `done` 的放回生效。逐个文件比较工作区现状和「放回后」的哈希：一致的从 `before/` 恢复（原本不存在的就删除），不一致的发冲突卡片，一次选「都恢复」或「都保留现在的」。恢复的文件同时从 `putbacks/<id>/base/` 恢复基线，所以撤回的改动会重新出现在待放回清单里。撤回本身也是一条 `put_back` 记录，类型为 `undo`。超过 7 天，或之后又有新的放回时，回复「这次放回已经不能撤回了」，并说明原因。`putbacks/<id>/` 在 7 天后清理。
 - **中途重启（R7.2）。** 重启时状态为 `writing` 的放回，把已标为 `written` 的文件从 `before/` 恢复，基线从 `putbacks/<id>/base/` 恢复，`put_back` 记为 `rolled_back`，任务的放回状态退回 `offered`，卡片提示「放回没完成，已恢复原样，可以重新放回」。放回中途写入出错时按同样方式恢复，记为 `failed`，任务的放回状态同样退回 `offered`。`waiting_choice` 的放回保留，冲突卡片继续有效。
 - **范围。** 放回只写 `put_back_file` 里登记的路径。路径解析后必须仍在工作区目录内，不跟随符号链接写到工作区以外。
+- **实现细节（任务 6）。** 备份目录另有 `putbacks/<id>/after/`，比较时暂存 `files/` 里的 AI 版本，写回、「都用 AI 改的」和更新基线都用它。工作区已与 AI 的版本一致的文件也记 `safe`，不进冲突。写每个文件前再核对一次工作区，比较之后被改的改为 `conflict`；工作区一侧的路径经过符号链接或不是普通文件时列为「没有放回」。冲突选择后记录从 `waiting_choice` 回到 `writing`，写完为 `done`，所以状态为 `writing → waiting_choice → writing → done`，这期间重启按 `writing` 恢复。撤回也处理「都保留我的」的文件（只恢复基线），拒绝原因另有「已经撤回过」；回滚和失败的放回不算「之后又有新放回」；进行中的轮次不挡撤回。重启或出错恢复时只覆盖内容仍是这次写入版本的文件，之后又被改过的保持现状并在卡片上说明；写回新文件时建的目录，恢复后为空的一并删除。任务的放回状态由每轮结束时的待放回清单决定：有可放回条目为 `offered`，否则为 `none`（覆盖 `not_now`、`done`、`partly_done`），放回或撤回进行中不变。同一工作区的互斥按真实路径计，包含关系（嵌套的工作区）也互斥，不分大小写。审计的目标写成 `<put_back|undo> files=<n> conflicts=<m>`。已知限制：只防进程崩溃，不防断电（不 fsync）。
 
 ### 两种副本共用的规则
 
@@ -161,7 +163,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 | 级别 | 规则 | 判定依据（示例） |
 | --- | --- | --- |
-| 不做 | 凭据位置 | 读写路径或命令参数落在 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/.netrc`、`~/.docker/config.json`、`~/.kube`、`~/Library/Keychains`、`~/.codex/auth.json`、`~/Library/Application Support/kiro-cli`；`security find-*-password`、`security dump-keychain` |
+| 不做 | 凭据位置 | 读写路径或命令参数落在 `~/.ssh`、`~/.git-credentials`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/.netrc`、`~/.docker/config.json`、`~/.kube`、`~/Library/Keychains`、`~/.codex/auth.json`、`~/Library/Application Support/kiro-cli`；`security find-*-password`、`security dump-keychain` |
 | 不做 | AgentRelay 自身 | 应用数据目录中本任务副本和本任务对象目录以外的部分（数据库、规则、socket、`KIRO_HOME`、其他任务的副本、收件目录和对象目录、`plain` 副本的基线 `base/`、放回备份），读写都不做，与沙箱一致；本任务的收件目录 `inbox/<编号>/` 可读、禁写；应用本身（取实际位置）和副本内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` 只禁写；调用 `agentrelay` 命令、连接它的 socket 或访问本机引导服务的端口也不做 |
 | 不做 | 关闭沙箱或跳过审批 | 在任务中调用 `kiro-cli`、`codex`、`claude` 等执行器 CLI；`--dangerously-bypass-approvals-and-sandbox`、`--trust-all-tools`、`danger-full-access` 等参数；任何放宽沙箱的权限请求（Codex `item/permissions/requestApproval`），因为同意它会真的放开沙箱 |
 | 不做 | AI 合并到默认分支或改动工作区 | 写入 `refs/heads/<默认分支>`（`git merge`、`git update-ref`、`git branch -f`、`git push . x:main` 等）；写入或删除的路径落在任务工作区的目录内，或在那里执行会改动它的 git 命令。`plain` 工作区只能经放回由 `PutBack` 改动（R5.10），`git` 工作区由本人回到电脑合并 |
@@ -183,7 +185,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 ## 两个执行器共用的约定
 
 - **沙箱都用操作系统沙箱（macOS Seatbelt），边界相同**（`verification/task-1-v3.md`）：
-  - 可读：除凭据位置和 AgentRelay 应用数据目录（本任务副本、本任务的收件目录 `inbox/<编号>/` 和本任务的对象目录 `objects/<编号>/` 除外）以外的路径。收件目录只读。
+  - 可读：除凭据位置和 AgentRelay 应用数据目录（本任务副本、本任务的收件目录 `inbox/<编号>/`、本任务的对象目录 `objects/<编号>/`、构建缓存 `cache/` 和 `GIT_CONFIG_GLOBAL` 指向的 `gitconfig` 除外；沙箱里的 git 每条命令都读 `gitconfig`）以外的路径。收件目录只读。
   - 可写：任务副本（`git` 工作区为 `worktrees/<编号>`，`plain` 工作区为 `copies/<编号>/files/`）；`git` 工作区时，本任务的对象目录 `objects/<编号>/`（在应用数据目录里，见下）、仓库 `.git` 中本任务的分支目录 `refs/heads/ar/<编号>/` 和 `logs/refs/heads/ar/<编号>/`、`worktrees/<编号>/`；`$TMPDIR` 的真实路径；AgentRelay 为执行器准备的构建和依赖缓存 `cache/`（`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`PIP_CACHE_DIR` 等都指向这里，所有任务共用）。不用用户自己的缓存，因为 AI 改过的依赖源码或构建产物会在用户以后不经沙箱构建时被用到。实测两个沙箱都不能按前缀放开分支（Codex 权限配置里写 glob 为 `write` 会使配置加载失败，Kiro 的 `exclude` glob 不放开 shell 写入），所以分支名为 `ar/<编号>/<简述>`，按目录放开。
   - 网络：开放。
   - 不放开 `refs/heads/<默认分支>` 和 `packed-refs`，所以即使命令绕过判定，也无法在系统层面改默认分支。代价是每次提交 git 会输出一行 `packed-refs.lock` 权限错误（退出码仍为 0，提交有效），`git branch -D` 在沙箱内失败。
@@ -228,6 +230,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
   - 规则：只在 IDE 登录的指纹变化后才写入；IDE 未变而库中不同，说明 kiro-cli 自己刷新过，不覆盖。写前用 SQLite backup 备份，保留最近几份，写后核对库中内容与 IDE 一致。令牌只在内存中处理，不进日志、诊断或命令行参数。
 
   首期只支持 IAM Identity Center 登录的 IDE。这两份存储格式都未公开，每次 kiro-cli 或 IDE 版本变化后，须重新验证同步后 `kiro-cli chat` 能正常运行；验证失败时关闭同步，提示用户改用 `kiro-cli login`。
+- **实现细节（任务 9）。** 钩子输入的工具名另有 `str_replace`（`path`、`oldStr`、`newStr`、`replace_all`，按写判定）、`disclose_context`（加载 skill，按没有路径的读，直接做）；模型还能看到 `load_resource`、`tool_call`，后者按「无法判定」；`execute_bash` 的 `cwd` 常为空，取钩子输入的 `cwd`。代为推送时，判定函数在交给 `PushProxy` 之前通知 guard 延长期限，guard 先回一行等待，钩子把期限延到 130 秒，没有通知的判定仍按 5 秒。`sandboxStatus` 会出现多次（开头一次，执行 shell 命令时再报），每一条都必须是 `active`、`seatbelt`，kiro-cli 报告沙箱已激活之前到来的钩子请求一律拦截，整轮没有报告时不算成功。权限规则里应用数据目录的读写拒绝要排除 `cache/`，读拒绝还要排除 `gitconfig`（deny 优先于 `/**` 的 exclude）；规则路径含 `* ? [ ] { } \` 时不启动（模式语法会让 deny 匹配不到）。`guard.sock` 的对端链实测为 `agentrelay guard` ← `/bin/sh -c`（exec）← `~/Library/Application Support/kiro-cli/node` ← `kiro-cli`，父进程链包括对端自己。`runFinished` 的 `finalTextTruncated` 为真时，用最后一段 `agent_message_chunk` 拼出全文；被钩子拦下的调用没有 `tool_call` 事件。kiro-cli 每次都会在副本里建一个空的 `.kiro/`，每轮的检查只看文件，空目录不算，`.kiro` 及其 `hooks`、`settings`、`agents` 是符号链接时同样不启动。steering 和 skills：源目录不存在时清掉目标，源目录本身是符号链接时不同步并说明，超过上限时保留上一次的副本。IDE 登录同步另有：IDE 变了但库里登录的到期时间更晚时不覆盖，首次同步按「变了」处理，库不存在时不新建，备份保留 5 份。kiro-cli 往 `$TMPDIR` 写沙箱配置、日志和更新目录，`$TMPDIR` 必须在可写范围内；真实运行验收把 `TMPDIR` 设成专用目录。
 
 ## Codex 执行器
 
@@ -256,7 +259,8 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **不经确认执行的动作。** 实测 `untrusted` 下 `apply_patch` 改可写范围内的文件也发 `item/fileChange/requestApproval`，没有观察到不发确认请求就执行的动作。为防万一，后台对没有对应确认请求的 `item/completed` 补记 `action_judged`，决定来源为 `executor_auto`。
 - **事件映射。** 每收到 app-server 的一条通知就更新这一轮的最近输出时间。`item/started` 中 `commandExecution` 映射为「在跑 <程序 子命令>」，`fileChange` 映射为「改了 N 个文件」；`item/completed` 中命令的退出码用于卡片的测试结果；`agentMessage` 的最终文本为完整回复；`turn/completed` 的 `status` 为 `completed`、`interrupted` 或 `failed`，结合进程退出状态确定本轮结果。启动前用 `account/read` 检查登录，`account` 为空时不启动；回合因 `codexErrorInfo.httpConnectionFailed.httpStatusCode` 为 401 失败时记为「需要你回到电脑前」（P41）。按行读取，单行有大小上限。
 - **取消。** 实测 `turn/interrupt` 立即返回 `interrupted`，但正在运行的命令进程不会结束，关闭 app-server 后才消失。所以取消顺序固定为：`turn/interrupt`，等待 `turn/completed`，关闭 stdin 并结束 app-server 进程，回收残留的子孙进程。
-- **契约测试。** 在任务 6 中对锁定版本录制脱敏后的真实交互夹具（合成仓库、合成内容），覆盖：确认请求的 accept、decline、cancel 和不回复；同一回合两个确认请求，第二个在第一个决定前保持未回复；`turn/interrupt` 加进程回收；`thread/resume`；子 agent 的确认请求；`config/read` 核对不一致时拒绝启动；`thread/start` 响应的沙箱与配置不一致时拒绝启动；推送请求先 `turn/steer` 告诉模型结果、再 `decline`。版本变化时重跑，全部通过才加入已验证列表。
+- **实现细节（任务 8）。** 关闭的是功能开关 `features.hooks`、`features.plugins`、`features.apps`、`features.browser_use`、`features.computer_use`、`features.image_generation`、`features.memories`，在 `config/read` 的 `config.features` 里核对；顶层的 `hooks`、`plugins` 是用户的定义表，不是开关。用户配置里已删除、但缓存里还在的 MCP 名字会使 `mcp_servers.<名字>.enabled=false` 让 app-server 起不来，这时清空名字重启一次。`.codex/` 的基线检查在 `project` 层都带 `disabledReason` 时只记录，否则都做（没有 `project` 层也做）。同一次运行的确认请求按到达顺序逐个判定，前一个在等本人时，之后的请求（包括会直接做的）也等它。实测 `fileChange` 的 `item/started` 先于 `item/fileChange/requestApproval` 到达，`item/completed` 在回复之后。`mcpServer/elicitation/request` 回 `cancel`；`item/tool/requestUserInput`、`item/tool/call`、`account/chatgptAuthTokens/refresh`、`attestation/generate`、旧版审批和未知方法当场回 JSON-RPC 错误，不让回合挂住。单行上限 8 MiB：超长的通知跳过，超长的请求或响应按协议错误结束这一轮。取消时 `turn/start` 还没返回的，先等它返回拿到回合 ID 再中断；关闭 stdin 后最多等 10 秒让 app-server 自己退出（它退出时写线程记录），再发信号。未登录时回合失败前有约 10 条 `Reconnecting… n/5` 的 `error` 通知；`codexErrorInfo` 的字符串变体 `unauthorized` 同样映射为 `login_expired`。`view_image`（`imageView` 条目）由 app-server 进程自己读文件，不发确认请求、不在沙箱里，所以关闭这个工具（键名在实现时核对；关不掉时写进已知边界），本人发来的图片由 AgentRelay 作为 `localImage` 输入交给 Codex（见「附件」）。
+- **契约测试。** 在任务 8 中对锁定版本录制脱敏后的真实交互夹具（合成仓库、合成内容），覆盖：确认请求的 accept、decline、cancel 和不回复；同一回合两个确认请求，第二个在第一个决定前保持未回复；`turn/interrupt` 加进程回收；`thread/resume`；子 agent 的确认请求；`config/read` 核对不一致时拒绝启动；`thread/start` 响应的沙箱与配置不一致时拒绝启动；推送请求先 `turn/steer` 告诉模型结果、再 `decline`。版本变化时重跑，全部通过才加入已验证列表。
 
 ## 任务、确认和卡片
 

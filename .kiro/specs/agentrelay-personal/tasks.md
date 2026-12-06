@@ -145,7 +145,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test ./internal/policy/...`；`go mod tidy` 后 `go.mod` 不含 `github.com/BurntSushi/toml`。
   - _Requirements: R5.13, R6.1_
 
-- [ ] 4. `git` 副本：加固、自动提交和清理
+- [x] 4. `git` 副本：加固、自动提交和清理
   - 依赖任务 1（P13、P14）、2。改已有代码：「现有代码的去留」中 `internal/worktree` 的两行。按任务 1 的 P14 实现每个任务单独的对象目录（`GIT_OBJECT_DIRECTORY` 加 `info/alternates`）和每次运行结束时的 `git fsck` 校验并入。
   - 守护测试：伪造 worktree 的 `.git` 指向配置了 `core.fsmonitor` 的仓库后，统计、自动提交、清理都不执行它；正常结束的轮次自动提交、worktree 变干净，停止的轮次不提交、改动仍在；停止后分支和改动保留、本地 bare 远端 refs 不变；只删干净且超过 7 天的副本，6 天前放回过的不删，被删副本的收件目录一并删除；分支被删后重建返回明确错误；用户工作目录的文件、当前分支和未提交改动在全部操作前后不变；用户仓库的 `post-checkout` 钩子不被执行。
   - 验证：`go test -race ./internal/worktree/...`，仓库建在 `t.TempDir()`。
@@ -157,7 +157,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test -race ./internal/plaincopy/...`。
   - _Requirements: R2.4, R5.2_
 
-- [ ] 6. 放回和撤回
+- [x] 6. 放回和撤回
   - 依赖任务 2、5。新建 `internal/putback`，按 design「放回（R5.10）」实现：按工作区的互斥、冲突检测、备份、逐文件写回和标记、冲突的一次性选择、基线更新、7 天内撤回和撤回的冲突、中途重启和写入出错时的恢复、只放回普通文件、路径不跟随符号链接且必须在工作区内。
   - 守护测试：并发两次按钮和一条回复只写回一次；两个任务并发放回同一文件时后到的进入冲突；工作区里改过的文件不被覆盖并出现冲突卡片；符号链接、FIFO、`.git/hooks/pre-commit` 列为「没有放回」且不阻塞其余文件；写到第 k 个文件时崩溃，重启后工作区逐字节恢复、状态为 `rolled_back`，写入出错记为 `failed`，两者的放回状态都退回 `offered`；撤回只恢复涉及的文件，之后又改过的进入冲突；放回后待放回清单为空，撤回后恢复，放回后 AI 再改同一文件会重新出现；有进行中或排队中的轮次时拒绝放回。
   - 验证：`go test -race ./internal/putback/...`。
@@ -169,20 +169,20 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test -race ./internal/executor/... ./internal/proc/...`；`go test ./...` 证明旧路径仍可编译运行。
   - _Requirements: R5.3, R5.7, R6.2_
 
-- [ ] 8. Codex app-server 执行器
+- [x] 8. Codex app-server 执行器
   - 依赖任务 1（P9–P12、P41）、3、7。在 `internal/executor/codexapp` 实现：版本门禁（从 `internal/executor/codex` 移来 `Resolve`）、app-server 在任务副本中启动、`--config` 覆盖（权限配置含收件目录只读和 `<副本>/.codex` 拒绝写、功能开关、逐个关闭 MCP）、`config/read` 和 `thread/start` 响应的沙箱核对、每轮启动前的 `.codex/` 检查、`thread/start` 和 `thread/resume`（不传 `sandbox`、`sandboxPolicy`）、三种确认请求转成 `Action`、「先问你」时挂起 JSON-RPC 回复和同一回合的等待队列、本轮放行时直接 `accept`、推送和开 PR 交给代为执行的回调后回 `decline` 并按 P11 告诉模型结果、`turn/interrupt` 后关闭进程并回收、事件映射为进度步骤、最终回复和测试结果、登录失效映射为「需要你回到电脑前」。
   - 先对真实 Codex 录制脱敏夹具，再写 design「Codex 执行器」契约测试一节列出的全部用例，另加 `plain` 副本（按 P9 结论）。
   - 验证：`go test ./internal/executor/codexapp/...`；用真实 Codex 在合成 git 仓库和合成普通文件夹上各跑一次「改文件、跑测试、触发一次先问你、同意后本轮另一个先问你直接做」，记录到 `verification/task-8-v4.md`。
   - _Requirements: R2.5, R2.7, R5.4, R5.5, R6.2, R6.6_
 
-- [ ] 9. Kiro 执行器、`agentrelay guard` 和登录同步
+- [x] 9. Kiro 执行器、`agentrelay guard` 和登录同步
   - 依赖任务 1（P1、P3–P8、P13、P18、P41–P43）、3、7。在 `internal/executor/kiro` 实现 design「Kiro 执行器」：版本门禁、按任务生成专属 agent 配置（含收件目录和 `.kiro/**` 的 deny 规则、按应用实际位置加引号的钩子命令）和 `sandbox.json`、每轮启动前的检查（`kiro-cli whoami`、配置哈希、副本内同名 agent、副本里 `.kiro/hooks/` 或 `.kiro/settings/` 有文件时不启动、钩子自检）、`sandboxStatus` 必须为 active、steering 和 skills 的单向同步（按 P5、P7）、启动参数（`--model`、`--effort` 按 P3、P4）、prompt 走 stdin、stream-json 解析（进度、最终回复、credits、错误类型）、`--resume-id` 续接、确认后的继续 prompt 三种写法。实现 `agentrelay guard` 和后台的 `guard.sock` 判定服务（对端校验：应用实际位置的 `agentrelay`、不在沙箱里、父进程链上有这次运行的 kiro-cli；直接做、不做、先问你的三种情况、本轮已放行、代为推送最长 130 秒、出错按拦截）。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码）。
   - 先对真实 Kiro 录制脱敏的 stream-json 和钩子输入夹具。
   - 守护测试：副本内有 `agentrelay*` agent 时拒绝启动；沙箱未激活时取消；钩子自检的四个条件任一不满足时不启动、线路进入 `paused(guard_selfcheck_failed)`；guard 覆盖直接做、不做、先问你（无待确认、已有待确认、本轮已放行）、代为推送、socket 不通；登录同步覆盖 IDE 未登录、IDE 未变而库中不同时不覆盖、写前备份和写后核对、输出不含令牌。
   - 验证：`go test ./internal/executor/kiro/... ./cmd/...`；用真实 Kiro 在合成 git 仓库和合成普通文件夹上各跑一次「改文件、跑测试、触发一次先问你、同意后继续且本轮另一个先问你直接做」，记录到 `verification/task-9-v4.md`。
   - _Requirements: R2.2, R2.3, R2.7, R5.4, R5.5, R6.2_
 
-- [ ] 10. 代为推送和开 PR
+- [x] 10. 代为推送和开 PR
   - 依赖任务 1（P16、P17）、2、3、4。新建 `internal/pushproxy`，按 design「代为推送和开 PR」：只推 `refs/heads/<任务分支>:refs/heads/<任务分支>`、远端必须是已配置的、带 git 加固、超时 120 秒、远端拒绝时如实返回；`gh` 已登录且远端是 GitHub 时开 PR，否则给出网页链接（其他平台按 P17）；`proxy_action` 的状态和审计 `proxy_executed`。
   - 守护测试：临时仓库加本地 bare 远端，`git push origin HEAD:other` 同意后远端只多出 `ar/<编号>/*`，`main` 和 `other` 不变；伪造的 `core.fsmonitor` 和用户的 `pre-push` 钩子都不执行；没有 `gh` 时返回网页链接；推送进行中重启后不重复推送（与任务 2 的 `unknown` 测试配合）。
   - 验证：`go test -race ./internal/pushproxy/...`。

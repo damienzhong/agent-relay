@@ -67,7 +67,7 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 		t.Errorf("remote login.txt = %q", got)
 	}
 	ref := "refs/heads/" + branch
-	wantArgs := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--no-verify",
+	wantArgs := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.askPass=", "push", "--porcelain", "--no-verify",
 		"--no-signed", "--no-follow-tags", "--recurse-submodules=no", "origin", ref + ":" + ref}
 	if pushes := f.pushCalls(t); len(pushes) != 1 || !slices.Equal(pushes[0], wantArgs) {
 		t.Errorf("pushes = %q\nwant one %q", pushes, wantArgs)
