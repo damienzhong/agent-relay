@@ -265,11 +265,23 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var proxyID int64
-	if err := db.QueryRow(`SELECT id FROM proxy_action`).Scan(&proxyID); err != nil {
+	var proxyIDs []int64
+	rows, err := db.Query(`SELECT id FROM proxy_action ORDER BY id`)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(rec.UnknownProxies, []int64{proxyID}) || !slices.Contains(rec.Requeued, f.in.RoundID) || len(rec.Runs) != 1 {
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		proxyIDs = append(proxyIDs, id)
+	}
+	rows.Close()
+	if len(proxyIDs) != 1 || !slices.Equal(rec.UnknownProxies, proxyIDs) {
+		t.Errorf("proxy actions %v, recovered as unknown %v: the push was not recorded as running before it started", proxyIDs, rec.UnknownProxies)
+	}
+	if !slices.Contains(rec.Requeued, f.in.RoundID) || len(rec.Runs) != 1 {
 		t.Fatalf("recovered %+v", rec)
 	}
 	var prompt string
@@ -293,13 +305,20 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 		t.Errorf("audit = %q", got)
 	}
 
-	// The replay runs and the AI asks to push again.
+	// The replay runs, commits more and asks to push again.
 	if err := s.Claim(f.ctx, rec.Runs[0], 4343, fixedNow); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(f.copy.Path, "more.txt"), "more\n")
+	f.ai(t, "add", "more.txt")
+	f.ai(t, "commit", "-q", "-m", "more")
+	os.Remove(filepath.Join(f.wrap, "block-after-push"))
 	replay := &Proxy{Store: s}
 	if _, err := replay.Run(f.ctx, req); !errors.Is(err, ErrNotGranted) {
 		t.Errorf("push with the pre-restart approval: %v, want ErrNotGranted", err)
+	}
+	if got := refs(t, f.bare)["refs/heads/"+f.in.Branch]; got != f.aiTip {
+		t.Errorf("remote branch moved to %s with the pre-restart approval", got)
 	}
 	if r, err := s.RequestApproval(f.ctx, task.ApprovalInput{RunID: rec.Runs[0], RuleID: policy.RulePush, Summary: "git push", Proxied: true}); err != nil || r.Granted || r.ApprovalID == 0 {
 		t.Errorf("the replay's push should wait for a new approval: %+v, %v", r, err)

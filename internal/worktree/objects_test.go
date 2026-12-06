@@ -512,3 +512,50 @@ func TestMergeRewritesAlternates(t *testing.T) {
 		t.Errorf("symlink target written: %q", got)
 	}
 }
+
+// In a SHA-256 repository the names are 64 hex digits and the loose
+// objects are hashed with SHA-256: the AI's commit (loose, then packed)
+// merges, a swapped object does not.
+func TestMergeObjectsSHA256(t *testing.T) {
+	repo := filepath.Join(tempDir(t), "repo")
+	run(t, filepath.Dir(repo), "init", "-q", "--object-format=sha256", repo)
+	writeFile(t, filepath.Join(repo, "a.txt"), "1\n")
+	run(t, repo, "add", "a.txt")
+	run(t, repo, "commit", "-q", "-m", "init")
+	ctx := context.Background()
+
+	c := newCopy(t, repo, tempDir(t), 1)
+	writeFile(t, filepath.Join(c.Path, "b.txt"), "two\n")
+	ai(t, c, "add", "b.txt")
+	ai(t, c, "commit", "-q", "-m", "ai")
+	blob := ai(t, c, "rev-parse", "HEAD:b.txt")
+	if len(blob) != 64 {
+		t.Fatalf("control: %q is not a SHA-256 name", blob)
+	}
+	blobPath := filepath.Join(c.ObjectDir, blob[:2], blob[2:])
+	good := readFile(t, blobPath)
+	_, evil := looseObject(t, "blob", []byte("evil\n"), zlib.DefaultCompression) // valid zlib, wrong content
+	plantObject(t, c.ObjectDir, blob, evil)
+	if err := c.MergeObjects(ctx); !errors.Is(err, ErrObjectsCorrupt) {
+		t.Fatalf("swapped object: err = %v, want ErrObjectsCorrupt", err)
+	}
+	plantObject(t, c.ObjectDir, blob, []byte(good))
+	if err := c.MergeObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, repo, "show", c.Branch+":b.txt"); got != "two" {
+		t.Errorf("b.txt via the user's git = %q", got)
+	}
+
+	c2 := newCopy(t, repo, tempDir(t), 2)
+	writeFile(t, filepath.Join(c2.Path, "p.txt"), "packed\n")
+	ai(t, c2, "add", "p.txt")
+	ai(t, c2, "commit", "-q", "-m", "ai")
+	ai(t, c2, "repack", "-q", "-d", "-l")
+	if err := c2.MergeObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, repo, "show", c2.Branch+":p.txt"); got != "packed" {
+		t.Errorf("p.txt via the user's git = %q", got)
+	}
+}
