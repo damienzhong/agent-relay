@@ -88,9 +88,10 @@ func mapsEqual(a, b map[string]int) bool {
 // Guard (per-workspace lock): two tasks change the same file and are put
 // back at once. The first writes it; the second finds the workspace no
 // longer as its base/ and gets a conflict (and a conflict card) on that
-// file, while its other file is written. The hook holds the first one after
-// it compared its files, long enough for the second to compare too if the
-// lock did not keep it out.
+// file, while its other file is written. The hook holds the first one with
+// its new a.txt ready to be renamed into place, long enough for the second
+// to get that far too if the lock did not keep it out: the check just
+// before each write cannot see a rename that has not happened yet.
 func TestTwoTasksSameFileLaterOneConflicts(t *testing.T) {
 	f := newFixture(t)
 	t1, t2 := f.open(ws1ID), f.open(ws1ID)
@@ -100,13 +101,13 @@ func TestTwoTasksSameFileLaterOneConflicts(t *testing.T) {
 	write(t, t2.files+"/two.txt", "two\n")
 	f.done(t1)
 	f.done(t2)
-	var planned atomic.Int32
-	f.svc.hook = func(stage, _ string) {
-		if stage != "planned" {
+	var placed atomic.Int32
+	f.svc.hook = func(stage, path string) {
+		if stage != "placed" || path != "a.txt" {
 			return
 		}
-		planned.Add(1)
-		for deadline := time.Now().Add(300 * time.Millisecond); planned.Load() < 2 && time.Now().Before(deadline); {
+		placed.Add(1)
+		for deadline := time.Now().Add(300 * time.Millisecond); placed.Load() < 2 && time.Now().Before(deadline); {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
@@ -183,6 +184,32 @@ func TestWorkspaceEditBecomesConflict(t *testing.T) {
 	}
 	if p := f.pending(ref); len(p) != 0 {
 		t.Fatalf("pending %v", p)
+	}
+}
+
+// A safe file the owner changes after the comparison, before it is
+// written, is not overwritten: it becomes a conflict.
+func TestSafeFileChangedBeforeWriteBecomesConflict(t *testing.T) {
+	f := newFixture(t)
+	ref := f.open(ws1ID)
+	write(t, ref.files+"/a.txt", "alpha by AI\n")
+	write(t, ref.files+"/b.txt", "bravo by AI\n")
+	f.done(ref)
+	f.svc.hook = func(stage, _ string) {
+		if stage == "planned" {
+			write(t, f.ws+"/b.txt", "bravo edited during the put-back\n")
+		}
+	}
+	out := f.mustPutBack(ref)
+	if out.State != task.RecordWaitingChoice || len(out.Conflicts) != 1 || out.Conflicts[0].Path != "b.txt" ||
+		!slices.Equal(out.Written, []string{"a.txt"}) {
+		t.Fatalf("outcome %+v", out)
+	}
+	if read(t, f.ws+"/b.txt") != "bravo edited during the put-back\n" || read(t, f.ws+"/a.txt") != "alpha by AI\n" {
+		t.Fatal("workspace")
+	}
+	if got := f.fileStates(out.ID); got != "a.txt=written b.txt=conflict" {
+		t.Fatalf("files %s", got)
 	}
 }
 
