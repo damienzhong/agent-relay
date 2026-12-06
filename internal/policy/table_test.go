@@ -2,6 +2,22 @@ package policy
 
 import "testing"
 
+// TestRuleTitles: every rule ID has the title used on cards.
+func TestRuleTitles(t *testing.T) {
+	for _, id := range []string{
+		RuleCredential, RuleAgentRelay, RuleSandboxBypass, RuleDefaultBranch, RuleWorkspace,
+		RulePushDefault, RulePushPlain, RulePushTarget, RulePush, RuleUpload, RuleDeploy, RuleDataWrite,
+		RuleDelete, RuleDependency, RuleOutsideWrite, RuleUndecidable, RulePrivilege, RuleDefault,
+	} {
+		if RuleTitle(id) == id {
+			t.Errorf("rule %s has no title", id)
+		}
+	}
+	if got := RuleTitle(RuleOutsideWrite); got != "副本以外的写入" {
+		t.Errorf("outside-write title = %q", got)
+	}
+}
+
 // TestRuleTable covers every row of design.md「默认规则」with at least one
 // case that hits the row and one that does not, in a git workspace task.
 // TestRuleTablePlain covers the rows that differ in a plain workspace task.
