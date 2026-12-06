@@ -1,0 +1,107 @@
+package setup
+
+import (
+	"context"
+	"errors"
+)
+
+// ChannelProvider is one chat platform's part of the setup: its steps in
+// 「连接聊天工具」, their check functions, the credential inputs, the
+// one-time-code binding and the verification in 「试一下」 (design「平台接入与
+// 验通」). Task 16 implements it for DingTalk and task 17 for Lark; the
+// setup service owns the page, the keychain writes, the binding row and the
+// line states.
+//
+// Methods are called from HTTP handlers and the 30-second poller, possibly
+// at the same time; they must be safe for concurrent use. Steps is called on
+// every page refresh and must not touch the network.
+type ChannelProvider interface {
+	// ID is binding.channel: "lark" or "dingtalk".
+	ID() string
+	// Choice is how the channel appears on 「选聊天工具」.
+	Choice() Choice
+	// Steps returns the channel's steps in order with their state. The
+	// list may change with the state (for example a Lark app that needs no
+	// publishing marks that step skipped).
+	Steps(ctx context.Context) ([]ChannelStep, error)
+	// Check is the check function of a step: the check button, 「我已完成，
+	// 检查一下」 and the poller for waiting items.
+	Check(ctx context.Context, step string) (Result, error)
+	// Submit receives a step's form. Secret fields were written to their
+	// KeychainRef before the call; secrets carries only their masked form,
+	// never the value. values has the other fields.
+	Submit(ctx context.Context, step string, values map[string]string, secrets map[string]string) (Result, error)
+	// Act runs a step's extra button (Step.Actions or Fix.Action), for
+	// example regenerating a QR code.
+	Act(ctx context.Context, step, action string) error
+	// Candidate returns the binding candidate waiting for 「是我」: the
+	// owner sent the one-time code and the platform fields matched. nil
+	// when there is none.
+	Candidate(ctx context.Context) (*Candidate, error)
+	// Bound is called after setup stored the binding row and the draft
+	// line; the provider marks the code used and sends the welcome text.
+	Bound(ctx context.Context, bindingID int64) error
+	// Reject voids the candidate and its code (「不是我」).
+	Reject(ctx context.Context) error
+	// StartVerify begins the verification of a bound draft: it returns the
+	// text the owner sends from the phone, with a one-time token, and arms
+	// the formal receive path to answer it with a verification card.
+	StartVerify(ctx context.Context, bindingID int64) (Challenge, error)
+	// VerifyStatus is the check function of 「试一下」: the message arrived
+	// and the identity matched, the card was sent, the card was updated,
+	// and on Lark the button callback arrived. Items still to come are
+	// Waiting.
+	VerifyStatus(ctx context.Context, bindingID int64) (Result, error)
+}
+
+// Choice describes a channel on 「选聊天工具」.
+type Choice struct {
+	Title       string   `json:"title"`
+	Desc        string   `json:"desc"`
+	Icon        string   `json:"icon"`  // one or two letters
+	Color       string   `json:"color"` // "lark" or "dingtalk" (a CSS class)
+	Tags        []string `json:"tags,omitempty"`
+	Recommended string   `json:"rec,omitempty"`
+}
+
+// ChannelStep is a provider step with its state.
+type ChannelStep struct {
+	Step
+	// Done: the step passed; the page lets the owner continue.
+	Done bool `json:"done"`
+	// Skipped: the step is not needed, with the reason shown instead.
+	Skipped string `json:"skipped,omitempty"`
+	// Data is the widget's data (JSON), for example {"code": "验证 4M8D"}
+	// for widget "code" or {"image": "data:image/png;base64,…", "url": …}
+	// for widget "qr".
+	Data any `json:"data,omitempty"`
+}
+
+// Candidate is a binding waiting for the owner's 「是我」. Summary is what
+// the page shows (time, chat type, the last 6 characters of the sender);
+// Details go under 详细信息. Binding is what setup stores.
+type Candidate struct {
+	Summary string        `json:"summary"`
+	Details string        `json:"details,omitempty"`
+	Binding BindingRecord `json:"-"`
+}
+
+// BindingRecord is a verified binding (the binding table).
+type BindingRecord struct {
+	Platform    string // "larksuite", "dingtalk"
+	AppID       string
+	KeychainRef string // where the app's secret is
+	TenantID    string // tenant or organisation
+	OwnerUserID string // Lark open_id, DingTalk staffId
+	OwnerChatID string // the private chat
+}
+
+// Challenge is what the owner sends in 「试一下」.
+type Challenge struct {
+	Text string `json:"text"` // for example "验通 4M8D"
+	// Hint is a line under it, for example where to send it.
+	Hint string `json:"hint,omitempty"`
+}
+
+// ErrUnknownStep is returned by providers for a step they do not have.
+var ErrUnknownStep = errors.New("setup: unknown step")

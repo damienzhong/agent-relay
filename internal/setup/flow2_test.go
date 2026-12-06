@@ -1,0 +1,219 @@
+package setup
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"agentrelay/internal/task"
+)
+
+func (f *fixture) toCodeStep() {
+	f.t.Helper()
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.do(ActionRequest{Action: "check", Step: "lark/code"})
+	if s := f.step("lark/code"); s.Result == nil || !s.Result.Waiting() {
+		f.t.Fatalf("code step: %+v", s.Result)
+	}
+}
+
+// Waiting checks run again every 30 seconds without the page; a change is
+// notified only after the owner clicked 「提醒我」 and macOS allowed it.
+func TestWaitingCheckPolledAndNotified(t *testing.T) {
+	if DefaultPollInterval.Seconds() != 30 {
+		t.Fatalf("poll interval %v", DefaultPollInterval)
+	}
+	f := newFixture(t)
+	f.toCodeStep()
+	f.ch.sendCode()
+	f.svc.pollOnce(context.Background())
+	f.wait()
+	if r, _ := f.svc.lastResult("lark/code"); !r.Passed() {
+		t.Fatalf("the poller did not pick up the code: %+v", r)
+	}
+	if f.gui.asked != 0 || len(f.gui.notifications()) != 0 {
+		t.Fatalf("permission asked %d times, %d notifications, before 「提醒我」", f.gui.asked, len(f.gui.notifications()))
+	}
+
+	g := newFixture(t)
+	g.gui.set(func(gu *fakeGUI) { gu.grant = true })
+	g.toCodeStep()
+	g.do(ActionRequest{Action: "notify"})
+	if g.gui.asked != 1 || !g.view().Notify.Granted {
+		t.Fatalf("「提醒我」 asked %d times, state %+v", g.gui.asked, g.view().Notify)
+	}
+	g.svc.pollOnce(context.Background()) // still waiting: no notification
+	g.wait()
+	if n := len(g.gui.notifications()); n != 0 {
+		t.Fatalf("%d notifications without a change", n)
+	}
+	g.ch.sendCode()
+	g.svc.pollOnce(context.Background())
+	g.wait()
+	notes := g.gui.notifications()
+	if len(notes) != 1 || notes[0].Step != "lark/code" || !strings.Contains(notes[0].Body, "通过") {
+		t.Fatalf("notifications: %+v", notes)
+	}
+	g.svc.pollOnce(context.Background()) // passed now: nothing to poll
+	g.wait()
+	if n := len(g.gui.notifications()); n != 1 {
+		t.Fatalf("%d notifications", n)
+	}
+}
+
+// 「不是我」 voids the candidate; 「是我」 stores one binding and a draft.
+func TestBindingCandidateConfirmAndReject(t *testing.T) {
+	f := newFixture(t)
+	f.toCodeStep()
+	f.ch.sendCode()
+	f.do(ActionRequest{Action: "check", Step: "lark/code"})
+	s := f.step("lark/code")
+	if c := s.Data.(map[string]any)["candidate"]; c == nil {
+		t.Fatalf("no candidate shown: %+v", s.Data)
+	}
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "no"})
+	if n := f.count(`SELECT COUNT(*) FROM binding`); n != 0 {
+		t.Fatalf("「不是我」 stored %d bindings", n)
+	}
+	if f.step("lark/code").Done {
+		t.Fatal("the code step passed after 「不是我」")
+	}
+	f.ch.sendCode()
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "yes"})
+	if n := f.count(`SELECT COUNT(*) FROM binding WHERE channel='lark' AND owner_user_id='owner_abc123'`); n != 1 {
+		t.Fatalf("bindings: %d", n)
+	}
+	if n := f.count(`SELECT COUNT(*) FROM setup_profile WHERE effective=0 AND line_state='draft'`); n != 1 {
+		t.Fatalf("drafts: %d", n)
+	}
+	if _, bound, _ := f.ch.state(); len(bound) != 1 {
+		t.Fatalf("Bound calls: %v", bound)
+	}
+	if !f.step("lark/code").Done {
+		t.Fatal("the code step should pass once bound")
+	}
+}
+
+// External links are only marked opened; opening is never a pass.
+func TestExternalLinkOnlyRecordsOpened(t *testing.T) {
+	f := newFixture(t)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	f.do(ActionRequest{Action: "opened", Step: "lark/cred"})
+	s := f.step("lark/cred")
+	if !s.Opened || s.Done || s.CanNext {
+		t.Fatalf("after opening the link: opened=%v done=%v can_next=%v", s.Opened, s.Done, s.CanNext)
+	}
+}
+
+// A paused line comes back when the owner re-checks the failed step on the
+// setup page; the scheduler gets the promoted runs.
+func TestRepairResumesPausedLine(t *testing.T) {
+	var mu sync.Mutex
+	var resumed []task.Resumed
+	f := newFixture(t, func(f *fixture) {
+		f.cfg.LineResumed = func(_ context.Context, r task.Resumed) { mu.Lock(); resumed = append(resumed, r); mu.Unlock() }
+	})
+	f.walkToWorkspace()
+	f.finishWizard()
+	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	ctx := context.Background()
+	lines, _ := f.svc.Lines(ctx)
+	l := lines[0]
+	if ok, err := f.tasks.PauseLine(ctx, l.ID, task.PauseLoginExpired); err != nil || !ok {
+		t.Fatalf("pause: %v %v", ok, err)
+	}
+	f.login(Kiro, false)
+	v := f.settled()
+	lv := v.Configured.Lines[0]
+	if lv.State != StatePaused || lv.Repair != "login" || lv.ReasonText == "" {
+		t.Fatalf("paused line view: %+v", lv)
+	}
+	f.do(ActionRequest{Action: "line", Args: map[string]string{"op": "repair", "id": itoa(l.ID)}})
+	if st, _ := f.lineState(l.ID); st != StatePaused {
+		t.Fatalf("still logged out but the line is %s", st)
+	}
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "line", Args: map[string]string{"op": "repair", "id": itoa(l.ID)}})
+	if st, _ := f.lineState(l.ID); st != StateActive {
+		t.Fatalf("after the re-check the line is %s", st)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(resumed) != 1 || !resumed[0].Changed {
+		t.Fatalf("LineResumed calls: %+v", resumed)
+	}
+}
+
+// Adding a workspace of a kind the line's executor has not run on asks for
+// that kind's real run; tasks there are refused until it passes.
+func TestNewWorkspaceKindNeedsItsOwnRealRun(t *testing.T) {
+	f := newFixture(t, func(f *fixture) { f.cfg.XcodeSelect = filepath.Join(f.bin, "xcode-select-ok") })
+	f.walkToWorkspace()
+	f.finishWizard()
+	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	repo := filepath.Join(f.root, "repo")
+	gitInit(t, repo, "main")
+	f.gui.set(func(g *fakeGUI) { g.folder = repo })
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "add", "name": "repo"}})
+	v := f.settled()
+	if len(v.Configured.Workspaces) != 2 || len(v.Configured.Missing) != 1 || v.Configured.Missing[0].Kind != KindGit {
+		t.Fatalf("configured after adding a git folder: workspaces %+v missing %+v", v.Configured.Workspaces, v.Configured.Missing)
+	}
+	m := v.Configured.Missing[0]
+	f.do(ActionRequest{Action: "line", Args: map[string]string{"op": "verify", "id": itoa(m.Profile)}})
+	if v := f.settled(); len(v.Configured.Missing) != 0 {
+		t.Fatalf("still missing: %+v", v.Configured.Missing)
+	}
+	reqs := f.ver.requests()
+	if last := reqs[len(reqs)-1]; last.Kind != KindGit || last.Git != "/usr/bin/git" {
+		t.Fatalf("git verification request: %+v", last)
+	}
+}
+
+// A model that refuses the effort clears it (R2.3) and says so.
+func TestRefusedEffortIsCleared(t *testing.T) {
+	f := newFixture(t)
+	f.ver.offers = []string{"low", "medium"}
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	s := f.step(stepRunCheck)
+	if !s.Done || !strings.Contains(s.Result.Note, "low、medium") {
+		t.Fatalf("run check: done=%v %+v", s.Done, s.Result)
+	}
+	p, _ := f.svc.wizardProfile(context.Background())
+	if p.Effort != "" || p.Model != "claude-haiku-5.5" {
+		t.Fatalf("profile after the refusal: model %q effort %q", p.Model, p.Effort)
+	}
+}
+
+// A failed real run keeps the step open with the reason.
+func TestFailedRealRunKeepsStepOpen(t *testing.T) {
+	f := newFixture(t)
+	f.ver.fail = "sandbox"
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	v := f.settled()
+	s := findStep(v, stepRunCheck)
+	fl := s.Result.Failure()
+	if s.Done || fl == nil || fl.Code != "sandbox_inactive" || fl.Fix == nil || v.Resume != stepRunCheck {
+		t.Fatalf("run check: %+v resume %s", s.Result, v.Resume)
+	}
+	if n := f.count(`SELECT COUNT(*) FROM executor_profile WHERE plain_run_check='failed'`); n != 1 {
+		t.Fatal("the failure was not recorded on executor_profile")
+	}
+	if blk := findStep(v, stepTest).Block; blk == "" {
+		t.Fatal("「试一下」 must wait for a passed real run")
+	}
+}

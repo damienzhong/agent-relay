@@ -1,0 +1,403 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	"agentrelay/internal/task"
+)
+
+var errNoGUI = errors.New("setup: the GUI process is not available")
+
+// ActionRequest is a POST from the page.
+type ActionRequest struct {
+	Action string            `json:"action"`
+	Step   string            `json:"step,omitempty"`
+	Value  string            `json:"value,omitempty"`
+	Args   map[string]string `json:"args,omitempty"`
+}
+
+// checkFunc returns the check function of a step key.
+func (s *Service) checkFunc(key string) (func(ctx context.Context) Result, bool) {
+	switch key {
+	case stepMove:
+		return s.checkMove, true
+	case stepBG:
+		return s.checkBG, true
+	case stepAI:
+		return s.checkAI, true
+	case stepInstall:
+		return s.checkInstall, true
+	case stepLogin:
+		return s.checkLogin, true
+	case stepRunCheck:
+		return s.checkRunCheck, true
+	case stepTest:
+		return s.checkTest, true
+	}
+	if channel, id, ok := splitChannelKey(key); ok && s.chans[channel] != nil {
+		p := s.chans[channel]
+		return func(ctx context.Context) Result {
+			r, err := p.Check(ctx, id)
+			if err != nil {
+				s.logf("channel check %s: %v", key, err)
+				return Result{Items: []Item{{ID: "check", Label: "检查", Status: Fail, Code: "verify_failed"}}}
+			}
+			return r
+		}, true
+	}
+	return nil, false
+}
+
+// Check starts a step's check function in the background (the check
+// button and the poller). It records the result and, when a waiting check
+// changed, posts a notification if the owner allowed them.
+func (s *Service) Check(key string) error {
+	fn, ok := s.checkFunc(key)
+	if !ok {
+		return ErrWorkspace{"这一步没有检查"}
+	}
+	s.goCheck(key, func(ctx context.Context) {
+		prev, had := s.lastResult(key)
+		r := fn(ctx)
+		r.At = s.nowMs()
+		if err := s.record(key, r); err != nil {
+			s.logf("record %s: %v", key, err)
+		}
+		if had && prev.Waiting() && !r.same(prev) {
+			s.notifyChange(ctx, key, r)
+		}
+	})
+	return nil
+}
+
+// Do runs a page action.
+func (s *Service) Do(ctx context.Context, a ActionRequest) error {
+	switch a.Action {
+	case "check":
+		return s.Check(a.Step)
+	case "opened":
+		return s.state.update(func(p *persisted) {
+			if p.Opened == nil {
+				p.Opened = map[string]int64{}
+			}
+			p.Opened[a.Step] = s.nowMs()
+		})
+	case "ack":
+		switch a.Step {
+		case stepWelcome, stepRules:
+			return s.ack(a.Step)
+		case stepModel:
+			return s.saveModel(ctx, a.Args["model"], a.Args["effort"])
+		}
+		return ErrWorkspace{"这一步不用确认"}
+	case "choose":
+		return s.choose(ctx, a.Step, a.Value)
+	case "act":
+		return s.act(ctx, a)
+	case "notify":
+		return s.requestNotifications(ctx)
+	case "flow":
+		return s.flowAction(ctx, a)
+	case "settings":
+		return s.settings(ctx, a.Args)
+	case "workspace":
+		return s.workspaceAction(ctx, a.Args)
+	case "line":
+		return s.lineAction(ctx, a.Args)
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+func (s *Service) choose(ctx context.Context, step, value string) error {
+	switch step {
+	case stepIM:
+		if s.chans[value] == nil {
+			return ErrWorkspace{"没有这个聊天工具"}
+		}
+		return s.setFlow(func(f *Flow) { f.Channel = value })
+	case stepAI:
+		if value != Kiro && value != Codex {
+			return ErrWorkspace{"没有这个 AI 助手"}
+		}
+		if err := s.setFlow(func(f *Flow) { f.Executor = value }); err != nil {
+			return err
+		}
+		_, _ = s.wizardProfile(ctx)
+		return nil
+	}
+	return ErrWorkspace{"这一步不用选"}
+}
+
+// act runs a step's extra button or a failure's fix button.
+func (s *Service) act(ctx context.Context, a ActionRequest) error {
+	switch a.Value {
+	case "open_login_items", "open_files_settings", "open_notifications":
+		if s.cfg.GUI == nil {
+			return errNoGUI
+		}
+		pane := map[string]SettingsPane{"open_login_items": PaneLoginItems, "open_files_settings": PaneFilesAndFolders,
+			"open_notifications": PaneNotifications}[a.Value]
+		return s.cfg.GUI.OpenSettings(ctx, pane)
+	}
+	switch a.Step {
+	case stepMove:
+		if a.Value == "skipmove" {
+			return s.state.update(func(p *persisted) { p.Settings.SkipMove = true })
+		}
+	case stepInstall:
+		switch a.Value {
+		case "install":
+			s.goCheck(stepInstall, func(ctx context.Context) {
+				s.installing.Store(true)
+				defer s.installing.Store(false)
+				r := s.install(ctx)
+				r.At = s.nowMs()
+				_ = s.record(stepInstall, r)
+			})
+			return nil
+		case "pick":
+			return s.pickExecutable(ctx)
+		}
+	case stepLogin:
+		return s.loginAction(ctx, a.Value)
+	case stepPick:
+		switch a.Value {
+		case "pick":
+			return s.pickFolder()
+		case "plain":
+			return s.reanalyse(a.Args["plain"] == "1")
+		case "add":
+			return s.addPending(ctx, a.Args["name"], a.Args["branch"])
+		case "cancel":
+			s.cancelPending()
+			return nil
+		}
+	case stepTest:
+		switch a.Value {
+		case "seen":
+			return s.seen(ctx)
+		case "not_seen":
+			s.notSeen(ctx)
+			return nil
+		case "restart":
+			s.restartTrial(ctx)
+			return nil
+		}
+	case stepDone:
+		if a.Value == "finish" {
+			return s.setFlow(func(f *Flow) { *f = Flow{} })
+		}
+	}
+	if channel, id, ok := splitChannelKey(a.Step); ok && s.chans[channel] != nil {
+		switch a.Value {
+		case "yes":
+			return s.confirmBinding(ctx, channel)
+		case "no":
+			return s.chans[channel].Reject(ctx)
+		}
+		return s.chans[channel].Act(ctx, id, a.Value)
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+func (s *Service) pickExecutable(ctx context.Context) error {
+	if s.cfg.GUI == nil {
+		return errNoGUI
+	}
+	ex := s.flow().Executor
+	s.goCheck(stepInstall, func(ctx context.Context) {
+		path, err := s.cfg.GUI.PickExecutable(ctx)
+		if err != nil {
+			return
+		}
+		_ = s.state.update(func(p *persisted) {
+			if p.Chosen == nil {
+				p.Chosen = map[string]string{}
+			}
+			p.Chosen[ex] = path
+		})
+		r := s.checkInstall(ctx)
+		r.At = s.nowMs()
+		_ = s.record(stepInstall, r)
+	})
+	return nil
+}
+
+func (s *Service) loginAction(ctx context.Context, v string) error {
+	p, err := s.wizardProfile(ctx)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return ErrWorkspace{"先装好 AI 助手"}
+	}
+	switch v {
+	case "login":
+		if err := s.StartLogin(p.Executor, p.CLIPath); err != nil {
+			s.logf("start login: %v", err)
+			_ = s.record(stepLogin, Result{At: s.nowMs(), Items: chain([][2]string{{"login", "已登录"}}, 0, Fail, "login_start_failed")})
+			return nil
+		}
+		return s.forget(stepLogin)
+	case "use_ide", "ide_off":
+		if p.Executor != Kiro || s.cfg.IDELogin == nil {
+			return ErrWorkspace{"这台 Mac 上用不了 Kiro IDE 的登录"}
+		}
+		if err := s.state.update(func(st *persisted) { st.Settings.KiroIDELogin = v == "use_ide" }); err != nil {
+			return err
+		}
+		if v == "use_ide" {
+			return s.Check(stepLogin)
+		}
+		return nil
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+// requestNotifications is 「提醒我」: only now does the GUI process ask
+// macOS for permission.
+func (s *Service) requestNotifications(ctx context.Context) error {
+	if s.cfg.GUI == nil {
+		return errNoGUI
+	}
+	granted, err := s.cfg.GUI.RequestNotifications(ctx)
+	if err != nil {
+		return err
+	}
+	return s.state.update(func(p *persisted) { p.Notify = NotifyState{Asked: true, Granted: granted} })
+}
+
+func (s *Service) flowAction(ctx context.Context, a ActionRequest) error {
+	switch a.Value {
+	case "add_channel":
+		ch := a.Args["channel"]
+		if ch != "" && s.chans[ch] == nil {
+			return ErrWorkspace{"没有这个聊天工具"}
+		}
+		return s.setFlow(func(f *Flow) { *f = Flow{Adding: true, Channel: ch} })
+	case "setup_executor":
+		ex := a.Args["executor"]
+		if ex != Kiro && ex != Codex {
+			return ErrWorkspace{"没有这个 AI 助手"}
+		}
+		return s.setFlow(func(f *Flow) { *f = Flow{ExecutorOnly: true, Executor: ex} })
+	case "back":
+		lines, err := s.Lines(ctx)
+		if err != nil {
+			return err
+		}
+		if len(lines) == 0 {
+			return ErrWorkspace{"还没有配置完成的线路"}
+		}
+		return s.setFlow(func(f *Flow) { *f = Flow{} })
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+func (s *Service) settings(ctx context.Context, args map[string]string) error {
+	if v, ok := args["intake"]; ok {
+		if v != "open" && v != "paused" {
+			return ErrWorkspace{"接单开关只有开和关"}
+		}
+		if _, err := s.tasks.SetIntake(ctx, task.IntakeInput{Paused: v == "paused", Source: task.IntakeFromSetup}); err != nil {
+			return err
+		}
+	}
+	if pid, ok := args["profile"]; ok {
+		id, err := strconv.ParseInt(pid, 10, 64)
+		if err != nil {
+			return ErrWorkspace{"没有这个配置"}
+		}
+		if err := s.SetModel(ctx, id, args["model"], args["effort"]); err != nil {
+			return err
+		}
+	}
+	if v, ok := args["refresh_models"]; ok {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return ErrWorkspace{"没有这个配置"}
+		}
+		p, err := s.profile(ctx, id)
+		if err != nil {
+			return err
+		}
+		s.goCheck("models/"+v, func(ctx context.Context) {
+			models, err := s.ListModels(ctx, p.CLIPath)
+			if err != nil {
+				s.logf("list models: %v", err)
+				return
+			}
+			s.mu.Lock()
+			s.models[v] = models
+			s.mu.Unlock()
+		})
+	}
+	var bad bool
+	err := s.state.update(func(p *persisted) {
+		if v, ok := args["notify_chat"]; ok {
+			id, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || !s.hasEffective(ctx, id) {
+				bad = true
+				return
+			}
+			p.Settings.NotifyBinding = id
+		}
+		for name, dst := range map[string]*bool{"ide_push": &p.Settings.IDEPush, "daily_status": &p.Settings.DailyStatus,
+			"lark_menu": &p.Settings.LarkMenu} {
+			if v, ok := args[name]; ok {
+				*dst = v == "1"
+			}
+		}
+	})
+	if bad {
+		return ErrWorkspace{"没有这个私聊"}
+	}
+	return err
+}
+
+func (s *Service) workspaceAction(ctx context.Context, args map[string]string) error {
+	id, _ := strconv.ParseInt(args["id"], 10, 64)
+	switch args["op"] {
+	case "pick":
+		return s.pickFolder()
+	case "plain_pending":
+		return s.reanalyse(args["plain"] == "1")
+	case "add":
+		return s.addPending(ctx, args["name"], args["branch"])
+	case "cancel":
+		s.cancelPending()
+		return nil
+	case "rename":
+		return s.RenameWorkspace(ctx, id, args["name"])
+	case "remove":
+		return s.RemoveWorkspace(ctx, id)
+	case "plain":
+		return s.SetTreatAsPlain(ctx, id, args["plain"] == "1", args["branch"])
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+func (s *Service) lineAction(ctx context.Context, args map[string]string) error {
+	id, _ := strconv.ParseInt(args["id"], 10, 64)
+	switch args["op"] {
+	case "switch":
+		return s.switchExecutor(ctx, id, args["executor"])
+	case "cancel_switch":
+		d, err := s.switchDraft(ctx, id)
+		if err != nil || d == nil {
+			return err
+		}
+		_ = s.forget(switchKey(id))
+		return s.CancelDraft(ctx, d.ID)
+	case "repair":
+		return s.repairLine(ctx, id)
+	case "verify":
+		s.verifyMissing(id)
+		return nil
+	case "detect":
+		return s.Check(stepAI)
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
