@@ -29,6 +29,10 @@ const msgSandboxUnconfirmed = "这一步没有执行：Kiro 的本地命令沙�
 
 var effortWarning = regexp.MustCompile(`failed to set effort '[^']*'.*\(offers: ([^)]*)\)`)
 
+// loadSessionFailed is the stderr line of kiro-cli 3.8.2 when --resume-id
+// names a session it cannot load (testdata/stderr-resume-missing.txt).
+var loadSessionFailed = regexp.MustCompile(`load_session failed`)
+
 // RunReport runs one round's run and also returns what only Kiro reports.
 // The checks before the start, in order: the request; the version
 // (VersionUnverified); the IDE login sync, when enabled; kiro-cli whoami
@@ -240,6 +244,7 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	}()
 	var stderrMu sync.Mutex
 	var offers []string
+	loadFailed := false
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
@@ -247,6 +252,11 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 			if m := effortWarning.FindSubmatch(line); m != nil {
 				stderrMu.Lock()
 				offers = splitOffers(string(m[1]))
+				stderrMu.Unlock()
+			}
+			if loadSessionFailed.Match(line) {
+				stderrMu.Lock()
+				loadFailed = true
 				stderrMu.Unlock()
 			}
 		})
@@ -269,6 +279,7 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	<-stderrDone
 	stderrMu.Lock()
 	rep.EffortOffers = offers
+	resumeLost := loadFailed
 	stderrMu.Unlock()
 
 	res := executor.Result{SessionID: st.sessionID, Reply: st.reply(), Test: st.test, Credits: st.credits}
@@ -283,6 +294,9 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 		res.Outcome, res.ErrorCode = executor.Failed, errorCode(st.failed)
 		if st.failed.Stage == "auth" {
 			res.NeedsOwner = executor.LoginExpired
+		}
+		if resumeFailed(st.failed, req.SessionID, resumeLost) {
+			res.ErrorCode = ErrResumeFailed
 		}
 	case st.finished == nil || st.finished.Status != "success":
 		res.Outcome, res.ErrorCode = executor.Failed, ErrNoResult
@@ -311,6 +325,14 @@ func errorCode(e *runError) string {
 	default:
 		return ErrKiro
 	}
+}
+
+// resumeFailed reports a run that could not load the --resume-id session.
+// kiro-cli 3.8.2 (testdata/stream-resume-missing.jsonl) ends such a run
+// before any turn with runError stage "init", message "Session '<id>' not
+// found", and "ACP load_session failed" on stderr.
+func resumeFailed(e *runError, session string, loadFailed bool) bool {
+	return session != "" && e.Stage == "init" && (loadFailed || strings.Contains(e.Message, session))
 }
 
 func splitOffers(s string) []string {

@@ -79,6 +79,13 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	if real, err := filepath.EvalSymlinks(l.copy); err != nil || real != l.copy {
 		return executor.Result{}, fmt.Errorf("codexapp: copy %s is missing or not a real path", l.copy)
 	}
+	// app-server reads a localImage itself, outside the sandbox: only the
+	// task's inbox may be named.
+	for _, img := range req.Images {
+		if l.inbox == "" || filepath.Clean(img) != img || !strings.HasPrefix(img, l.inbox+"/") {
+			return executor.Result{}, fmt.Errorf("codexapp: image %q is not in the task's inbox", img)
+		}
+	}
 	entries := l.entries()
 	seen := map[string]bool{}
 	for _, en := range entries {
@@ -217,10 +224,11 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		return res, nil
 	}
 
-	params := map[string]any{
-		"threadId": r.threadID,
-		"input":    []map[string]any{{"type": "text", "text": r.req.Prompt, "text_elements": []any{}}},
+	input := []map[string]any{{"type": "text", "text": r.req.Prompt, "text_elements": []any{}}}
+	for _, img := range r.req.Images {
+		input = append(input, map[string]any{"type": "localImage", "path": img})
 	}
+	params := map[string]any{"threadId": r.threadID, "input": input}
 	if r.e.Effort != "" {
 		params["effort"] = r.e.Effort
 	}

@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/task"
 )
@@ -101,10 +103,15 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		}
 	}
 	spent := elapsed(r, s.now())
+	reply := e.reply
+	var notSent []attachments.Refusal
+	if state == CardDone && reply != "" && s.cfg.Attachments != nil {
+		reply, notSent = s.sendFiles(ctx, t, chat, roundID, card, reply)
+	}
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, TaskID: t.ID, Number: t.Number, RoundID: roundID, Executor: t.Executor,
-		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: e.reply, Files: files, Git: git, Test: e.test,
-		Proxies: r.Proxies, Skipped: r.Declined, PutBack: putBack, Reason: reason, ErrorCode: e.errorCode, Kept: true,
-		Notes: m.notes, Elapsed: spent, Credits: r.Credits})
+		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
+		Proxies: r.Proxies, Skipped: r.Declined, PutBack: putBack, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
+		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits})
 	if spent <= reminderAfter || r.Reason == task.ReasonCancelled {
 		return
 	}
@@ -113,7 +120,26 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		s.logf("scheduler: reminder card of #%d: %v", t.Number, err)
 	}
 	s.notify(ctx, Reminder{Chat: chat, CardID: rem, TaskID: t.ID, Number: t.Number, RoundID: roundID, Done: state == CardDone,
-		Conclusion: firstLine(e.reply), Reason: reason, ErrorCode: e.errorCode})
+		Conclusion: firstLine(reply), Reason: reason, ErrorCode: e.errorCode})
+}
+
+// sendFiles sends the files a done round's reply names (design「附件」) as
+// replies under its task card, from the task's copy or inbox only, and
+// returns the reply without those lines and the files not sent. It runs
+// before the task's next round starts, so no executor process changes the
+// copy meanwhile.
+func (s *Scheduler) sendFiles(ctx context.Context, t task.TaskInfo, chat Chat, roundID, card int64, reply string) (string, []attachments.Refusal) {
+	replyTo := ""
+	if card != 0 {
+		replyTo, _ = s.store.CardPlatformID(ctx, card) // "" until delivered: the files go as new messages
+	}
+	res, err := s.cfg.Attachments.Send(ctx, attachments.SendJob{Channel: chat.Channel, ChatID: chat.ChatID, TaskID: t.ID,
+		Number: t.Number, RoundID: roundID, Copy: t.CopyPath, Inbox: s.dataPath("inbox", strconv.FormatInt(t.Number, 10)),
+		ReplyTo: replyTo, Reply: reply})
+	if err != nil {
+		s.logf("scheduler: files of #%d: %v", t.Number, err)
+	}
+	return res.Reply, res.NotSent
 }
 
 // endedCards shows rounds that ended without a run of this instance (a

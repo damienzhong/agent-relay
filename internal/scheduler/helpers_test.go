@@ -135,6 +135,23 @@ func (r *recorder) taskCards(round int64) []TaskCard {
 	return out
 }
 
+// approvalCardOf waits for the approval card intent of approval id:
+// pendingApproval sees the card row registered, which comes just before
+// the intent.
+func (f *fixture) approvalCardOf(id int64) ApprovalCard {
+	f.t.Helper()
+	var c ApprovalCard
+	f.eventually(fmt.Sprintf("the approval card of approval %d", id), func() bool {
+		for _, ac := range f.rec.approvalCards() {
+			if ac.ApprovalID == id {
+				c = ac
+			}
+		}
+		return c.ApprovalID == id
+	})
+	return c
+}
+
 func (r *recorder) approvalCards() []ApprovalCard {
 	var out []ApprovalCard
 	for _, n := range r.intents() {
@@ -306,6 +323,7 @@ type fixture struct {
 	reaped atomic.Int64
 	seq    atomic.Int64
 	chans  map[int64]im.ID
+	att    Attachments // nil unless withFiles
 }
 
 // The two bindings and their lines.
@@ -394,7 +412,8 @@ func (f *fixture) newScheduler() *Scheduler {
 		f.t.Fatal(err)
 	}
 	s, err := New(Config{Store: f.store, Executors: f.reg, Notifier: f.rec, PushProxy: &pushproxy.Proxy{Store: f.store}, PutBack: pb,
-		AppData: f.app, Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
+		Attachments: f.att,
+		AppData:     f.app, Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
 		Reap: func(int, time.Time) error { f.reaped.Add(1); return nil }})
 	if err != nil {
 		f.t.Fatal(err)

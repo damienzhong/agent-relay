@@ -7,9 +7,10 @@ import (
 )
 
 type chatState struct {
-	currentTaskID int64
-	newTaskNext   bool
-	workspaceID   int64
+	currentTaskID  int64
+	newTaskNext    bool
+	workspaceID    int64
+	workspaceMoved bool // the current workspace was removed; the next message's reply says where the chat is now
 }
 
 // loadChat returns the chat's state, creating the row on first use with
@@ -22,10 +23,22 @@ func loadChat(ctx context.Context, tx *sql.Tx, bindingID, now int64) (chatState,
 	}
 	var c chatState
 	var taskID, wsID sql.NullInt64
-	err := tx.QueryRowContext(ctx, `SELECT current_task_id, new_task_next, current_workspace_id FROM chat_state WHERE binding_id=?`,
-		bindingID).Scan(&taskID, &c.newTaskNext, &wsID)
+	err := tx.QueryRowContext(ctx, `SELECT current_task_id, new_task_next, current_workspace_id, workspace_moved FROM chat_state
+		WHERE binding_id=?`, bindingID).Scan(&taskID, &c.newTaskNext, &wsID, &c.workspaceMoved)
 	c.currentTaskID, c.workspaceID = taskID.Int64, wsID.Int64
 	return c, err
+}
+
+// consumeWorkspaceMoved clears the "current workspace was removed" mark
+// with a conditional update: only one message's reply tells the owner.
+func consumeWorkspaceMoved(ctx context.Context, tx *sql.Tx, bindingID, now int64) (bool, error) {
+	res, err := tx.ExecContext(ctx, `UPDATE chat_state SET workspace_moved=0, updated_at=? WHERE binding_id=? AND workspace_moved=1`,
+		now, bindingID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 type workspaceRow struct {
@@ -105,8 +118,9 @@ func (s *Store) SwitchWorkspace(ctx context.Context, in CommandInput, workspaceI
 		if _, err := loadChat(ctx, tx, in.BindingID, now); err != nil {
 			return "", nil, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=?, new_task_next=1, updated_at=? WHERE binding_id=?`,
-			workspaceID, now, in.BindingID)
+		// The owner chose a workspace: the note about a removed one is moot.
+		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=?, new_task_next=1, workspace_moved=0, updated_at=?
+			WHERE binding_id=?`, workspaceID, now, in.BindingID)
 		return ResultApplied, nil, err
 	})
 }
@@ -142,7 +156,8 @@ func (s *Store) command(ctx context.Context, dedupKey string, fn func(tx *sql.Tx
 // RemoveWorkspace marks the workspace removed (copies and branches stay).
 // Its tasks can no longer continue or put back. Chats whose current
 // workspace it was move to the first remaining workspace with the "next
-// message opens a new task" flag set.
+// message opens a new task" flag set, and marked so that the next
+// message's reply says the workspace changed (Intake.WorkspaceMoved).
 func (s *Store) RemoveWorkspace(ctx context.Context, workspaceID int64) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.nowMs()
@@ -151,7 +166,7 @@ func (s *Store) RemoveWorkspace(ctx context.Context, workspaceID int64) error {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=(SELECT MIN(id) FROM workspace WHERE removed_at IS NULL),
-			new_task_next=1, updated_at=? WHERE current_workspace_id=?`, now, workspaceID)
+			new_task_next=1, workspace_moved=1, updated_at=? WHERE current_workspace_id=?`, now, workspaceID)
 		return err
 	})
 }

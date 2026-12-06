@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/policy"
 )
 
@@ -284,6 +285,45 @@ func TestPushSteerThenDecline(t *testing.T) {
 	}
 	r := finish(t, h, p)
 	if len(r.res.Undelivered) != 0 {
+		t.Errorf("undelivered %q", r.res.Undelivered)
+	}
+}
+
+// The owner declined, or the approval expired: the scheduler's decline
+// carries the words Kiro's continuation gets (kiro.DeclinedPrompt), and
+// Codex hears them with turn/steer in the request's turn before the
+// decline is sent (design「确认请求」).
+func TestOwnerDeclineSteersBeforeDecline(t *testing.T) {
+	h := newHarness(t, executor.WorkspaceGit)
+	j := newJudges()
+	h.judge = j.judge
+	h.start("")
+	p := h.f.next()
+	h.begin(p)
+	p.send(approvalLine(t, h.basic, methodCommandApproval, 2).raw) // git branch -D
+	c := j.next(t)
+	msg := kiro.DeclinedPrompt("删除副本以外的数据或分支（git branch）")
+	c.reply <- executor.Judgement{Verdict: executor.Decline, Message: msg}
+	steer := p.expect("turn/steer")
+	var sp struct {
+		ThreadID       string `json:"threadId"`
+		ExpectedTurnID string `json:"expectedTurnId"`
+		Input          []struct {
+			Type, Text string
+		} `json:"input"`
+	}
+	json.Unmarshal(steer.Params, &sp)
+	if sp.ThreadID != "00000000-0000-0000-0000-000000000001" || sp.ExpectedTurnID != "00000000-0000-0000-0000-000000000002" ||
+		len(sp.Input) != 1 || sp.Input[0].Type != "text" || sp.Input[0].Text != msg ||
+		!strings.HasPrefix(msg, "主人没有同意：") || !strings.HasSuffix(msg, "并在结果里说明哪一步没做。") {
+		t.Errorf("turn/steer %s", steer.Params)
+	}
+	p.quiet(300 * time.Millisecond) // the decline waits for the steer
+	p.reply(steer, `{"turnId":"00000000-0000-0000-0000-000000000002"}`)
+	if d := decision(t, p.expectReply("3")); d != "decline" {
+		t.Errorf("decision %q", d)
+	}
+	if r := finish(t, h, p); len(r.res.Undelivered) != 0 {
 		t.Errorf("undelivered %q", r.res.Undelivered)
 	}
 }

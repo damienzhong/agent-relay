@@ -49,6 +49,10 @@ type Intake struct {
 	RoundState  string // RoundAccepted or RoundQueued
 	RunID       int64  // pending run of an accepted round; 0 when queued
 	PauseReason string // with ErrLinePaused
+	// WorkspaceMoved: the chat's current workspace was removed before this
+	// message and the chat moved to the first remaining one; this
+	// message's reply says so (once: the mark is consumed here).
+	WorkspaceMoved bool
 }
 
 // Submit routes a message inside one transaction (design「入站路由」, last
@@ -89,6 +93,18 @@ func submitTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, n
 	if err != nil {
 		return Intake{}, nil, err
 	}
+	moved := false
+	if chat.workspaceMoved {
+		if moved, err = consumeWorkspaceMoved(ctx, tx, in.BindingID, now); err != nil {
+			return Intake{}, nil, err
+		}
+	}
+	out, outcome, err := routeTx(ctx, tx, eventID, in, chat, now)
+	out.WorkspaceMoved = moved
+	return out, outcome, err
+}
+
+func routeTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, chat chatState, now int64) (Intake, error, error) {
 	ln, refusal, err := intakeGate(ctx, tx, in.BindingID)
 	if err != nil || refusal != nil {
 		return Intake{Result: ResultRefused, PauseReason: ln.pauseReason}, refusal, err

@@ -17,8 +17,14 @@ import (
 const ProfileName = "agentrelay"
 
 // Features are the feature flags every run turns off (design「Codex 执行器」
-// 配置), checked in config/read as features.<name> = false.
-var Features = []string{"hooks", "plugins", "apps", "browser_use", "computer_use", "image_generation", "memories"}
+// 配置), checked in config/read as features.<name> = false. view_image is
+// the view_image tool: app-server reads the file itself, outside the
+// sandbox and without an approval request, so it is off and the owner's
+// images go to the turn as localImage input instead (design「附件」).
+// experimentalFeature/list of 0.174.0 lists it as view_image, enabled by
+// default; --config features.view_image=false shows in config/read as
+// config.features.view_image = false (verification/task-13-v4.md).
+var Features = []string{"hooks", "plugins", "apps", "browser_use", "computer_use", "image_generation", "memories", "view_image"}
 
 // CredentialPaths are the credential locations, relative to the owner's
 // home, that the permission profile denies. They are the credential

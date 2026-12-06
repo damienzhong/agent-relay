@@ -61,8 +61,8 @@ func TestProxyPushOnlyTaskBranch(t *testing.T) {
 			if js := run.judgements(); len(js) == 0 || js[0].Verdict != executor.Decline || js[0].Paused {
 				t.Fatalf("push to main: %+v", js)
 			}
-			cards := f.rec.approvalCards()
-			if len(cards) != 1 || cards[0].Push == nil || cards[0].Push.Branch != tk.Branch || cards[0].Push.Remote != "origin" {
+			card := f.approvalCardOf(a.ID)
+			if cards := f.rec.approvalCards(); len(cards) != 1 || card.Push == nil || card.Push.Branch != tk.Branch || card.Push.Remote != "origin" {
 				t.Fatalf("approval cards %+v", cards)
 			}
 			f.approve(chatA, a, true)

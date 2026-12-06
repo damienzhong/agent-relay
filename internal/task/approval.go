@@ -33,9 +33,13 @@ const (
 
 // ApprovalInput is an "ask first" action reported by a running run.
 type ApprovalInput struct {
-	RunID             int64
-	RuleID            string
-	Summary           string // redacted target description
+	RunID   int64
+	RuleID  string
+	Summary string // redacted target description, shown on the approval card
+	// AuditTarget is what approval_requested records: Summary with
+	// programs outside the known list written as 其他程序 (design「审计」).
+	// Empty records Summary.
+	AuditTarget       string
 	Proxied           bool   // push or PR that PushProxy runs after approval
 	ExecutorRequestID string // Codex JSON-RPC id
 	ExecutorItemID    string // Codex itemId
@@ -108,8 +112,12 @@ func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (Requeste
 		if err := touch(ctx, tx, taskID, now); err != nil {
 			return err
 		}
+		target := in.AuditTarget
+		if target == "" {
+			target = in.Summary
+		}
 		return auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditApprovalRequested, RoundID: roundID, RunID: in.RunID,
-			Level: "ask", RuleID: in.RuleID, Target: in.Summary})
+			Level: "ask", RuleID: in.RuleID, Target: target})
 	})
 	return out, err
 }

@@ -139,8 +139,7 @@ func flowApproveAndGrant(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	r := f.followUp(t2, "装依赖再上传", c.ch == "dingtalk")
 	l := f.started(c.ex)
 	a := f.pendingApproval(t2.ID)
-	cards := f.rec.approvalCards()
-	last := cards[len(cards)-1]
+	last := f.approvalCardOf(a.ID)
 	checkf(t, last.ApprovalID == a.ID && last.State == "pending" && last.RuleID == "ask.dependency" && last.Push == nil, "approval card %+v", last)
 	f.settled(c, l)
 	f.decide(c, a, true, false)

@@ -51,7 +51,14 @@ func (s *Scheduler) plainDir(number int64) string {
 // plain: clone and base) and restores it otherwise (rebuilt when it was
 // cleaned). It returns an error code for the card when it fails.
 func (s *Scheduler) prepare(ctx context.Context, info task.RunInfo) (prepared, string, error) {
+	// The daily cleanup may be removing this copy: wait for it, then read
+	// the copy's state again (cleaned means rebuild).
+	unlock := s.lockCopy(info.Task.ID)
+	defer unlock()
 	t, w := info.Task, info.Workspace
+	if fresh, err := s.store.Task(ctx, t.ID); err == nil {
+		t.CopyState, t.CopyPath = fresh.CopyState, fresh.CopyPath
+	}
 	p := prepared{inbox: s.dataPath("inbox", strconv.FormatInt(t.Number, 10))}
 	if err := os.MkdirAll(p.inbox, 0o700); err != nil {
 		return p, ErrCopyFailed, err

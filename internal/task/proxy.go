@@ -76,13 +76,15 @@ func (s *Store) FinishProxy(ctx context.Context, proxyID int64, succeeded bool, 
 	})
 }
 
+// auditProxy appends proxy_executed. The branch is written as ar/<n>: its
+// summary comes from the owner's first message (design「审计」).
 func auditProxy(ctx context.Context, tx *sql.Tx, now, proxyID int64, state string) error {
-	var taskID, roundID int64
-	var kind, remote, branch string
-	if err := tx.QueryRowContext(ctx, `SELECT task_id, round_id, kind, remote, branch FROM proxy_action WHERE id=?`, proxyID).
-		Scan(&taskID, &roundID, &kind, &remote, &branch); err != nil {
+	var taskID, roundID, number int64
+	var kind, remote string
+	if err := tx.QueryRowContext(ctx, `SELECT p.task_id, p.round_id, p.kind, p.remote, t.number FROM proxy_action p
+		JOIN task t ON t.id = p.task_id WHERE p.id=?`, proxyID).Scan(&taskID, &roundID, &kind, &remote, &number); err != nil {
 		return err
 	}
 	return auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditProxyExecuted, RoundID: roundID,
-		Target: kind + " " + remote + " " + branch, Decision: state})
+		Target: fmt.Sprintf("%s %s ar/%d", kind, remote, number), Decision: state})
 }

@@ -175,7 +175,7 @@ func message(ev im.Event, q *Quote) Action {
 		}
 	}
 	if n, rest, ok := leadingNumber(text); ok {
-		if rest == "" && !files {
+		if trimEnd(rest) == "" && !files {
 			return Action{Kind: Usage, Word: "#"}
 		}
 		return Action{Kind: Message, Number: n, Text: rest}
@@ -189,11 +189,21 @@ func message(ev im.Event, q *Quote) Action {
 	return Action{Kind: Message, Text: text}
 }
 
-// command parses a "/" command; ok is false for text that is not one.
+// command parses a "/" command; ok is false for text that is not one. The
+// command word is compared ignoring case and a trailing full stop or
+// exclamation mark ("/Status。"); so are the arguments of /ws and /use,
+// but not the content of /new.
 func command(text string, files bool) (Action, bool) {
 	name, arg := text, ""
 	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
 		name, arg = text[:i], strings.TrimSpace(text[i:])
+	}
+	if arg == "" {
+		name = trimEnd(name)
+	}
+	switch strings.ToLower(name) {
+	case "/ws", "/use":
+		arg = trimEnd(arg)
 	}
 	switch strings.ToLower(name) {
 	case "/new":
@@ -243,8 +253,10 @@ var words = map[string]Action{
 	"都保留现在的": {Kind: Choose, Choice: ChoiceMine},
 }
 
-// word parses a command word, alone or with "#n" before or after it.
+// word parses a command word, alone or with "#n" before or after it,
+// ignoring white space and a trailing full stop or exclamation mark.
 func word(text string, q *Quote) (Action, bool) {
+	text = trimEnd(text)
 	if text == "帮助" {
 		return Action{Kind: Help}, true
 	}
@@ -295,7 +307,12 @@ func normalize(s string) string {
 		}
 		b.WriteRune(unicode.To(unicode.LowerCase, r))
 	}
-	return strings.TrimRight(b.String(), "。.！!")
+	return trimEnd(b.String())
+}
+
+// trimEnd drops trailing white space, full stops and exclamation marks.
+func trimEnd(s string) string {
+	return strings.TrimRightFunc(s, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("。.！!", r) })
 }
 
 // leadingNumber splits "#12 内容" into 12 and "内容".

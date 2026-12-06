@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/task"
 )
 
@@ -100,6 +102,46 @@ func TestResumeFailureStartsFreshSession(t *testing.T) {
 	end := f.endCard(r)
 	if len(end.Notes) != 1 || end.Notes[0] != NoteResumeLost {
 		t.Errorf("notes %v", end.Notes)
+	}
+}
+
+// TestKiroReplayResumeFailureStartsFresh: after a restart the interrupted
+// Kiro round is replayed with --resume-id; when kiro-cli cannot load that
+// session (kiro.ErrResumeFailed, recorded from the real kiro-cli) the
+// round starts a new session on the same copy, keeps the replay prompt and
+// says so on the card (design「重启恢复」).
+func TestKiroReplayResumeFailureStartsFresh(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.send(f.text(chatA, "第一轮"))
+	first := f.started(task.Kiro)
+	t1 := f.taskOf(f.lastRound(chatA))
+	f.waitRound(t1.LatestRoundID, task.RoundDone)
+	f.exec[task.Kiro].then(hold(nil))
+	r := f.followUp(t1, "第二轮", false)
+	f.started(task.Kiro)
+	f.exec[task.Kiro].then(func(l *live) executor.Result {
+		return executor.Result{Outcome: executor.Failed, ErrorCode: kiro.ErrResumeFailed}
+	})
+	f.restart()
+	replay := f.started(task.Kiro)
+	fresh := f.started(task.Kiro)
+	if replay.req.SessionID == "" || !strings.HasPrefix(replay.req.Prompt, task.ReplayNote) {
+		t.Errorf("replay %+v", replay.req)
+	}
+	if fresh.req.SessionID != "" || fresh.req.Prompt != replay.req.Prompt || fresh.req.CopyPath != first.req.CopyPath {
+		t.Errorf("fresh %+v after replay %+v", fresh.req, replay.req)
+	}
+	f.waitRound(r, task.RoundDone)
+	if got := f.str(`SELECT state || '/' || error_code FROM run WHERE id=?`, replay.req.Run); got != "failed/"+kiro.ErrResumeFailed {
+		t.Errorf("replayed run %s", got)
+	}
+	end := f.endCard(r)
+	found := false
+	for _, n := range end.Notes {
+		found = found || n == NoteResumeLost
+	}
+	if !found {
+		t.Errorf("notes %v lack %s", end.Notes, NoteResumeLost)
 	}
 }
 

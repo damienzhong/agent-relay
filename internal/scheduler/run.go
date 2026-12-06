@@ -7,8 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/im"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -147,9 +150,10 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		s.failPending(db, rs, ErrCopyFailed)
 		return
 	}
+	prompt, images := s.prompt(ctx, rs)
 	req := executor.Request{
 		Task: info.Task.Number, Run: rs.id, CopyPath: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
-		Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: s.prompt(ctx, rs),
+		Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: prompt, Images: images,
 		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
 			Lang: s.cfg.Lang, DataDir: s.cfg.AppData, ObjectDir: p.objectDir},
 		Model: info.Model, Effort: info.Effort,
@@ -216,28 +220,37 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 // restart note for a replay), or for a Kiro continuation the owner's
 // decision (and PushProxy's result for an approved push). The first run of
 // a round also gets messages Codex never received in the last round and
-// the paths of the owner's files.
-func (s *Scheduler) prompt(ctx context.Context, rs *runState) string {
+// the paths of the owner's files, which are moved into the task's inbox
+// now (design「附件」: 下载在轮次启动前完成); images is the owner's images
+// among them (Codex localImage).
+func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, images []string) {
 	info := rs.info
 	db := context.WithoutCancel(ctx)
 	if info.Kind == task.RunKindApprovalContinue {
-		return s.continuePrompt(ctx, rs)
+		return s.continuePrompt(ctx, rs), nil
 	}
-	prompt := info.Prompt
+	prompt = info.Prompt
 	if msgs := s.takeUndelivered(info.Task.ID); len(msgs) > 0 {
 		prompt = strings.Join(msgs, "\n") + "\n\n" + prompt
 	}
-	if refs := decodeAttachments(info.Attachments); len(refs) > 0 && s.cfg.Attachments != nil {
-		paths, err := s.cfg.Attachments.Receive(db, AttachmentJob{Chat: rs.chat, TaskID: info.Task.ID, Number: info.Task.Number,
-			RoundID: info.RoundID, Refs: refs, Inbox: rs.copy.inbox})
-		if err != nil {
-			s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
-		}
-		for _, p := range paths {
-			prompt += "\n主人发来了文件：" + p + "（只读）"
+	if info.Attachments == "" || s.cfg.Attachments == nil {
+		return prompt, nil
+	}
+	rec, err := s.cfg.Attachments.Receive(db, attachments.ReceiveJob{Channel: rs.chat.Channel, TaskID: info.Task.ID,
+		Number: info.Task.Number, RoundID: info.RoundID, Inbox: rs.copy.inbox, Manifest: info.Attachments})
+	if err != nil {
+		s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
+	}
+	for _, f := range rec.Files {
+		prompt += "\n主人发来了文件：" + f.Path + "（只读）"
+		if f.Kind == im.AttachmentImage {
+			images = append(images, f.Path)
 		}
 	}
-	return prompt
+	for _, r := range rec.Refused {
+		prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
+	}
+	return prompt, images
 }
 
 func (s *Scheduler) takeUndelivered(taskID int64) []string {
@@ -264,9 +277,10 @@ func (s *Scheduler) failPending(ctx context.Context, rs *runState, code string) 
 
 // resumeFailed reports whether an executor error code means the session
 // to resume is gone (design「重启恢复」: start a new session on the same
-// copy instead).
+// copy instead): Codex thread/resume failed, or kiro-cli could not load
+// the --resume-id session.
 func resumeFailed(code string) bool {
-	return code == codexapp.CodeResume
+	return code == codexapp.CodeResume || code == kiro.ErrResumeFailed
 }
 
 // finish records how the run ended. Under the task lock, so that a stop or

@@ -2,11 +2,11 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/im"
 	"agentrelay/internal/router"
 	"agentrelay/internal/task"
@@ -141,11 +141,26 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	if in.Prompt == "" && len(h.ev.Attachments) > 0 {
 		in.Prompt = attachmentOnlyPrompt
 	}
-	in.Attachments = encodeAttachments(h.ev.Attachments)
+	// The files are fetched before the message is routed: it may open a
+	// new task, which has no number (and no inbox) yet.
+	var staged attachments.Staged
+	if len(h.ev.Attachments) > 0 && h.s.cfg.Attachments != nil {
+		staged = h.s.cfg.Attachments.Stage(ctx, attachments.StageJob{Channel: h.chat.Channel, ChatID: h.chat.ChatID,
+			MessageID: h.ev.MessageID, Refs: h.ev.Attachments})
+		in.Attachments = staged.Manifest
+	}
 	in.Slug = worktree.Slug(in.Prompt)
 	out, err := h.s.store.Submit(ctx, in)
+	if out.Duplicate || out.RoundID == 0 {
+		if staged.Manifest != "" {
+			h.s.cfg.Attachments.Discard(staged.Manifest)
+		}
+	}
 	if out.Duplicate {
 		return nil
+	}
+	if out.WorkspaceMoved {
+		h.workspaceMoved(ctx)
 	}
 	switch {
 	case errors.Is(err, task.ErrIntakePaused):
@@ -175,7 +190,22 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 		return err
 	}
 	h.s.newRound(ctx, h.chat, h.ev.MessageID, out)
+	if len(staged.Refused) > 0 {
+		h.reply(ctx, Reply{Kind: ReplyFilesNotReceived, Number: out.Number, Files: staged.Refused})
+	}
 	return nil
+}
+
+// workspaceMoved tells the owner, once, that the chat's current workspace
+// was removed and which one it is now (design「当前任务和当前工作区」).
+func (h handler) workspaceMoved(ctx context.Context) {
+	r := Reply{Kind: ReplyWorkspaceMoved}
+	if c, err := h.s.store.Chat(ctx, h.chat.BindingID); err == nil && c.CurrentWorkspaceID != 0 {
+		if w, err := h.s.store.Workspace(ctx, c.CurrentWorkspaceID); err == nil && !w.Removed {
+			r.Workspace = &w
+		}
+	}
+	h.reply(ctx, r)
 }
 
 // newRound shows a round just accepted (正在做) or queued (排队中) and
@@ -340,28 +370,4 @@ func (h handler) sessions(ctx context.Context, a router.Action) error {
 		return err
 	}
 	return h.reply(ctx, Reply{Kind: ReplySessions, Text: text})
-}
-
-// encodeAttachments stores a message's attachment references on its round
-// (task.MessageInput.Attachments); decodeAttachments reads them back.
-func encodeAttachments(refs []im.Attachment) string {
-	if len(refs) == 0 {
-		return ""
-	}
-	b, err := json.Marshal(refs)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-func decodeAttachments(s string) []im.Attachment {
-	if s == "" {
-		return nil
-	}
-	var refs []im.Attachment
-	if err := json.Unmarshal([]byte(s), &refs); err != nil {
-		return nil
-	}
-	return refs
 }

@@ -3,6 +3,7 @@ package pushproxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -88,7 +89,7 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"succeeded/"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{"push origin " + branch + "/succeeded"}) {
+	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push origin ar/%d/succeeded", f.in.Number)}) {
 		t.Errorf("audit = %q", got)
 	}
 }
@@ -170,7 +171,7 @@ func TestRemoteNotConfigured(t *testing.T) {
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"failed/remote_not_configured"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{"push upstream " + f.in.Branch + "/failed"}) {
+	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push upstream ar/%d/failed", f.in.Number)}) {
 		t.Errorf("audit = %q", got)
 	}
 	cmd := f.copy.Repo.Command(f.ctx, true, nil, pushArgs("upstream", f.in.Branch)...)
@@ -301,7 +302,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"unknown/"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{"push origin " + f.in.Branch + "/unknown"}) {
+	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push origin ar/%d/unknown", f.in.Number)}) {
 		t.Errorf("audit = %q", got)
 	}
 
