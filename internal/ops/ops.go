@@ -1,0 +1,538 @@
+// Package ops sends the background's run-state notices to the
+// notification chat (design「接单开关和运行状态通知」, R10.2–R10.4, R4.3):
+// the heartbeat and 恢复在线 after a gap, the dependency check every 10
+// minutes that pauses the affected lines with dependency_missing and
+// resumes them when the dependencies are back, and the optional daily
+// status. The intake switch is internal/task and the scheduler's (tasks 2,
+// 11). Every time comes from the injected clock; ops_state keeps what has
+// to survive a restart.
+package ops
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"agentrelay/internal/im"
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// Default periods (design: every minute, every 10 minutes).
+const (
+	DefaultHeartbeat = time.Minute
+	DefaultCheck     = 10 * time.Minute
+)
+
+// offlineAfter is the heartbeat gap that counts as an interruption
+// (R10.2: more than 5 minutes).
+const offlineAfter = 5 * time.Minute
+
+// dailyHour: the daily status goes out with the first check from 9:00.
+const dailyHour = 9
+
+// Settings are the setup page settings ops reads.
+type Settings struct {
+	NotifyBinding int64 // the notification chat's binding; 0: none yet
+	DailyStatus   bool  // R10.4, off by default
+}
+
+// Lines resumes a paused line and starts the rounds that queued meanwhile
+// (*scheduler.Scheduler).
+type Lines interface {
+	ResumeLine(ctx context.Context, profileID int64) (bool, error)
+}
+
+var _ Lines = (*scheduler.Scheduler)(nil)
+
+// Config wires Ops. DB, Store, Lines and Notifier are required.
+type Config struct {
+	DB       *sql.DB
+	Store    *task.Store
+	Lines    Lines
+	Notifier scheduler.Notifier
+	// Settings returns the current setup settings; nil means no
+	// notification chat and no daily status.
+	Settings func() Settings
+	// Probe checks the dependencies; nil is a Prober with its defaults.
+	Probe Probe
+	// Requeued is scheduler.Recovery.Requeued of this start: the rounds
+	// the restart put back in the queue, for the first 恢复在线.
+	Requeued int
+	// Now is the clock (nil: time.Now); Location is where 9:00 is (nil:
+	// time.Local).
+	Now      func() time.Time
+	Location *time.Location
+	// HeartbeatEvery and CheckEvery are the periods of Run; 0 is the
+	// default.
+	HeartbeatEvery, CheckEvery time.Duration
+	// Logf gets diagnostics.
+	Logf func(format string, args ...any)
+}
+
+// Ops is safe for concurrent use; Run drives it.
+type Ops struct {
+	cfg     Config
+	db      *sql.DB
+	store   *task.Store
+	now     func() time.Time
+	loc     *time.Location
+	mu      sync.Mutex
+	started bool // the first heartbeat of this start is done
+}
+
+// New checks cfg and returns an Ops.
+func New(cfg Config) (*Ops, error) {
+	if cfg.DB == nil || cfg.Store == nil || cfg.Lines == nil || cfg.Notifier == nil {
+		return nil, errors.New("ops: DB, Store, Lines and Notifier are required")
+	}
+	if cfg.Settings == nil {
+		cfg.Settings = func() Settings { return Settings{} }
+	}
+	if cfg.Probe == nil {
+		cfg.Probe = Prober{}
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Location == nil {
+		cfg.Location = time.Local
+	}
+	if cfg.HeartbeatEvery <= 0 {
+		cfg.HeartbeatEvery = DefaultHeartbeat
+	}
+	if cfg.CheckEvery <= 0 {
+		cfg.CheckEvery = DefaultCheck
+	}
+	return &Ops{cfg: cfg, db: cfg.DB, store: cfg.Store, now: cfg.Now, loc: cfg.Location}, nil
+}
+
+// Run is app.Ops: a heartbeat and a check at once, then every
+// HeartbeatEvery and CheckEvery until ctx ends.
+func (o *Ops) Run(ctx context.Context) error {
+	o.logErr("heartbeat", o.Beat(ctx))
+	o.logErr("check", o.Check(ctx))
+	hb := time.NewTicker(o.cfg.HeartbeatEvery)
+	defer hb.Stop()
+	ck := time.NewTicker(o.cfg.CheckEvery)
+	defer ck.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-hb.C:
+			o.logErr("heartbeat", o.Beat(ctx))
+		case <-ck.C:
+			o.logErr("check", o.Check(ctx))
+		}
+	}
+}
+
+func (o *Ops) logErr(what string, err error) {
+	if err != nil && o.cfg.Logf != nil {
+		o.cfg.Logf("ops: %s: %v", what, err)
+	}
+}
+
+func (o *Ops) logf(format string, args ...any) {
+	if o.cfg.Logf != nil {
+		o.cfg.Logf(format, args...)
+	}
+}
+
+// Beat writes ops_state.heartbeat_at. When the last one is more than 5
+// minutes old (the background stopped, or the Mac slept), the
+// notification chat first gets one 恢复在线 with the gap and, after a
+// restart, the rounds put back in the queue (R10.2).
+func (o *Ops) Beat(ctx context.Context) error {
+	o.mu.Lock()
+	first := !o.started
+	o.started = true
+	o.mu.Unlock()
+	now := o.now()
+	var last sql.NullInt64
+	err := o.inTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT heartbeat_at FROM ops_state WHERE id=1`).Scan(&last); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE ops_state SET heartbeat_at=? WHERE id=1`, now.UnixMilli())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !last.Valid {
+		return nil // the first start ever
+	}
+	gap := now.Sub(time.UnixMilli(last.Int64))
+	if gap <= offlineAfter {
+		return nil
+	}
+	requeued := 0
+	if first {
+		requeued = o.cfg.Requeued
+	}
+	o.send(ctx, fmt.Sprintf("恢复在线：中断了 %s，%d 个轮次已自动重新入队", Duration(gap), requeued))
+	return nil
+}
+
+// Duration says d in minutes, hours and days.
+func Duration(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	switch {
+	case m < 60:
+		return fmt.Sprintf("%d 分钟", m)
+	case m < 24*60:
+		if m%60 == 0 {
+			return fmt.Sprintf("%d 小时", m/60)
+		}
+		return fmt.Sprintf("%d 小时 %d 分钟", m/60, m%60)
+	}
+	days, hours := m/(24*60), m%(24*60)/60
+	if hours == 0 {
+		return fmt.Sprintf("%d 天", days)
+	}
+	return fmt.Sprintf("%d 天 %d 小时", days, hours)
+}
+
+// line is an effective line with its executor's CLI.
+type line struct {
+	id          int64
+	channel     string
+	executor    task.Executor
+	cliPath     string
+	homeDir     string
+	state       string
+	pauseReason string
+}
+
+func (l line) name() string {
+	return channelNames[l.channel] + " → " + executorNames[l.executor]
+}
+
+var (
+	channelNames  = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
+	executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Codex"}
+	lineStates    = map[string]string{"active": "可以接单", "paused": "已暂停", "draft": "配置中",
+		"waiting_for_owner": "等你确认绑定", "verifying": "验通中"}
+	pauseReasons = map[string]string{
+		task.PauseLoginExpired: "执行器登录过期", task.PauseVersionUnverified: "执行器版本未经验证",
+		task.PauseGuardSelfcheckFailed: "钩子自检没通过", task.PauseConfigCheckFailed: "配置检查没通过",
+		task.PauseDependencyMissing: "依赖缺失",
+	}
+	// itemNames name the missing_key items for the owner.
+	itemNames = map[string]string{"kiro": "kiro-cli", "codex": "codex", "git": "git"}
+)
+
+func (o *Ops) lines(ctx context.Context) ([]line, error) {
+	rows, err := o.db.QueryContext(ctx, `SELECT p.id, b.channel, e.executor, e.cli_path, e.home_dir, p.line_state, COALESCE(p.pause_reason, '')
+		FROM setup_profile p JOIN binding b ON b.id = p.binding_id JOIN executor_profile e ON e.id = p.executor_profile_id
+		WHERE p.effective=1 ORDER BY b.channel, p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []line
+	for rows.Next() {
+		var l line
+		var exec string
+		if err := rows.Scan(&l.id, &l.channel, &exec, &l.cliPath, &l.homeDir, &l.state, &l.pauseReason); err != nil {
+			return nil, err
+		}
+		l.executor = task.Executor(exec)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// problems runs the probes: each effective line's executor CLI and, when
+// a git workspace is added, git. The keys are the missing_key items.
+func (o *Ops) problems(ctx context.Context, lines []line) (map[string]string, error) {
+	out := map[string]string{}
+	seen := map[string]bool{}
+	for _, l := range lines {
+		k := string(l.executor) + "\x00" + l.cliPath + "\x00" + l.homeDir
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if why := o.cfg.Probe.Executor(ctx, l.executor, l.cliPath, l.homeDir); why != "" {
+			if prev := out[string(l.executor)]; prev == "" {
+				out[string(l.executor)] = why
+			}
+		}
+	}
+	var git bool
+	if err := o.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace WHERE removed_at IS NULL AND kind='git')`).Scan(&git); err != nil {
+		return nil, err
+	}
+	if git {
+		if why := o.cfg.Probe.Git(ctx); why != "" {
+			out["git"] = why
+		}
+	}
+	return out, nil
+}
+
+// affected reports whether line l needs a missing dependency: its own
+// executor, or git (any line can run a task in a git workspace).
+func affected(l line, problems map[string]string) bool {
+	return problems[string(l.executor)] != "" || problems["git"] != ""
+}
+
+// Key is ops_state.missing_key: the missing items, sorted, joined by ",".
+func Key(problems map[string]string) string {
+	items := make([]string, 0, len(problems))
+	for k := range problems {
+		items = append(items, k)
+	}
+	sort.Strings(items)
+	return strings.Join(items, ",")
+}
+
+// Check is one dependency check (R10.3), then the daily status (R10.4).
+// Lines that need a missing dependency are paused with dependency_missing
+// (R4.3); lines paused for that reason whose dependencies are all there
+// again are resumed, with their queued rounds. The owner hears of a
+// combination of missing items once, when it changes (ops_state.missing_
+// key), and once more when nothing is missing any longer.
+func (o *Ops) Check(ctx context.Context) error {
+	lines, err := o.lines(ctx)
+	if err != nil {
+		return err
+	}
+	problems, err := o.problems(ctx, lines)
+	if err != nil {
+		return err
+	}
+	var paused, resumed []line
+	for i, l := range lines {
+		hit := affected(l, problems)
+		switch {
+		case hit && l.state == task.LineActive:
+			changed, err := o.store.PauseLine(ctx, l.id, task.PauseDependencyMissing)
+			if err != nil {
+				return err
+			}
+			if changed {
+				lines[i].state, lines[i].pauseReason = task.LinePaused, task.PauseDependencyMissing
+				paused = append(paused, lines[i])
+			}
+		case !hit && l.state == task.LinePaused && l.pauseReason == task.PauseDependencyMissing:
+			changed, err := o.cfg.Lines.ResumeLine(ctx, l.id)
+			if err != nil {
+				return err
+			}
+			if changed {
+				lines[i].state, lines[i].pauseReason = task.LineActive, ""
+				resumed = append(resumed, lines[i])
+			}
+		}
+	}
+	if err := o.alert(ctx, lines, problems, resumed); err != nil {
+		return err
+	}
+	if len(paused) > 0 || len(resumed) > 0 {
+		o.logf("ops: dependency check paused %d and resumed %d lines", len(paused), len(resumed))
+	}
+	return o.daily(ctx, lines, problems)
+}
+
+// alert tells the owner about a new combination of missing items. Without
+// a notification chat nothing is recorded, so the next check tries again.
+func (o *Ops) alert(ctx context.Context, lines []line, problems map[string]string, resumed []line) error {
+	key := Key(problems)
+	var prev string
+	if err := o.db.QueryRowContext(ctx, `SELECT missing_key FROM ops_state WHERE id=1`).Scan(&prev); err != nil {
+		return err
+	}
+	if key == prev {
+		return nil
+	}
+	chat, ok, err := o.chat(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	res, err := o.db.ExecContext(ctx, `UPDATE ops_state SET missing_key=?, missing_notified_at=? WHERE id=1 AND missing_key=?`,
+		key, o.now().UnixMilli(), prev)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return err // another check got there first
+	}
+	if key == "" {
+		o.notify(ctx, chat, restoredText(resumed))
+		return nil
+	}
+	o.notify(ctx, chat, missingText(lines, problems))
+	return nil
+}
+
+func missingText(lines []line, problems map[string]string) string {
+	var b strings.Builder
+	b.WriteString("依赖检查：")
+	var parts []string
+	for _, k := range strings.Split(Key(problems), ",") {
+		parts = append(parts, itemNames[k]+" "+problems[k])
+	}
+	b.WriteString(strings.Join(parts, "；") + "。\n")
+	var hit []string
+	for _, l := range lines {
+		if affected(l, problems) {
+			hit = append(hit, l.name())
+		}
+	}
+	if len(hit) > 0 {
+		b.WriteString("受影响的线路已暂停接单：" + strings.Join(hit, "、") + "。依赖恢复后会自动恢复。\n")
+	}
+	b.WriteString("程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过。")
+	return b.String()
+}
+
+func restoredText(resumed []line) string {
+	if len(resumed) == 0 {
+		return "依赖已恢复。"
+	}
+	names := make([]string, 0, len(resumed))
+	for _, l := range resumed {
+		names = append(names, l.name())
+	}
+	return "依赖已恢复，这些线路已恢复接单：" + strings.Join(names, "、") + "。"
+}
+
+// daily sends the daily status once a day, with the first check from 9:00
+// local time; ops_state.daily_sent_on keeps the date across restarts.
+func (o *Ops) daily(ctx context.Context, lines []line, problems map[string]string) error {
+	if !o.cfg.Settings().DailyStatus {
+		return nil
+	}
+	now := o.now().In(o.loc)
+	if now.Hour() < dailyHour {
+		return nil
+	}
+	chat, ok, err := o.chat(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	today := now.Format("2006-01-02")
+	res, err := o.db.ExecContext(ctx, `UPDATE ops_state SET daily_sent_on=? WHERE id=1 AND daily_sent_on<>?`, today, today)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return err // sent today already
+	}
+	text, err := o.dailyText(ctx, now, lines, problems)
+	if err != nil {
+		return err
+	}
+	o.notify(ctx, chat, text)
+	return nil
+}
+
+func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, problems map[string]string) (string, error) {
+	since := now.Add(-24 * time.Hour).UnixMilli()
+	var tasks int
+	var credits float64
+	var intake string
+	if err := o.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task WHERE created_at >= ?`, since).Scan(&tasks); err != nil {
+		return "", err
+	}
+	if err := o.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(x.credits), 0) FROM run x JOIN task t ON t.id = x.task_id
+		WHERE t.executor='kiro' AND x.ended_at >= ?`, since).Scan(&credits); err != nil {
+		return "", err
+	}
+	if err := o.db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&intake); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "每日状态（过去 24 小时）\n任务：%d 个\nKiro credits：%s\n", tasks, credit(credits))
+	if intake == "paused" {
+		b.WriteString("接单：已暂停（发 /resume 恢复）\n")
+	} else {
+		b.WriteString("接单：开着\n")
+	}
+	if len(lines) == 0 {
+		b.WriteString("线路：还没有配置好的线路\n")
+	} else {
+		b.WriteString("线路：\n")
+		for _, l := range lines {
+			state := lineStates[l.state]
+			if state == "" {
+				state = l.state
+			}
+			if l.pauseReason != "" {
+				state += "（" + pauseReasons[l.pauseReason] + "）"
+			}
+			fmt.Fprintf(&b, "· %s：%s\n", l.name(), state)
+		}
+	}
+	if len(problems) == 0 {
+		b.WriteString("依赖：都在")
+	} else {
+		var parts []string
+		for _, k := range strings.Split(Key(problems), ",") {
+			parts = append(parts, itemNames[k]+" "+problems[k])
+		}
+		b.WriteString("依赖：" + strings.Join(parts, "；"))
+	}
+	return b.String(), nil
+}
+
+func credit(c float64) string {
+	s := fmt.Sprintf("%.2f", c)
+	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	if s == "" || s == "-0" {
+		return "0"
+	}
+	return s
+}
+
+// chat is the notification chat; ok is false when there is none.
+func (o *Ops) chat(ctx context.Context) (scheduler.Chat, bool, error) {
+	id := o.cfg.Settings().NotifyBinding
+	if id == 0 {
+		return scheduler.Chat{}, false, nil
+	}
+	c, err := o.store.Chat(ctx, id)
+	if errors.Is(err, task.ErrNotFound) || err == nil && c.ChatID == "" {
+		return scheduler.Chat{}, false, nil
+	}
+	if err != nil {
+		return scheduler.Chat{}, false, err
+	}
+	return scheduler.Chat{BindingID: id, Channel: im.ID(c.Channel), ChatID: c.ChatID}, true, nil
+}
+
+// send posts text in the notification chat when there is one.
+func (o *Ops) send(ctx context.Context, text string) {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.notify(ctx, chat, text)
+	}
+}
+
+func (o *Ops) notify(ctx context.Context, chat scheduler.Chat, text string) {
+	o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Text: text})
+}
+
+func (o *Ops) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := o.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

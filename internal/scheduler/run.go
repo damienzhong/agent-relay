@@ -250,6 +250,17 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	for _, r := range rec.Refused {
 		prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
 	}
+	if sp, ok := s.cfg.Sessions.(SessionPrompts); ok {
+		var notes []string
+		prompt, notes = sp.Prompt(db, info, rs.copy.workDir, prompt)
+		if len(notes) > 0 {
+			s.editRound(info.RoundID, func(m *roundMem) {
+				for _, n := range notes {
+					m.notes = addNote(m.notes, n)
+				}
+			})
+		}
+	}
 	return prompt, images
 }
 
