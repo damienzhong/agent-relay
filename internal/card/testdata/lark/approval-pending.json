@@ -1,0 +1,86 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "等你确认：推送和 PR（git push）"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "等你确认：推送和 PR（git push）"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**#15 想做：**推送和 PR（git push）\n实际要做：把分支 ar/15/invoices 推到 origin 的同名分支（不强推），再开一个合到 main 的 PR\n影响　分支会推到远端仓库，别人能看到\n原因　推送和开 PR 要先问你\n\n同意后，这一轮里其他需要确认的动作也会直接做。"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "同意"
+                },
+                "type": "primary_filled",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "approval_id": "7",
+                      "decision": "approve"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "不同意"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "approval_id": "7",
+                      "decision": "decline"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#15 · 30 分钟内没回就当不同意（15:00 前）</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

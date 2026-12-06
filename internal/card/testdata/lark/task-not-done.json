@@ -1,0 +1,29 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "没做完"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "没做完"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**你让我停下了。**\n已做的改动留在副本里（分支 ar/18/contract-check），没有提交，也没有推送，涉及 1 个文件。\n长按这张卡片回复，可以接着做。"
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#18 · Kiro · 30 秒 · 0.1 credits · 长按回复可接着改</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

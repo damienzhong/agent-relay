@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "验通：卡片能更新"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "收到时间 14:30:00。卡片发送和原地更新都正常。  \n回到引导页，确认手机上看到了这张卡片。",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "AgentRelay 验通",
+      "id": "markdown_2"
+    }
+  ]
+}

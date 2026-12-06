@@ -1,0 +1,61 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "正在做"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "正在做"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "<font color='green'>✓</font> 复制了一份「工作资料」，在副本里做\n<font color='green'>✓</font> 读了 3 份会议记录\n<font color='blue'>●</font> 正在写周报"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "停止"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "stop",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#12 · Kiro · 已 1 分钟</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

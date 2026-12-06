@@ -1,0 +1,192 @@
+package card
+
+import (
+	"fmt"
+	"strings"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/policy"
+	"agentrelay/internal/putback"
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// errorTexts are the everyday reasons of the scheduler's and Codex's error
+// codes; Kiro's come from kiro.Reason.
+var errorTexts = map[string]string{
+	scheduler.ErrCopyFailed:      "副本没能准备好",
+	scheduler.ErrNoSpace:         "磁盘空间不够，副本没能复制",
+	scheduler.ErrBranchGone:      "这项任务的分支已经被删掉了，没法接着做",
+	scheduler.ErrObjectsCorrupt:  "副本里的 git 数据没通过校验，这一轮的改动没有合并",
+	scheduler.ErrExecutorMissing: "这项任务用的 AI 助手没有配置",
+	scheduler.ErrStartFailed:     "AI 助手没能启动",
+	scheduler.ErrKindUnsupported: "这个文件夹的类型不对",
+	codexapp.CodeCodexDir:        "副本里的 .codex 配置被改过，为了安全没有运行",
+	codexapp.CodeResume:          "原会话没法接上",
+	codexapp.CodeProtocol:        "Codex 的回应不对",
+	codexapp.CodeExited:          "Codex 中途退出了",
+	codexapp.CodeUsageLimit:      "Codex 的用量到上限了",
+	codexapp.CodeTurnFailed:      "Codex 这一轮失败了",
+	codexapp.CodeTurnInterrupted: "Codex 自己中断了这一轮",
+}
+
+// errorText is the reason of an error code, "" for unknown codes.
+func errorText(code string) string {
+	if t := kiro.Reason(code); t != "" {
+		return t
+	}
+	return errorTexts[code]
+}
+
+// notDoneReason is the one-sentence reason of a round not done (R5.8).
+func notDoneReason(reason, code string) string {
+	switch reason {
+	case task.ReasonCancelled:
+		return "你让我停下了。"
+	case task.ReasonTimedOut:
+		return "超时停下了：30 分钟没有进展，或者一共做了超过 6 小时。"
+	case task.ReasonInterrupted:
+		return "后台重启了两次，这一轮没能做完。"
+	case task.ReasonInvalidConfig:
+		return "线路配置变了，这条没有做。"
+	}
+	if t := errorText(code); t != "" {
+		return t + "。"
+	}
+	if code != "" {
+		return "执行出错了（" + code + "）。"
+	}
+	return "执行出错了。"
+}
+
+// ownerReason is what the owner has to fix on the computer (R4.3), from a
+// line pause code or the executor's error code.
+func ownerReason(reason, code, exec string) string {
+	name := execName(exec)
+	if name == "" {
+		name = "AI 助手"
+	}
+	switch reason {
+	case task.PauseLoginExpired:
+		return "Mac 上 " + name + " 的登录过期了"
+	case task.PauseVersionUnverified:
+		return "Mac 上 " + name + " 的版本变了，还没经过验证"
+	case task.PauseGuardSelfcheckFailed:
+		return name + " 的安全检查（钩子自检）没通过"
+	case task.PauseConfigCheckFailed:
+		return name + " 的配置检查没通过"
+	case task.PauseDependencyMissing:
+		return "Mac 上找不到 " + name + " 了"
+	}
+	if t := errorText(code); t != "" {
+		return t
+	}
+	return name + " 现在用不了"
+}
+
+// ownerAction is what to do after double-clicking AgentRelay.
+func ownerAction(reason string) string {
+	if reason == task.PauseLoginExpired || reason == string(executor.LoginExpired) {
+		return "按页面提示重新登录"
+	}
+	return "按页面提示处理"
+}
+
+// isolation is the note of a missing dependency (R10.3).
+const isolation = "程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过。"
+
+// noteTexts are the card notes the scheduler sends (scheduler.Note*).
+var noteTexts = map[string]string{
+	scheduler.NoteResumeLost:    "原会话无法恢复，已在同一份副本上重新开始。",
+	scheduler.NoteCopyRebuilt:   "副本之前被清理了，这次按文件夹现在的样子重新复制了一份。",
+	scheduler.NoteCopyNotCloned: "这次的副本是普通复制（不在同一个磁盘，或磁盘不支持克隆），会多占一些空间。",
+	scheduler.NoteCommitFailed:  "这一轮的改动没能提交到分支，还在副本里。",
+	scheduler.NotePushUnknown:   "推送结果不明，回到电脑看一下。",
+	scheduler.NoteRequeued:      "后台停止了，重启后接着做。",
+	scheduler.NoteReplyAgain:    "",
+}
+
+// ruleTexts are an ask-first rule's impact and why it asks (R5.5: 影响多大、
+// 命中哪条规则), in everyday words.
+var ruleTexts = map[string][2]string{
+	policy.RulePush:         {"分支会推到远端仓库，别人能看到", "推送和开 PR 要先问你"},
+	policy.RuleUpload:       {"文件会离开这台 Mac", "上传到网上要先问你"},
+	policy.RuleDeploy:       {"会改到服务器、集群或线上环境", "发布、部署、连服务器要先问你"},
+	policy.RuleDataWrite:    {"会改数据库里的数据", "写数据要先问你"},
+	policy.RuleDelete:       {"会删掉副本以外的数据或分支", "删副本以外的东西要先问你"},
+	policy.RuleDependency:   {"会从网上下载并装上新的软件组件", "安装新的软件组件要先问你"},
+	policy.RuleOutsideWrite: {"会改到副本以外的文件", "改这个文件夹以外的东西要先问你"},
+	policy.RuleUndecidable:  {"看不出这一步具体会做什么", "看不出影响的动作要先问你"},
+	policy.RulePrivilege:    {"会用管理员权限运行", "用管理员权限要先问你"},
+}
+
+// ruleImpact is the 影响 row of an approval card.
+func ruleImpact(rule string) string {
+	if t, ok := ruleTexts[rule]; ok {
+		return t[0]
+	}
+	return "可能影响到副本以外的东西"
+}
+
+// heldTexts explain why a change was not put back.
+var heldTexts = map[string]string{
+	putback.ReasonNotRegular: "符号链接或特殊文件",
+	putback.ReasonProtected:  "在 .git、.kiro、.codex 这类配置目录里",
+	putback.ReasonWorkspace:  "文件夹里这个位置不是普通文件",
+}
+
+func heldText(reason string) string {
+	if t, ok := heldTexts[reason]; ok {
+		return t
+	}
+	return "不是普通文件"
+}
+
+// testLine is a git card's test result: the last test command's exit code,
+// or 看不出 when the command line's exit code is not the test's.
+func testLine(t *testView) string {
+	switch {
+	case t.ExitCode == executor.ExitUnknown:
+		return t.Command + "：看不出结果"
+	case t.ExitCode == 0:
+		return t.Command + " 通过"
+	}
+	return fmt.Sprintf("%s 没通过（退出码 %d）", t.Command, t.ExitCode)
+}
+
+// proxyLine is a push or PR AgentRelay made in the round (R5.13): a
+// sentence and, for a PR, the link to open with its label.
+func proxyLine(p proxyView) (text, label, url string) {
+	target := p.Branch
+	if p.Remote != "" {
+		target = p.Remote + " 的 " + p.Branch
+	}
+	link := strings.HasPrefix(p.Result, "https://")
+	switch {
+	case p.Kind == "push" && p.State == task.ProxySucceeded:
+		return "已代为推送到 " + target, "", ""
+	case p.Kind == "pr" && p.State == task.ProxySucceeded && link && strings.Contains(p.Result, "/compare/"):
+		return "分支已推送，PR 还没开", "在网页上开 PR", p.Result
+	case p.Kind == "pr" && p.State == task.ProxySucceeded && link:
+		return "已开 PR", "查看 PR", p.Result
+	case p.Kind == "pr" && p.State == task.ProxySucceeded:
+		return "分支已推送，PR 请到网页上开", "", ""
+	case p.State == task.ProxyUnknown:
+		return "推送结果不明，回到电脑看一下", "", ""
+	case p.State == task.ProxyRunning:
+		return "正在代为推送", "", ""
+	case p.Kind == "pr":
+		return "开 PR 没成功（" + p.Result + "）", "", ""
+	}
+	return "推送没成功（" + p.Result + "）", "", ""
+}
+
+// ruleWhy is the 原因 row of an approval card.
+func ruleWhy(rule string) string {
+	if t, ok := ruleTexts[rule]; ok {
+		return t[1]
+	}
+	return policy.RuleTitle(rule) + "，要先问你"
+}

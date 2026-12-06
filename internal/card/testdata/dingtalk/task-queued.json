@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "排队中"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "接着 #12 做 · 同一份副本  \n排在 #12 正在做的那一轮之后，那一轮做完就开始。",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#12 · Kiro",
+      "id": "markdown_2"
+    }
+  ]
+}

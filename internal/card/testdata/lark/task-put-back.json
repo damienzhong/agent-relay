@@ -1,0 +1,63 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "已放回 · 14:36"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "已放回 · 14:36"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n\n放回了 2 个文件。\n没有放回：链接.md（符号链接或特殊文件）\n想撤回，长按这张卡片回复「撤回」。"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "已放回 · 14:36"
+                },
+                "type": "default",
+                "width": "fill",
+                "disabled": true,
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "put_back",
+                      "round_id": "1",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

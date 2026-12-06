@@ -1,0 +1,86 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "放回前要你选"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "放回前要你选"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "这些文件在 AI 做事期间，你在电脑上也改过：\n**报价汇总.xlsx**（你在 12月7日 13:52 改过）\n**旧报价.xlsx**（你在电脑上删掉了）\n\n没冲突的文件已经放回了。选「都保留我的」时，AI 改的版本留在副本里。"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "都用 AI 改的"
+                },
+                "type": "primary_filled",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "choice": "ai",
+                      "put_back_id": "3"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "都保留我的"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "choice": "mine",
+                      "put_back_id": "3"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>#14</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

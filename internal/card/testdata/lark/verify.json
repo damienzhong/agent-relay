@@ -1,0 +1,60 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "验通：卡片能更新"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "验通：卡片能更新"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "收到时间 14:30:00。卡片发送和原地更新都正常。\n点下面的「收到了」，再回到引导页看结果。"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "收到了"
+                },
+                "type": "primary_filled",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "verify_id": "v-1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>AgentRelay 验通</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

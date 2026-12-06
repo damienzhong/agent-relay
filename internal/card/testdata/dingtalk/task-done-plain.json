@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "做完了"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n**− 删除**　草稿/旧周报.md  \n+ 新建　周报/12月第1周.md\n\n现在还在副本里，你的文件夹没变。  \n删除也只在副本里，放回时才会真正删掉。  \n**长按这张卡片回复「放回」或「先不放」**（或发「#12 放回」）",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改（或发「#12 内容」）",
+      "id": "markdown_2"
+    }
+  ]
+}

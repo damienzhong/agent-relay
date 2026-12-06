@@ -1,0 +1,134 @@
+package card
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"agentrelay/internal/card/dingtalk"
+	"agentrelay/internal/card/lark"
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// heavyReply is about 60 000 characters that cost the most in a Lark body
+// (quotes, backslashes, CJK), with code blocks that run over page ends and
+// more tables than one markdown component may hold.
+func heavyReply() string {
+	var b strings.Builder
+	for i := 0; i < 160; i++ {
+		fmt.Fprintf(&b, "## 第 %d 节\n", i)
+		b.WriteString(strings.Repeat(`引号"和反斜杠\还有<尖括号>`, 8) + "\n")
+		if i%10 == 0 {
+			b.WriteString("```go\n")
+			for j := 0; j < 30; j++ {
+				fmt.Fprintf(&b, "fmt.Println(\"第 %d 行\", `%s`)\n", j, strings.Repeat("代码", 10))
+			}
+			b.WriteString("```\n")
+		}
+		if i%3 == 0 {
+			b.WriteString("| 项目 | 说明 |\n| --- | --- |\n| a | b |\n")
+		}
+	}
+	return b.String()
+}
+
+// Guard test: a long reply is cut into pages by lines; each page has at
+// most 5000 characters and 4 tables, every Lark body that carries a card
+// (send, reply, update) stays within 30 KB, code blocks cut at a page end
+// are closed and opened again, the pages are 「#n 续 k/m」, and nothing is
+// lost.
+func TestLongReplyPagesFitLarkLimits(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 9, 2, "codex")
+	reply := heavyReply()
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, ReplyTo: "om_owner", TaskID: taskID, Number: 9, RoundID: roundID,
+		Executor: task.Codex, Kind: task.KindGit, State: scheduler.CardDone, Reply: reply,
+		Git:     &scheduler.GitStats{Branch: "ar/9/fix", Commits: 2, Insertions: 38, Deletions: 6, MergeCommand: "git merge ar/9/fix"},
+		Elapsed: 6*time.Minute + 12*time.Second})
+	f.advance(20*time.Second, 250*time.Millisecond)
+	calls := f.outs[Lark].ok()
+	if len(calls) < 4 {
+		t.Fatalf("only %d messages", len(calls))
+	}
+	var pages []string
+	for i, c := range calls {
+		for _, body := range bodies(t, c) {
+			if len(body) > lark.MaxBodyBytes {
+				t.Fatalf("message %d: a Lark body of %d bytes", i, len(body))
+			}
+		}
+		text := c.card.Body
+		if i == 0 {
+			text = strings.SplitN(text, "\n\n<font color='grey'>回复较长", 2)[0]
+		} else if want := fmt.Sprintf("#9 续 %d/%d", i+1, len(calls)); c.card.Title != want {
+			t.Fatalf("page title %q, want %q", c.card.Title, want)
+		} else if c.replyTo != "om_1" {
+			t.Fatalf("page %d answers %q, not the task card", i+1, c.replyTo)
+		}
+		if n := utf8.RuneCountInString(text); n > lark.MaxPageRunes {
+			t.Fatalf("page %d has %d characters", i+1, n)
+		}
+		if n := strings.Count(text, "| --- | --- |"); n > lark.MaxTables {
+			t.Fatalf("page %d has %d tables", i+1, n)
+		}
+		if strings.Count(text, "```")%2 != 0 {
+			t.Fatalf("page %d leaves a code block open", i+1)
+		}
+		pages = append(pages, text)
+	}
+	if got, want := content(strings.Join(pages, "\n")), content(lark.Markdown(strings.TrimSpace(reply))); got != want {
+		t.Fatalf("pages lost text: got %d characters, want %d", utf8.RuneCountInString(got), utf8.RuneCountInString(want))
+	}
+}
+
+// bodies are the Lark request bodies that could carry c.
+func bodies(t *testing.T, c call) [][]byte {
+	t.Helper()
+	cb, err := lark.CreateBody("chat-a", c.key, c.card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, _ := lark.ReplyBody(c.key, c.card)
+	pb, _ := lark.PatchBody(c.card)
+	return [][]byte{cb, rb, pb}
+}
+
+// content is the text without fence lines: paging adds only those (a
+// code block cut at a page end is closed, and opened again on the next).
+func content(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if lark.OpensFence(l) == "" {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// On DingTalk every card stays within the conservative 2000 characters.
+func TestDingTalkPagesFitCardLimit(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(2, 4, 1, "kiro")
+	f.notify(scheduler.TaskCard{Chat: chatFor(2), CardID: cardID, TaskID: taskID, Number: 4, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: strings.Repeat("钉钉上每一页不超过两千字。\n", 600),
+		PutBack: task.PutBackOffered, Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
+	f.advance(30*time.Second, 250*time.Millisecond)
+	calls := f.outs[DingTalk].ok()
+	if len(calls) < 5 {
+		t.Fatalf("only %d cards", len(calls))
+	}
+	for i, c := range calls {
+		if n := dingtalk.Runes(c.card); n > dingtalk.MaxCardRunes {
+			t.Fatalf("card %d has %d characters", i, n)
+		}
+		if len(c.card.Buttons) != 0 {
+			t.Fatalf("card %d has buttons on DingTalk", i)
+		}
+	}
+	if first := calls[0].card.Body; !strings.Contains(first, "长按这张卡片回复「放回」或「先不放」") || !strings.Contains(first, "#4 放回") {
+		t.Fatalf("no long-press hint or #n fallback on the DingTalk card:\n%s", first)
+	}
+}

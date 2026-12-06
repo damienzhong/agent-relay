@@ -1,0 +1,250 @@
+package card
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// Pages follow their task card's revision that carries the reply, each
+// after the one before, as replies under the task card; the reminder comes
+// last, also under the task card; quoting a page or the reminder finds the
+// task (card table).
+func TestPagesAndReminderFollowTheirCard(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 21, 1, "kiro")
+	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
+	f.outs[Lark].fail = func(c call, attempt int) error {
+		if c.op == "update_card" && attempt <= 2 {
+			return errSynthetic("synthetic: 502")
+		}
+		return nil
+	}
+	reply := strings.Repeat("一行说明文字，用来把回复撑到好几页。\n", 700)
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 21, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: reply, PutBack: task.PutBackOffered,
+		Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: 3 * time.Minute})
+	reminder := f.card(1, task.CardReminder, taskID)
+	f.notify(scheduler.Reminder{Chat: chatFor(1), CardID: reminder, TaskID: taskID, Number: 21, RoundID: roundID, Done: true,
+		Conclusion: "**一行说明文字**，用来把回复撑到好几页。"})
+	f.advance(20*time.Second, 250*time.Millisecond)
+	calls := f.outs[Lark].ok()
+	done := -1
+	var pages []call
+	for i, c := range calls {
+		switch {
+		case c.op == "update_card" && c.card.Title == "做完了":
+			done = i
+		case strings.Contains(c.card.Title, "续"):
+			if done < 0 {
+				t.Fatalf("page %q sent before the task card showed the reply", c.card.Title)
+			}
+			pages = append(pages, c)
+		}
+	}
+	if len(pages) < 2 {
+		t.Fatalf("%d pages", len(pages))
+	}
+	for i, p := range pages {
+		if p.replyTo != "om_1" || !strings.HasSuffix(p.card.Title, "/"+itoa(int64(len(pages)+1))) {
+			t.Fatalf("page %d: reply to %q, title %q", i, p.replyTo, p.card.Title)
+		}
+		if i > 0 && pages[i-1].at.After(p.at) {
+			t.Fatal("pages out of order")
+		}
+	}
+	last := calls[len(calls)-1]
+	if last.op != "send_text" || last.replyTo != "om_1" || last.text != "#21 做完了：一行说明文字，用来把回复撑到好几页。，等你决定放不放回" {
+		t.Fatalf("the reminder is not last or reads %q (under %q)", last.text, last.replyTo)
+	}
+	for _, c := range append(pages, last) {
+		info, err := f.store.CardByPlatformID(context.Background(), c.ref.ID)
+		if err != nil || info.TaskID != taskID {
+			t.Fatalf("quoting %s finds %+v, %v", c.ref.ID, info, err)
+		}
+	}
+}
+
+// A revision not delivered when the background stops is sent after the
+// restart with the same key: one card, no new card.
+func TestRestartResumesUndeliveredCard(t *testing.T) {
+	f := newFixture(t)
+	f.outs[Lark].fail = func(c call, attempt int) error {
+		if c.op == "update_card" {
+			return errSynthetic("synthetic: offline")
+		}
+		return nil
+	}
+	taskID, roundID, cardID := f.newTask(1, 22, 1, "kiro")
+	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "好了。", Elapsed: time.Minute})
+	if r := f.row(cardID); r.sent >= r.desired || r.state != StateRetrying {
+		t.Fatalf("before the restart %+v", r)
+	}
+	f.outs[Lark].fail = nil
+	f.restart()
+	f.advance(2*time.Second, 250*time.Millisecond)
+	calls := f.outs[Lark].ok()
+	last := calls[len(calls)-1]
+	if last.op != "update_card" || last.ref.ID != "om_1" || last.card.Title != "做完了" {
+		t.Fatalf("after the restart: %v", ops(calls))
+	}
+	if n := countOp(calls, "send_card"); n != 1 {
+		t.Fatalf("%d cards sent", n)
+	}
+	if r := f.row(cardID); r.sent != r.desired || r.state != StateSent {
+		t.Fatalf("after the restart %+v", r)
+	}
+	// The put-back outcome arrives after the restart: the card is drawn
+	// from what the card table kept.
+	f.notify(scheduler.TaskPutBack{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, State: task.RecordDone,
+		TaskState: task.PutBackDone, At: f.clock.Now(), Written: []string{"a.md"}})
+	calls = f.outs[Lark].ok()
+	if last := calls[len(calls)-1]; !strings.HasPrefix(last.card.Title, "已放回") || !strings.Contains(last.card.Body, "好了。") {
+		t.Fatalf("put-back after restart: %q\n%s", last.card.Title, last.card.Body)
+	}
+}
+
+func countOp(cs []call, op string) int {
+	n := 0
+	for _, c := range cs {
+		if c.op == op {
+			n++
+		}
+	}
+	return n
+}
+
+type fakeFiles struct {
+	mu   sync.Mutex
+	jobs []FileJob
+}
+
+func (x *fakeFiles) Send(_ context.Context, job FileJob) ([]Unsent, error) {
+	x.mu.Lock()
+	x.jobs = append(x.jobs, job)
+	x.mu.Unlock()
+	return []Unsent{{Name: "id_ed25519", Reason: "文件名像凭据"}}, nil
+}
+
+// The 【图片】/【文件】 lines leave the reply and go to task 13's Files after
+// the task card is on the platform; what it refuses is listed on the card.
+func TestFilesAreHandedOverAfterTheCard(t *testing.T) {
+	f := newFixture(t)
+	files := &fakeFiles{}
+	f.stop()
+	f.files = files
+	f.start()
+	taskID, roundID, cardID := f.newTask(1, 23, 1, "kiro")
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 23, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "图在这里：\n【图片】/synthetic/copy/chart.png\n  【文件】 /synthetic/copy/id_ed25519\n```\n【文件】/in/code\n```",
+		Elapsed: time.Minute})
+	f.advance(time.Second, 250*time.Millisecond)
+	files.mu.Lock()
+	jobs := append([]FileJob(nil), files.jobs...)
+	files.mu.Unlock()
+	if len(jobs) != 1 || jobs[0].ReplyTo != "om_1" || len(jobs[0].Files) != 2 || jobs[0].Files[0] != (OutFile{Kind: "image", Path: "/synthetic/copy/chart.png"}) ||
+		jobs[0].Files[1] != (OutFile{Kind: "file", Path: "/synthetic/copy/id_ed25519"}) {
+		t.Fatalf("jobs %+v", jobs)
+	}
+	calls := f.outs[Lark].ok()
+	body := calls[len(calls)-1].card.Body
+	if !strings.Contains(decode(body), "没有发送：id_ed25519：文件名像凭据") || strings.Contains(body, "【图片】") ||
+		!strings.Contains(body, "【文件】/in/code") {
+		t.Fatalf("card body:\n%s", body)
+	}
+	// Without Files every file is listed as not sent, at once.
+	g := newFixture(t)
+	taskID, roundID, cardID = g.newTask(1, 24, 1, "kiro")
+	g.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 24, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "【文件】/synthetic/copy/report.pdf"})
+	if body := decode(g.outs[Lark].ok()[0].card.Body); !strings.Contains(body, "没有发送：report.pdf：这个版本还不能发回文件") {
+		t.Fatalf("card body:\n%s", body)
+	}
+}
+
+// An IDE completion push is paged like a reply; every page is a card of
+// kind ide_notice with the session, so a quoted reply finds the session.
+func TestIDENoticePages(t *testing.T) {
+	f := newFixture(t)
+	id, err := f.n.IDENotice(context.Background(), IDENotice{Chat: chatFor(2), Session: "sess-9", Title: "重构支付回调",
+		Conclusion: strings.Repeat("改完了，测试也补上了。\n", 400)})
+	if err != nil || id == 0 {
+		t.Fatal(id, err)
+	}
+	f.advance(5*time.Second, 250*time.Millisecond)
+	calls := f.outs[DingTalk].ok()
+	if len(calls) < 3 || calls[0].card.Title != "IDE 里的「重构支付回调」做完了" || !strings.Contains(calls[1].card.Title, "续 2/") {
+		t.Fatalf("notices %v %q", ops(calls), calls[0].card.Title)
+	}
+	for _, c := range calls {
+		info, err := f.store.CardByPlatformID(context.Background(), c.ref.ID)
+		if err != nil || info.Kind != task.CardIDENotice || info.IDESession != "sess-9" {
+			t.Fatalf("%s finds %+v, %v", c.ref.ID, info, err)
+		}
+	}
+	if n := f.count(`SELECT COUNT(*) FROM card WHERE kind='ide_notice' AND ide_session_id='sess-9'`); n != len(calls) {
+		t.Fatalf("%d notice cards for %d messages", n, len(calls))
+	}
+}
+
+// Latest is what a card shows now, for the Lark callback response; Retry
+// sends at once what waits after failures.
+func TestLatestAndRetry(t *testing.T) {
+	f := newFixture(t)
+	taskID, _, _ := f.newTask(1, 25, 1, "codex")
+	id := f.card(1, task.CardApproval, taskID)
+	in := scheduler.ApprovalCard{Chat: chatFor(1), CardID: id, ApprovalID: 3, TaskID: taskID, Number: 25, State: "pending",
+		Summary: "新增依赖（npm install）", RuleID: "ask.dependency", ExpiresAt: f.clock.Now().Add(30 * time.Minute)}
+	f.notify(in)
+	f.outs[Lark].fail = func(c call, _ int) error { return errSynthetic("synthetic: offline") }
+	in.State, in.Source, in.DecidedAt = task.Declined, task.SourceButton, f.clock.Now()
+	f.n.Notify(context.Background(), in)
+	c, err := f.n.Latest(context.Background(), "om_1")
+	if err != nil || !strings.HasPrefix(c.Title, "没同意") || len(c.Buttons) != 1 || !c.Buttons[0].Disabled {
+		t.Fatalf("Latest %+v %v", c, err)
+	}
+	f.settle()
+	f.advance(10*time.Second, time.Second) // backing off
+	f.outs[Lark].fail = nil
+	before := len(f.outs[Lark].snapshot())
+	f.n.Retry()
+	f.settle()
+	calls := f.outs[Lark].snapshot()
+	if len(calls) == before || calls[len(calls)-1].err != nil || !strings.HasPrefix(calls[len(calls)-1].card.Title, "没同意") {
+		t.Fatalf("Retry did not send: %v", ops(calls))
+	}
+}
+
+// The verification card is sent, updated once and, on Lark, finished by
+// the button; each call returns once the platform has it.
+func TestVerifyCard(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	v := VerifyCard{Chat: chatFor(1), VerifyID: "v-9", State: VerifyReceived, At: f.clock.Now()}
+	d, err := f.n.Verify(ctx, v)
+	if err != nil || d.PlatformID != "om_1" {
+		t.Fatal(d, err)
+	}
+	v.CardID = d.CardID
+	for _, st := range []string{VerifyUpdated, VerifyDone} {
+		v.State = st
+		if _, err := f.n.Verify(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := f.outs[Lark].ok()
+	if len(calls) != 3 || calls[2].card.Title != "已验通" || !calls[2].card.Buttons[0].Disabled {
+		t.Fatalf("%v", ops(calls))
+	}
+	f.outs[Lark].fail = func(c call, _ int) error { return permanentErr{} }
+	if _, err := f.n.Verify(ctx, VerifyCard{Chat: chatFor(1), VerifyID: "v-10", State: VerifyReceived, At: f.clock.Now()}); err == nil {
+		t.Fatal("a refused verification card reported delivered")
+	}
+}

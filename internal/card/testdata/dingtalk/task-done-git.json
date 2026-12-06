@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "做完了"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "修好了回调重复入账，测试全部通过。\n\n~ 修改　payment/callback.go  \n~ 修改　payment/retry.go\n\n分支 ar/14/payment-dedup · 本地提交 2 个 · +38 −6 行  \ngo test 通过  \n已代为推送到 origin 的 ar/14/payment-dedup  \n分支已推送，PR 还没开：[在网页上开 PR](https://github.com/example/shop/compare/main...ar/14/payment-dedup?expand=1)\n\n回到电脑合并：在「repo」的默认分支上运行 `git merge ar/14/payment-dedup`",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#14 · Codex · 6 分 12 秒 · 长按回复可接着改（或发「#14 内容」）",
+      "id": "markdown_2"
+    }
+  ]
+}
