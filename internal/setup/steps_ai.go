@@ -110,7 +110,7 @@ func (s *Service) viewInstall(ctx context.Context, ex string) StepView {
 		v.Result = &r
 	}
 	d, ok := s.lastDetection(ex)
-	if !ok && !v.Running {
+	if !ok && v.Result == nil && !v.Running {
 		_ = s.Check(stepInstall)
 		v.Running = true
 	}

@@ -1,0 +1,222 @@
+package setup
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Detection finds the fake CLIs in the configured locations and the
+// recorded PATH, shows their real paths and versions, and accepts only
+// verified versions.
+func TestDetectFindsFakeCLIs(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	link := filepath.Join(f.root, "links", "kiro-cli")
+	mustDir(t, filepath.Dir(link))
+	if err := os.Symlink(filepath.Join(f.bin, "kiro-cli"), link); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.cfg.Locations = map[string][]string{Kiro: {link}, Codex: {filepath.Join(f.root, "nowhere", "codex")}}
+	if _, err := f.svc.recordLoginShell(ctx); err != nil {
+		t.Fatal(err)
+	}
+	k := f.svc.Detect(ctx, Kiro)
+	if b := k.Best(); b == nil || b.Path != link || b.RealPath != filepath.Join(f.bin, "kiro-cli") || b.Version != "3.8.2" || !b.Verified || b.Source != "official" {
+		t.Fatalf("kiro: %+v", k)
+	}
+	if len(k.Found) != 1 {
+		t.Fatalf("the same binary through the PATH must not be listed twice: %+v", k.Found)
+	}
+	c := f.svc.Detect(ctx, Codex)
+	if b := c.Best(); b == nil || b.Source != "path" || b.Version != "0.174.0" || !b.Verified {
+		t.Fatalf("codex found through the recorded PATH: %+v", c)
+	}
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "9.9.9"))
+	if b := f.svc.Detect(ctx, Kiro).Best(); b == nil || b.Verified || b.Version != "9.9.9" {
+		t.Fatalf("an unverified version must not be accepted: %+v", b)
+	}
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.do(ActionRequest{Action: "check", Step: stepInstall})
+	s := f.step(stepInstall)
+	if s.Done || s.Result.Failure() == nil || s.Result.Failure().Code != "version_unverified" {
+		t.Fatalf("install step with 9.9.9: %+v", s.Result)
+	}
+}
+
+// With exactly one executor installed and logged in it is chosen; with
+// two the owner chooses.
+func TestOnlyReadyExecutorIsChosen(t *testing.T) {
+	f := newFixture(t)
+	f.login(Codex, true)
+	f.do(ActionRequest{Action: "check", Step: stepAI})
+	if f.svc.flow().Executor != Codex {
+		t.Fatalf("flow executor %q, want codex (the only one logged in)", f.svc.flow().Executor)
+	}
+	g := newFixture(t)
+	g.login(Codex, true)
+	g.login(Kiro, true)
+	g.do(ActionRequest{Action: "check", Step: stepAI})
+	if g.svc.flow().Executor != "" {
+		t.Fatalf("two ready executors must be left to the owner, got %q", g.svc.flow().Executor)
+	}
+}
+
+// `kiro-cli login` runs on a pseudo-terminal; the step checks with whoami
+// once it ends.
+func TestLoginRunsOnPseudoTerminal(t *testing.T) {
+	f := newFixture(t)
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	if s := f.step(stepLogin); s.Done || s.Result == nil || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("before login: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "act", Step: stepLogin, Value: "login"})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if code := f.svc.waitLogin(ctx, Kiro); code != 0 {
+		t.Fatalf("login exit %d", code)
+	}
+	b, err := os.ReadFile(filepath.Join(f.cli, "kiro-login-terminal"))
+	if err != nil || strings.TrimSpace(string(b)) != "tty" {
+		t.Fatalf("login did not run on a terminal: %q %v", b, err)
+	}
+	f.wait()
+	s := f.step(stepLogin)
+	if !s.Done || !s.Result.Passed() || !strings.Contains(s.Result.Note, "tester@example.invalid") {
+		t.Fatalf("after login: done=%v %+v", s.Done, s.Result)
+	}
+}
+
+// The model list comes from kiro-cli; entries that are not plain values
+// are dropped.
+func TestModelListAndEfforts(t *testing.T) {
+	ms, err := parseModels([]byte(`{"models":[{"model_id":"claude-haiku-5.5","model_name":"Haiku"},{"model_id":"-x"}]}`))
+	if err != nil || len(ms) != 1 || ms[0].ID != "claude-haiku-5.5" {
+		t.Fatalf("object form: %+v %v", ms, err)
+	}
+	if _, err := parseModels([]byte("not json")); err == nil {
+		t.Fatal("text output must be an error")
+	}
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	s := f.step(stepModel)
+	data := s.Data.(map[string]any)
+	models := data["models"].([]Model)
+	if len(models) != 1 || models[0].ID != "claude-haiku-5.5" {
+		t.Fatalf("models: %+v", models)
+	}
+	if strings.Join(data["efforts"].([]string), ",") != "low,medium,high,xhigh,max" {
+		t.Fatalf("efforts: %v", data["efforts"])
+	}
+	if !strings.Contains(data["habits"].(string), "MCP") || !strings.Contains(data["habits"].(string), "steering") {
+		t.Fatalf("habits note: %v", data["habits"])
+	}
+	if err := f.svc.Do(context.Background(), ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"effort": "turbo"}}); err == nil {
+		t.Fatal("an effort outside the list must be refused")
+	}
+}
+
+func tarGz(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write(body)
+	tw.Close()
+	gz.Close()
+	return buf.Bytes()
+}
+
+// One-click install downloads from the configured source (a local fake
+// server here), checks SHA-256 and installs into tools/; a mismatch
+// installs nothing.
+func TestInstallChecksSHA256(t *testing.T) {
+	archive := tarGz(t, "codex-aarch64-apple-darwin", []byte("#!/bin/sh\necho 'codex-cli 0.174.0'\n"))
+	sum := sha256.Sum256(archive)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(archive) }))
+	defer srv.Close()
+	src := InstallSource{Version: "0.174.0", URL: srv.URL + "/codex.tar.gz", Format: "tar.gz", Member: "codex-aarch64-apple-darwin"}
+
+	bad := src
+	bad.SHA256 = strings.Repeat("0", 64)
+	f := newFixture(t, func(f *fixture) {
+		f.cfg.Locations = map[string][]string{Kiro: nil, Codex: nil}
+		f.cfg.Install = map[string]InstallSource{Codex: bad}
+		f.cfg.Shell = filepath.Join(f.bin, "no-shell")
+	})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "install"})
+	s := f.step(stepInstall)
+	if s.Result == nil || s.Result.Failure() == nil || s.Result.Failure().Code != "hash_mismatch" || s.Done {
+		t.Fatalf("mismatch: %+v", s.Result)
+	}
+	if m, _ := filepath.Glob(filepath.Join(f.data, "tools", "codex", "*", "*")); len(m) != 0 {
+		t.Fatalf("a refused download left files: %v", m)
+	}
+	if b := f.svc.Detect(context.Background(), Codex).Best(); b != nil {
+		t.Fatalf("nothing should be found after a refused install: %+v", b)
+	}
+
+	good := src
+	good.SHA256 = hex.EncodeToString(sum[:])
+	f.svc.cfg.Install = map[string]InstallSource{Codex: good}
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "install"})
+	s = f.step(stepInstall)
+	if !s.Done || !s.Result.Passed() {
+		t.Fatalf("install: %+v", s.Result)
+	}
+	b := f.svc.Detect(context.Background(), Codex).Best()
+	want := filepath.Join(f.data, "tools", "codex", "0.174.0", "codex")
+	if b == nil || b.RealPath != want || b.Source != "tools" || !b.Verified {
+		t.Fatalf("installed codex: %+v, want %s", b, want)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".zprofile")); err == nil {
+		t.Fatal("install touched a shell profile")
+	}
+}
+
+func TestInstallSourceMustBePinnedAndChecked(t *testing.T) {
+	for name, src := range map[string]InstallSource{
+		"no hash":            {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", Format: "tar.gz", Member: "codex"},
+		"unverified version": {Version: "0.200.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
+		"plain http":         {Version: "0.174.0", URL: "http://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
+		"escaping member":    {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "../codex"},
+	} {
+		if src.Offered(Codex) {
+			t.Errorf("%s: offered", name)
+		}
+	}
+	for _, src := range DefaultInstall() {
+		if src.SHA256 != "" {
+			t.Fatal("default sources must get their SHA-256 from the official release, not from this code")
+		}
+	}
+}
+
+func TestLoginShellRecordsPathAndLang(t *testing.T) {
+	f := newFixture(t)
+	path, err := f.svc.recordLoginShell(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := f.svc.Settings()
+	if path != f.bin+":/usr/bin:/bin" || st.LoginPath != path || st.Lang != "zh_CN.UTF-8" {
+		t.Fatalf("recorded %q / %+v", path, st)
+	}
+}

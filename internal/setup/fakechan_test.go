@@ -21,7 +21,9 @@ type fakeChannel struct {
 	phone       int // verification progress: 0 nothing, 1 message, 2 card sent, 3 updated, 4 button
 }
 
-func newFakeChannel(id string) *fakeChannel { return &fakeChannel{id: id, submitted: map[string]string{}} }
+func newFakeChannel(id string) *fakeChannel {
+	return &fakeChannel{id: id, submitted: map[string]string{}}
+}
 
 func (f *fakeChannel) ID() string { return f.id }
 

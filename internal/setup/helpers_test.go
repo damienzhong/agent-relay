@@ -105,7 +105,7 @@ func newFixture(t *testing.T, mods ...func(*fixture)) *fixture {
 	}
 	f := &fixture{t: t, root: root, data: filepath.Join(root, "app data"), home: filepath.Join(root, "home"),
 		bin: filepath.Join(root, "bin"), cli: filepath.Join(root, "cli-state"), clock: newClock(),
-		gui: &fakeGUI{app: AppStatus{Path: "/Applications/AgentRelay.app", InApplications: true, Admin: true}, loginItem: LoginItemEnabled},
+		gui:     &fakeGUI{app: AppStatus{Path: "/Applications/AgentRelay.app", InApplications: true, Admin: true}, loginItem: LoginItemEnabled},
 		secrets: &fakeSecrets{}, ch: newFakeChannel("lark"), ver: &fakeVerifier{}, logs: &logBuf{}}
 	mustDir(t, f.data, f.home, f.bin, f.cli, filepath.Join(root, "tmp"))
 	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "3.8.2"))

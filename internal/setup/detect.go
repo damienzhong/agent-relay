@@ -143,6 +143,11 @@ func (s *Service) candidates(ctx context.Context, exec string) []Detected {
 // Detect looks for exec in every candidate location and reads the version
 // of each distinct real binary.
 func (s *Service) Detect(ctx context.Context, exec string) Detection {
+	if s.Settings().LoginPath == "" {
+		// The recorded PATH is one of the places to look; record it once
+		// before the first detection.
+		_, _ = s.recordLoginShell(ctx)
+	}
 	d := Detection{Executor: exec, At: s.nowMs()}
 	seen := map[string]bool{}
 	for _, c := range s.candidates(ctx, exec) {
