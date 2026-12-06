@@ -135,10 +135,13 @@ func TestSlug(t *testing.T) {
 }
 
 func TestBranchName(t *testing.T) {
-	if got := BranchName(14, ""); got != "ar/14" {
+	if got := BranchName(14, ""); got != "ar/14/task" {
 		t.Errorf("got %q", got)
 	}
-	if got := BranchName(7, Slug("Fix login")); got != "ar/7-fix-login" {
+	if got := BranchName(14, Slug("修复登录页面")); got != "ar/14/task" {
+		t.Errorf("got %q", got)
+	}
+	if got := BranchName(7, Slug("Fix login")); got != "ar/7/fix-login" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -187,7 +190,7 @@ func TestRoundStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Stats{MergeCommand: "git merge ar/1-task"}); st != want {
+	if want := (Stats{MergeCommand: "git merge ar/1/task"}); st != want {
 		t.Fatalf("fresh worktree stats = %+v, want %+v", st, want)
 	}
 
@@ -208,7 +211,7 @@ func TestRoundStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Stats{Commits: 2, FilesChanged: 5, Insertions: 9, Deletions: 2, Dirty: true, MergeCommand: "git merge ar/1-task"}
+	want := Stats{Commits: 2, FilesChanged: 5, Insertions: 9, Deletions: 2, Dirty: true, MergeCommand: "git merge ar/1/task"}
 	if st != want {
 		t.Errorf("stats = %+v, want %+v", st, want)
 	}

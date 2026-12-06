@@ -80,12 +80,14 @@ func Slug(message string) string {
 	return strings.TrimRight(s, "-")
 }
 
-// BranchName returns ar/<number>-<slug>, or ar/<number> when slug is empty.
+// BranchName returns ar/<number>/<slug>, or ar/<number>/task when slug is
+// empty: the sandboxes open the directory refs/heads/ar/<number>/, so the
+// branch is always a file inside it.
 func BranchName(number int, slug string) string {
 	if slug == "" {
-		return "ar/" + strconv.Itoa(number)
+		slug = "task"
 	}
-	return "ar/" + strconv.Itoa(number) + "-" + slug
+	return "ar/" + strconv.Itoa(number) + "/" + slug
 }
 
 // Path returns the worktree path for a task number under root.
