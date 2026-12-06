@@ -99,6 +99,7 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	}
 
 	jctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	r := &run{
 		e: e, req: req, cb: cb, l: l, entries: entries,
 		q: newApprovals(), judgeCtx: jctx, stopJudging: stop,
@@ -259,6 +260,11 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		r.e.logf("codexapp: %v", err)
 		return r.end(ctx, endProtocol), nil
 	case <-r.c.done:
+		select {
+		case <-r.turnDone: // turn/completed was the last line read
+			return r.end(ctx, endCompleted), nil
+		default:
+		}
 		return r.end(ctx, endExited), nil
 	}
 }

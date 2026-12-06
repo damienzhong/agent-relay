@@ -85,6 +85,8 @@ type Executor struct {
 	tap *tap // tests: records every protocol line
 }
 
+var _ executor.Executor = (*Executor)(nil)
+
 // ID implements executor.Executor.
 func (e *Executor) ID() executor.ID { return ID }
 
