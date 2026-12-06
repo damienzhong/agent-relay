@@ -135,6 +135,23 @@ func (r *recorder) taskCards(round int64) []TaskCard {
 	return out
 }
 
+// approvalCardOf waits for the approval card intent of approval id:
+// pendingApproval sees the card row registered, which comes just before
+// the intent.
+func (f *fixture) approvalCardOf(id int64) ApprovalCard {
+	f.t.Helper()
+	var c ApprovalCard
+	f.eventually(fmt.Sprintf("the approval card of approval %d", id), func() bool {
+		for _, ac := range f.rec.approvalCards() {
+			if ac.ApprovalID == id {
+				c = ac
+			}
+		}
+		return c.ApprovalID == id
+	})
+	return c
+}
+
 func (r *recorder) approvalCards() []ApprovalCard {
 	var out []ApprovalCard
 	for _, n := range r.intents() {
