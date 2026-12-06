@@ -182,10 +182,15 @@ const (
 	GUIAppLocation = "app_location"
 	// GUIMoveApp: move the app to /Applications (admin users directly,
 	// other users after an administrator authorization), or to
-	// ~/Applications when that is refused, then relaunch it from there,
-	// which re-registers the login item and restarts the background. No
-	// params → MoveAppResult, sent before the move takes effect;
-	// GUICancelled, GUITargetExists, GUIFailed.
+	// ~/Applications when that is refused, then relaunch it from there.
+	// No params → MoveAppResult. The GUI unregisters the login item
+	// before moving, which stops the background, and the moved copy
+	// registers it again and opens a new setup page; so on success the
+	// answer usually finds no background and the page just loses its
+	// connection. GUITargetExists (an AgentRelay.app is already in
+	// /Applications) comes while the background still runs; after a
+	// failed move (GUIFailed) the GUI registers the login item again,
+	// shows an alert and reopens the setup page.
 	GUIMoveApp = "move_app"
 	// GUINotificationPermission: ask for notification permission. No
 	// params → NotificationPermissionResult.
