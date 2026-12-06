@@ -1,6 +1,7 @@
-// Package im defines the channel side of AgentRelay: IM adapters that receive
-// verified direct messages and deliver task cards. Adapters never reference a
-// concrete executor.
+// Package im defines the channel side of AgentRelay: IM adapters receive
+// platform events, keep only the bound owner's private-chat events (Gate),
+// hand them to the scheduler as Events, and send and update its messages and
+// cards. Adapters never reference a concrete executor.
 package im
 
 import (
@@ -13,50 +14,270 @@ import (
 // ID identifies a channel adapter, for example "lark" or "dingtalk".
 type ID string
 
-// DirectMessage is a normalized private message that the adapter has already
-// attributed to the bound owner.
-type DirectMessage struct {
-	Channel   ID
-	EventID   string // platform event or message key used for deduplication
-	MessageID string
-	ChatID    string
-	SenderID  string
-	Text      string
-}
-
-// CardState is the task state shown on a card.
-type CardState string
+// EventKind is what an inbound event is.
+type EventKind string
 
 const (
-	CardQueued    CardState = "queued"
-	CardRunning   CardState = "running"
-	CardSucceeded CardState = "succeeded"
-	CardFailed    CardState = "failed"
-	CardCancelled CardState = "cancelled"
+	// EventMessage is a private message: text, attachments or both,
+	// possibly a reply that quotes an earlier message (QuotedID).
+	EventMessage EventKind = "message"
+	// EventCallback is a card button (Lark card.action.trigger).
+	EventCallback EventKind = "callback"
+	// EventMenu is a bot menu item (Lark application.bot.menu_v6).
+	EventMenu EventKind = "menu"
 )
 
-// Card is the redacted task view delivered to the source chat.
-type Card struct {
-	TaskID  string
-	State   CardState
-	Summary string
+// ChatType is the platform's conversation type, normalized.
+type ChatType string
+
+const (
+	ChatDirect ChatType = "direct" // Lark chat_type p2p, DingTalk conversationType "1"
+	ChatGroup  ChatType = "group"
+)
+
+// Attachment references a file or image of a message on the platform. The
+// file itself is downloaded later (task 13); only the reference travels.
+type Attachment struct {
+	Kind        string // "image" or "file"
+	Name        string // the file name the platform reports; may be empty
+	ResourceKey string // Lark file_key or image_key, DingTalk downloadCode
+	Size        int64  // 0 when the platform does not say
 }
 
-// CardRef identifies a card that an adapter has sent, so later updates target
-// the same card.
-type CardRef struct {
+// Callback is a card button's value: the object the card is about and the
+// chosen option (design「按钮回调」). Values are strings as the platform
+// returns them; the router parses them.
+type Callback struct {
+	Object string // CallbackApproval, CallbackTask, CallbackPutBack or CallbackVerify
+	ID     string // approval_id, task_id, put_back_id or verify_id
+	Round  string // task cards: round_id of the card
+	Option string // OptionApprove, OptionDecline, OptionPutBack, OptionNotNow, OptionStop, OptionAI, OptionMine; empty for verify
+}
+
+// Callback objects and options.
+const (
+	CallbackApproval = "approval"
+	CallbackTask     = "task"
+	CallbackPutBack  = "put_back"
+	CallbackVerify   = "verify"
+
+	OptionApprove = "approve"
+	OptionDecline = "decline"
+	OptionPutBack = "put_back"
+	OptionNotNow  = "not_now"
+	OptionStop    = "stop"
+	OptionAI      = "ai"
+	OptionMine    = "mine"
+)
+
+// Event is a normalized inbound event. The adapter fills the identity
+// fields from the platform event itself (never from text the sender
+// wrote), checks them with Gate.Admit and sets BindingID before handing the
+// event on.
+type Event struct {
+	Kind     EventKind
+	Channel  ID
+	AppID    string   // Lark app_id, DingTalk chatbotUserId's app (robot code)
+	Tenant   string   // Lark tenant_key, DingTalk senderCorpId
+	SenderID string   // Lark open_id of the sender or operator, DingTalk senderStaffId
+	ChatID   string   // Lark chat_id or open_chat_id, DingTalk conversationId
+	ChatType ChatType // direct or group; menu events have none
+	// MessageID is the platform message of this event; a reply goes under
+	// it. Empty for callbacks and menus.
+	MessageID   string
+	Text        string
+	Attachments []Attachment
+	// QuotedID is the platform message a long-press reply quotes (Lark
+	// parent_id); empty when the platform does not say (DingTalk, P31).
+	QuotedID string
+	Callback *Callback // EventCallback only
+	MenuKey  string    // EventMenu only: "list", "status" or "new"
+	// DedupKey identifies the event across redeliveries: DedupKey(channel,
+	// app, platform message or callback ID).
+	DedupKey string
+	// BindingID is the binding whose owner sent the event, set by the
+	// adapter once Gate.Admit accepted it.
+	BindingID int64
+}
+
+// DedupKey builds Event.DedupKey from the platform, the app and the
+// message, callback or event ID (R7.1).
+func DedupKey(channel ID, appID, id string) string {
+	return "im:" + string(channel) + ":" + appID + ":" + id
+}
+
+// Binding is the bound owner of one channel app: what an event must match
+// (R3.3, R6.3).
+type Binding struct {
+	ID      int64 // binding.id
 	Channel ID
-	ID      string
+	AppID   string
+	Tenant  string // Lark tenant key, DingTalk corp ID
+	OwnerID string // Lark open_id, DingTalk senderStaffId
+	ChatID  string // the owner's private chat with the bot
+}
+
+// Reasons Check gives for dropping an event.
+const (
+	DropUnbound   = "unbound"      // no binding, or a binding without owner or chat
+	DropChannel   = "channel"      // another platform
+	DropApp       = "app"          // another app
+	DropTenant    = "tenant"       // another tenant or organization
+	DropGroup     = "group"        // not a private chat (group chats are not in the first release)
+	DropSender    = "sender"       // someone else, including the bot's own echo
+	DropChat      = "chat"         // another conversation than the bound private chat
+	DropNoKey     = "no_dedup_key" // the adapter could not identify the event
+	DropMalformed = "malformed"    // a callback without a value, a menu without a key, an unknown kind
+)
+
+// Check reports why ev must not reach the scheduler for binding b, or ""
+// when it is the bound owner's event in the bound private chat. Messages
+// must be direct-chat messages in the bound chat; button callbacks must
+// come from the bound chat and not from a group (they may not carry a chat
+// type); menu events carry no chat, so only the app, tenant and operator
+// are checked, and a chat ID, when present, must still be the bound one.
+func Check(b Binding, ev Event) string {
+	switch {
+	case b.ID == 0 || b.OwnerID == "" || b.ChatID == "" || b.AppID == "":
+		return DropUnbound
+	case ev.Channel != b.Channel:
+		return DropChannel
+	case ev.AppID != b.AppID:
+		return DropApp
+	case ev.Tenant != b.Tenant:
+		return DropTenant
+	case ev.SenderID == "" || ev.SenderID != b.OwnerID:
+		return DropSender
+	case ev.DedupKey == "":
+		return DropNoKey
+	}
+	switch ev.Kind {
+	case EventMessage:
+		if ev.ChatType != ChatDirect {
+			return DropGroup
+		}
+	case EventCallback:
+		if ev.Callback == nil || ev.Callback.Object == "" {
+			return DropMalformed
+		}
+		// A callback may not say the chat type (Lark gives open_chat_id);
+		// the bound chat is the private one.
+		if ev.ChatType == ChatGroup {
+			return DropGroup
+		}
+	case EventMenu:
+		if ev.MenuKey == "" {
+			return DropMalformed
+		}
+		if ev.ChatID != "" && ev.ChatID != b.ChatID {
+			return DropChat
+		}
+		return ""
+	default:
+		return DropMalformed
+	}
+	if ev.ChatID != b.ChatID {
+		return DropChat
+	}
+	return ""
+}
+
+// Gate admits the bound owner's events and counts the others by reason.
+// The zero value is ready to use and safe for concurrent use.
+type Gate struct {
+	mu      sync.Mutex
+	dropped map[string]int
+}
+
+// Admit reports whether ev passes Check for b. An admitted event gets
+// b.ID as its BindingID; a dropped one is counted and must be discarded
+// unanswered.
+func (g *Gate) Admit(b Binding, ev *Event) bool {
+	reason := Check(b, *ev)
+	if reason == "" {
+		ev.BindingID = b.ID
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.dropped == nil {
+		g.dropped = map[string]int{}
+	}
+	g.dropped[reason]++
+	return false
+}
+
+// Dropped returns the dropped-event counts by reason, for doctor.
+func (g *Gate) Dropped() map[string]int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make(map[string]int, len(g.dropped))
+	for k, v := range g.dropped {
+		out[k] = v
+	}
+	return out
+}
+
+// Card is a platform-neutral card. The card renderer (task 12) fills it
+// from the scheduler's intents; each adapter turns it into its payload
+// (Lark card JSON 2.0, DingTalk StandardCard; tasks 16, 17). DingTalk has
+// no buttons and shows reply hints in Body instead.
+type Card struct {
+	Title   string
+	Status  string // a style hint: queued, running, done, not_done, needs_owner, ask, conflict
+	Body    string // Markdown, already paged and screened for credentials
+	Footer  string
+	Buttons []Button
+}
+
+// Button is a card button; Callback comes back in Event.Callback.
+type Button struct {
+	Text     string
+	Primary  bool
+	Disabled bool
+	Callback Callback
+}
+
+// MessageRef identifies a message or card an adapter sent.
+type MessageRef struct {
+	Channel ID
+	ID      string // Lark message_id, DingTalk cardBizId or message ID
+}
+
+// TextMessage is an outbound text reply.
+type TextMessage struct {
+	ChatID  string
+	ReplyTo string // the platform message it answers; empty for a new message
+	Text    string
+}
+
+// CardMessage is an outbound card.
+type CardMessage struct {
+	ChatID  string
+	ReplyTo string // task cards answer the owner's message; approval cards and reminders are new messages
+	// Key is stable per card (card.id based): DingTalk uses it as the
+	// cardBizId, Lark as the idempotency key of the send, so a retry does
+	// not create a second card.
+	Key  string
+	Card Card
+}
+
+// Outbound sends and updates messages. Implementations retry nothing:
+// delivery, retries and rate limits belong to the card renderer (task 12).
+type Outbound interface {
+	SendText(ctx context.Context, m TextMessage) (MessageRef, error)
+	SendCard(ctx context.Context, m CardMessage) (MessageRef, error)
+	UpdateCard(ctx context.Context, ref MessageRef, c Card) error
 }
 
 // Adapter is implemented by every IM channel.
 type Adapter interface {
 	ID() ID
-	// Receive blocks, delivering verified direct messages to handle until ctx
-	// is done or the connection fails.
-	Receive(ctx context.Context, handle func(DirectMessage)) error
-	SendCard(ctx context.Context, chatID string, card Card) (CardRef, error)
-	UpdateCard(ctx context.Context, ref CardRef, card Card) error
+	// Receive blocks, delivering the events Gate admitted (with BindingID
+	// set) to handle until ctx is done or the connection fails. handle
+	// must return quickly.
+	Receive(ctx context.Context, handle func(Event)) error
+	Outbound
 }
 
 // Registry holds the channel adapters registered at startup.

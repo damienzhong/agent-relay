@@ -9,31 +9,36 @@ import (
 	"agentrelay/internal/im"
 )
 
-// CardUpdate records one card write made through the fake channel.
+// CardUpdate records one card update made through the fake channel.
 type CardUpdate struct {
-	Ref  im.CardRef
+	Ref  im.MessageRef
 	Card im.Card
 }
 
-// Channel is a fake adapter. Tests inject messages with Deliver.
+// Channel is a fake adapter bound to Binding. Tests inject platform events
+// with Deliver, which runs them through the same Gate a real adapter uses.
 type Channel struct {
-	id im.ID
+	id      im.ID
+	Binding im.Binding
+	Gate    im.Gate
 
 	mu      sync.Mutex
-	handle  func(im.DirectMessage)
+	handle  func(im.Event)
 	ready   chan struct{}
 	nextRef int
-	Sent    []CardUpdate
+	Texts   []im.TextMessage
+	Cards   []im.CardMessage
 	Updates []CardUpdate
 }
 
-func New(id im.ID) *Channel {
-	return &Channel{id: id, ready: make(chan struct{})}
+// New returns a fake channel for binding b (b.Channel is the channel ID).
+func New(b im.Binding) *Channel {
+	return &Channel{id: b.Channel, Binding: b, ready: make(chan struct{})}
 }
 
 func (c *Channel) ID() im.ID { return c.id }
 
-func (c *Channel) Receive(ctx context.Context, handle func(im.DirectMessage)) error {
+func (c *Channel) Receive(ctx context.Context, handle func(im.Event)) error {
 	c.mu.Lock()
 	c.handle = handle
 	c.mu.Unlock()
@@ -42,31 +47,41 @@ func (c *Channel) Receive(ctx context.Context, handle func(im.DirectMessage)) er
 	return ctx.Err()
 }
 
-// Deliver waits until Receive is running, then passes msg to the handler.
-func (c *Channel) Deliver(ctx context.Context, msg im.DirectMessage) error {
+// Deliver waits until Receive is running, then hands ev to the handler if
+// the gate admits it. It reports whether ev was admitted.
+func (c *Channel) Deliver(ctx context.Context, ev im.Event) (bool, error) {
 	select {
 	case <-c.ready:
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
-	msg.Channel = c.id
+	if !c.Gate.Admit(c.Binding, &ev) {
+		return false, nil
+	}
 	c.mu.Lock()
 	h := c.handle
 	c.mu.Unlock()
-	h(msg)
-	return nil
+	h(ev)
+	return true, nil
 }
 
-func (c *Channel) SendCard(_ context.Context, chatID string, card im.Card) (im.CardRef, error) {
+func (c *Channel) SendText(_ context.Context, m im.TextMessage) (im.MessageRef, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nextRef++
-	ref := im.CardRef{Channel: c.id, ID: fmt.Sprintf("%s-card-%d", c.id, c.nextRef)}
-	c.Sent = append(c.Sent, CardUpdate{Ref: ref, Card: card})
-	return ref, nil
+	c.Texts = append(c.Texts, m)
+	return im.MessageRef{Channel: c.id, ID: fmt.Sprintf("%s-msg-%d", c.id, c.nextRef)}, nil
 }
 
-func (c *Channel) UpdateCard(_ context.Context, ref im.CardRef, card im.Card) error {
+func (c *Channel) SendCard(_ context.Context, m im.CardMessage) (im.MessageRef, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextRef++
+	c.Cards = append(c.Cards, m)
+	return im.MessageRef{Channel: c.id, ID: fmt.Sprintf("%s-card-%d", c.id, c.nextRef)}, nil
+}
+
+func (c *Channel) UpdateCard(_ context.Context, ref im.MessageRef, card im.Card) error {
 	if ref.Channel != c.id {
 		return fmt.Errorf("imtest: card %v does not belong to channel %q", ref, c.id)
 	}
@@ -76,9 +91,10 @@ func (c *Channel) UpdateCard(_ context.Context, ref im.CardRef, card im.Card) er
 	return nil
 }
 
-// Snapshot returns copies of the sent cards and updates.
-func (c *Channel) Snapshot() (sent, updates []CardUpdate) {
+// Snapshot returns copies of what was sent.
+func (c *Channel) Snapshot() (texts []im.TextMessage, cards []im.CardMessage, updates []CardUpdate) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]CardUpdate(nil), c.Sent...), append([]CardUpdate(nil), c.Updates...)
+	return append([]im.TextMessage(nil), c.Texts...), append([]im.CardMessage(nil), c.Cards...),
+		append([]CardUpdate(nil), c.Updates...)
 }

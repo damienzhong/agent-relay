@@ -1,0 +1,164 @@
+package scheduler
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/task"
+)
+
+// endDetails are what the run that ended a round knows beyond the database.
+type endDetails struct {
+	reply     string
+	test      *executor.TestResult
+	errorCode string
+	reason    string // the card's reason when the round's own does not say (needs owner: the pause reason)
+	notes     []string
+}
+
+// cardOf returns the round's task card, from memory or the database.
+func (s *Scheduler) cardOf(ctx context.Context, roundID int64) int64 {
+	if m := s.editRound(roundID, func(*roundMem) {}); m.cardID != 0 {
+		return m.cardID
+	}
+	r, err := s.store.Round(ctx, roundID)
+	if err != nil {
+		return 0
+	}
+	s.editRound(roundID, func(m *roundMem) { m.cardID = r.CardID })
+	return r.CardID
+}
+
+func elapsed(r task.RoundSummary, now time.Time) time.Duration {
+	if r.StartedAt.IsZero() {
+		return 0
+	}
+	if !r.EndedAt.IsZero() {
+		now = r.EndedAt
+	}
+	return now.Sub(r.StartedAt)
+}
+
+// runningCard shows the run's round as 正在做, with its last steps and the
+// approval waiting for the owner.
+func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
+	info := rs.info
+	card := s.cardOf(ctx, info.RoundID)
+	m := s.editRound(info.RoundID, func(*roundMem) {})
+	var spent time.Duration
+	if r, err := s.store.Round(ctx, info.RoundID); err == nil {
+		spent = elapsed(r, s.now())
+	}
+	s.notify(ctx, TaskCard{Chat: rs.chat, CardID: card, TaskID: info.Task.ID, Number: info.Task.Number, RoundID: info.RoundID,
+		Executor: info.Task.Executor, Kind: info.Workspace.Kind, State: CardRunning, FollowUp: info.RoundKind == "follow_up",
+		Steps: m.steps, Waiting: m.waiting, Stop: true, Kept: true, Notes: m.notes, Elapsed: spent})
+}
+
+// roundEnded shows a round that ended (done, not done, needs owner) on its
+// task card, with the copy's changes; for a plain task that also sets the
+// put-back offer. A round that ran over a minute gets a reminder, unless
+// the owner stopped it.
+func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e endDetails) {
+	defer s.forgetRound(roundID)
+	t, err := s.store.Task(ctx, taskID)
+	if err != nil {
+		s.logf("scheduler: task %d: %v", taskID, err)
+		return
+	}
+	r, err := s.store.Round(ctx, roundID)
+	if err != nil {
+		s.logf("scheduler: round %d: %v", roundID, err)
+		return
+	}
+	chat, err := s.chat(ctx, t.BindingID)
+	if err != nil {
+		s.logf("%v", err)
+		return
+	}
+	card := s.cardOf(ctx, roundID)
+	m := s.editRound(roundID, func(m *roundMem) {
+		for _, n := range e.notes {
+			m.notes = addNote(m.notes, n)
+		}
+	})
+	files, git, putBack := s.changes(ctx, t)
+	reason := r.Reason
+	if reason == "" {
+		reason = e.reason
+	}
+	state := CardNotDone
+	switch r.State {
+	case task.RoundDone:
+		state, reason = CardDone, ""
+	case task.RoundNeedsOwner:
+		state = CardNeedsOwner
+	}
+	for _, p := range r.Proxies {
+		if p.State == task.ProxyUnknown {
+			m.notes = addNote(m.notes, NotePushUnknown)
+		}
+	}
+	spent := elapsed(r, s.now())
+	s.notify(ctx, TaskCard{Chat: chat, CardID: card, TaskID: t.ID, Number: t.Number, RoundID: roundID, Executor: t.Executor,
+		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: e.reply, Files: files, Git: git, Test: e.test,
+		Proxies: r.Proxies, Skipped: r.Declined, PutBack: putBack, Reason: reason, ErrorCode: e.errorCode, Kept: true,
+		Notes: m.notes, Elapsed: spent, Credits: r.Credits})
+	if spent <= reminderAfter || r.Reason == task.ReasonCancelled {
+		return
+	}
+	rem, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardReminder, TaskID: t.ID, Channel: string(chat.Channel), ChatID: chat.ChatID})
+	if err != nil {
+		s.logf("scheduler: reminder card of #%d: %v", t.Number, err)
+	}
+	s.notify(ctx, Reminder{Chat: chat, CardID: rem, TaskID: t.ID, Number: t.Number, RoundID: roundID, Done: state == CardDone,
+		Conclusion: firstLine(e.reply), Reason: reason, ErrorCode: e.errorCode})
+}
+
+// endedCards shows rounds that ended without a run of this instance (a
+// stop of queued rounds, a restart) as not done.
+func (s *Scheduler) endedCards(ctx context.Context, rounds []int64, notes ...string) {
+	for _, id := range rounds {
+		r, err := s.store.Round(ctx, id)
+		if err != nil {
+			s.logf("scheduler: round %d: %v", id, err)
+			continue
+		}
+		s.roundEnded(ctx, r.TaskID, id, endDetails{notes: notes})
+	}
+}
+
+// queuedCard shows a round as 排队中.
+func (s *Scheduler) queuedCard(ctx context.Context, roundID int64, replyTo string, notes ...string) {
+	r, err := s.store.Round(ctx, roundID)
+	if err != nil {
+		s.logf("scheduler: round %d: %v", roundID, err)
+		return
+	}
+	t, err := s.store.Task(ctx, r.TaskID)
+	if err != nil {
+		return
+	}
+	chat, err := s.chat(ctx, t.BindingID)
+	if err != nil {
+		return
+	}
+	m := s.editRound(roundID, func(m *roundMem) {
+		for _, n := range notes {
+			m.notes = addNote(m.notes, n)
+		}
+	})
+	s.notify(ctx, TaskCard{Chat: chat, CardID: s.cardOf(ctx, roundID), ReplyTo: replyTo, TaskID: t.ID, Number: t.Number,
+		RoundID: roundID, Executor: t.Executor, Kind: t.Kind, State: CardQueued, FollowUp: r.Kind == "follow_up", Kept: true,
+		Notes: m.notes})
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
+}

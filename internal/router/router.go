@@ -1,0 +1,353 @@
+// Package router turns a verified inbound event into one of the actions of
+// design「入站路由」. It only parses: the caller resolves the quoted card
+// beforehand (Quote) and carries the action out. "/" commands are only the
+// words of the table, followed by a space or the end; any other text
+// starting with "/" (a path, say) is ordinary text.
+package router
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"agentrelay/internal/im"
+)
+
+// Kind is what an event asks for.
+type Kind string
+
+const (
+	Message         Kind = "message"          // other text or attachments: continue a task or open one
+	NewNext         Kind = "new_next"         // /new: the next message opens a new task
+	NewTask         Kind = "new_task"         // /new 内容: open a new task with this content now
+	Workspaces      Kind = "workspaces"       // /ws: list the workspaces
+	SwitchWorkspace Kind = "switch_workspace" // /ws <编号或名字>
+	ListSessions    Kind = "list_sessions"    // /list (task 18)
+	UseSession      Kind = "use_session"      // /use <编号> (task 18)
+	Status          Kind = "status"           // /status
+	Pause           Kind = "pause"            // /pause
+	Resume          Kind = "resume"           // /resume
+	Help            Kind = "help"             // 帮助, /help
+	Decide          Kind = "decide"           // 同意, 不同意, approval buttons
+	PutBack         Kind = "put_back"         // 放回, the put-back button
+	NotNow          Kind = "not_now"          // 先不放
+	Undo            Kind = "undo"             // 撤回
+	Choose          Kind = "choose"           // 都用 AI 的, 都保留我的, 都恢复, 都保留现在的, conflict buttons
+	Stop            Kind = "stop"             // 停止, the stop button
+	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
+	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
+	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
+	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
+)
+
+// Sources of decisions (task.Source and the put-back sources).
+const (
+	SourceButton = "button"
+	SourceReply  = "reply"
+)
+
+// Choices on a conflict card (task.ChoiceAI, task.ChoiceMine).
+const (
+	ChoiceAI   = "ai"
+	ChoiceMine = "mine"
+)
+
+// Quote kinds the router tells apart; they are the card kinds of
+// internal/task (task.CardTask, task.CardIDENotice).
+const (
+	QuoteTask      = "task"
+	QuoteIDENotice = "ide_notice"
+)
+
+// Quote is the card a reply quotes, found by the caller from
+// Event.QuotedID (task.CardByPlatformID). TaskID is the task the card
+// belongs to; it is 0 for cards without one.
+type Quote struct {
+	Kind       string // a card kind: task, page, reminder, approval, conflict, ide_notice, ...
+	TaskID     int64
+	RoundID    int64 // task cards
+	ApprovalID int64 // approval cards
+	PutBackID  int64 // conflict cards
+	IDESession string
+}
+
+// Action is the parsed event. Only the fields of its Kind are set.
+type Action struct {
+	Kind Kind
+	// The target: from a button, a quoted card, or "#n" (Number). A zero
+	// target means the chat's state decides (Message, a lone 停止).
+	TaskID     int64
+	RoundID    int64 // the card's round: put-back buttons, quoted task cards
+	Number     int64 // "#n"
+	ApprovalID int64
+	PutBackID  int64
+	Approve    bool   // Decide
+	Choice     string // Choose: ChoiceAI or ChoiceMine
+	Source     string // SourceButton or SourceReply
+	Word       string // Usage: the word sent alone ("#" for a lone "#n")
+	// Text is the prompt (Message, NewTask, IDEReply) or the /ws argument.
+	Text     string
+	Arg      int    // UseSession: the /list number
+	Session  string // IDEReply: the IDE session
+	VerifyID string
+}
+
+// Parse maps ev to its action. q is the card ev quotes, nil when it quotes
+// none or the card is unknown.
+func Parse(ev im.Event, q *Quote) Action {
+	switch ev.Kind {
+	case im.EventCallback:
+		if ev.Callback == nil {
+			return Action{Kind: Ignore}
+		}
+		return callback(*ev.Callback)
+	case im.EventMenu:
+		switch ev.MenuKey {
+		case "list":
+			return Action{Kind: ListSessions}
+		case "status":
+			return Action{Kind: Status}
+		case "new":
+			return Action{Kind: NewNext}
+		}
+		return Action{Kind: Ignore}
+	case im.EventMessage:
+		return message(ev, q)
+	}
+	return Action{Kind: Ignore}
+}
+
+func callback(cb im.Callback) Action {
+	id, ok := positive(cb.ID)
+	if cb.Object == im.CallbackVerify {
+		if cb.ID == "" {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: Verify, VerifyID: cb.ID}
+	}
+	if !ok {
+		return Action{Kind: Ignore}
+	}
+	a := Action{Source: SourceButton}
+	switch {
+	case cb.Object == im.CallbackApproval && (cb.Option == im.OptionApprove || cb.Option == im.OptionDecline):
+		a.Kind, a.ApprovalID, a.Approve = Decide, id, cb.Option == im.OptionApprove
+	case cb.Object == im.CallbackTask && cb.Option == im.OptionStop:
+		a.Kind, a.TaskID = Stop, id
+	case cb.Object == im.CallbackTask && (cb.Option == im.OptionPutBack || cb.Option == im.OptionNotNow):
+		round, ok := positive(cb.Round)
+		if !ok {
+			return Action{Kind: Ignore}
+		}
+		a.Kind, a.TaskID, a.RoundID = PutBack, id, round
+		if cb.Option == im.OptionNotNow {
+			a.Kind = NotNow
+		}
+	case cb.Object == im.CallbackPutBack && (cb.Option == im.OptionAI || cb.Option == im.OptionMine):
+		a.Kind, a.PutBackID, a.Choice = Choose, id, ChoiceAI
+		if cb.Option == im.OptionMine {
+			a.Choice = ChoiceMine
+		}
+	default:
+		return Action{Kind: Ignore}
+	}
+	return a
+}
+
+func message(ev im.Event, q *Quote) Action {
+	text := strings.TrimSpace(ev.Text)
+	files := len(ev.Attachments) > 0
+	if text == "" && !files {
+		return Action{Kind: Ignore}
+	}
+	if q != nil && q.TaskID == 0 && q.Kind != QuoteIDENotice {
+		q = nil // a card without a task (verify) locates nothing
+	}
+	if strings.HasPrefix(text, "/") {
+		if a, ok := command(text, files); ok {
+			return a
+		}
+	}
+	if !files {
+		if a, ok := word(text, q); ok {
+			return a
+		}
+	}
+	if n, rest, ok := leadingNumber(text); ok {
+		if rest == "" && !files {
+			return Action{Kind: Usage, Word: "#"}
+		}
+		return Action{Kind: Message, Number: n, Text: rest}
+	}
+	switch {
+	case q != nil && q.Kind == QuoteIDENotice:
+		return Action{Kind: IDEReply, Session: q.IDESession, Text: text}
+	case q != nil:
+		return Action{Kind: Message, TaskID: q.TaskID, Text: text}
+	}
+	return Action{Kind: Message, Text: text}
+}
+
+// command parses a "/" command; ok is false for text that is not one.
+func command(text string, files bool) (Action, bool) {
+	name, arg := text, ""
+	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+		name, arg = text[:i], strings.TrimSpace(text[i:])
+	}
+	switch strings.ToLower(name) {
+	case "/new":
+		if arg == "" && !files {
+			return Action{Kind: NewNext}, true
+		}
+		return Action{Kind: NewTask, Text: arg}, true
+	case "/ws":
+		if arg == "" {
+			return Action{Kind: Workspaces}, true
+		}
+		return Action{Kind: SwitchWorkspace, Text: arg}, true
+	case "/list":
+		return Action{Kind: ListSessions}, true
+	case "/use":
+		n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimPrefix(arg, "#"), "＃"))
+		if err != nil || n <= 0 {
+			return Action{Kind: Usage, Word: "/use"}, true
+		}
+		return Action{Kind: UseSession, Arg: n}, true
+	case "/status":
+		return Action{Kind: Status}, true
+	case "/pause":
+		return Action{Kind: Pause}, true
+	case "/resume":
+		return Action{Kind: Resume}, true
+	case "/help":
+		return Action{Kind: Help}, true
+	}
+	return Action{}, false
+}
+
+// The command words of design「入站路由」, normalized (no spaces, ASCII
+// lowercased). The conflict card buttons say 都用 AI 改的, replies 都用 AI
+// 的; both are accepted, and for an undo's card 都恢复 and 都保留现在的.
+var words = map[string]Action{
+	"同意":     {Kind: Decide, Approve: true},
+	"不同意":    {Kind: Decide},
+	"放回":     {Kind: PutBack},
+	"先不放":    {Kind: NotNow},
+	"撤回":     {Kind: Undo},
+	"停止":     {Kind: Stop},
+	"都用ai的":  {Kind: Choose, Choice: ChoiceAI},
+	"都用ai改的": {Kind: Choose, Choice: ChoiceAI},
+	"都保留我的":  {Kind: Choose, Choice: ChoiceMine},
+	"都恢复":    {Kind: Choose, Choice: ChoiceAI},
+	"都保留现在的": {Kind: Choose, Choice: ChoiceMine},
+}
+
+// word parses a command word, alone or with "#n" before or after it.
+func word(text string, q *Quote) (Action, bool) {
+	if text == "帮助" {
+		return Action{Kind: Help}, true
+	}
+	var number int64
+	w := normalize(text)
+	a, ok := words[w]
+	if !ok {
+		if n, rest, found := leadingNumber(text); found {
+			w, number = normalize(rest), n
+		} else if rest, n, found := trailingNumber(text); found {
+			w, number = normalize(rest), n
+		}
+		a, ok = words[w]
+	}
+	if !ok {
+		return Action{}, false
+	}
+	a.Source, a.Word = SourceReply, w
+	switch {
+	case number != 0:
+		a.Number = number
+	case q != nil && q.TaskID != 0:
+		a.TaskID = q.TaskID
+		if q.Kind == QuoteTask {
+			a.RoundID = q.RoundID
+		}
+		switch a.Kind {
+		case Decide:
+			a.ApprovalID = q.ApprovalID // 0 unless the approval card is quoted: the task's pending approval
+		case Choose:
+			a.PutBackID = q.PutBackID // 0 unless the conflict card is quoted: the task's waiting record
+		}
+	case a.Kind == Stop:
+		// A lone 停止 stops the chat's current or latest task (R5.7).
+	default:
+		return Action{Kind: Usage, Word: w}, true
+	}
+	return a, true
+}
+
+// normalize drops white space and trailing full stops and exclamation
+// marks, and lowercases ASCII, so "都用 AI 的" and "同意。" match.
+func normalize(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		b.WriteRune(unicode.To(unicode.LowerCase, r))
+	}
+	return strings.TrimRight(b.String(), "。.！!")
+}
+
+// leadingNumber splits "#12 内容" into 12 and "内容".
+func leadingNumber(text string) (int64, string, bool) {
+	rest, ok := cutHash(text)
+	if !ok {
+		return 0, "", false
+	}
+	i := 0
+	for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+		i++
+	}
+	n, ok := positive(rest[:i])
+	if !ok || i < len(rest) && !startsWithSpaceOrCJK(rest[i:]) {
+		return 0, "", false
+	}
+	return n, strings.TrimSpace(rest[i:]), true
+}
+
+// trailingNumber splits "同意 #12" into "同意" and 12.
+func trailingNumber(text string) (string, int64, bool) {
+	i := strings.LastIndexAny(text, "#＃")
+	if i <= 0 {
+		return "", 0, false
+	}
+	_, size := utf8.DecodeRuneInString(text[i:])
+	n, ok := positive(text[i+size:])
+	if !ok {
+		return "", 0, false
+	}
+	return strings.TrimSpace(text[:i]), n, true
+}
+
+func cutHash(s string) (string, bool) {
+	if r, ok := strings.CutPrefix(s, "#"); ok {
+		return r, true
+	}
+	return strings.CutPrefix(s, "＃")
+}
+
+// startsWithSpaceOrCJK accepts "#12 放回" and "#12放回" but not "#12abc".
+func startsWithSpaceOrCJK(s string) bool {
+	for _, r := range s {
+		return unicode.IsSpace(r) || r > unicode.MaxASCII
+	}
+	return true
+}
+
+func positive(s string) (int64, bool) {
+	if s == "" || len(s) > 18 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n > 0
+}

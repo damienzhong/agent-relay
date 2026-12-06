@@ -1,0 +1,367 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"agentrelay/internal/im"
+	"agentrelay/internal/router"
+	"agentrelay/internal/task"
+	"agentrelay/internal/worktree"
+)
+
+// attachmentOnlyPrompt is the prompt of a message that has only files
+// (design「附件」, as the old bridge).
+const attachmentOnlyPrompt = "主人发来了附件，请查看并说明内容"
+
+// Handle carries out one event the adapter admitted (im.Gate: the bound
+// owner's private chat, BindingID set). The error reports a failure of
+// AgentRelay itself; whatever the owner should hear is sent through the
+// Notifier. A redelivered event changes nothing and gets no second reply.
+func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
+	if ev.BindingID == 0 {
+		return errors.New("scheduler: event without a binding")
+	}
+	chat, err := s.chat(ctx, ev.BindingID)
+	if err != nil {
+		return err
+	}
+	a := router.Parse(ev, s.quote(ctx, chat, ev))
+	h := handler{s: s, chat: chat, ev: ev}
+	switch a.Kind {
+	case router.Message:
+		return h.message(ctx, a, false)
+	case router.NewTask:
+		return h.message(ctx, a, true)
+	case router.NewNext:
+		return h.newNext(ctx)
+	case router.Workspaces:
+		return h.workspaces(ctx)
+	case router.SwitchWorkspace:
+		return h.switchWorkspace(ctx, a.Text)
+	case router.Status:
+		return h.status(ctx)
+	case router.Pause, router.Resume:
+		return h.intake(ctx, a.Kind == router.Pause)
+	case router.Help:
+		return h.help(ctx)
+	case router.Usage:
+		return h.replyOnce(ctx, Reply{Kind: ReplyUsage, Word: a.Word})
+	case router.Decide:
+		return h.decide(ctx, a)
+	case router.Stop:
+		return h.stop(ctx, a)
+	case router.PutBack:
+		return h.putBack(ctx, a)
+	case router.NotNow:
+		return h.notNow(ctx, a)
+	case router.Undo:
+		return h.undo(ctx, a)
+	case router.Choose:
+		return h.choose(ctx, a)
+	case router.ListSessions, router.UseSession, router.IDEReply:
+		return h.sessions(ctx, a)
+	}
+	return nil // Ignore, Verify (the verification flow of tasks 16, 17)
+}
+
+// quote resolves the card a reply quotes; a card of another chat or an
+// unknown message quotes nothing.
+func (s *Scheduler) quote(ctx context.Context, chat Chat, ev im.Event) *router.Quote {
+	if ev.QuotedID == "" {
+		return nil
+	}
+	c, err := s.store.CardByPlatformID(ctx, ev.QuotedID)
+	if err != nil {
+		if !errors.Is(err, task.ErrNotFound) {
+			s.logf("scheduler: quoted card: %v", err)
+		}
+		return nil
+	}
+	if c.TaskID != 0 && c.BindingID != chat.BindingID || c.Channel != string(chat.Channel) || c.ChatID != chat.ChatID {
+		return nil
+	}
+	return &router.Quote{Kind: c.Kind, TaskID: c.TaskID, RoundID: c.RoundID, ApprovalID: c.ApprovalID, PutBackID: c.PutBackID,
+		IDESession: c.IDESession}
+}
+
+// handler is one event being handled.
+type handler struct {
+	s    *Scheduler
+	chat Chat
+	ev   im.Event
+}
+
+// reply sends r in the chat, under the owner's message.
+func (h handler) reply(ctx context.Context, r Reply) error {
+	r.Chat, r.ReplyTo = h.chat, h.ev.MessageID
+	h.s.notify(ctx, r)
+	return nil
+}
+
+// once claims the event's dedup key for a reply that changes no state;
+// false means it was handled before.
+func (h handler) once(ctx context.Context) (bool, error) {
+	dup, err := h.s.store.ClaimEvent(ctx, h.ev.DedupKey, "command", task.ResultApplied)
+	return !dup && err == nil, err
+}
+
+// replyOnce sends r unless the event was handled before.
+func (h handler) replyOnce(ctx context.Context, r Reply) error {
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	return h.reply(ctx, r)
+}
+
+// target resolves "#n" to a task of this chat; ok is false (and the
+// owner told) when there is none.
+func (h handler) target(ctx context.Context, number int64) (task.TaskInfo, bool, error) {
+	t, err := h.s.store.TaskByNumber(ctx, h.chat.BindingID, number)
+	if errors.Is(err, task.ErrNotFound) {
+		return t, false, h.replyOnce(ctx, Reply{Kind: ReplyNotFound, Number: number})
+	}
+	return t, err == nil, err
+}
+
+// message is a new task or a follow-up (design「入站路由」, last rows, and
+// /new 内容): the intake switch and the line are checked by Submit.
+func (h handler) message(ctx context.Context, a router.Action, forceNew bool) error {
+	in := task.MessageInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, Prompt: a.Text, TaskID: a.TaskID, ForceNew: forceNew}
+	if a.Number != 0 {
+		t, ok, err := h.target(ctx, a.Number)
+		if !ok {
+			return err
+		}
+		in.TaskID = t.ID
+	}
+	if in.Prompt == "" && len(h.ev.Attachments) > 0 {
+		in.Prompt = attachmentOnlyPrompt
+	}
+	in.Attachments = encodeAttachments(h.ev.Attachments)
+	in.Slug = worktree.Slug(in.Prompt)
+	out, err := h.s.store.Submit(ctx, in)
+	if out.Duplicate {
+		return nil
+	}
+	switch {
+	case errors.Is(err, task.ErrIntakePaused):
+		return h.reply(ctx, Reply{Kind: ReplyIntakePaused})
+	case errors.Is(err, task.ErrLinePaused):
+		return h.reply(ctx, Reply{Kind: ReplyLinePaused, Reason: out.PauseReason})
+	case errors.Is(err, task.ErrKindUnverified):
+		r := Reply{Kind: ReplyKindUnverified}
+		if w, err := h.s.store.Workspace(ctx, out.WorkspaceID); err == nil {
+			r.Workspace = &w
+		}
+		if line, err := h.s.store.Status(ctx, h.chat.BindingID); err == nil {
+			for _, l := range line.Lines {
+				if l.Channel == string(h.chat.Channel) {
+					r.Executor = l.Executor
+				}
+			}
+		}
+		return h.reply(ctx, r)
+	case errors.Is(err, task.ErrWorkspaceRemoved):
+		return h.reply(ctx, Reply{Kind: ReplyWorkspaceRemoved, Number: out.Number})
+	case errors.Is(err, task.ErrNoWorkspace):
+		return h.reply(ctx, Reply{Kind: ReplyNoWorkspace})
+	case errors.Is(err, task.ErrNotFound):
+		return h.reply(ctx, Reply{Kind: ReplyNotFound, Number: a.Number})
+	case err != nil:
+		return err
+	}
+	h.s.newRound(ctx, h.chat, h.ev.MessageID, out)
+	return nil
+}
+
+// newRound shows a round just accepted (正在做) or queued (排队中) and
+// starts it.
+func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo string, out task.Intake) {
+	t, err := s.store.Task(ctx, out.TaskID)
+	if err != nil {
+		s.logf("scheduler: task %d: %v", out.TaskID, err)
+		return
+	}
+	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardTask, TaskID: t.ID, RoundID: out.RoundID,
+		Channel: string(chat.Channel), ChatID: chat.ChatID})
+	if err != nil {
+		s.logf("scheduler: task card of #%d: %v", t.Number, err)
+	}
+	s.editRound(out.RoundID, func(m *roundMem) { m.cardID, m.replyTo = card, replyTo })
+	if !out.NewTask {
+		if prev, err := s.store.CardBefore(ctx, t.ID, out.RoundID); err == nil && prev != 0 {
+			s.notify(ctx, Superseded{Chat: chat, CardID: prev, TaskID: t.ID, Number: t.Number})
+		}
+	}
+	state := CardRunning
+	if out.RoundState == task.RoundQueued {
+		state = CardQueued
+	}
+	s.notify(ctx, TaskCard{Chat: chat, CardID: card, ReplyTo: replyTo, TaskID: t.ID, Number: t.Number, RoundID: out.RoundID,
+		Executor: t.Executor, Kind: t.Kind, State: state, FollowUp: !out.NewTask, Stop: state == CardRunning, Kept: true})
+	s.startRun(out.RunID)
+}
+
+func (h handler) newNext(ctx context.Context) error {
+	res, err := h.s.store.MarkNewTask(ctx, task.CommandInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID})
+	if err != nil || res.Duplicate {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplyNewNext})
+}
+
+func (h handler) workspaces(ctx context.Context) error {
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	list, chat, err := h.workspaceList(ctx)
+	if err != nil {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID})
+}
+
+func (h handler) workspaceList(ctx context.Context) ([]task.WorkspaceInfo, task.ChatInfo, error) {
+	list, err := h.s.store.Workspaces(ctx)
+	if err != nil {
+		return nil, task.ChatInfo{}, err
+	}
+	chat, err := h.s.store.Chat(ctx, h.chat.BindingID)
+	return list, chat, err
+}
+
+// switchWorkspace is /ws <编号或名字>: the number is the workspace ID the
+// list shows; a name must match exactly one live workspace (ignoring
+// case). Otherwise the reply lists them and asks for the number.
+func (h handler) switchWorkspace(ctx context.Context, arg string) error {
+	list, chat, err := h.workspaceList(ctx)
+	if err != nil {
+		return err
+	}
+	var match []task.WorkspaceInfo
+	for _, w := range list {
+		if fmt.Sprint(w.ID) == arg {
+			match = []task.WorkspaceInfo{w}
+			break
+		}
+		if strings.EqualFold(w.Name, arg) {
+			match = append(match, w)
+		}
+	}
+	if len(match) != 1 {
+		return h.replyOnce(ctx, Reply{Kind: ReplyWorkspaceUnknown, Text: arg, Workspaces: list, Current: chat.CurrentWorkspaceID})
+	}
+	res, err := h.s.store.SwitchWorkspace(ctx, task.CommandInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID}, match[0].ID)
+	if res.Duplicate {
+		return nil
+	}
+	if errors.Is(err, task.ErrNotFound) || errors.Is(err, task.ErrWorkspaceRemoved) {
+		return h.reply(ctx, Reply{Kind: ReplyWorkspaceUnknown, Text: arg, Workspaces: list, Current: chat.CurrentWorkspaceID})
+	}
+	if err != nil {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplyWorkspaceSwitched, Workspace: &match[0]})
+}
+
+func (h handler) status(ctx context.Context) error {
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	st, err := h.s.store.Status(ctx, h.chat.BindingID)
+	if err != nil {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplyStatus, Status: &st})
+}
+
+// intake is /pause and /resume (R10.1). The event is claimed first, so a
+// redelivered command neither flips the switch back nor answers twice.
+func (h handler) intake(ctx context.Context, paused bool) error {
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	changed, err := h.s.store.SetIntake(ctx, task.IntakeInput{BindingID: h.chat.BindingID, Paused: paused, Source: task.IntakeFromCommand})
+	if err != nil {
+		return err
+	}
+	kind := ReplyResumed
+	if paused {
+		kind = ReplyPaused
+	}
+	return h.reply(ctx, Reply{Kind: kind, Changed: changed})
+}
+
+func (h handler) help(ctx context.Context) error {
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	r := Reply{Kind: ReplyHelp}
+	if c, err := h.s.store.Chat(ctx, h.chat.BindingID); err == nil && c.CurrentWorkspaceID != 0 {
+		if w, err := h.s.store.Workspace(ctx, c.CurrentWorkspaceID); err == nil {
+			r.Workspace = &w
+		}
+	}
+	return h.reply(ctx, r)
+}
+
+// sessions routes /list, /use and replies to IDE pushes to task 18.
+func (h handler) sessions(ctx context.Context, a router.Action) error {
+	sess := h.s.cfg.Sessions
+	if sess == nil {
+		word := map[router.Kind]string{router.ListSessions: "/list", router.UseSession: "/use", router.IDEReply: "ide"}[a.Kind]
+		return h.replyOnce(ctx, Reply{Kind: ReplyUnavailable, Word: word})
+	}
+	var text string
+	var err error
+	switch a.Kind {
+	case router.ListSessions:
+		if ok, err := h.once(ctx); !ok {
+			return err
+		}
+		text, err = sess.List(ctx, h.chat)
+	case router.UseSession:
+		text, err = sess.Use(ctx, h.chat, a.Arg, h.ev.DedupKey)
+	case router.IDEReply:
+		var taskID int64
+		taskID, text, err = sess.FromNotice(ctx, h.chat, a.Session, h.ev.DedupKey+"#import")
+		if err == nil && taskID != 0 {
+			if text != "" {
+				h.reply(ctx, Reply{Kind: ReplySessions, Text: text})
+			}
+			return h.message(ctx, router.Action{Kind: router.Message, TaskID: taskID, Text: a.Text}, false)
+		}
+	}
+	if err != nil || text == "" {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplySessions, Text: text})
+}
+
+// encodeAttachments stores a message's attachment references on its round
+// (task.MessageInput.Attachments); decodeAttachments reads them back.
+func encodeAttachments(refs []im.Attachment) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(refs)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodeAttachments(s string) []im.Attachment {
+	if s == "" {
+		return nil
+	}
+	var refs []im.Attachment
+	if err := json.Unmarshal([]byte(s), &refs); err != nil {
+		return nil
+	}
+	return refs
+}

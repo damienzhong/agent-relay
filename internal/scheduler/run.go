@@ -1,0 +1,384 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/policy"
+	"agentrelay/internal/task"
+)
+
+// reminderAfter: a round that ran longer gets a one-line reminder when it
+// ends (R5.8).
+const reminderAfter = time.Minute
+
+// outputEvery coalesces executor output lines into one RecordOutput per
+// run and second; it only shifts the stuck check by as much.
+const outputEvery = time.Second
+
+// runState is a run being executed.
+type runState struct {
+	id     int64
+	cancel context.CancelFunc
+	info   task.RunInfo
+	chat   Chat
+	copy   prepared
+	policy *policy.Policy
+
+	mu      sync.Mutex
+	task    int64 // info.Task.ID once loaded, for taskRuns
+	claimed bool
+	blocked int // Codex judge calls held on an approval
+	lastOut time.Time
+}
+
+func (r *runState) isClaimed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.claimed
+}
+
+// startRun executes pending run id in the background, once.
+func (s *Scheduler) startRun(id int64) {
+	if id == 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || s.runs[id] != nil {
+		s.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	rs := &runState{id: id, cancel: cancel}
+	s.runs[id] = rs
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			delete(s.runs, id)
+			s.mu.Unlock()
+		}()
+		s.execute(ctx, rs)
+	}()
+}
+
+// taskRuns lists the runs of task id this instance is executing.
+func (s *Scheduler) taskRuns(id int64) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []int64
+	for runID, rs := range s.runs {
+		if rs.taskID() == id {
+			out = append(out, runID)
+		}
+	}
+	return out
+}
+
+func (r *runState) taskID() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.task
+}
+
+// cancelRun cancels a run this instance executes; its executor stops the
+// process and finish records it (cancelled or timed_out, from the round).
+func (s *Scheduler) cancelRun(id int64) {
+	s.mu.Lock()
+	rs := s.runs[id]
+	s.mu.Unlock()
+	if rs != nil {
+		rs.cancel()
+	}
+}
+
+func (s *Scheduler) execute(ctx context.Context, rs *runState) {
+	db := context.WithoutCancel(ctx)
+	info, err := s.store.Run(db, rs.id)
+	if err != nil {
+		s.logf("scheduler: load run %d: %v", rs.id, err)
+		return
+	}
+	if info.State != "pending" {
+		return
+	}
+	rs.info = info
+	rs.mu.Lock()
+	rs.task = info.Task.ID
+	rs.mu.Unlock()
+	if rs.chat, err = s.chat(db, info.Task.BindingID); err != nil {
+		s.logf("%v", err)
+		return
+	}
+	ex, ok := s.cfg.Executors.Get(executor.ID(info.Task.Executor))
+	if !ok {
+		s.failPending(db, rs, ErrExecutorMissing)
+		return
+	}
+	s.gitConfig.Do(func() {
+		if _, err := executor.WriteGitConfig(s.cfg.AppData, s.cfg.Home); err != nil {
+			s.logf("scheduler: git config: %v", err)
+		}
+	})
+	p, code, err := s.prepare(db, info)
+	if err != nil {
+		s.logf("scheduler: copy of #%d: %s: %v", info.Task.Number, code, err)
+		s.failPending(db, rs, code)
+		return
+	}
+	rs.copy = p
+	if len(p.notes) > 0 {
+		s.editRound(info.RoundID, func(m *roundMem) {
+			for _, n := range p.notes {
+				m.notes = addNote(m.notes, n)
+			}
+		})
+	}
+	if rs.policy, err = s.policyFor(db, info, p); err != nil {
+		s.logf("scheduler: policy of #%d: %v", info.Task.Number, err)
+		s.failPending(db, rs, ErrCopyFailed)
+		return
+	}
+	req := executor.Request{
+		Task: info.Task.Number, Run: rs.id, CopyPath: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
+		Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: s.prompt(ctx, rs),
+		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
+			Lang: s.cfg.Lang, DataDir: s.cfg.AppData, ObjectDir: p.objectDir},
+		Model: info.Model, Effort: info.Effort,
+	}
+	if ctx.Err() != nil { // stopped while preparing (a stop already ended the run) or shutting down
+		if !s.isClosed() {
+			s.failPending(db, rs, ErrStartFailed)
+		}
+		return
+	}
+	res, runErr := ex.Run(ctx, req, s.callbacks(rs))
+	if s.isClosed() {
+		return // left running in the database: the next Recover replays it
+	}
+	s.finish(db, rs, res, runErr)
+}
+
+func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
+	return executor.Callbacks{
+		Started: func(pid int, startedAt time.Time) error {
+			if err := s.store.Claim(context.Background(), rs.id, pid, startedAt); err != nil {
+				return err
+			}
+			rs.mu.Lock()
+			rs.claimed = true
+			rs.mu.Unlock()
+			s.runningCard(context.Background(), rs)
+			return nil
+		},
+		Step: func(st executor.Step) {
+			if strings.TrimSpace(st.Text) == "" {
+				return
+			}
+			s.editRound(rs.info.RoundID, func(m *roundMem) {
+				m.steps = append(m.steps, st.Text)
+				if len(m.steps) > 4 {
+					m.steps = append([]string(nil), m.steps[len(m.steps)-4:]...)
+				}
+			})
+			s.runningCard(context.Background(), rs)
+		},
+		Output: func() {
+			now := s.now()
+			rs.mu.Lock()
+			skip := !rs.lastOut.IsZero() && now.Sub(rs.lastOut) < outputEvery
+			if !skip {
+				rs.lastOut = now
+			}
+			rs.mu.Unlock()
+			if skip {
+				return
+			}
+			if err := s.store.RecordOutput(context.Background(), rs.id); err != nil {
+				s.logf("scheduler: output of run %d: %v", rs.id, err)
+			}
+		},
+		Judge: func(ctx context.Context, req executor.ActionRequest) executor.Judgement {
+			return s.judge(ctx, rs, req)
+		},
+	}
+}
+
+// prompt is what the run tells the AI: the round's message (with the
+// restart note for a replay), or for a Kiro continuation the owner's
+// decision (and PushProxy's result for an approved push). The first run of
+// a round also gets messages Codex never received in the last round and
+// the paths of the owner's files.
+func (s *Scheduler) prompt(ctx context.Context, rs *runState) string {
+	info := rs.info
+	db := context.WithoutCancel(ctx)
+	if info.Kind == task.RunKindApprovalContinue {
+		return s.continuePrompt(ctx, rs)
+	}
+	prompt := info.Prompt
+	if msgs := s.takeUndelivered(info.Task.ID); len(msgs) > 0 {
+		prompt = strings.Join(msgs, "\n") + "\n\n" + prompt
+	}
+	if refs := decodeAttachments(info.Attachments); len(refs) > 0 && s.cfg.Attachments != nil {
+		paths, err := s.cfg.Attachments.Receive(db, AttachmentJob{Chat: rs.chat, TaskID: info.Task.ID, Number: info.Task.Number,
+			RoundID: info.RoundID, Refs: refs, Inbox: rs.copy.inbox})
+		if err != nil {
+			s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
+		}
+		for _, p := range paths {
+			prompt += "\n主人发来了文件：" + p + "（只读）"
+		}
+	}
+	return prompt
+}
+
+func (s *Scheduler) takeUndelivered(taskID int64) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	msgs := s.undelivered[taskID]
+	delete(s.undelivered, taskID)
+	return msgs
+}
+
+// failPending ends a run that never got a process.
+func (s *Scheduler) failPending(ctx context.Context, rs *runState, code string) {
+	f, err := s.store.FailPending(ctx, rs.id, code)
+	if errors.Is(err, task.ErrConflict) {
+		return // stopped meanwhile: the stop ended the round
+	}
+	if err != nil {
+		s.logf("scheduler: fail run %d: %v", rs.id, err)
+		return
+	}
+	s.roundEnded(ctx, rs.info.Task.ID, f.RoundID, endDetails{errorCode: code})
+	s.startRun(f.Next.RunID)
+}
+
+// resumeFailed reports whether an executor error code means the session
+// to resume is gone (design「重启恢复」: start a new session on the same
+// copy instead).
+func resumeFailed(code string) bool {
+	return code == codexapp.CodeResume
+}
+
+// finish records how the run ended. Under the task lock, so that a stop or
+// timeout either finds the round still running (and its reason wins) or
+// ended: the git objects are merged after every run; a git round that
+// ended normally is committed to the task branch first.
+func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Result, runErr error) {
+	info := rs.info
+	if runErr != nil {
+		if !rs.isClaimed() {
+			s.failPending(ctx, rs, ErrStartFailed)
+			return
+		}
+		res = executor.Result{Outcome: executor.Failed, ErrorCode: ErrStartFailed}
+	}
+	unlock := s.lockTask(info.Task.ID)
+	defer unlock()
+	if res.SessionID != "" && res.SessionID != info.Task.SessionID {
+		if err := s.store.SetSession(ctx, info.Task.ID, res.SessionID); err != nil {
+			s.logf("scheduler: session of #%d: %v", info.Task.Number, err)
+		}
+	}
+	if len(res.Undelivered) > 0 {
+		s.mu.Lock()
+		s.undelivered[info.Task.ID] = append(s.undelivered[info.Task.ID], res.Undelivered...)
+		s.mu.Unlock()
+	}
+	if res.Reply != "" {
+		s.editRound(info.RoundID, func(m *roundMem) { m.reply = res.Reply })
+	}
+	if res.Outcome == executor.Failed && info.Task.SessionID != "" && resumeFailed(res.ErrorCode) {
+		next, err := s.store.RetryFresh(ctx, rs.id, res.ErrorCode)
+		if err == nil {
+			s.editRound(info.RoundID, func(m *roundMem) { m.notes = addNote(m.notes, NoteResumeLost) })
+			s.startRun(next)
+			return
+		}
+		if !errors.Is(err, task.ErrConflict) {
+			s.logf("scheduler: fresh session of #%d: %v", info.Task.Number, err)
+		}
+	}
+	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
+		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits}
+	var notes []string
+	if g := rs.copy.git; g != nil {
+		if err := g.MergeObjects(ctx); err != nil {
+			s.logf("scheduler: merge objects of #%d: %v", info.Task.Number, err)
+			in = task.FinishInput{State: task.RunFailed, ErrorCode: ErrObjectsCorrupt, Credits: res.Credits}
+		} else if in.State == task.RunSucceeded && !s.stopRequested(ctx, info.RoundID) {
+			commit, err := g.AutoCommit(ctx, info.RoundSeq)
+			if err != nil {
+				s.logf("scheduler: auto-commit of #%d: %v", info.Task.Number, err)
+				notes = append(notes, NoteCommitFailed)
+			}
+			if commit != "" {
+				if err := g.MergeObjects(ctx); err != nil {
+					s.logf("scheduler: merge objects of #%d: %v", info.Task.Number, err)
+					in = task.FinishInput{State: task.RunFailed, ErrorCode: ErrObjectsCorrupt, Credits: res.Credits}
+				}
+			}
+		}
+	}
+	if res.NeedsOwner != "" {
+		// Pause first: FinishRun promotes the next queued round only on an
+		// active line, so the queue waits for the owner (R4.3).
+		if line, err := s.store.LineOf(ctx, info.Task.BindingID); err == nil && line != 0 {
+			if _, err := s.store.PauseLine(ctx, line, string(res.NeedsOwner)); err != nil {
+				s.logf("scheduler: pause line %d: %v", line, err)
+			}
+		}
+	}
+	f, err := s.store.FinishRun(ctx, rs.id, in)
+	if err != nil {
+		s.logf("scheduler: finish run %d: %v", rs.id, err)
+		return
+	}
+	switch f.RoundState {
+	case task.RoundWaitingApproval:
+		return // Kiro asked; the decision starts the continuation
+	case task.RoundRunning:
+		s.startRun(f.ContinueRunID) // Kiro: decided before this run ended
+		return
+	}
+	reason := string(res.NeedsOwner)
+	if f.RoundState != task.RoundNeedsOwner {
+		reason = f.RoundReason
+	}
+	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{reply: res.Reply, test: res.Test, errorCode: in.ErrorCode,
+		reason: reason, notes: notes})
+	s.startRun(f.Next.RunID)
+}
+
+// stopRequested reports whether a stop or timeout is pending on the round:
+// then the run is recorded as cancelled or timed_out and nothing is
+// committed.
+func (s *Scheduler) stopRequested(ctx context.Context, roundID int64) bool {
+	r, err := s.store.Round(ctx, roundID)
+	return err != nil || r.Reason != ""
+}
+
+func runOutcome(o executor.Outcome, exec task.Executor) task.RunState {
+	switch o {
+	case executor.Succeeded:
+		return task.RunSucceeded
+	case executor.Cancelled:
+		return task.RunCancelled
+	case executor.Interrupted:
+		return task.RunInterrupted
+	case executor.PausedForApproval:
+		if exec == task.Kiro {
+			return task.RunPausedForApproval
+		}
+	}
+	return task.RunFailed
+}

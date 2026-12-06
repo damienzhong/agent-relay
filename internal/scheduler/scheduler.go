@@ -1,0 +1,342 @@
+// Package scheduler runs tasks on top of internal/task: it starts every new
+// task at once (no concurrency limit), queues follow-ups, prepares each
+// task's copy, runs the executors and judges their actions (Policy, then
+// approvals with the round grant, PushProxy for pushes and PRs), applies
+// the owner's decisions, stops, time limits and put-backs, recovers after a
+// restart, and tells a Notifier what the owner should see. Inbound events
+// come from the IM adapters through Handle; the router parses them.
+//
+// Every state change is a conditional update in internal/task; the
+// scheduler only keeps what lives in memory: the runs it is executing, the
+// steps shown on cards and the Codex judges waiting for a decision.
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/im"
+	"agentrelay/internal/pushproxy"
+	"agentrelay/internal/putback"
+	"agentrelay/internal/task"
+)
+
+// PushProxy performs approved pushes and PRs (*pushproxy.Proxy).
+type PushProxy interface {
+	Run(ctx context.Context, req pushproxy.Request) (pushproxy.Result, error)
+}
+
+// PutBack carries out put-back and undo records (*putback.Service).
+type PutBack interface {
+	Run(ctx context.Context, id int64) (putback.Outcome, error)
+	Recover(ctx context.Context) ([]putback.Outcome, error)
+	Cleanup(ctx context.Context) ([]int64, error)
+}
+
+// Sessions answers /list and /use and replies to IDE completion pushes
+// (task 18). The scheduler only routes to it.
+type Sessions interface {
+	// List answers /list in chat; the text goes out as ReplySessions.
+	List(ctx context.Context, chat Chat) (string, error)
+	// Use answers /use <n>: import session n of the chat's /list cache as a
+	// new task with task.Store.ImportSession (dedupKey is the event's; the
+	// intake and line checks happen there) and return the reply text.
+	Use(ctx context.Context, chat Chat, n int, dedupKey string) (string, error)
+	// FromNotice imports the IDE session of a completion push the owner
+	// replied to, the same way. The scheduler then submits the reply as the
+	// new task's first round (with the event's dedup key). taskID 0 means
+	// nothing was imported; reply says why.
+	FromNotice(ctx context.Context, chat Chat, session, dedupKey string) (taskID int64, reply string, err error)
+}
+
+// AttachmentJob is a round's files to fetch into the task's inbox.
+type AttachmentJob struct {
+	Chat    Chat
+	TaskID  int64
+	Number  int64
+	RoundID int64
+	Refs    []im.Attachment
+	Inbox   string // inbox/<n>/, read-only for the AI
+}
+
+// Attachments fetches the owner's files of a round into the task's inbox
+// just before the round's first run starts (task 13).
+type Attachments interface {
+	// Receive saves job.Refs into job.Inbox and returns the absolute paths
+	// saved. Files it refuses are left out; it records them itself.
+	Receive(ctx context.Context, job AttachmentJob) ([]string, error)
+}
+
+// Config wires a Scheduler. Store, Executors, Notifier and AppData are
+// required.
+type Config struct {
+	Store       *task.Store
+	Executors   *executor.Registry
+	Notifier    Notifier
+	PushProxy   PushProxy   // nil: approved pushes are reported as not performed
+	PutBack     PutBack     // nil: put-backs are recorded but not written
+	Sessions    Sessions    // nil until task 18: /list, /use answer ReplyUnavailable
+	Attachments Attachments // nil until task 13: the AI is told of no files
+
+	// AppData is the application data directory (its real path). Copies,
+	// objects, inboxes and put-back backups live under it.
+	AppData   string
+	AppBundle string // the app's actual location, for Policy; may be empty
+	Home      string // the owner's home directory
+	User      string
+	TmpDir    string // the real path of the owner's $TMPDIR
+	Lang      string
+	Git       string // git for AgentRelay's own calls; empty is "git"
+
+	// Now is the Store's clock; nil is time.Now.
+	Now func() time.Time
+	// Reap stops a leftover executor process of the previous instance,
+	// found by Recover from the PID and start time recorded on its run.
+	// Nil uses internal/proc: when that PID still has that start time, its
+	// process group gets SIGTERM, then SIGKILL.
+	Reap func(pid int, started time.Time) error
+	// TickInterval is how often Run checks approvals and time limits; 0 is
+	// 15 seconds.
+	TickInterval time.Duration
+	// Logf gets diagnostics: codes and IDs, never prompts or commands.
+	Logf func(format string, args ...any)
+}
+
+// Scheduler is safe for concurrent use. New, then Recover once, then Run in
+// the background and Handle for every admitted event.
+type Scheduler struct {
+	cfg    Config
+	store  *task.Store
+	now    func() time.Time
+	ctx    context.Context // the parent of every run
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	poll   time.Duration // how often a waiting Codex judge rereads its approval
+
+	mu          sync.Mutex
+	closed      bool
+	runs        map[int64]*runState // runs being executed, by run ID
+	rounds      map[int64]*roundMem // what cards show, by round ID
+	waiters     map[int64]chan struct{}
+	tasks       map[int64]*sync.Mutex // finishing a run versus stop and timeout
+	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
+	undelivered map[int64][]string    // messages Codex never got, by task ID
+	gitConfig   sync.Once
+}
+
+// New checks cfg and returns a Scheduler.
+func New(cfg Config) (*Scheduler, error) {
+	switch {
+	case cfg.Store == nil || cfg.Executors == nil || cfg.Notifier == nil:
+		return nil, errors.New("scheduler: Store, Executors and Notifier are required")
+	case !filepath.IsAbs(cfg.AppData) || !filepath.IsAbs(cfg.Home):
+		return nil, errors.New("scheduler: AppData and Home must be absolute paths")
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Reap == nil {
+		cfg.Reap = reapLeftover
+	}
+	if cfg.TickInterval <= 0 {
+		cfg.TickInterval = 15 * time.Second
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Scheduler{
+		cfg: cfg, store: cfg.Store, now: cfg.Now, ctx: ctx, cancel: cancel, poll: 2 * time.Second,
+		runs: map[int64]*runState{}, rounds: map[int64]*roundMem{}, waiters: map[int64]chan struct{}{},
+		tasks: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{}, undelivered: map[int64][]string{},
+	}, nil
+}
+
+// Close stops every run without recording an outcome: the processes are
+// cancelled and reaped by their executors, and the runs stay running in
+// the database, so the next Recover marks them interrupted and replays
+// their rounds once, as after a crash. Handle starts nothing afterwards.
+func (s *Scheduler) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.cancel()
+	s.wg.Wait()
+}
+
+func (s *Scheduler) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// Run checks due approvals and round limits every TickInterval and purges
+// old audit rows daily (Daily), until ctx is done.
+func (s *Scheduler) Run(ctx context.Context) error {
+	t := time.NewTicker(s.cfg.TickInterval)
+	defer t.Stop()
+	s.Daily(ctx)
+	last := s.now()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			s.Tick(ctx)
+			if s.now().Sub(last) >= 24*time.Hour {
+				s.Daily(ctx)
+				last = s.now()
+			}
+		}
+	}
+}
+
+// Tick is one timer pass: approvals whose 30 minutes are up expire as
+// declined (R5.5), rounds over 30 minutes without output or 6 hours in
+// total end as timed_out (R5.3), and any pending run nobody started is
+// started.
+func (s *Scheduler) Tick(ctx context.Context) {
+	due, err := s.store.DueApprovals(ctx)
+	if err != nil {
+		s.logf("scheduler: due approvals: %v", err)
+	}
+	for _, id := range due {
+		d, err := s.store.Decide(ctx, task.DecideInput{ApprovalID: id, Decision: task.Expired, Source: task.SourceTimeout})
+		if err != nil {
+			s.logf("scheduler: expire approval %d: %v", id, err)
+			continue
+		}
+		if d.Applied {
+			s.decided(ctx, id, d)
+		}
+	}
+	over, err := s.store.TimedOutRounds(ctx)
+	if err != nil {
+		s.logf("scheduler: timed out rounds: %v", err)
+	}
+	for _, r := range over {
+		s.timeOut(ctx, r)
+	}
+	s.startPending(ctx)
+}
+
+// Daily deletes audit rows older than 90 days and put-back backups past
+// their undo window.
+func (s *Scheduler) Daily(ctx context.Context) {
+	if n, err := s.store.PurgeAudit(ctx); err != nil {
+		s.logf("scheduler: purge audit: %v", err)
+	} else if n > 0 {
+		s.logf("scheduler: purged %d audit rows", n)
+	}
+	if s.cfg.PutBack != nil {
+		if _, err := s.cfg.PutBack.Cleanup(ctx); err != nil {
+			s.logf("scheduler: put-back cleanup: %v", err)
+		}
+	}
+}
+
+// ResumeLine puts a paused line back to active (the setup page passed the
+// failed check again, or the dependency came back) and starts the queued
+// rounds it promotes.
+func (s *Scheduler) ResumeLine(ctx context.Context, profileID int64) (bool, error) {
+	r, err := s.store.ResumeLine(ctx, profileID)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range r.Runs {
+		s.startRun(id)
+	}
+	return r.Changed, nil
+}
+
+func (s *Scheduler) startPending(ctx context.Context) {
+	pending, err := s.store.PendingRuns(ctx)
+	if err != nil {
+		s.logf("scheduler: pending runs: %v", err)
+		return
+	}
+	for _, p := range pending {
+		s.startRun(p.RunID)
+	}
+}
+
+func (s *Scheduler) notify(ctx context.Context, n Intent) {
+	s.cfg.Notifier.Notify(ctx, n)
+}
+
+func (s *Scheduler) logf(format string, args ...any) {
+	if s.cfg.Logf != nil {
+		s.cfg.Logf(format, args...)
+	}
+}
+
+func (s *Scheduler) chat(ctx context.Context, bindingID int64) (Chat, error) {
+	c, err := s.store.Chat(ctx, bindingID)
+	if err != nil {
+		return Chat{}, fmt.Errorf("scheduler: chat of binding %d: %w", bindingID, err)
+	}
+	return Chat{BindingID: bindingID, Channel: im.ID(c.Channel), ChatID: c.ChatID}, nil
+}
+
+// lockTask serialises finishing a run with a stop or timeout of the same
+// task, so a stop either reaches the run or finds its round ended.
+func (s *Scheduler) lockTask(id int64) func() {
+	s.mu.Lock()
+	m := s.tasks[id]
+	if m == nil {
+		m = &sync.Mutex{}
+		s.tasks[id] = m
+	}
+	s.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// roundMem is what the cards of an active round show besides the database.
+type roundMem struct {
+	cardID  int64
+	replyTo string
+	steps   []string
+	waiting string
+	notes   []string
+	reply   string // the latest run's reply: the default PR body of a Kiro push
+}
+
+func (s *Scheduler) round(id int64) *roundMem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.rounds[id]
+	if m == nil {
+		m = &roundMem{}
+		s.rounds[id] = m
+	}
+	return m
+}
+
+func (s *Scheduler) editRound(id int64, fn func(m *roundMem)) roundMem {
+	m := s.round(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(m)
+	c := *m
+	c.steps = append([]string(nil), m.steps...)
+	c.notes = append([]string(nil), m.notes...)
+	return c
+}
+
+func (s *Scheduler) forgetRound(id int64) {
+	s.mu.Lock()
+	delete(s.rounds, id)
+	s.mu.Unlock()
+}
+
+func addNote(notes []string, n string) []string {
+	for _, have := range notes {
+		if have == n {
+			return notes
+		}
+	}
+	return append(notes, n)
+}

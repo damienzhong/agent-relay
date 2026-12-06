@@ -29,8 +29,12 @@ type StopResult struct {
 	// timed_out) whatever state is reported.
 	RunsToCancel     []int64
 	ExpiredApprovals []int64
-	CancelledQueued  int  // queued rounds ended as not_done(cancelled)
-	RoundEnded       bool // the active round ended at once (no process was running)
+	CancelledQueued  int     // queued rounds ended as not_done(cancelled)
+	QueuedRounds     []int64 // their IDs, for their cards
+	RoundEnded       bool    // the active round ended at once (no process was running)
+	// Next is the queued round a timeout promoted when the round ended at
+	// once (a stop cancels the queued rounds first, so it promotes none).
+	Next Promotion
 }
 
 // Stop stops everything on the task in one transaction: cancel_requested_at
@@ -111,6 +115,7 @@ func stopTask(ctx context.Context, tx *sql.Tx, taskID, now int64, out *StopResul
 			return nil, err
 		}
 		out.CancelledQueued++
+		out.QueuedRounds = append(out.QueuedRounds, id)
 	}
 	if out.RoundID != 0 {
 		if err := stopRound(ctx, tx, out.RoundID, ReasonCancelled, now, out); err != nil {
@@ -154,7 +159,7 @@ func stopRound(ctx context.Context, tx *sql.Tx, roundID int64, reason string, no
 		return err
 	}
 	out.RoundEnded = true
-	_, err = endRound(ctx, tx, roundID, RoundNotDone, stored, now)
+	out.Next, err = endRound(ctx, tx, roundID, RoundNotDone, stored, now)
 	return err
 }
 
