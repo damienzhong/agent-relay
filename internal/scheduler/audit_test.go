@@ -71,7 +71,13 @@ func TestAuditHasNoMarker(t *testing.T) {
 	plainRound := f.lastRound(chatA)
 	t2 := f.taskOf(plainRound)
 	f.waitRound(plainRound, task.RoundDone)
+	// The put back button only exists once the round end has offered it.
+	f.eventually("put back offered", func() bool {
+		return f.str(`SELECT put_back_state FROM task WHERE id=?`, t2.ID) == "offered"
+	})
 	f.send(f.button(chatA, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t2.ID), Round: fmt.Sprint(plainRound), Option: im.OptionPutBack}))
+	// The put back finishes asynchronously; undo before it is done has nothing to undo.
+	f.eventually("put back done", func() bool { return f.lastReply().Kind == ReplyPutBackDone })
 	f.send(f.quoting(chatA, f.cardOf(plainRound), "撤回"))
 	if r := f.lastReply(); r.Kind != ReplyUndoDone {
 		t.Fatalf("undo: %+v", r)
