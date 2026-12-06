@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -217,6 +218,23 @@ func TestSecondImportStartsOverWithLastTurns(t *testing.T) {
 	cards := f.rec.cards(r)
 	if len(cards) == 0 || !contains(cards[len(cards)-1].Notes, scheduler.NoteSessionSummary) {
 		t.Fatalf("card notes: %+v", cards)
+	}
+}
+
+// The last turns are bounded: each text at maxSummaryPart runes, all of
+// them at about maxSummary, the oldest dropped first.
+func TestSummaryTextLimits(t *testing.T) {
+	long := strings.Repeat("长", maxSummaryPart+500)
+	turns := []Turn{{User: "最早的问题", Assistant: long}, {User: long, Assistant: long}, {User: "最后的问题", Assistant: "最后的回答"}}
+	got := summaryText(turns)
+	if strings.Contains(got, "最早的问题") || !strings.Contains(got, "【主人】最后的问题\n【助手】最后的回答") {
+		t.Fatalf("summary keeps the wrong turns:\n%.200s", got)
+	}
+	if strings.Contains(got, strings.Repeat("长", maxSummaryPart+1)) || !strings.Contains(got, strings.Repeat("长", maxSummaryPart)+"…") {
+		t.Fatal("a text is not clipped at maxSummaryPart")
+	}
+	if n := utf8.RuneCountInString(got); n > maxSummary+200 {
+		t.Fatalf("summary has %d runes", n)
 	}
 }
 
