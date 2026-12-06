@@ -126,7 +126,7 @@
     if (s.wait && !r && !s.running) h += `<div class="pend"><span class="spin"></span>&nbsp; ${esc(s.wait)}<div class="small">页面会自动发现，不用点任何按钮。</div></div>`;
     const fail = r && (r.items || []).find((it) => it.status === "fail");
     const fixBtn = fail && fail.fix && (fail.fix.action || fail.fix.jump);
-    if ((s.check || (s.alt || []).length) && !s.block && !fixBtn) {
+    if ((s.check || (s.alt || []).length) && !s.block && (!r || (fail && !fixBtn))) {
       const pri = !(s.alt || []).some((a) => a.kind === "pri") && (!s.ext || s.opened) && !s.wait;
       h += `<div class="btnrow">${altHTML(s)}${s.check ? `<button class="b ${pri ? "pri lg" : ""}" data-a="check" ${s.running ? "disabled" : ""}>${r ? "重新检查" : esc(s.check)}</button>` : ""}</div>`;
     }

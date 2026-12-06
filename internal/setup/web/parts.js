@@ -129,7 +129,7 @@
   function channel(s) {
     const d = s.data || {};
     let h = "";
-    const pd = s.widget === "bind" ? d.step || {} : d;
+    const pd = s.widget === "bind" && d.candidate ? d.step || {} : d;
     if (pd.code) h += `<div class="big-code">${esc(pd.code)}</div><div class="btnrow">${cp(pd.code)}${pd.hint ? `<span class="small muted">${esc(pd.hint)}</span>` : ""}</div>`;
     if (pd.image) h += `<div class="qrbox"><img alt="二维码" src="${esc(pd.image)}"><div class="small">${pd.title ? `<b>${esc(pd.title)}</b><br>` : ""}${pd.expires ? esc(pd.expires) + "<br>" : ""}${pd.url ? `手机不在身边？${cp(pd.url)}` : ""}</div></div>`;
     if (s.widget === "bind" && d.candidate) {

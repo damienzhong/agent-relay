@@ -36,6 +36,7 @@ func (f *fakeChannel) Steps(context.Context) ([]ChannelStep, error) {
 	defer f.mu.Unlock()
 	return []ChannelStep{
 		{Step: Step{ID: "cred", Title: "贴凭据", Heading: "贴上应用凭据", Why: "合成。", Check: "检查一下",
+			Link: &Link{Label: "打开开发者后台", URL: "https://open.example.invalid/app"},
 			Form: []Field{{Name: "app_id", Label: "App ID"},
 				{Name: "app_secret", Label: "App Secret", Secret: true, Keychain: &KeychainRef{Service: "agentrelay." + f.id, Account: "app_secret"}}}},
 			Done: f.credOK},

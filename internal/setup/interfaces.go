@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"os"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/kiroauth"
@@ -136,3 +137,17 @@ type VerifyResult struct {
 
 // Passed reports whether every check passed.
 func (r VerifyResult) Passed() bool { return Result{Items: r.Items}.Passed() }
+
+// KiroIDELogin adapts kiroauth's syncer (kiroauth.DefaultPaths) to
+// 「复用 Kiro IDE 登录」. Present only checks that the IDE's token file
+// exists; nothing is read until the owner turns the option on.
+func KiroIDELogin(s *kiroauth.Syncer) IDELogin { return ideLogin{s} }
+
+type ideLogin struct{ s *kiroauth.Syncer }
+
+func (l ideLogin) Present() bool {
+	_, err := os.Stat(l.s.Paths.IDEToken)
+	return err == nil
+}
+
+func (l ideLogin) Sync(ctx context.Context) (kiroauth.Result, error) { return l.s.Sync(ctx) }

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"agentrelay/internal/kiroauth"
 )
 
 // Detection finds the fake CLIs in the configured locations and the
@@ -218,5 +220,47 @@ func TestLoginShellRecordsPathAndLang(t *testing.T) {
 	st := f.svc.Settings()
 	if path != f.bin+":/usr/bin:/bin" || st.LoginPath != path || st.Lang != "zh_CN.UTF-8" {
 		t.Fatalf("recorded %q / %+v", path, st)
+	}
+}
+
+type fakeIDE struct {
+	present bool
+	status  kiroauth.Status
+	calls   int
+}
+
+func (i *fakeIDE) Present() bool { return i.present }
+
+func (i *fakeIDE) Sync(context.Context) (kiroauth.Result, error) {
+	i.calls++
+	return kiroauth.Result{Status: i.status}, nil
+}
+
+// 「复用 Kiro IDE 登录」 is off until the owner turns it on; then every
+// login check syncs first, and an IDE that is not logged in says so.
+func TestKiroIDELoginReuse(t *testing.T) {
+	ide := &fakeIDE{present: true, status: kiroauth.IDENotLoggedIn}
+	f := newFixture(t, func(f *fixture) { f.cfg.IDELogin = ide })
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	s := f.step(stepLogin)
+	if d := s.Data.(map[string]any)["ide"].(map[string]bool); !d["present"] || d["enabled"] {
+		t.Fatalf("ide option %+v", d)
+	}
+	if ide.calls != 0 || f.svc.Settings().KiroIDELogin {
+		t.Fatal("the IDE login was used before the owner turned it on")
+	}
+	f.do(ActionRequest{Action: "act", Step: stepLogin, Value: "use_ide"})
+	if s := f.step(stepLogin); ide.calls != 1 || s.Result.Failure() == nil || s.Result.Failure().Code != "ide_not_logged_in" {
+		t.Fatalf("calls %d result %+v", ide.calls, s.Result)
+	}
+	ide.status = kiroauth.Synced
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "check", Step: stepLogin})
+	if s := f.step(stepLogin); !s.Done || ide.calls != 2 || !f.svc.Settings().KiroIDELogin {
+		t.Fatalf("after sync: done=%v calls=%d", s.Done, ide.calls)
+	}
+	f.do(ActionRequest{Action: "act", Step: stepLogin, Value: "ide_off"})
+	if f.svc.Settings().KiroIDELogin {
+		t.Fatal("turning the option off did not stick")
 	}
 }

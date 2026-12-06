@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+
+	"agentrelay/internal/kiroauth"
 )
 
 // viewAI is 「选 AI 助手」: both executors with what was found.
@@ -223,9 +225,9 @@ func (s *Service) checkLogin(ctx context.Context) Result {
 			switch {
 			case err != nil:
 				return Result{Items: chain(label, 0, Fail, "ide_sync_failed")}
-			case res.Status == "ide_not_logged_in":
+			case res.Status == kiroauth.IDENotLoggedIn:
 				return Result{Items: chain(label, 0, Fail, "ide_not_logged_in")}
-			case res.Status == "ide_unsupported":
+			case res.Status == kiroauth.IDEUnsupported:
 				return Result{Items: chain(label, 0, Fail, "ide_unsupported")}
 			}
 			note = "用的是 Kiro IDE 的登录。"
