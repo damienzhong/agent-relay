@@ -119,6 +119,29 @@ func TestParseTable(t *testing.T) {
 		{"forged id", button(im.CallbackApproval, "3 OR 1", "", im.OptionApprove), nil, Action{Kind: Ignore}},
 		{"unknown option", button(im.CallbackApproval, "3", "", "maybe"), nil, Action{Kind: Ignore}},
 
+		// Routing additions (design「入站路由」): white space and a trailing
+		// full stop or exclamation mark are ignored, "/" commands ignore
+		// case; "#n" conflict choices; 同意/不同意 on the task card; other
+		// text on an approval or conflict card continues the task; a lone
+		// "#n" gets the usage.
+		{"/STATUS", msg("/STATUS"), nil, Action{Kind: Status}},
+		{"/Status。", msg(" /Status。 "), nil, Action{Kind: Status}},
+		{"/new!", msg("/new!"), nil, Action{Kind: NewNext}},
+		{"/new content keeps its full stop", msg("/new 写周报。"), nil, Action{Kind: NewTask, Text: "写周报。"}},
+		{"/ws n。", msg("/ws 2。"), nil, Action{Kind: SwitchWorkspace, Text: "2"}},
+		{"/USE n！", msg("/USE 3！"), nil, Action{Kind: UseSession, Arg: 3}},
+		{"帮助。", msg("帮助。"), nil, Action{Kind: Help}},
+		{"同意！ on the approval card", msg(" 同意！ "), approvalCard, Action{Kind: Decide, Approve: true, TaskID: 5, ApprovalID: 3, Source: SourceReply, Word: "同意"}},
+		{"不同意。 on the task card", msg("不同意。"), taskCard, Action{Kind: Decide, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "不同意"}},
+		{"同意 #n。", msg("同意 #12。"), nil, Action{Kind: Decide, Approve: true, Number: 12, Source: SourceReply, Word: "同意"}},
+		{"#n 都保留我的", msg("#12 都保留我的"), nil, Action{Kind: Choose, Choice: ChoiceMine, Number: 12, Source: SourceReply, Word: "都保留我的"}},
+		{"#n 都恢复", msg("#12 都恢复！"), nil, Action{Kind: Choose, Choice: ChoiceAI, Number: 12, Source: SourceReply, Word: "都恢复"}},
+		{"#n 都保留现在的", msg("＃12都保留现在的"), nil, Action{Kind: Choose, Choice: ChoiceMine, Number: 12, Source: SourceReply, Word: "都保留现在的"}},
+		{"都用 AI 的 #n", msg("都用 AI 的 #12"), nil, Action{Kind: Choose, Choice: ChoiceAI, Number: 12, Source: SourceReply, Word: "都用ai的"}},
+		{"other text on the conflict card", msg("这两个文件我都改过"), conflictCard, Action{Kind: Message, TaskID: 5, Text: "这两个文件我都改过"}},
+		{"lone #n。", msg("#12。"), nil, Action{Kind: Usage, Word: "#"}},
+		{"lone full-width #n", msg("＃12"), nil, Action{Kind: Usage, Word: "#"}},
+		{"放回 on a page", msg("放回"), &Quote{Kind: "page", TaskID: 5}, Action{Kind: PutBack, TaskID: 5, Source: SourceReply, Word: "放回"}},
 		// Menu.
 		{"menu list", im.Event{Kind: im.EventMenu, MenuKey: "list"}, nil, Action{Kind: ListSessions}},
 		{"menu status", im.Event{Kind: im.EventMenu, MenuKey: "status"}, nil, Action{Kind: Status}},
