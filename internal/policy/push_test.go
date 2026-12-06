@@ -62,6 +62,8 @@ func TestPushDecisions(t *testing.T) {
 		{in: "git push {tmp}/bare.git HEAD:x", want: Deny, rule: RulePushTarget},
 		{in: "git push $REMOTE x", want: Deny, rule: RulePushTarget},
 		{in: "git push ../8 HEAD:x", want: Deny, rule: RuleAgentRelay},
+		{in: "git send-pack git@example.com:o/r.git refs/heads/x", want: Deny, rule: RulePushTarget},
+		{in: "git http-push https://example.com/r.git x", want: Deny, rule: RulePushTarget},
 		// Into the local default branch keeps its own rule.
 		{in: "git push . HEAD:main", want: Deny, rule: RuleDefaultBranch},
 		{in: "git push {ws} HEAD:refs/heads/main", want: Deny, rule: RuleDefaultBranch},
@@ -113,6 +115,7 @@ func TestPushPlain(t *testing.T) {
 		{in: "glab mr create", want: Deny, rule: RulePushPlain},
 		{in: "glab mr new", want: Deny, rule: RulePushPlain},
 		{in: "cd {tmp} && git push origin x", want: Deny, rule: RulePushPlain},
+		{in: "git send-pack {tmp}/r.git x", want: Deny, rule: RulePushPlain},
 		{in: "gh pr view 3", want: Allow, rule: RuleDefault},
 		{in: "git commit -am x", want: Allow, rule: RuleDefault},
 	})

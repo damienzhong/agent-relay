@@ -77,6 +77,15 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 		e.hit(Deny, RuleCredential, t)
 		return
 	}
+	if sub == "send-pack" || sub == "http-push" {
+		// Push plumbing: the target is always a URL or a path.
+		if e.p.env.WorkspaceKind == WorkspacePlain {
+			e.hit(Deny, RulePushPlain, t)
+		} else {
+			e.hit(Deny, RulePushTarget, t)
+		}
+		return
+	}
 	if !gitReadOnly[sub] && !gitMutating[sub] && sub != "clone" && sub != "init" {
 		e.hit(Ask, RuleUndecidable, t) // alias or plugin: unknown effect
 		return

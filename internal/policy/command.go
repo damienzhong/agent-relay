@@ -293,7 +293,7 @@ func (e *eval) argv(args []arg, cx cmdCtx) {
 		e.argPaths("?", args[1:], cx)
 		return
 	}
-	prog := filepath.Base(args[0].s)
+	prog := progName(args[0].s)
 	rest := args[1:]
 	target := cmdTarget(prog, rest)
 	e.hit(Allow, RuleDefault, target)
@@ -317,6 +317,12 @@ func (e *eval) argPaths(prog string, args []arg, cx cmdCtx) {
 	}
 }
 
+// progName is the name a program is looked up by. macOS volumes are case
+// insensitive by default, so "GIT" and "Git" run git: compare in lower case.
+func progName(raw string) string {
+	return strings.ToLower(filepath.Base(raw))
+}
+
 // afterEq returns the value of "--opt=value" or "NAME=value" (dd if=...).
 func afterEq(s string) string {
 	k, v, ok := strings.Cut(s, "=")
@@ -337,7 +343,7 @@ func looksLikePath(s string) bool {
 // prefixes, grading the wrapper itself where it matters.
 func (e *eval) stripWrappers(args []arg, cx *cmdCtx) []arg {
 	for len(args) > 0 && args[0].lit {
-		name := filepath.Base(args[0].s)
+		name := progName(args[0].s)
 		rest := args[1:]
 		switch name {
 		case "env":

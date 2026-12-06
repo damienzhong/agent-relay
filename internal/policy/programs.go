@@ -75,6 +75,11 @@ func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 		e.hit(Deny, RuleCredential, "git credential")
 		return
 	}
+	if sub, ok := strings.CutPrefix(prog, "git-"); ok && sub != "" {
+		// git's dashed programs in its exec path: git-push is git push.
+		e.git("git", append([]arg{{s: sub, lit: true}}, rest...), cx)
+		return
+	}
 	if h, ok := e.handlers()[prog]; ok {
 		h(prog, rest, cx)
 	}
@@ -103,7 +108,7 @@ func (e *eval) handlers() map[string]handler {
 		"gh":  e.forge, "glab": e.forge,
 		"node": e.node, "nodejs": e.node, "bun": e.bun, "deno": e.deno,
 		"perl": e.inlineFlag("-e -E"), "ruby": e.inlineFlag("-e"), "php": e.inlineFlag("-r"),
-		"lua": e.inlineFlag("-e"), "luajit": e.inlineFlag("-e"), "Rscript": e.inlineFlag("-e"), "R": e.inlineFlag("-e"),
+		"lua": e.inlineFlag("-e"), "luajit": e.inlineFlag("-e"), "rscript": e.inlineFlag("-e"), "r": e.inlineFlag("-e"),
 		"awk": e.awk, "gawk": e.awk, "mawk": e.awk, "nawk": e.awk,
 		"osascript": e.askUndecidable, "open": e.askUndecidable, "parallel": e.askUndecidable,
 		"pwsh": e.askUndecidable, "powershell": e.askUndecidable, "expect": e.askUndecidable,
