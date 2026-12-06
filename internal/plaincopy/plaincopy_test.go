@@ -106,6 +106,9 @@ func TestCreateSkipsPaths(t *testing.T) {
 		t.Error("skipping a path through a symbolic link removed the target")
 	}
 	sameTree(t, "workspace", snapshot(t, ws, true), before)
+	if entries := mustDiff(t, dir); len(entries) != 0 {
+		t.Errorf("Diff = %v, want none", entries)
+	}
 }
 
 func TestCreateFallsBackToRegularCopy(t *testing.T) {
@@ -138,6 +141,9 @@ func TestCreateFallsBackToRegularCopy(t *testing.T) {
 	sameTree(t, "files/", snapshot(t, FilesDir(dir), false), want)
 	sameTree(t, "base/", snapshot(t, BaseDir(dir), false), want)
 	sameTree(t, "workspace", snapshot(t, ws, true), before)
+	if entries := mustDiff(t, dir); len(entries) != 0 {
+		t.Errorf("Diff = %v, want none", entries)
+	}
 }
 
 func TestCreateChecksFreeSpace(t *testing.T) {
@@ -208,6 +214,16 @@ func TestCreateFromGitRepoTreatedAsPlain(t *testing.T) {
 	git(t, files, "checkout", "-q", "-b", "ar/9/task")
 	git(t, files, "commit", "-qam", "agent")
 
+	var putBack []string
+	for _, e := range mustDiff(t, dir) {
+		if PutBackable(e) {
+			putBack = append(putBack, e.Path)
+		}
+	}
+	if !slices.Equal(putBack, []string{"note.md"}) {
+		t.Errorf("put-back candidates = %v, want only note.md", putBack)
+	}
+
 	sameTree(t, "repository", snapshot(t, repo, true), before)
 	if refs := git(t, repo, "for-each-ref", "--format=%(refname)", "refs/heads/"); refs != "refs/heads/main" {
 		t.Errorf("repository branches = %q, want only main", refs)
@@ -274,6 +290,9 @@ func TestRestoreRebuildsMissingCopy(t *testing.T) {
 		if exists(tree+"/b.txt") || exists(tree+"/"+hook) {
 			t.Errorf("%s has b.txt or the skipped hook", tree)
 		}
+	}
+	if entries := mustDiff(t, dir); len(entries) != 0 {
+		t.Errorf("Diff = %v, want none", entries)
 	}
 }
 

@@ -90,6 +90,22 @@ func agePaths(tb testing.TB, root string) {
 	}
 }
 
+// rmPath removes path, with everything below it. Tests only call it on
+// paths inside their own temp dirs.
+func rmPath(tb testing.TB, path string) {
+	tb.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+func mkdir(tb testing.TB, path string) {
+	tb.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		tb.Fatal(err)
+	}
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
@@ -187,6 +203,23 @@ func sameTree(tb testing.TB, what string, got, want map[string]string) {
 	tb.Errorf("%s differs:\n%s", what, strings.Join(lines, "\n"))
 }
 
+// noDotGit fails the test when any path under root has a .git component.
+func noDotGit(tb testing.TB, root string) {
+	tb.Helper()
+	err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if isDotGit(filepath.Base(p)) {
+			tb.Errorf("%s exists", p)
+		}
+		return nil
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+}
+
 func mustCreate(tb testing.TB, ws, dir string, opt Options) Result {
 	tb.Helper()
 	res, err := Create(ws, dir, opt)
@@ -194,6 +227,15 @@ func mustCreate(tb testing.TB, ws, dir string, opt Options) Result {
 		tb.Fatal(err)
 	}
 	return res
+}
+
+func mustDiff(tb testing.TB, dir string) []Entry {
+	tb.Helper()
+	entries, err := Diff(dir)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return entries
 }
 
 // gitEnv isolates git from the user's and the system's configuration.
