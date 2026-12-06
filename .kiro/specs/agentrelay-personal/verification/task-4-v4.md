@@ -164,3 +164,83 @@ const RetentionPeriod = 7 * 24 * time.Hour
 - design 守护表里「代为推送」那一步（伪造的 fsmonitor 不执行）属于任务 10。
 - 沙箱能否替换可写范围的根目录本身（「对规格的影响」1、2）没有实测，留给任务 8、9。
 - `tasks.md` 的任务 4 没有勾选（按要求不改 tasks.md）。
+
+## 跟进：并入前逐个校验对象，不再跑全库 git fsck（2026-12-07）
+
+design 已改为「先重写 `info/alternates`，再逐个校验任务对象目录里的对象，通过后复制进共用对象库」（`c789a38`，主人已同意）。在分支 `v4/task10-pushproxy`（从 `spec/write-mode-v3` 的 `f7accff` 开出）里改了 `internal/worktree`，提交 `449946c`（实现、测试、基准）和 `0ad342f`（SHA-256 测试）。只有模拟测试。
+
+### 改了什么
+
+`MergeObjects(ctx) error` 的签名和错误值不变（`ErrObjectsCorrupt`、`ErrBranchGone`、`ErrUnsafePath`），`ErrObjectsCorrupt` 的文字改为 `task objects failed verification`。新的步骤：
+
+1. 照旧检查参数和 AI 可写范围里的路径（`checkPaths`），重写 `info/alternates` 为 `<仓库>/.git/objects`（`info` 或 `alternates` 是符号链接、文件时换掉，不跟随），取分支当前提交（分支不在时返回 `ErrBranchGone`，清理依赖这一点）。
+2. 加固地运行 `git rev-parse --show-object-format`，SHA-1 仓库认 40 位对象名，SHA-256 仓库认 64 位。
+3. 列出任务对象目录里 git 会读的条目：`xx/<其余位数>` 的松散对象，`pack/pack-<哈希>.idx` 加同名 `.pack`。这些名字的条目是符号链接或类型不对时返回 `ErrUnsafePath`；只有 `.pack` 或只有 `.idx` 的跳过（git 也不读），`.rev`、`.bitmap`、`.keep`、`multi-pack-index`、`info/commit-graph` 不复制。
+4. 在共用对象库里建私有暂存目录 `objects/tmp_agentrelay_*`，把每个文件用 `O_NOFOLLOW|O_NONBLOCK` 打开（只接受普通文件）复制进去，再校验副本：
+   - 松散对象：zlib 解压（含 Adler-32 校验和），头部必须是 `<类型> <长度>\0`（类型只认 `blob`、`tree`、`commit`、`tag`，长度为十进制、没有前导零，头部不超过 32 字节，与 git 的 `MAX_HEADER_LEN` 相同），内容恰好是这个长度，zlib 流之后没有多余字节（与 git fsck 的 `garbage at end of loose object` 相同），对头部加内容算 SHA-1（SHA-256 仓库为 SHA-256），必须等于目录名加文件名。
+   - pack：加固的 `git verify-pack <暂存的 .idx>`（`GIT_DIR`、`-c core.fsmonitor=false -c core.hooksPath=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`、`GIT_INDEX_FILE=/dev/null`，不设 `GIT_OBJECT_DIRECTORY`，超时 10 分钟）。它内部运行 `index-pack --verify`：重算每个对象的哈希，按 pack 重新生成的 `.idx` 必须与给的逐字节相同，pack 末尾的校验和必须对。退出码非 0 记为 `ErrObjectsCorrupt`。
+5. 全部通过后才把副本硬链接进共用对象库（pack 先 `.pack` 后 `.idx`）；目标已存在（`EEXIST`）就跳过，从不覆盖。任何一个不通过就返回 `ErrObjectsCorrupt`（错误里写是哪个对象），一个都不并入。暂存目录最后删除。
+
+为什么这样做：
+
+- **校验副本，不校验原文件。** 推送前的并入发生在 AI 进程还活着的时候（Codex 挂着确认请求，子 agent 可能还在跑），校验原文件再复制，中间可以被换掉。副本在共用对象库里，AI 写不到，校验的就是最后进库的字节。
+- **暂存目录不放在 `objects/pack/`。** git 会加载 pack 目录里任何以 `.idx` 结尾、旁边有同名 `.pack` 的文件（不要求 `pack-` 前缀），放在那里的副本在校验完成之前就会被用户的 git 用到。`objects/` 下的其他目录 git 不当对象读：实测 `count-objects -v` 的 garbage 为 0，`fsck` 不报。`git prune` 会删 `objects/` 下的 `tmp_*` 条目：`git gc` 只删两周以前的，直接运行 `git prune` 不论新旧都删（实测删掉了刚建的目录）。所以崩溃留下的暂存目录会被用户以后的 `git gc` 清掉；用户恰好在并入时手动 `git prune`，并入会报错，已链接进库的都是校验过的副本。
+- **已在共用对象库里的对象照样校验，只是不复制。** 任务目录里放一个以默认分支某个对象命名、内容却不同的文件（P14 的替换对准共用库），校验失败、整个并入失败，共用库里的原文件不动。
+- **不跑 `git fsck`。** 只读任务对象目录，不读共用对象库，耗时与仓库大小无关（下面的测量）。连通性不再检查：任务分支缺对象时并入照样成功，推送会失败、用户读这个分支会报错，这与 design 一致。
+
+其余改动：`fsckTimeout` 改名 `verifyTimeout`；`git.go` 两处、`cleanup.go` 一处说 fsck 的注释改掉。
+
+### 守护测试
+
+| 要求 | 测试函数（`internal/worktree`） |
+| --- | --- |
+| 伪造一个内容与文件名不符的松散对象时校验失败（对象只在任务目录里） | `TestMergeRejectsCorruptObject`（原有，断言改为校验失败） |
+| 伪造的对象以共用对象库里已有的名字出现时校验失败、什么都不并入，共用库里的同名对象不被覆盖（`os.SameFile` 加逐字节比较，`git show main:a.txt` 不变）；同一个对象换一种压缩级别（合法的重复）并入成功，共用库里的文件同样不被替换 | `TestMergeKeepsSharedObjects`（`forged`、`valid duplicate`） |
+| pack 被改坏时失败：pack 数据中间改一个字节（`inflate: data stream error`）、`.idx` 第一个对象名改一个字节（`sha1 file ... validation error`），两种都返回 `ErrObjectsCorrupt`，`.pack`、`.idx` 都不进共用库，用户的 git 读不到分支，没有留下暂存目录 | `TestMergeRejectsCorruptPack` |
+| AI 把 `info/alternates` 改成指向别的对象库、或换成符号链接时被重写，链接目标不被写入 | `TestMergeRewritesAlternates` |
+| 松散对象校验的各种坏法：别的对象的内容、zlib 流后的多余字节、截断、校验和错、不是 zlib、头部长度偏大偏小、前导零、未知类型、没有 NUL；合法的两种压缩级别和空树通过 | `TestVerifyLoose` |
+| SHA-256 仓库：松散对象按 SHA-256 校验，替换的对象失败，pack 并入成功 | `TestMergeObjectsSHA256` |
+| 原有的并入、清理、pack、隔离测试全部照旧通过 | `TestObjectDirIsolation`、`TestMergeObjectsCopiesPacks`、`TestCleanup`、`TestFakeGitDirNotExecuted` 等 |
+
+### 测量：800 MB 合成 pack 上的并入耗时
+
+`BenchmarkMergeObjectsLargeRepo`（`internal/worktree/bench_test.go`，不在常规测试里）用 `git fast-import` 建一个仓库：main 的历史里有 800 个 1 MiB 的随机 blob，最新提交里没有，共用对象库是一个 839 MB 的 pack。命令：
+
+```
+go test -count=1 -run '^$' -bench MergeObjectsLargeRepo -benchtime 1x -v -timeout 30m ./internal/worktree/
+```
+
+Apple M1，git 2.50.1，测量时 load average 约 5–7（别的 agent 在跑测试），跑了两次：
+
+| 情形 | 第一次 | 第二次 |
+| --- | --- | --- |
+| 一个小提交的任务，用新的 `MergeObjects` 并入 | 49 ms | 48 ms |
+| 同一个任务，旧做法的 `git fsck --no-dangling --no-progress <分支提交>`（参考） | 4.4 秒 | 4.9 秒 |
+| 任务对象目录里自己有一个 839 MB 的 pack（最坏情况：复制加 `verify-pack` 全部内容） | 5.5 秒 | 5.3 秒 |
+
+新的并入不读共用对象库，49 ms 基本是 4 次 git 进程启动加几个小文件的复制和哈希。fsck 的参考值比原来在真实仓库上测的 64 秒小得多，因为合成 pack 只有 800 个不可压缩、没有 delta 的大对象，fsck 逐字节的代价低；真实仓库有 12 万个对象和 delta 链。任务自己带大 pack 的情况（例如 AI 在 worktree 里 `git fetch` 了大量对象）要按 pack 大小付出复制和校验的时间，而且每次并入都要重新校验（见「对规格的影响」2）。
+
+### 命令和结果
+
+- `gofmt -l internal cmd`：无输出。`go vet ./...`：通过。
+- `go test -count=1 -race ./internal/worktree/...`：`ok`（12–14 秒）。
+- 全仓命令和结果见 `verification/task-10-v4.md`。
+
+### 反证
+
+在 `git archive HEAD` 解出的临时副本里逐项改一处、只跑对应测试，跑完恢复：
+
+| 改动 | 结果 |
+| --- | --- |
+| 松散对象不校验 | `TestMergeRejectsCorruptObject`：`err = <nil>, want ErrObjectsCorrupt`；`TestMergeKeepsSharedObjects/forged` 同样失败 |
+| pack 不跑 `verify-pack` | `TestMergeRejectsCorruptPack` 两种都是 `err = <nil>` |
+| 并入前不重写 `info/alternates` | `TestMergeRewritesAlternates` 两种都报 `alternates not rewritten` |
+
+### 对规格的影响
+
+没有改 `design.md`、`requirements.md`、`tasks.md`。
+
+1. **暂存目录。** 并入时在用户仓库的 `.git/objects/` 下建 `tmp_agentrelay_*` 再删掉。后台在并入中途退出时会留下它：git 不当对象读，用户的 `git gc` 两周后会删，下一次并入不清理旧的。是否让 `doctor` 列出或启动时清掉，请主人定。
+2. **已有的对象每次都校验。** 按 design「逐个校验任务对象目录里的对象」，已在共用库里的也校验，所以任务目录里的大 pack 在每次运行结束、自动提交后、推送前和清理时都要重新复制和 `verify-pack`（839 MB 约 5.3 秒）。如果嫌慢，可以记住校验过并已并入的 pack（按名字、大小、修改时间），或者只校验共用库里还没有的对象；后者不再拦「同名但内容不符」的文件，那种文件只影响这个任务自己的视图（带 `GIT_OBJECT_DIRECTORY` 的读取），不影响用户仓库和远端。请主人定。
+3. **只复制 git 读对象需要的文件。** 建议在 design 写明：只认成对的 `.pack`、`.idx`，其余（`.rev`、`.bitmap`、`.keep`、`multi-pack-index`、`commit-graph`）不复制；校验的是复制进共用库的副本。
+4. **本记录「任务 10」一段已过时。** 那里说推送要带 `GIT_OBJECT_DIRECTORY`；现在推送前先并入，推送只读共用对象库，见 `verification/task-10-v4.md`。

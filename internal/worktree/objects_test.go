@@ -1,8 +1,13 @@
 package worktree
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -114,8 +119,9 @@ func TestMergeObjectsCopiesPacks(t *testing.T) {
 }
 
 // An object in the task's object directory whose content does not match
-// its name (the swap from task 1, P14) fails git fsck: MergeObjects returns
-// ErrObjectsCorrupt and copies nothing. With the object restored it merges.
+// its name (the swap from task 1, P14) fails verification: MergeObjects
+// returns ErrObjectsCorrupt and copies nothing. With the object restored it
+// merges.
 func TestMergeRejectsCorruptObject(t *testing.T) {
 	repo := newRepo(t)
 	c := newCopy(t, repo, tempDir(t), 1)
@@ -144,7 +150,7 @@ func TestMergeRejectsCorruptObject(t *testing.T) {
 		t.Fatalf("err = %v, want ErrObjectsCorrupt", err)
 	}
 	if got := looseObjects(t, filepath.Join(repo, ".git", "objects")); !reflect.DeepEqual(got, sharedBefore) || sharedHas(repo, commit) {
-		t.Errorf("objects copied despite fsck failure")
+		t.Errorf("objects copied despite the failed verification")
 	}
 	res, err := Cleanup(ctx, []Candidate{{Copy: c, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now)
 	if !errors.Is(err, ErrObjectsCorrupt) || len(res.Removed) != 0 || !exists(c.ObjectDir) {
@@ -250,5 +256,306 @@ func TestUserWorkdirUnchanged(t *testing.T) {
 	}
 	if !branchExists(t, repo, c2.Branch) {
 		t.Errorf("branch %s deleted", c2.Branch)
+	}
+}
+
+// looseObject returns the name and the file content of a loose object,
+// compressed at level.
+func looseObject(t *testing.T, typ string, content []byte, level int) (string, []byte) {
+	t.Helper()
+	header := fmt.Sprintf("%s %d\x00", typ, len(content))
+	sum := sha1.Sum(append([]byte(header), content...))
+	var buf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&buf, level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw.Write([]byte(header))
+	zw.Write(content)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(sum[:]), buf.Bytes()
+}
+
+// plantObject writes data as the loose object name in an object directory.
+func plantObject(t *testing.T, objectDir, name string, data []byte) string {
+	t.Helper()
+	p := filepath.Join(objectDir, name[:2], name[2:])
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(p, 0o644) // git leaves objects read-only
+	if err := os.WriteFile(p, data, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// noStageLeft fails when a staging directory is left in the shared store.
+func noStageLeft(t *testing.T, repo string) {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(repo, ".git", "objects", stagePrefix+"*"))
+	if err != nil || len(left) != 0 {
+		t.Errorf("staging directories left: %v %v", left, err)
+	}
+}
+
+func TestVerifyLoose(t *testing.T) {
+	dir := tempDir(t)
+	good, data := looseObject(t, "blob", []byte("good\n"), zlib.DefaultCompression)
+	_, stored := looseObject(t, "blob", []byte("good\n"), zlib.NoCompression)
+	_, evil := looseObject(t, "blob", []byte("evil\n"), zlib.DefaultCompression)
+	compress := func(raw string) []byte {
+		var buf bytes.Buffer
+		zw := zlib.NewWriter(&buf)
+		zw.Write([]byte(raw))
+		zw.Close()
+		return buf.Bytes()
+	}
+	name := func(raw string) string {
+		sum := sha1.Sum([]byte(raw))
+		return hex.EncodeToString(sum[:])
+	}
+	badSum := bytes.Clone(data)
+	badSum[len(badSum)-1] ^= 0xff
+	for _, c := range []struct {
+		desc string
+		name string
+		data []byte
+		ok   bool
+	}{
+		{"good", good, data, true},
+		{"other compression", good, stored, true},
+		{"empty tree", name("tree 0\x00"), compress("tree 0\x00"), true},
+		{"content of another object", good, evil, false},
+		{"garbage after the stream", good, append(bytes.Clone(data), 0), false},
+		{"truncated", good, data[:len(data)-3], false},
+		{"zlib checksum", good, badSum, false},
+		{"not zlib", good, []byte("blob 5\x00good\n"), false},
+		{"size too small", name("blob 4\x00good\n"), compress("blob 4\x00good\n"), false},
+		{"size too large", name("blob 6\x00good\n"), compress("blob 6\x00good\n"), false},
+		{"leading zero", name("blob 05\x00good\n"), compress("blob 05\x00good\n"), false},
+		{"unknown type", name("bogus 5\x00good\n"), compress("bogus 5\x00good\n"), false},
+		{"no NUL", name(strings.Repeat("x", 40)), compress(strings.Repeat("x", 40)), false},
+	} {
+		p := filepath.Join(dir, c.desc)
+		if err := os.WriteFile(p, c.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyLoose(p, c.name, sha1.New); (err == nil) != c.ok {
+			t.Errorf("%s: err = %v, want ok %v", c.desc, err, c.ok)
+		}
+	}
+}
+
+// The P14 swap aimed at the shared store: the AI plants, in its object
+// directory, an object named after a file of the default branch but holding
+// other content. Verification fails, nothing of the task is merged and the
+// shared object is untouched. A planted copy that is valid (the same
+// object compressed differently) passes, and the shared file is still not
+// replaced.
+func TestMergeKeepsSharedObjects(t *testing.T) {
+	repo := newRepo(t)
+	ctx := context.Background()
+	blob := run(t, repo, "rev-parse", "main:a.txt")
+	sharedPath := filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])
+	sharedData := readFile(t, sharedPath)
+	sharedInfo, err := os.Lstat(sharedPath)
+	if err != nil {
+		t.Fatalf("control: a.txt is not a loose object in the shared store: %v", err)
+	}
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		fi, err := os.Lstat(sharedPath)
+		if err != nil || !os.SameFile(fi, sharedInfo) || readFile(t, sharedPath) != sharedData {
+			t.Errorf("shared object %s replaced", blob)
+		}
+		if got := run(t, repo, "show", "main:a.txt"); got != "1\n2\n3" {
+			t.Errorf("main:a.txt = %q", got)
+		}
+		noStageLeft(t, repo)
+	}
+
+	t.Run("forged", func(t *testing.T) {
+		c := newCopy(t, repo, tempDir(t), 1)
+		writeFile(t, filepath.Join(c.Path, "n.txt"), "new\n")
+		ai(t, c, "add", "n.txt")
+		ai(t, c, "commit", "-q", "-m", "new")
+		commit := ai(t, c, "rev-parse", "HEAD")
+		_, evil := looseObject(t, "blob", []byte("evil\n"), zlib.DefaultCompression)
+		plantObject(t, c.ObjectDir, blob, evil)
+		if got := ai(t, c, "show", "main:a.txt"); got != "evil" {
+			t.Fatalf("control: the task's git reads %q", got)
+		}
+		err := c.MergeObjects(ctx)
+		if !errors.Is(err, ErrObjectsCorrupt) || !strings.Contains(err.Error(), blob[2:]) {
+			t.Fatalf("err = %v, want ErrObjectsCorrupt naming %s", err, blob)
+		}
+		if sharedHas(repo, commit) {
+			t.Error("the task's commit was merged despite the failed verification")
+		}
+		unchanged(t)
+	})
+	t.Run("valid duplicate", func(t *testing.T) {
+		c := newCopy(t, repo, tempDir(t), 2)
+		name, data := looseObject(t, "blob", []byte("1\n2\n3\n"), zlib.NoCompression)
+		if name != blob || string(data) == sharedData {
+			t.Fatalf("control: %s, same bytes %v", name, string(data) == sharedData)
+		}
+		plantObject(t, c.ObjectDir, blob, data)
+		if err := c.MergeObjects(ctx); err != nil {
+			t.Fatal(err)
+		}
+		unchanged(t)
+	})
+}
+
+// A pack in the task's object directory that git verify-pack rejects (a
+// byte changed in the pack data, or in the object names of the index) is
+// ErrObjectsCorrupt: neither file reaches the shared store and the user's
+// git cannot read the branch.
+func TestMergeRejectsCorruptPack(t *testing.T) {
+	for _, tc := range []struct {
+		desc, ext string
+		offset    func(size int64) int64
+	}{
+		{"pack data", ".pack", func(size int64) int64 { return size / 2 }},
+		{"index names", ".idx", func(int64) int64 { return 8 + 256*4 }}, // idx v2: magic, version, fanout
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			repo := newRepo(t)
+			c := newCopy(t, repo, tempDir(t), 1)
+			ctx := context.Background()
+			writeFile(t, filepath.Join(c.Path, "p.txt"), strings.Repeat("packed\n", 2000))
+			ai(t, c, "add", "p.txt")
+			ai(t, c, "commit", "-q", "-m", "ai")
+			ai(t, c, "repack", "-q", "-d", "-l")
+			packs, err := filepath.Glob(filepath.Join(c.ObjectDir, "pack", "pack-*.pack"))
+			if err != nil || len(packs) != 1 {
+				t.Fatalf("control: packs %v", packs)
+			}
+			base := strings.TrimSuffix(packs[0], ".pack")
+			p := base + tc.ext
+			if err := os.Chmod(p, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.OpenFile(p, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fi, _ := f.Stat()
+			b := make([]byte, 1)
+			off := tc.offset(fi.Size())
+			f.ReadAt(b, off)
+			b[0] ^= 0x55
+			f.WriteAt(b, off)
+			f.Close()
+
+			err = c.MergeObjects(ctx)
+			if !errors.Is(err, ErrObjectsCorrupt) || !strings.Contains(err.Error(), "pack/"+filepath.Base(base)) {
+				t.Fatalf("err = %v, want ErrObjectsCorrupt for the pack", err)
+			}
+			t.Log(err)
+			for _, ext := range []string{".pack", ".idx"} {
+				if exists(filepath.Join(repo, ".git", "objects", "pack", filepath.Base(base)+ext)) {
+					t.Errorf("%s reached the shared store", ext)
+				}
+			}
+			if runErr(repo, "show", c.Branch+":p.txt") == nil {
+				t.Error("the user's git reads the branch")
+			}
+			noStageLeft(t, repo)
+		})
+	}
+}
+
+// info/alternates is the AI's to rewrite: pointed at another object store,
+// or replaced by a symlink, it names the shared store again after
+// MergeObjects, and the symlink's target is not written.
+func TestMergeRewritesAlternates(t *testing.T) {
+	repo := newRepo(t)
+	c := newCopy(t, repo, tempDir(t), 1)
+	ctx := context.Background()
+	want := filepath.Join(repo, ".git", "objects") + "\n"
+	alt := filepath.Join(c.ObjectDir, "info", "alternates")
+	elsewhere := filepath.Join(tempDir(t), "objects")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(elsewhere, "target")
+	writeFile(t, target, "untouched\n")
+	for _, plant := range []struct {
+		desc string
+		do   func() error
+	}{
+		{"another object store", func() error { return os.WriteFile(alt, []byte(elsewhere+"\n"), 0o644) }},
+		{"symlink", func() error {
+			if err := os.Remove(alt); err != nil {
+				return err
+			}
+			return os.Symlink(target, alt)
+		}},
+	} {
+		if err := plant.do(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.MergeObjects(ctx); err != nil {
+			t.Fatalf("%s: %v", plant.desc, err)
+		}
+		fi, err := os.Lstat(alt)
+		if err != nil || !fi.Mode().IsRegular() || readFile(t, alt) != want {
+			t.Errorf("%s: alternates not rewritten (%v)", plant.desc, err)
+		}
+	}
+	if got := readFile(t, target); got != "untouched\n" {
+		t.Errorf("symlink target written: %q", got)
+	}
+}
+
+// In a SHA-256 repository the names are 64 hex digits and the loose
+// objects are hashed with SHA-256: the AI's commit (loose, then packed)
+// merges, a swapped object does not.
+func TestMergeObjectsSHA256(t *testing.T) {
+	repo := filepath.Join(tempDir(t), "repo")
+	run(t, filepath.Dir(repo), "init", "-q", "--object-format=sha256", repo)
+	writeFile(t, filepath.Join(repo, "a.txt"), "1\n")
+	run(t, repo, "add", "a.txt")
+	run(t, repo, "commit", "-q", "-m", "init")
+	ctx := context.Background()
+
+	c := newCopy(t, repo, tempDir(t), 1)
+	writeFile(t, filepath.Join(c.Path, "b.txt"), "two\n")
+	ai(t, c, "add", "b.txt")
+	ai(t, c, "commit", "-q", "-m", "ai")
+	blob := ai(t, c, "rev-parse", "HEAD:b.txt")
+	if len(blob) != 64 {
+		t.Fatalf("control: %q is not a SHA-256 name", blob)
+	}
+	blobPath := filepath.Join(c.ObjectDir, blob[:2], blob[2:])
+	good := readFile(t, blobPath)
+	_, evil := looseObject(t, "blob", []byte("evil\n"), zlib.DefaultCompression) // valid zlib, wrong content
+	plantObject(t, c.ObjectDir, blob, evil)
+	if err := c.MergeObjects(ctx); !errors.Is(err, ErrObjectsCorrupt) {
+		t.Fatalf("swapped object: err = %v, want ErrObjectsCorrupt", err)
+	}
+	plantObject(t, c.ObjectDir, blob, []byte(good))
+	if err := c.MergeObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, repo, "show", c.Branch+":b.txt"); got != "two" {
+		t.Errorf("b.txt via the user's git = %q", got)
+	}
+
+	c2 := newCopy(t, repo, tempDir(t), 2)
+	writeFile(t, filepath.Join(c2.Path, "p.txt"), "packed\n")
+	ai(t, c2, "add", "p.txt")
+	ai(t, c2, "commit", "-q", "-m", "ai")
+	ai(t, c2, "repack", "-q", "-d", "-l")
+	if err := c2.MergeObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, repo, "show", c2.Branch+":p.txt"); got != "packed" {
+		t.Errorf("p.txt via the user's git = %q", got)
 	}
 }
