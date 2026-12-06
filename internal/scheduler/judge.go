@@ -101,7 +101,7 @@ func (s *Scheduler) judge(ctx context.Context, rs *runState, req executor.Action
 			}
 			continue
 		}
-		if d.Proxy {
+		if d.Proxy && !codex { // the Kiro continuation performs it
 			s.mu.Lock()
 			s.plans[r.ApprovalID] = plan
 			s.mu.Unlock()
@@ -253,6 +253,10 @@ func (s *Scheduler) approvalCard(ctx context.Context, a task.ApprovalInfo) {
 // continuePrompt is the prompt of a Kiro continuation (design「确认后的继
 // 续」): approved, approved and pushed by PushProxy, or not approved.
 func (s *Scheduler) continuePrompt(ctx context.Context, rs *runState) string {
+	s.mu.Lock()
+	plan, ok := s.plans[rs.info.ApprovalID]
+	delete(s.plans, rs.info.ApprovalID)
+	s.mu.Unlock()
 	a, err := s.store.Approval(context.WithoutCancel(ctx), rs.info.ApprovalID)
 	if err != nil {
 		s.logf("scheduler: approval of run %d: %v", rs.id, err)
@@ -264,9 +268,6 @@ func (s *Scheduler) continuePrompt(ctx context.Context, rs *runState) string {
 	if !a.Proxied {
 		return kiro.ApprovedPrompt(a.Summary)
 	}
-	s.mu.Lock()
-	plan, ok := s.plans[a.ID]
-	s.mu.Unlock()
 	result := "没有推送：AgentRelay 找不到这次推送的内容"
 	if ok {
 		msg, done := s.proxy(ctx, rs, a.ID, plan)

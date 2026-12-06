@@ -300,17 +300,19 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 			}
 		}
 	}
-	f, err := s.store.FinishRun(ctx, rs.id, in)
-	if err != nil {
-		s.logf("scheduler: finish run %d: %v", rs.id, err)
-		return
-	}
 	if res.NeedsOwner != "" {
+		// Pause first: FinishRun promotes the next queued round only on an
+		// active line, so the queue waits for the owner (R4.3).
 		if line, err := s.store.LineOf(ctx, info.Task.BindingID); err == nil && line != 0 {
 			if _, err := s.store.PauseLine(ctx, line, string(res.NeedsOwner)); err != nil {
 				s.logf("scheduler: pause line %d: %v", line, err)
 			}
 		}
+	}
+	f, err := s.store.FinishRun(ctx, rs.id, in)
+	if err != nil {
+		s.logf("scheduler: finish run %d: %v", rs.id, err)
+		return
 	}
 	switch f.RoundState {
 	case task.RoundWaitingApproval:
