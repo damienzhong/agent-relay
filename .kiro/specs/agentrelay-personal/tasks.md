@@ -25,12 +25,13 @@ main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingt
 
 ## 任务
 
-- [ ] 1. 实测两个执行器的可写能力，决定各自能否启用
+- [x] 1. 实测两个执行器的可写能力，决定各自能否启用
   - 不依赖其他任务。只写探针和验证记录，不写产品代码。探针、临时仓库和日志放在工作区外，结束后删除；测试内容全部为合成数据。
   - Kiro（`kiro-cli 3.8.2`）：在专属 `KIRO_HOME` 中写自定义 agent 并用 `--agent` 选中，确认 PreToolUse 钩子会触发、退出码 2 能拦下；记录 v3 引擎下读、写、shell 的工具名和钩子输入字段；确认 `--resume-id` 续接、prompt 能否从 stdin 传入；确认 worktree 内同名 agent 文件是否会覆盖专属配置；4 个 `kiro-cli chat` 并行运行时登录是否正常。
   - Codex（`codex-cli 0.174.0`）：用 app-server 验证 `thread/start`、`turn/start`、`thread/resume`、`turn/interrupt`；`approvalPolicy=untrusted` 下哪些命令发确认请求，accept、decline、cancel 后模型的行为，长时间不回复是否超时；放宽后的 `workspace-write` 加自定义权限 profile 能否拒绝读取凭据位置；只放开 `.git` 的 `objects/`、`refs/heads/ar/`、`logs/refs/heads/ar/`、`worktrees/<编号>/` 时，在 worktree 里能否正常提交、能否改 `refs/heads/main`；子 agent 的命令是否同样发确认请求并受沙箱约束；`--print-startup-config` 能否反映 `--config` 覆盖后的生效配置；SIGTERM 和 SIGKILL 后是否留下孤儿进程。
-  - 录制两种执行器的协议夹具（合成仓库、合成内容），供任务 6、7 的契约测试使用。
+  - 协议夹具经主人同意改到任务 6、7 写契约测试时录制（脱敏，按测试代码需要的格式）。
   - 验证：写入 `verification/task-1-v3.md`，每项记实际命令、结果和结论。任一执行器的拦截或 Codex 的凭据读取拒绝证明不了时，记为该执行器保持「未验证」，相关任务用夹具继续。
+  - 结果（2026-12-06）：两个执行器都可启用，均有 Seatbelt 沙箱；发现 worktree 同名 agent 覆盖、app-server 进程 cwd 可写、`sandboxPolicy` 覆盖权限配置、`mcp_servers={}` 无效等问题，已按记录回改 requirements R6.2 和 design。
   - _Requirements: R2.5, R6.2, R6.6_
 
 - [ ] 2. 建立数据模型和状态转换
@@ -57,14 +58,15 @@ main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingt
   - _Requirements: R5.7, R6.2_
 
 - [ ] 6. 实现 Codex app-server 执行器
-  - 依赖任务 1、3、5。在 `internal/executor/codexapp` 实现：版本门禁、`--config` 覆盖、启动前 `--print-startup-config` 核对、`thread/start` 和 `thread/resume`、放宽后的沙箱参数、三种确认请求转成 `Action` 交给判定回调、「先问你」时挂起 JSON-RPC 回复、`turn/interrupt` 加进程回收、事件映射为进度步骤和测试结果。
-  - 用任务 1 录制的夹具写契约测试：accept、decline、cancel、interrupt、resume、子 agent 确认请求、生效配置不符时拒绝启动、行超长和格式异常。
+  - 依赖任务 1、3、5。在 `internal/executor/codexapp` 实现：版本门禁、在任务 worktree 中启动 app-server、`--config` 覆盖（权限配置、功能开关、逐个关闭 MCP）、启动后 `config/read` 核对和 `thread/start` 响应的沙箱核对、`thread/start` 和 `thread/resume`（不传 `sandbox`、`sandboxPolicy`）、三种确认请求转成 `Action` 交给判定回调、「先问你」时挂起 JSON-RPC 回复、`turn/interrupt` 后关闭 app-server 并回收进程、事件映射为进度步骤和测试结果。
+  - 先对真实 Codex 录制脱敏夹具，再写契约测试：accept、decline、cancel、不回复、interrupt 加回收、resume、子 agent 确认请求、`config/read` 或沙箱核对不符时拒绝启动、行超长和格式异常。
   - 验证：`go test ./internal/executor/codexapp/...`；用真实 Codex 在合成仓库上跑一次「改文件、跑测试、提交、触发一次先问你」，记录到 `verification/task-6.md`。任务 1 判定 Codex 未验证时，真实运行记为阻塞。
   - _Requirements: R2.5, R5.4, R6.2, R6.6_
 
 - [ ] 7. 实现 Kiro 执行器和 `agentrelay guard`
-  - 依赖任务 1、3、5，可与任务 6 并行。在 `internal/executor/kiro` 实现：生成并校验专属 agent 配置、每轮启动前检查、`kiro-cli chat` 启动参数和环境、stream-json 解析、`--resume-id` 续接、确认后的继续 prompt、错误类型映射。实现 `agentrelay guard` 子命令和后台侧的 socket 判定接口，指纹放行只用一次，后台不可达时按拦截处理。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码），覆盖 IDE 未登录、新旧比较、备份恢复。
-  - 验证：`go test ./internal/executor/kiro/... ./cmd/...`，guard 的测试用临时 socket 和夹具判定服务，覆盖直接做、不做、先问你、已同意放行一次、socket 不通。用真实 Kiro 在合成仓库上跑一次「改文件、跑测试、提交、触发一次先问你、同意后继续」，记录到 `verification/task-7.md`。
+  - 依赖任务 1、3、5，可与任务 6 并行。在 `internal/executor/kiro` 实现：按任务生成并校验专属 agent 配置（工具、钩子、权限规则）和 `sandbox.json`、每轮启动前检查（配置哈希、worktree 内同名 agent）、`sandboxStatus` 必须为 active、`kiro-cli chat` 启动参数和环境、prompt 走 stdin、stream-json 解析、`--resume-id` 续接、确认后的继续 prompt、错误类型映射。实现 `agentrelay guard` 子命令和后台侧的 socket 判定接口，指纹放行只用一次，后台不可达时按拦截处理。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码），覆盖 IDE 未登录、新旧比较、备份恢复。
+  - 先对真实 Kiro 录制脱敏的 stream-json 和钩子输入夹具。
+  - 验证：`go test ./internal/executor/kiro/... ./cmd/...`，覆盖 worktree 内同名 agent 时拒绝启动、沙箱未激活时取消；guard 的测试用临时 socket 和夹具判定服务，覆盖直接做、不做、先问你、已同意放行一次、socket 不通。用真实 Kiro 在合成仓库上跑一次「改文件、跑测试、提交、触发一次先问你、同意后继续」，记录到 `verification/task-7.md`。
   - _Requirements: R2.2, R2.3, R5.4, R6.2_
 
 - [ ] 8. 实现调度器、路由、确认、卡片模型和审计
@@ -99,6 +101,6 @@ main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingt
   - _Requirements: R9_
 
 - [ ] 14. 打包、签名、EDR 说明和整体验收
-  - 依赖任务 9 至 13。提供可重复的打包命令，构建 `AgentRelay.app` 和 `AgentRelay-macOS-arm64.zip`，附带钉钉机器人图标和预览图。README 说明解压、首次运行、渠道绑定与执行器切换、Kiro 的已知风险、合并方式、控制后台、停止、诊断和卸载。编写 EDR 放行说明。获得发行凭据后完成签名、公证、装订和解压后校验（`codesign --verify --deep --strict`、`xcrun stapler validate`）；缺少凭据时保留开发包和检查结果。
+  - 依赖任务 9 至 13。提供可重复的打包命令，构建 `AgentRelay.app` 和 `AgentRelay-macOS-arm64.zip`，附带钉钉机器人图标和预览图。README 说明解压、首次运行、渠道绑定与执行器切换、沙箱边界（同意过的动作仍受沙箱约束）、合并方式、控制后台、停止、诊断和卸载。编写 EDR 放行说明。获得发行凭据后完成签名、公证、装订和解压后校验（`codesign --verify --deep --strict`、`xcrun stapler validate`）；缺少凭据时保留开发包和检查结果。
   - 验证：在干净的 Apple Silicon Mac 上从下载 ZIP 开始，按 R8.2 逐个组合提交真机证据；在装有 EDR 的公司电脑上记录 R8.4 的结果；记录总耗时和外部审批等待时间。再次运行 `go test ./...` 和 macOS arm64 构建检查。结果记录到 `verification/release.md`。
   - _Requirements: R1, R8_
