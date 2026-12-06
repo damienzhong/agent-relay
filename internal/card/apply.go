@@ -303,21 +303,26 @@ func isPause(reason string) bool {
 	return false
 }
 
-// applyReply queues a text reply, paged to the platform's length.
+// applyReply queues a text reply.
 func (n *Notifier) applyReply(r scheduler.Reply) {
-	text := strings.TrimSpace(n.screen(replyText(r)))
+	n.queueText(r.Chat, r.ReplyTo, replyText(r))
+}
+
+// queueText screens a text and queues it, paged to the platform's length.
+func (n *Notifier) queueText(chat scheduler.Chat, replyTo, text string) {
+	text = strings.TrimSpace(n.screen(text))
 	if text == "" {
 		return
 	}
 	lim := limit{runes: lark.MaxPageRunes}
-	if r.Chat.Channel == DingTalk {
+	if chat.Channel == DingTalk {
 		lim = limit{runes: dingtalk.MaxCardRunes}
 	}
 	pages, _ := paginate(text, lim, lim)
 	for i := range pages {
 		pages[i] = n.screen(pages[i])
 	}
-	n.texts = append(n.texts, &textJob{channel: r.Chat.Channel, chatID: r.Chat.ChatID, replyTo: r.ReplyTo, pages: pages,
+	n.texts = append(n.texts, &textJob{channel: chat.Channel, chatID: chat.ChatID, replyTo: replyTo, pages: pages,
 		first: n.clock.Now()})
 }
 

@@ -248,3 +248,21 @@ func TestVerifyCard(t *testing.T) {
 		t.Fatal("a refused verification card reported delivered")
 	}
 }
+
+// Text, for the welcome text and the status notifications, is screened
+// and paged like the replies.
+func TestTextIsScreenedAndPaged(t *testing.T) {
+	f := newFixture(t)
+	f.secrets = []string{appSecret}
+	f.n.Text(chatFor(2), "", Welcome(DingTalk, "工作资料", task.KindPlain)+"\n"+strings.Repeat("恢复在线：中断了 6 分钟。"+appSecret+"\n", 200))
+	f.advance(3*time.Second, 250*time.Millisecond)
+	calls := f.outs[DingTalk].ok()
+	if len(calls) < 2 || !strings.HasPrefix(calls[0].text, "绑定好了。") {
+		t.Fatalf("texts %v", ops(calls))
+	}
+	for _, c := range calls {
+		if strings.Contains(c.text, secretFrag) || len([]rune(c.text)) > 2000 {
+			t.Fatalf("a text of %d characters, screened: %v", len([]rune(c.text)), !strings.Contains(c.text, secretFrag))
+		}
+	}
+}
