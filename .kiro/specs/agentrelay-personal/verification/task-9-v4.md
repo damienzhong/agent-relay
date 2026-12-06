@@ -281,5 +281,5 @@ registry.Register(kiroExec)
 
 ## 清理
 
-- 录制目录 `$TMPDIR/ar-task9-rec.*` 和真实运行的摘要目录 `$TMPDIR/ar-task9-real.*` 只有合成数据，结束时删除（见最后的回复）；`go test` 的临时目录由测试框架删除；`/tmp/ar-task9-*` 的日志和临时备份文件已删除。
+- 录制目录 `$TMPDIR/ar-task9-rec.*`（73MB，只有合成数据）和真实运行的摘要目录 `$TMPDIR/ar-task9-real.*` 已删除：录制目录里有只读的 git 对象文件，`rm -r` 会停下来询问，先 `chmod -R u+w` 再用相对路径 `rm -r`。`go test` 的临时目录由测试框架删除；`/tmp/ar-task9-*` 的日志和临时备份文件已删除。
 - 录制和验收中，kiro-cli 进程都已结束；没有用 `pkill` 等按模式结束进程。没有运行 `kiro-cli login`，没有读写 `~/.aws`、kiro-cli 登录库和用户的 `~/.kiro`（只读了旧桥接的 `sync_auth.py` 作参考）。
