@@ -7,6 +7,7 @@ package worktree
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -202,4 +203,95 @@ func dirty(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	return out != "", nil
+}
+
+// ErrBranchGone means the task branch no longer exists, so its worktree
+// cannot be rebuilt.
+var ErrBranchGone = errors.New("worktree: branch does not exist")
+
+// Restore makes sure the worktree for branch exists at path. An existing
+// directory is used as is; a missing one is rebuilt from the branch after
+// pruning stale metadata.
+func Restore(ctx context.Context, repo, path, branch string) error {
+	unlock, err := lockRepo(repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}"); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return fmt.Errorf("%w: %s", ErrBranchGone, branch)
+		}
+		return err
+	}
+	if _, err := git(ctx, repo, nil, "worktree", "prune"); err != nil {
+		return err
+	}
+	_, err = git(ctx, repo, nil, "worktree", "add", path, branch)
+	return err
+}
+
+// RetentionPeriod is how long an idle worktree is kept after its last round.
+const RetentionPeriod = 7 * 24 * time.Hour
+
+// Candidate is a task worktree considered for cleanup.
+type Candidate struct {
+	Path           string
+	Branch         string
+	LastRoundEnded time.Time
+	RoundActive    bool // a round is accepted, running or waiting for approval
+}
+
+// CleanupResult lists what Cleanup removed and the expired worktrees it kept
+// because they hold uncommitted changes (shown by doctor and the console).
+type CleanupResult struct {
+	Removed []Candidate
+	Dirty   []Candidate
+}
+
+// Cleanup removes worktrees idle for more than RetentionPeriod at now, with
+// no active round and a clean `git status`. Branches are always kept and
+// removal never forces. Per-candidate errors are joined; the rest proceed.
+func Cleanup(ctx context.Context, repo string, candidates []Candidate, now time.Time) (CleanupResult, error) {
+	var res CleanupResult
+	var errs []error
+	for _, c := range candidates {
+		if c.RoundActive || now.Sub(c.LastRoundEnded) <= RetentionPeriod {
+			continue
+		}
+		if _, err := os.Stat(c.Path); os.IsNotExist(err) {
+			continue
+		}
+		d, err := dirty(ctx, c.Path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if d {
+			res.Dirty = append(res.Dirty, c)
+			continue
+		}
+		if err := remove(ctx, repo, c.Path); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		res.Removed = append(res.Removed, c)
+	}
+	return res, errors.Join(errs...)
+}
+
+func remove(ctx context.Context, repo, path string) error {
+	unlock, err := lockRepo(repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = git(ctx, repo, nil, "worktree", "remove", path)
+	return err
 }
