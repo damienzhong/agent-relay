@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -76,12 +77,18 @@ type Finished struct {
 	RoundID     int64
 	RoundState  string
 	RoundReason string
+	// ContinueRunID is the Kiro continuation run inserted because the
+	// approval was decided while this run was still running.
+	ContinueRunID int64
 }
 
-// FinishRun ends a running run and settles its round.
+// FinishRun ends a running run and settles its round. A Kiro run that ends
+// paused_for_approval leaves the round waiting_approval while the approval
+// is pending; if it was already decided, the continuation run is inserted
+// here (Decide does it when the decision comes after the pause).
 func (s *Store) FinishRun(ctx context.Context, runID int64, in FinishInput) (Finished, error) {
 	switch in.State {
-	case RunSucceeded, RunFailed, RunTimedOut, RunCancelled, RunInterrupted:
+	case RunSucceeded, RunFailed, RunTimedOut, RunCancelled, RunInterrupted, RunPausedForApproval:
 	default:
 		return Finished{}, fmt.Errorf("task: invalid final run state %q", in.State)
 	}
@@ -94,18 +101,58 @@ func (s *Store) FinishRun(ctx context.Context, runID int64, in FinishInput) (Fin
 			return err
 		}
 		var taskID int64
+		var executor string
 		var stopReason sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT r.id, r.task_id, r.reason FROM run x JOIN round r ON r.id = x.round_id
-			WHERE x.id=?`, runID).Scan(&out.RoundID, &taskID, &stopReason); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT r.id, r.task_id, r.reason, t.executor FROM run x
+			JOIN round r ON r.id = x.round_id JOIN task t ON t.id = x.task_id
+			WHERE x.id=?`, runID).Scan(&out.RoundID, &taskID, &stopReason, &executor); err != nil {
 			return err
 		}
 		if err := touch(ctx, tx, taskID, now); err != nil {
 			return err
 		}
+		if in.State == RunPausedForApproval && !stopReason.Valid {
+			if Executor(executor) != Kiro {
+				return fmt.Errorf("task: %s run cannot pause for approval", executor)
+			}
+			return finishPaused(ctx, tx, runID, now, &out)
+		}
 		out.RoundState, out.RoundReason = roundOutcome(in, stopReason)
 		return endRound(ctx, tx, out.RoundID, out.RoundState, out.RoundReason, now)
 	})
 	return out, err
+}
+
+func finishPaused(ctx context.Context, tx *sql.Tx, runID, now int64, out *Finished) error {
+	var approvalID int64
+	var state string
+	var source sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT id, state, source FROM approval WHERE run_id=? ORDER BY id DESC LIMIT 1`, runID).
+		Scan(&approvalID, &state, &source)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		out.RoundState, out.RoundReason = RoundNotDone, ReasonFailed // paused without asking
+		return endRound(ctx, tx, out.RoundID, out.RoundState, out.RoundReason, now)
+	case err != nil:
+		return err
+	case state == "pending":
+		out.RoundState = RoundWaitingApproval
+		return settleClock(ctx, tx, out.RoundID, now)
+	case source.String == string(SourceStop) || source.String == string(SourceRestart):
+		out.RoundState, out.RoundReason = RoundNotDone, ReasonInterrupted
+		if source.String == string(SourceStop) {
+			out.RoundReason = ReasonCancelled
+		}
+		return endRound(ctx, tx, out.RoundID, out.RoundState, out.RoundReason, now)
+	}
+	if out.ContinueRunID, err = insertContinuation(ctx, tx, approvalID, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE round SET state='running' WHERE id=? AND state IN ('running', 'waiting_approval')`, out.RoundID); err != nil {
+		return err
+	}
+	out.RoundState = RoundRunning
+	return settleClock(ctx, tx, out.RoundID, now)
 }
 
 // roundOutcome maps a finished run to the round's final state. A stop or
