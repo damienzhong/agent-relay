@@ -4,7 +4,7 @@
 
 本任务只有模拟测试，没有真机联调项。测试仓库、应用数据目录和 bare 远端都建在 `t.TempDir()`，内容是合成的；`TestMain` 把 `HOME` 指向临时目录（自带 `.gitconfig`），清掉继承的 `GIT_*`、`XDG_CONFIG_HOME`，不读用户真实的 git 配置和钥匙串。git 行为的探针放在 `/tmp`，用完已删。
 
-提交：`04ed737`（分支名）、`85b9b87`（加固、对象目录、统计、自动提交、重建、清理和守护测试）、`52d7ad2`（伪造 `.git` 测试逐步检查）、`fa2abdf`（导出 `Repo.Command`）、`233f8e8`（清理只在删除时持有仓库锁），以及本记录。
+提交：`04ed737`（分支名）、`85b9b87`（加固、对象目录、统计、自动提交、重建、清理和守护测试）、`52d7ad2`（伪造 `.git` 测试逐步检查）、`fa2abdf`（导出 `Repo.Command`）、`233f8e8`（清理只在删除时持有仓库锁）、本记录，以及补上 pack 并入测试的一个提交。
 
 ## 改了什么
 
@@ -34,6 +34,7 @@
 | 用户工作目录的文件、当前分支、暂存和未提交改动在全部操作前后不变 | `TestUserWorkdirUnchanged` |
 | 带 `GIT_OBJECT_DIRECTORY` 提交后对象只在任务对象目录里（AI 的提交和自动提交都是），用户仓库并入前读不到分支，并入后读得到且整个仓库 `git fsck` 通过 | `TestObjectDirIsolation` |
 | 伪造一个哈希不符的对象（P14 的替换）时 fsck 失败、一个对象都不并入，清理也不删；换回原对象后并入成功 | `TestMergeRejectsCorruptObject` |
+| AI 在对象目录里打的 pack（`git repack`）按 `.pack`、`.idx` 并入，用户仓库能读分支；再并入一次时跳过已有的 | `TestMergeObjectsCopiesPacks` |
 | 并发 8 个 `worktree add` 没有冲突，一半经符号链接路径（保留原测试；钩子不再执行，改用传入的 git 包装脚本检测重叠） | `TestConcurrentCreate` |
 | 任务分支被改成指向默认分支的符号 ref、或分支目录被换成指向 `refs/heads` 的符号链接时，各操作都拒绝，`main` 不动 | `TestTamperedRefRefused` |
 | `.git/worktrees/<编号>` 被换成指向别处的符号链接时，别的任务的重建和清理不碰链接目标，本任务的操作拒绝并只删掉链接 | `TestSymlinkedAdminDirNotFollowed` |
@@ -44,7 +45,7 @@
 
 - `gofmt -l internal cmd`：无输出。
 - `go vet ./...`：通过。
-- `go test -count=1 -race ./internal/worktree/...`：`ok agentrelay/internal/worktree`（11–14 秒，22 个测试）。
+- `go test -count=1 -race ./internal/worktree/...`：`ok agentrelay/internal/worktree`（11–14 秒，23 个测试）。
 - `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`：通过。
 - `go test -count=1 ./...` 跑了三次，最后一次（load average 约 11）全部 `ok`：`core`、`executor`、`executor/codex`、`im/dingtalk`、`policy`、`proc`、`relay`、`secret`、`snapshot`、`store`、`task`、`worktree`。前两次的失败都在本任务没碰的包里，与本改动无关：
   - 第一次：`internal/secret` 的 `TestRoundTrip` 卡在 `/usr/bin/security -i` 写钥匙串上，160 秒后我结束了自己起的那个 `security` 进程，测试报 `keychain write failed`。同一时间另外两个 `secret.test` 的 `security -i` 也卡着（不是本任务起的，没有动），之后自行消失，第二、三次都通过。
@@ -67,6 +68,7 @@
 | 去掉 ref 路径和符号 ref 的检查 | `TestTamperedRefRefused` | 失败：`symlinked ref directory: main moved to d79178c…`（`--no-deref` 挡住了符号 ref，挡不住目录符号链接） |
 | 删本任务条目改回 `git worktree prune` | `TestSymlinkedAdminDirNotFollowed` | 失败：链接目标里的 `victim/keep.txt` 被删 |
 | 去掉按仓库的互斥 | `TestConcurrentCreate` | 失败：8 个里 7 个报 `overlap` |
+| 并入时跳过 `pack/` | `TestMergeObjectsCopiesPacks` | 失败：`pack-….pack`、`.idx` 不在共用对象库，用户仓库读不到 `p.txt`（fsck 照样通过，说明 pack 只靠复制这一步进共用对象库） |
 
 ## 实测的 git 行为（探针，git 2.50.1）
 

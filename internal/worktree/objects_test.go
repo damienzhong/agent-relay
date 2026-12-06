@@ -81,6 +81,38 @@ func TestObjectDirIsolation(t *testing.T) {
 	}
 }
 
+// Objects the AI packed in its object directory (git repack, or a fetch
+// that keeps a pack) are merged as packs: .pack and .idx land in the shared
+// store and the user's git reads the branch from them.
+func TestMergeObjectsCopiesPacks(t *testing.T) {
+	repo := newRepo(t)
+	c := newCopy(t, repo, tempDir(t), 1)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(c.Path, "p.txt"), "packed\n")
+	ai(t, c, "add", "p.txt")
+	ai(t, c, "commit", "-q", "-m", "ai")
+	ai(t, c, "repack", "-q", "-d", "-l")
+	packs, err := filepath.Glob(filepath.Join(c.ObjectDir, "pack", "pack-*.pack"))
+	if err != nil || len(packs) != 1 || len(looseObjects(t, c.ObjectDir)) != 0 {
+		t.Fatalf("control: packs %v, loose %v", packs, looseObjects(t, c.ObjectDir))
+	}
+	base := strings.TrimSuffix(filepath.Base(packs[0]), ".pack")
+
+	for range 2 { // the second merge finds both files already there
+		if err := c.MergeObjects(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ext := range []string{".pack", ".idx"} {
+		if !exists(filepath.Join(repo, ".git", "objects", "pack", base+ext)) {
+			t.Errorf("%s%s not in the shared store", base, ext)
+		}
+	}
+	if got := run(t, repo, "show", c.Branch+":p.txt"); got != "packed" {
+		t.Errorf("p.txt via the user's git = %q", got)
+	}
+}
+
 // An object in the task's object directory whose content does not match
 // its name (the swap from task 1, P14) fails git fsck: MergeObjects returns
 // ErrObjectsCorrupt and copies nothing. With the object restored it merges.
