@@ -1,76 +1,104 @@
 # AgentRelay 首版实施任务
 
-按依赖执行任务。先读 `requirements.md`、`design.md` 和仓库 `AGENTS.md`。空仓先建立项目级 `AGENTS.md`。每项任务均为必做项，通过标注的验证后再勾选，记录实际运行的命令和结果。四种首期组合分别验收，分别记录结果。缺少测试账号、权限或发行凭据时，将对应实机检查记为阻塞并继续其余本地检查。
+按依赖执行任务。先读 `requirements.md`、`design.md` 和仓库 `AGENTS.md`。每项任务均为必做项，通过标注的验证后再勾选，记录实际运行的命令和结果。真机联调、模拟测试和实际阻塞分开记录到 `verification/`。缺少测试账号、权限或发行凭据时，将对应实机检查记为阻塞并继续其余部分。
 
-- [ ] 1. 建立 Go 项目并验证两种官方 CLI 的执行边界
-  - 按 `design.md` 的实现参考来源执行。使用官方文档、已安装的 CLI 和实测协议行为。较早的原型不作为实现、迁移或验证基线。
-  - 建立最小 Go 项目、纯 Go SQLite 构建和测试入口。定义独立的渠道与执行器接口和注册入口，给两者分别准备测试夹具。证明核心可以按配置将同一个渠道夹具接到任一执行器，也可将同一个执行器接到任一渠道。完成 macOS arm64 构建检查。
-  - 核对 Kiro V3、官方登录、ACP 握手、模型能力、取消和只读工具限制。用独立 `KIRO_HOME`、隔离临时工作区和无敏感内容的夹具验证允许读取及禁止操作。
-  - 用本机 Codex CLI `0.174.0` 的 `codex --version`、`codex exec --help` 和 `codex login --help` 建立参考基线。验证实际 JSONL、独立认证、项目隔离、越界读取限制、命令仅在沙箱内执行、禁止写入与网络，以及取消和超时后的子进程清理。`--sandbox read-only` 和 `--cd` 是启动参数，须单独证明完整边界。
-  - 对任一无法证明只读边界的执行器保持远程禁用，记录具体缺口。其余接口和接入可以使用模拟夹具验证。运行 `go test ./...` 及 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`。
-  - _Requirements: R1, R2, R6, R8_
+每完成一个能独立验证的子功能就提交一次，提交前后 `git fetch` 查看落后 main 多少。改过的 Go 文件跑 gofmt，再跑 `go test ./...`；改了构建流程时跑 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`。`design.md`「数据模型」表中的每个守护测试，与它守住的表结构或逻辑在同一个提交里实现。
 
-- [ ] 2. 实现 macOS 启动器、终端向导和当前用户后台
-  - 依赖任务 1 的项目骨架。
-  - 从 Finder 双击解压后的应用进入 `agentrelay setup`。用含空格的应用路径实测。实现应用包内的终端入口、当前用户后台及 `start`、`stop`、`status`、`doctor` 的本机控制路径。
-  - 向导分开选择渠道与执行器，Lark 国际版或钉钉企业应用机器人私聊均可配置为 Kiro ACP 或 OpenAI Codex CLI。已有私聊绑定更换执行器时复用原身份和连接。分别保存渠道绑定、执行器配置和组合验通状态。应用密钥安全写入钥匙串，诊断仅显示脱敏状态。
-  - 验证退出重开可继续，更换执行器的草稿验通后才生效，失败保留原配置。验证同一渠道可切换执行器及两个渠道可选同一执行器。关闭终端后后台保持运行，第二次启动复用同一个 Runner，安装后的操作以普通用户身份完成。
-  - _Requirements: R1, R2, R3, R4, R6_
+## 现有代码的去留
 
-- [ ] 3. 接通官方 Kiro 登录与受限 ACP 执行器
-  - 依赖任务 1 和 2。真实执行以任务 1 的安全能力验证为前提。
-  - 实现从 Finder 启动时的 CLI 发现、版本和登录诊断、官方安装入口以及同终端内的 `kiro-cli login`。复用已安装的 CLI。运行时用 AgentRelay 专属的 `KIRO_HOME` 隔离配置、agent、会话和权限。登录按 R2.2 共用 kiro-cli 官方登录，用户开启后可同步 Kiro IDE 登录。覆盖以下情况：IDE 未登录、IDE 与 CLI 登录的新旧比较、同步失败后从备份恢复、kiro-cli 版本变化后重新验证。默认沿用 Kiro 提供的模型策略，按协商到的能力展示可验证的设置。
-  - 实现使用受控临时快照的独立 ACP 会话及统一执行器事件。只打开经过验证的读取能力，校验规范化路径。禁止写入、任意命令、MCP 等额外工具，处理流式响应、取消、超时、进程释放和可读错误。
-  - 使用夹具覆盖未安装、未登录、取消、CLI 退出、协议异常和能力不足。用真实 CLI 验证已授权读取及写入、越界、禁用工具等分支的实际效果。
-  - _Requirements: R2, R4, R5, R6_
+main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingtalk-codex.md`）。一期只保留一条执行路径：新路径在任务 10 覆盖钉钉 → Codex 后，同一个提交删除旧路径。在此之前旧路径保持可运行，但不再修改。
 
-- [ ] 4. 接通官方 Codex 登录与受限 JSONL 执行器
-  - 依赖任务 1 和 2，可与任务 3 并行。真实执行以任务 1 的安全能力验证为前提。
-  - 发现本机 `codex` 并检查版本。在 AgentRelay 的私有认证环境中使用 `codex login status` 检查登录，通过官方 `codex login` 完成交互授权。保留 CLI 默认模型，只提供已验证的可选模型。
-  - 使用解析后的真实路径和固定参数启动 `codex exec --json --cd`，配合自定义权限 profile，并指向受控目录，任务正文作为数据提交。把 JSONL 转成统一执行器事件。验证在私有配置下不会载入非预期 MCP、Hook 或用户工具，并通过已证明的 macOS 沙箱约束命令执行，拒绝越界读取、写入和网络。确认子 agent 和内置 MCP 已关闭，或已证明它们受同一沙箱约束。未建立完整边界时显示不可用。
-  - 用夹具覆盖格式异常、权限错误、错误结束和取消竞态，实测读到唯一测试内容、越界和写入均被拦截、无残留子进程。确认结果和本机诊断不泄露凭据或原始 JSONL。
-  - _Requirements: R2, R4, R5, R6_
+| 代码 | 去留 | 处理任务 |
+| --- | --- | --- |
+| `internal/store`（`Open`、WAL、外键、busy_timeout） | 保留，补表结构和迁移 | 2 |
+| `internal/secret`（钥匙串） | 保留 | 9 |
+| `internal/im`（`Adapter`、`Registry`）、`internal/im/imtest` | 保留注册入口；`Adapter` 扩展为入站事件（消息、引用回复、按钮回调、进入私聊）和多种卡片 | 8 |
+| `internal/executor`（`Executor`、`Registry`）、`internal/executor/executortest` | 保留注册入口；接口改为带会话 ID、进度步骤和动作判定回调 | 5 |
+| `internal/executor/codex` 的 `Resolve`（真实路径和版本门禁）和子孙进程 `tracker` | 保留，`tracker` 移到公共的 `internal/proc`，供两个执行器共用 | 5 |
+| `internal/executor/codex` 的 `Args`、`Env`、`Run`、`parse`（`codex exec`） | 替换为 app-server 执行器 | 6 新建，10 删除旧的 |
+| `internal/snapshot` | 删除，由 worktree 取代 | 10 |
+| `internal/relay`（内存队列、`sessionWebhook` 回复）中的 `Redact`、`Truncate` | 移到 `internal/redact` 保留 | 8 |
+| `internal/relay` 其余部分 | 删除，由任务 8 的调度器取代 | 10 |
+| `internal/core`（`Dispatcher`） | 删除，四种组合的测试迁到调度器 | 8 |
+| `internal/im/dingtalk` 的 `owner.go`（本人校验、绑定码）、`stream.go`（Stream 连接） | 保留，扩展卡片、引用回复和事件字段 | 10 |
+| `cmd/agentrelay` 的 `dingtalk-setup`、`codex-login`、`run`、`--accept-codex-subagent-risk` | 删除，由 `setup`、`start`、`stop`、`status`、`doctor`、`console` 取代 | 9 新增，10 删除旧的 |
 
-- [ ] 5. 完成 Lark International 渠道和单人绑定
-  - 依赖任务 2，可与两种执行器并行。
-  - 用官方 Go SDK 完成设备授权、官方链接和终端二维码。预填经过验证的最小权限和事件，处理过期、拒绝及管理员审批。实现已有机器人路径，通过隐藏输入接收密钥并写入系统钥匙串。
-  - 检查品牌、应用、权限、真实长连接和私聊收发。使用已核验的账号信息或短期私聊挑战确认本机使用者与会话所有者一致。绑定完成前仅允许配置验证流量。
-  - 覆盖品牌和应用不匹配、群聊、陌生人、挑战过期及重放。分别实测扫码新建和已有机器人，受租户限制时记录阻塞条件并验证向导恢复路径。
-  - _Requirements: R3, R4, R5, R6_
+## 任务
 
-- [ ] 6. 完成钉钉企业应用机器人 Stream 渠道和单人绑定
-  - 依赖任务 2，可与任务 5 并行。
-  - 使用钉钉官方 Go Stream SDK 接收企业应用机器人消息。向导引导用户开通机器人私聊、Stream 及互动卡片权限，检查应用授权和发布状态，通过隐藏输入与钥匙串保存必要凭据。
-  - 通过可核验的企业、机器人、单聊、发送人及短期挑战完成本人绑定。拒绝群聊、其他应用或企业、陌生发件人、挑战过期和重放。验证平台官方长连接和真实授权的私聊收件。
-  - 使用互动卡片发送和更新接口。发送前持久化稳定的 `CardBizId`，后续更新同一张卡片。覆盖发送结果不明、更新失败和断线后重连。重连后用新发的私聊验证收发，恢复对已知原卡的待更新状态。断线期间的事件补投依平台实际发生为准。 [钉钉官方互动卡片 Go 教程](https://open-dingtalk.github.io/developerpedia/docs/explore/tutorials/stream/bot/go/send-streaming-card/)
-  - _Requirements: R3, R4, R5, R6, R7_
+- [ ] 1. 实测两个执行器的可写能力，决定各自能否启用
+  - 不依赖其他任务。只写探针和验证记录，不写产品代码。探针、临时仓库和日志放在工作区外，结束后删除；测试内容全部为合成数据。
+  - Kiro（`kiro-cli 3.8.2`）：在专属 `KIRO_HOME` 中写自定义 agent 并用 `--agent` 选中，确认 PreToolUse 钩子会触发、退出码 2 能拦下；记录 v3 引擎下读、写、shell 的工具名和钩子输入字段；确认 `--resume-id` 续接、prompt 能否从 stdin 传入；确认 worktree 内同名 agent 文件是否会覆盖专属配置；4 个 `kiro-cli chat` 并行运行时登录是否正常。
+  - Codex（`codex-cli 0.174.0`）：用 app-server 验证 `thread/start`、`turn/start`、`thread/resume`、`turn/interrupt`；`approvalPolicy=untrusted` 下哪些命令发确认请求，accept、decline、cancel 后模型的行为，长时间不回复是否超时；放宽后的 `workspace-write` 加自定义权限 profile 能否拒绝读取凭据位置；只放开 `.git` 的 `objects/`、`refs/heads/ar/`、`logs/refs/heads/ar/`、`worktrees/<编号>/` 时，在 worktree 里能否正常提交、能否改 `refs/heads/main`；子 agent 的命令是否同样发确认请求并受沙箱约束；`--print-startup-config` 能否反映 `--config` 覆盖后的生效配置；SIGTERM 和 SIGKILL 后是否留下孤儿进程。
+  - 录制两种执行器的协议夹具（合成仓库、合成内容），供任务 6、7 的契约测试使用。
+  - 验证：写入 `verification/task-1-v3.md`，每项记实际命令、结果和结论。任一执行器的拦截或 Codex 的凭据读取拒绝证明不了时，记为该执行器保持「未验证」，相关任务用夹具继续。
+  - _Requirements: R2.5, R6.2, R6.6_
 
-- [ ] 7. 接通四种组合的共用调度、任务与卡片生命周期
-  - 依赖任务 2 至 6。安全能力未验证的组合可使用测试夹具走通生命周期。
-  - 按平台、应用和绑定人校验事件，从已生效配置选择执行器并快照来源及路由。统一映射执行结果至来源渠道的原任务卡片。只开放已验证的组合。
-  - 两个渠道共用一个运行槽位和有明确上限的队列。用 SQLite 事务持久化接单、去重、领取、任务路由、卡片引用与终态。取消或执行超时后，确认进程实际停止才报告终态。重启后标记失去进程的任务为中断，避免重放已启动或结果不明的回合。
-  - 用夹具逐一验证四种组合都调用选定执行器、更新来源原卡，并覆盖跨渠道并发、重复投递、取消与完成竞态、卡片失败、重启和连接恢复。切换执行器后，测试新任务走新路由，排队和运行中的旧任务沿用快照，重投同一消息不因配置更新而重复执行，旧执行器失效时不自动改派。跨渠道、非绑定人和不同私聊的停止请求均拒绝。卡片更新失败不得诱发重复执行。
-  - _Requirements: R5, R6, R7_
+- [ ] 2. 建立数据模型和状态转换
+  - 不依赖其他任务。在 `internal/store` 加版本化迁移，建立 `design.md`「数据模型」中的全部表。在新建的 `internal/task` 中实现任务、轮次、运行、确认请求的状态转换函数，全部转换走条件更新。
+  - 守护测试（与对应表结构同一提交）：两次领取只成功一次；运行中的任务不能插入第二个轮次；确认请求并发决定只生效一次且只产生一个继续运行；放行凭证只用一次；编号和分支名并发唯一；重复入站事件不新建任务、不重复决定；运行时长不计等确认的时间；重启时 `running` 记为中断、待确认请求失效、`pending` 只启动一次。
+  - 验证：`go test ./internal/store/... ./internal/task/...`，并发测试加 `-race -count=20`。
+  - _Requirements: R5.1, R5.3, R5.5, R7.1, R7.2_
 
-- [ ] 8. 完成四种组合的真实首次任务验证及诊断
-  - 依赖任务 3 至 7。
-  - 分别验收 Lark → Kiro、Lark → Codex CLI、钉钉私聊 → Kiro、钉钉私聊 → Codex CLI。在临时目录为每次验证生成独立的只读文件。从已绑定本人的手机私聊派单，核对选定的真实 CLI 读取唯一内容，并在手机上核对原卡显示匹配结果。只有真实执行完成且原卡更新成功才将该组合标为配置完成。
-  - 每种组合从本人手机私聊实测一次运行中取消，核对执行进程正常释放、同卡更新和工作区无写入或其他副作用。关闭终端后验证两个渠道仍可接收新的允许任务。
-  - `doctor` 按组合指出 CLI、登录、模型、目录、应用授权、长连接、绑定和测试回执状态。断线恢复用新消息验证实际收发。记录每条组合的执行器版本、原卡核对和实机阻塞。
-  - _Requirements: R2, R3, R4, R5, R6, R7_
+- [ ] 3. 实现动作分级和本机规则
+  - 不依赖其他任务。新建 `internal/policy`，引入 `mvdan.cc/sh/v3/syntax` 解析命令，实现 `design.md`「动作分级与拦截」的规则表、最高级别合并、内联脚本和解析失败按「先问你」、整句拒绝的关键词规则，以及 `rules.toml` 只能加严的加载比对。
+  - 守护测试：规则表逐行至少一个命中和一个不命中的用例；复合命令、管道、子 shell、`bash -c` 嵌套取最高级别；`python -c` 等按「先问你」；放宽规则使整个文件被拒绝、加严规则生效。
+  - 验证：`go test ./internal/policy/...`；把旧桥接 `pretool_guard.py` 中列出的拦截场景改写成合成用例，全部得到不低于旧桥接的级别（只参考场景，不复制代码）。
+  - _Requirements: R5.4, R6.1_
 
-- [ ] 9. 实现本机控制台并验证共用控制操作
-  - 依赖任务 7 和 8。
-  - 提供 `agentrelay console` 和终端配置完成后的控制台入口。用 Go 内嵌的 HTML、CSS 和少量 JavaScript 展示后台、各渠道和执行器的状态、脱敏任务元数据和最近操作记录。首次配置和凭据管理由 CLI 处理。
-  - HTTP 服务只绑定 `127.0.0.1`。从 CLI 建立短期本机会话，校验 Host、来源、会话及写操作的防跨站请求伪造凭据。验证其他机器、会话过期和跨站请求无法读取状态或控制执行。页面、接口和操作记录均不展示密钥、任务正文或完整日志。
-  - 复用后台状态和取消逻辑，支持取消排队或运行任务及暂停、恢复接收新任务。暂停状态跨重启保持，已有任务和停止请求仍可处理，暂停期间被拒消息的重投不会入队。
-  - 验证控制台能取消各组合任务并同步来源原卡。验证全局暂停覆盖两个渠道，恢复后当前生效的组合均可接收新任务。
-  - _Requirements: R4, R5, R6, R7, R9_
+- [ ] 4. 实现 worktree 管理
+  - 不依赖其他任务。新建 `internal/worktree`：读取默认分支提交、按规则生成分支简述、`worktree add`、轮次结束统计（本地提交数、改动文件数和增删行数、是否有未提交改动）、从分支重建、7 天清理，同一仓库的增删操作串行。
+  - 守护测试：停止后分支和未提交改动都在，本地 bare 远端的 refs 不变；有未提交改动的 worktree 不被清理，分支始终保留；分支被删后重建返回明确错误；用户工作目录的文件、当前分支和未提交改动在全部操作前后不变。
+  - 验证：`go test ./internal/worktree/...`，测试仓库建在 `t.TempDir()`。
+  - _Requirements: R2.4, R5.2_
 
-- [ ] 10. 打包 macOS arm64 应用并验收下载链路
-  - 依赖任务 2、8 和 9。
-  - 提供可重复打包的命令，构建 `AgentRelay.app` 并压缩成 `AgentRelay-macOS-arm64.zip`。README 说明解压、首次运行、渠道绑定与执行器切换、控制台、停止、诊断和卸载，并区分开发包和发行包。
-  - 获得发行凭据后，为 `.app` 使用 Developer ID 签名，创建 ZIP 并提交公证。公证后将票据装订到 `.app`，再压缩成最终 ZIP。解压最终产物后验证 `codesign --verify --deep --strict`、`xcrun stapler validate` 和正常 Gatekeeper 启动。缺少凭据时保留开发包与检查结果，签名发行验收待补。 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
-  - 在干净 Apple Silicon Mac 上，从下载 ZIP、解压、移到稳定目录、双击进入终端，按任务 8 完成四种组合的实机验收。从两个渠道分别验证重连后的新消息、控制台状态和暂停恢复。记录各组合实际用时及外部审批等待时间，单列 Lark 扫码新建和已有机器人的实测结果。
-  - 发布记录包含版本、产物路径、执行过的命令、自动化与实机验证结果，以及仍需账号、权限或发行凭据的检查。再次运行 `go test ./...` 和 macOS arm64 构建检查。四种组合分别完成真实验收后才关闭首版实机交付。
-  - _Requirements: R1, R2, R3, R4, R5, R6, R7, R8, R9_
+- [ ] 5. 改造执行器接口和进程回收
+  - 依赖任务 1 的结论。修改 `internal/executor` 接口：请求带任务 worktree、会话 ID（续接时）、prompt 和环境；回调上报进度步骤和待判定动作；结果带结论、会话 ID、测试命令结果和是否因确认暂停。把 `codex` 包的 `tracker` 移到 `internal/proc`，补「SIGTERM 进程组、等待、SIGKILL、回收脱离进程组的子孙进程」的统一取消流程。更新 `executortest` 夹具。
+  - 验证：`go test ./internal/executor/... ./internal/proc/...`；`proc` 的回收测试启动一个把子进程放进独立进程组的夹具，关闭回收逻辑时测试失败。
+  - _Requirements: R5.7, R6.2_
+
+- [ ] 6. 实现 Codex app-server 执行器
+  - 依赖任务 1、3、5。在 `internal/executor/codexapp` 实现：版本门禁、`--config` 覆盖、启动前 `--print-startup-config` 核对、`thread/start` 和 `thread/resume`、放宽后的沙箱参数、三种确认请求转成 `Action` 交给判定回调、「先问你」时挂起 JSON-RPC 回复、`turn/interrupt` 加进程回收、事件映射为进度步骤和测试结果。
+  - 用任务 1 录制的夹具写契约测试：accept、decline、cancel、interrupt、resume、子 agent 确认请求、生效配置不符时拒绝启动、行超长和格式异常。
+  - 验证：`go test ./internal/executor/codexapp/...`；用真实 Codex 在合成仓库上跑一次「改文件、跑测试、提交、触发一次先问你」，记录到 `verification/task-6.md`。任务 1 判定 Codex 未验证时，真实运行记为阻塞。
+  - _Requirements: R2.5, R5.4, R6.2, R6.6_
+
+- [ ] 7. 实现 Kiro 执行器和 `agentrelay guard`
+  - 依赖任务 1、3、5，可与任务 6 并行。在 `internal/executor/kiro` 实现：生成并校验专属 agent 配置、每轮启动前检查、`kiro-cli chat` 启动参数和环境、stream-json 解析、`--resume-id` 续接、确认后的继续 prompt、错误类型映射。实现 `agentrelay guard` 子命令和后台侧的 socket 判定接口，指纹放行只用一次，后台不可达时按拦截处理。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码），覆盖 IDE 未登录、新旧比较、备份恢复。
+  - 验证：`go test ./internal/executor/kiro/... ./cmd/...`，guard 的测试用临时 socket 和夹具判定服务，覆盖直接做、不做、先问你、已同意放行一次、socket 不通。用真实 Kiro 在合成仓库上跑一次「改文件、跑测试、提交、触发一次先问你、同意后继续」，记录到 `verification/task-7.md`。
+  - _Requirements: R2.2, R2.3, R5.4, R6.2_
+
+- [ ] 8. 实现调度器、路由、确认、卡片模型和审计
+  - 依赖任务 2、3、4、5。在 `internal/task` 上实现调度，新建 `internal/router`、`internal/approval`、`internal/card`、`internal/audit`。扩展 `internal/im` 的 `Adapter`。实现：入站路由表、整句拒绝、新任务立即启动、接着做、三种停止方式和回复文案、确认请求的创建、首次决定、30 分钟超时、30 分钟运行时限、卡片四种状态和完成提醒、卡片投递节流和终态优先、重启恢复、审计写入和 90 天清理、暂停接单。删除 `internal/core`，把四种组合的测试迁到这里；`Redact`、`Truncate` 移到 `internal/redact`。
+  - 守护测试：派 10 个任务时 10 个同时运行；停止目标解析（最近发起、引用卡片、`#n`）正确，其他私聊的停止被拒；审计全表不含消息和命令中的随机标记；卡片更新失败只重试卡片，不重新执行。
+  - 验证：`go test -race ./...`；四种组合用渠道和执行器夹具各跑一遍完整流程（新任务、先问你、同意、不同意、超时、接着做、停止、重启）。
+  - _Requirements: R5, R6.3, R6.4, R7, R9.4_
+
+- [ ] 9. 实现后台、终端向导和 macOS 启动入口
+  - 依赖任务 2、8。实现 launchd 当前用户服务、`start`、`stop`、`status`、`doctor`、本机 socket；`setup` 的一屏环境检测、执行器自动选择、执行器登录、工作区 git 检查和默认分支、记录登录 shell 的 `PATH` 和构建缓存目录、线路草稿状态和原子切换；应用不在 `/Applications` 时的提示；`.app` 启动入口；钥匙串写入沿用 `internal/secret`。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；实测从 Finder 双击含空格路径的应用进入 `setup`，关闭终端后后台继续运行，重复 `start`、`stop` 无副作用，退出重开从最早未验证的一步继续。记录到 `verification/task-9.md`。
+  - _Requirements: R1, R2, R4.2, R4.3_
+
+- [ ] 10. 完成钉钉渠道并删除旧路径
+  - 依赖任务 8、9。扩展 `internal/im/dingtalk`：向导的浏览器步骤清单和一次粘贴凭据、发布状态检查、一次性验证码绑定（沿用 `owner.go`）、`StandardCard` 加 `cardBizId` 的发送和覆盖更新、引用回复字段（先实测能否拿到被引用消息）、「同意 #n」「#n 内容」文本回退、绑定后发欢迎语、断线重连。钉钉 → Codex 在新路径上真机跑通后，同一提交删除 `internal/relay`、`internal/snapshot`、`internal/executor/codex` 中的 exec 部分和 `cmd/agentrelay` 的旧子命令。
+  - 验证：`go test ./...`；真机记录到 `verification/task-10.md`：本人私聊派任务、确认卡片回复同意和不同意、长按回复接着做、停止、群聊和其他账号被拒、重连后新消息和已知原卡更新重试。缺少企业权限时记为阻塞。
+  - _Requirements: R3.3, R3.4, R5, R7.3, R7.4_
+
+- [ ] 11. 完成 Lark 渠道
+  - 依赖任务 8、9，可与任务 10 并行。新建 `internal/im/lark`：设备授权注册和品牌校验、屏蔽 SDK 的 stdout 输出、需要发布和审核的分支、已有应用路径的「先建长连接再保存订阅」顺序、扫码后机器人主动私聊并回「开始」绑定（先实测，不成立时退回验证码）、进入私聊事件的欢迎语、卡片 JSON 2.0 和 `update_multi`、`card.action.trigger` 回调校验与回调响应更新确认卡片、`parent_id` 引用回复、每秒 5 次的更新节流。
+  - 验证：`go test ./...`；真机记录到 `verification/task-11.md`：扫码新建和已有应用两条路径、按钮同意和不同意、他人点击和重复点击无效、长按回复接着做和停止、锁屏时收到确认提醒。受租户限制时记录阻塞条件。
+  - _Requirements: R3.1, R3.2, R3.3, R5, R7_
+
+- [ ] 12. 完成四种组合的验通和诊断
+  - 依赖任务 6、7、10、11。实现 `design.md`「四种组合使用相同的验通流程」：生成临时仓库和 `ar/verify-probe` 分支、固定三步任务、按四项条件写入验通结果、结束后删除临时仓库。完善 `doctor` 和「需要你回到电脑前」卡片。
+  - 验证：分别验收 Lark → Kiro、Lark → Codex、钉钉 → Kiro、钉钉 → Codex，从手机私聊完成验通，并各做一次运行中停止，核对进程释放、分支和改动保留、原卡更新。记录执行器版本和每个组合的结果到 `verification/task-12.md`。
+  - _Requirements: R4, R5.7_
+
+- [ ] 13. 实现本机控制后台
+  - 依赖任务 8、9。提供 `agentrelay console` 和终端菜单入口，用 `go:embed` 展示线路状态、运行中任务数、各任务的编号、分支、状态和脱敏摘要、未清理的 worktree、最近的审计记录；支持停止任务和暂停、恢复接单；一次性票据、回环监听、Host、Origin 和防跨站请求凭据校验。
+  - 验证：`go test ./internal/console/...` 覆盖其他机器、过期会话、跨站写请求被拒，页面和接口不含任务原文、命令和凭据；实测从控制后台停止各组合任务并同步原卡，暂停覆盖两个渠道、重启后保持。
+  - _Requirements: R9_
+
+- [ ] 14. 打包、签名、EDR 说明和整体验收
+  - 依赖任务 9 至 13。提供可重复的打包命令，构建 `AgentRelay.app` 和 `AgentRelay-macOS-arm64.zip`，附带钉钉机器人图标和预览图。README 说明解压、首次运行、渠道绑定与执行器切换、Kiro 的已知风险、合并方式、控制后台、停止、诊断和卸载。编写 EDR 放行说明。获得发行凭据后完成签名、公证、装订和解压后校验（`codesign --verify --deep --strict`、`xcrun stapler validate`）；缺少凭据时保留开发包和检查结果。
+  - 验证：在干净的 Apple Silicon Mac 上从下载 ZIP 开始，按 R8.2 逐个组合提交真机证据；在装有 EDR 的公司电脑上记录 R8.4 的结果；记录总耗时和外部审批等待时间。再次运行 `go test ./...` 和 macOS arm64 构建检查。结果记录到 `verification/release.md`。
+  - _Requirements: R1, R8_
