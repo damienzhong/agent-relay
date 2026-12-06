@@ -195,7 +195,8 @@ func (s *Store) ImportSession(ctx context.Context, in ImportInput) (Intake, erro
 }
 
 func importTx(ctx context.Context, tx *sql.Tx, in ImportInput, now int64) (Intake, error, error) {
-	if _, err := loadChat(ctx, tx, in.BindingID, now); err != nil {
+	chat, err := loadChat(ctx, tx, in.BindingID, now)
+	if err != nil {
 		return Intake{}, nil, err
 	}
 	ln, refusal, err := intakeGate(ctx, tx, in.BindingID)
@@ -218,6 +219,11 @@ func importTx(ctx context.Context, tx *sql.Tx, in ImportInput, now int64) (Intak
 	}
 	if err != nil {
 		return Intake{}, nil, err
+	}
+	if chat.newTaskNext { // the imported task is the new task; the next message continues it
+		if err := consumeNewTaskFlag(ctx, tx, in.BindingID, now); err != nil {
+			return Intake{}, nil, err
+		}
 	}
 	out, err := createTask(ctx, tx, taskSpec{bindingID: in.BindingID, ws: ws, exec: exec, configVersion: cfgVersion,
 		source: sourceSessionImport, sessionID: in.CopiedSessionID}, now)

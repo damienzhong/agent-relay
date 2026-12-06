@@ -122,10 +122,7 @@ func newTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, 
 		return Intake{}, nil, err
 	}
 	if chat.newTaskNext {
-		// The flag is consumed by exactly one message.
-		res, err := tx.ExecContext(ctx, `UPDATE chat_state SET new_task_next=0, updated_at=? WHERE binding_id=? AND new_task_next=1`,
-			now, in.BindingID)
-		if err := affectedOne(res, err); err != nil {
+		if err := consumeNewTaskFlag(ctx, tx, in.BindingID, now); err != nil {
 			return Intake{}, nil, err
 		}
 	}
@@ -187,6 +184,14 @@ type taskSpec struct {
 	withRound     bool
 }
 
+// consumeNewTaskFlag clears the "next message opens a new task" flag with a
+// conditional update; only one message can consume it.
+func consumeNewTaskFlag(ctx context.Context, tx *sql.Tx, bindingID, now int64) error {
+	res, err := tx.ExecContext(ctx, `UPDATE chat_state SET new_task_next=0, updated_at=? WHERE binding_id=? AND new_task_next=1`,
+		now, bindingID)
+	return affectedOne(res, err)
+}
+
 // createTask allocates the next number in the same transaction as the task
 // insert, gives git workspaces their branch from worktree.BranchName, and
 // makes the task the chat's current task.
@@ -228,7 +233,7 @@ func createTask(ctx context.Context, tx *sql.Tx, spec taskSpec, now int64) (Inta
 		}
 		out.RoundState = RoundAccepted
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, new_task_next=0, updated_at=? WHERE binding_id=?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, updated_at=? WHERE binding_id=?`,
 		taskID, now, spec.bindingID); err != nil {
 		return Intake{}, err
 	}
