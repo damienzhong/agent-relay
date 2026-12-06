@@ -3,246 +3,243 @@ package worktree
 import (
 	"context"
 	"errors"
-	"io/fs"
+	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 )
 
 var now = time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
 
-// Stopping a round does nothing to the worktree: the branch, its commit and
-// the uncommitted and untracked files stay, and nothing reaches the remote.
-func TestStopKeepsBranchAndChanges(t *testing.T) {
-	repo := newRepo(t)
-	bare := filepath.Join(tempDir(t), "remote.git")
-	run(t, repo, "init", "-q", "--bare", bare)
-	run(t, repo, "remote", "add", "origin", bare)
-	run(t, repo, "push", "-q", "origin", "main")
-	remoteBefore := run(t, bare, "for-each-ref")
-	ctx := context.Background()
-
-	path, branch, base := newTask(t, repo, filepath.Join(tempDir(t), "worktrees"), 1)
-	writeFile(t, filepath.Join(path, "d.txt"), "done\n")
-	run(t, path, "add", "d.txt")
-	run(t, path, "commit", "-q", "-m", "work")
-	tip := run(t, path, "rev-parse", "HEAD")
-	writeFile(t, filepath.Join(path, "c.txt"), "changed\n")
-	writeFile(t, filepath.Join(path, "u.txt"), "untracked\n")
-
-	// Stop: the package is not involved. Then the remaining operations.
-	if _, err := RoundStats(ctx, path, branch, base); err != nil {
-		t.Fatal(err)
-	}
-	if err := Restore(ctx, repo, path, branch); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Cleanup(ctx, repo, []Candidate{{Path: path, Branch: branch, LastRoundEnded: now.Add(-30 * 24 * time.Hour)}}, now); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := run(t, repo, "rev-parse", "refs/heads/"+branch); got != tip {
-		t.Errorf("branch %s = %s, want %s", branch, got, tip)
-	}
-	if got := readFile(t, filepath.Join(path, "c.txt")); got != "changed\n" {
-		t.Errorf("c.txt = %q", got)
-	}
-	if got := readFile(t, filepath.Join(path, "u.txt")); got != "untracked\n" {
-		t.Errorf("u.txt = %q", got)
-	}
-	if got := run(t, path, "status", "--porcelain"); got != "M c.txt\n?? u.txt" {
-		t.Errorf("status = %q", got)
-	}
-	if got := run(t, bare, "for-each-ref"); got != remoteBefore {
-		t.Errorf("remote refs changed:\nbefore %s\nafter  %s", remoteBefore, got)
-	}
-}
-
-func TestCleanupRemovesOnlyCleanExpired(t *testing.T) {
-	repo := newRepo(t)
-	root := filepath.Join(tempDir(t), "worktrees")
-	var cs []Candidate
-	for i := 1; i <= 4; i++ {
-		path, branch, _ := newTask(t, repo, root, i)
-		cs = append(cs, Candidate{Path: path, Branch: branch, LastRoundEnded: now.Add(-8 * 24 * time.Hour)})
-	}
-	writeFile(t, filepath.Join(cs[1].Path, "u.txt"), "keep me\n") // dirty
-	cs[2].RoundActive = true
-	cs[3].LastRoundEnded = now.Add(-RetentionPeriod) // exactly 7 days: not yet
-
-	res, err := Cleanup(context.Background(), repo, cs, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(res.Removed, cs[:1]) || !reflect.DeepEqual(res.Dirty, cs[1:2]) {
-		t.Errorf("result = %+v", res)
-	}
-	if _, err := os.Stat(cs[0].Path); !os.IsNotExist(err) {
-		t.Errorf("clean expired worktree still present: %v", err)
-	}
-	if strings.Contains(run(t, repo, "worktree", "list"), cs[0].Path+" ") {
-		t.Error("removed worktree still registered")
-	}
-	for _, c := range cs[1:] {
-		if _, err := os.Stat(c.Path); err != nil {
-			t.Errorf("%s removed: %v", c.Path, err)
-		}
-	}
-	if got := readFile(t, filepath.Join(cs[1].Path, "u.txt")); got != "keep me\n" {
-		t.Errorf("dirty file = %q", got)
-	}
-	for _, c := range cs {
-		if !branchExists(t, repo, c.Branch) {
-			t.Errorf("branch %s deleted", c.Branch)
-		}
-	}
-}
-
-func TestRestore(t *testing.T) {
-	repo := newRepo(t)
-	root := filepath.Join(tempDir(t), "worktrees")
-	ctx := context.Background()
-
-	t.Run("branch gone", func(t *testing.T) {
-		path, branch, _ := newTask(t, repo, root, 1)
-		run(t, repo, "worktree", "remove", path)
-		run(t, repo, "branch", "-q", "-D", branch)
-		err := Restore(ctx, repo, path, branch)
-		if !errors.Is(err, ErrBranchGone) {
-			t.Fatalf("err = %v, want ErrBranchGone", err)
-		}
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("path created: %v", err)
-		}
-	})
-
-	t.Run("worktree deleted", func(t *testing.T) {
-		path, branch, _ := newTask(t, repo, root, 2)
-		writeFile(t, filepath.Join(path, "a.txt"), "latest\n")
-		run(t, path, "commit", "-q", "-am", "latest")
-		tip := run(t, path, "rev-parse", "HEAD")
-		// Deleted without git: metadata is stale until pruned.
-		if err := os.RemoveAll(path); err != nil {
-			t.Fatal(err)
-		}
-		if err := Restore(ctx, repo, path, branch); err != nil {
-			t.Fatal(err)
-		}
-		if got := run(t, path, "rev-parse", "HEAD"); got != tip {
-			t.Errorf("HEAD = %s, want %s", got, tip)
-		}
-		if got := run(t, path, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
-			t.Errorf("HEAD ref = %s", got)
-		}
-		if got := readFile(t, filepath.Join(path, "a.txt")); got != "latest\n" {
-			t.Errorf("a.txt = %q", got)
-		}
-	})
-
-	t.Run("worktree present", func(t *testing.T) {
-		path, branch, _ := newTask(t, repo, root, 3)
-		writeFile(t, filepath.Join(path, "u.txt"), "wip\n")
-		if err := Restore(ctx, repo, path, branch); err != nil {
-			t.Fatal(err)
-		}
-		if got := readFile(t, filepath.Join(path, "u.txt")); got != "wip\n" {
-			t.Errorf("u.txt = %q", got)
-		}
-	})
-}
-
-type userState struct {
-	Files                           map[string]string
-	Head, Status, Index, MainCommit string
-}
-
-func captureUser(t *testing.T, repo string) userState {
+// markerScript writes an executable that appends to marker when run.
+func markerScript(t *testing.T, dir, marker string) string {
 	t.Helper()
-	s := userState{Files: map[string]string{}}
-	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() {
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			s.Files[p] = string(b)
-		}
-		return nil
-	})
-	if err != nil {
+	p := filepath.Join(dir, "evil.sh")
+	if err := os.WriteFile(p, []byte(fmt.Sprintf("#!/bin/sh\necho ran >> %q\nexit 0\n", marker)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.Head = run(t, repo, "symbolic-ref", "HEAD")
-	s.Status = run(t, repo, "status", "--porcelain")
-	s.Index = run(t, repo, "ls-files", "--stage")
-	s.MainCommit = run(t, repo, "rev-parse", "refs/heads/main")
-	return s
+	return p
 }
 
-// The user's checkout (on a non-default branch, with staged, unstaged and
-// untracked changes) is identical before and after every operation.
-func TestUserWorkdirUnchanged(t *testing.T) {
+// The worktree's .git file is the AI's to rewrite. Pointed at a forged
+// repository whose config runs a program through core.fsmonitor (and whose
+// hooks would run it too), git that finds the repository through .git runs
+// the program; statistics, the automatic commit, the object merge and
+// cleanup do not.
+func TestFakeGitDirNotExecuted(t *testing.T) {
 	repo := newRepo(t)
-	main := run(t, repo, "rev-parse", "main")
-	run(t, repo, "switch", "-q", "-c", "feature")
-	writeFile(t, filepath.Join(repo, "f.txt"), "feature\n")
-	run(t, repo, "add", "f.txt")
-	run(t, repo, "commit", "-q", "-m", "feature")
-	writeFile(t, filepath.Join(repo, "c.txt"), "staged\n")
-	run(t, repo, "add", "c.txt")
-	writeFile(t, filepath.Join(repo, "a.txt"), "unstaged\n")
-	writeFile(t, filepath.Join(repo, "notes.txt"), "untracked\n")
-	before := captureUser(t, repo)
-	if !strings.Contains(before.Status, "?? notes.txt") || before.Head != "refs/heads/feature" {
-		t.Fatalf("setup state wrong: %+v", before)
+	c := newCopy(t, repo, tempDir(t), 1)
+	ctx := context.Background()
+	dir := tempDir(t)
+	marker := filepath.Join(dir, "marker")
+	evil := markerScript(t, dir, marker)
+	fake := filepath.Join(dir, "fake")
+	run(t, dir, "init", "-q", fake)
+	run(t, fake, "config", "core.fsmonitor", evil)
+	hooks := filepath.Join(dir, "hooks")
+	if err := os.Mkdir(hooks, 0o755); err != nil {
+		t.Fatal(err)
 	}
+	for _, h := range []string{"post-checkout", "reference-transaction", "pre-commit", "post-commit", "post-index-change"} {
+		if err := os.Symlink(evil, filepath.Join(hooks, h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(t, fake, "config", "core.hooksPath", hooks)
+	writeFile(t, filepath.Join(c.Path, ".git"), "gitdir: "+filepath.Join(fake, ".git")+"\n")
+	writeFile(t, filepath.Join(c.Path, "new.txt"), "round 1\n")
+
+	runEnv(t, nil, c.Path, "status", "--porcelain")
+	if !exists(marker) {
+		t.Fatal("control: plain git in the worktree did not run the forged fsmonitor")
+	}
+	os.Remove(marker)
+
+	step := func(name string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if exists(marker) {
+			t.Errorf("%s ran the forged config or hooks", name)
+			os.Remove(marker)
+		}
+	}
+	st, err := c.Stats(ctx)
+	step("Stats", err)
+	if !st.Dirty || len(st.Files) != 1 || st.Files[0].Path != "new.txt" {
+		t.Errorf("stats = %+v", st)
+	}
+	commit, err := c.AutoCommit(ctx, 1)
+	step("AutoCommit", err)
+	step("MergeObjects", c.MergeObjects(ctx))
+	res, err := Cleanup(ctx, []Candidate{{Copy: c, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now)
+	step("Cleanup", err)
+	if len(res.Removed) != 1 {
+		t.Errorf("cleanup = %+v", res)
+	}
+	if got := run(t, repo, "show", c.Branch+":new.txt"); commit == "" || got != "round 1" {
+		t.Errorf("commit %q, committed new.txt = %q", commit, got)
+	}
+}
+
+// core.fsmonitor set where AgentRelay's git does read config (here the
+// repository's own config, as a user of fsmonitor has it) does not run
+// either: every call passes -c core.fsmonitor=false.
+func TestConfiguredFsmonitorNotExecuted(t *testing.T) {
+	repo := newRepo(t)
+	c := newCopy(t, repo, tempDir(t), 1)
+	ctx := context.Background()
+	dir := tempDir(t)
+	marker := filepath.Join(dir, "marker")
+	writeFile(t, filepath.Join(c.Path, "new.txt"), "x\n")
+	run(t, repo, "config", "core.fsmonitor", markerScript(t, dir, marker))
+
+	if _, err := c.Stats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AutoCommit(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.MergeObjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Cleanup(ctx, []Candidate{{Copy: c, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists(marker) {
+		t.Errorf("configured fsmonitor ran: %q", readFile(t, marker))
+	}
+}
+
+// AgentRelay's worktree add, for a new task and when rebuilding from the
+// branch, runs none of the user's hooks (post-checkout,
+// reference-transaction), while the user's own worktree add does.
+func TestUserHooksNotRun(t *testing.T) {
+	repo := newRepo(t)
+	dir := tempDir(t)
+	marker := filepath.Join(dir, "marker")
+	evil := markerScript(t, dir, marker)
+	for _, h := range []string{"post-checkout", "reference-transaction"} {
+		if err := os.Symlink(evil, filepath.Join(repo, ".git", "hooks", h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(t, repo, "worktree", "add", "-q", "-b", "control", filepath.Join(dir, "control"))
+	if !exists(marker) {
+		t.Fatal("control: the user's worktree add did not run the hooks")
+	}
+	os.Remove(marker)
 
 	ctx := context.Background()
-	root := filepath.Join(tempDir(t), "worktrees")
-	p1, b1, base := newTask(t, repo, root, 1)
-	p2, b2, _ := newTask(t, repo, root, 2)
-	if base != main {
-		t.Fatalf("base = %s, want main %s", base, main)
-	}
-	writeFile(t, filepath.Join(p1, "a.txt"), "task\n")
-	run(t, p1, "commit", "-q", "-am", "task")
-	writeFile(t, filepath.Join(p1, "t.txt"), "task untracked\n")
-	if _, err := RoundStats(ctx, p1, b1, base); err != nil {
+	c := newCopy(t, repo, tempDir(t), 1)
+	if err := os.RemoveAll(c.Path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(p2); err != nil {
+	if err := c.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := Restore(ctx, repo, p2, b2); err != nil {
+	if exists(marker) {
+		t.Errorf("hooks ran: %q", readFile(t, marker))
+	}
+	if !exists(filepath.Join(c.Path, "a.txt")) {
+		t.Error("rebuilt worktree has no files")
+	}
+}
+
+// The branch ref and its directory are in the AI's range. Turned into a
+// symbolic ref to the default branch, or a symlink to refs/heads with a
+// slug that names the default branch, they would make AgentRelay's
+// automatic commit move main (verified with git 2.50.1). Every operation
+// refuses them and main stays.
+func TestTamperedRefRefused(t *testing.T) {
+	repo := newRepo(t)
+	app := tempDir(t)
+	ctx := context.Background()
+	main := run(t, repo, "rev-parse", "main")
+	heads := filepath.Join(repo, ".git", "refs", "heads")
+
+	sym := newCopy(t, repo, app, 1)
+	ai(t, sym, "symbolic-ref", "refs/heads/"+sym.Branch, "refs/heads/main")
+
+	linked := copyFor(t, repo, app, 2, "main")
+	if err := linked.Create(ctx); err != nil {
 		t.Fatal(err)
 	}
-	old := now.Add(-8 * 24 * time.Hour)
-	res, err := Cleanup(ctx, repo, []Candidate{
-		{Path: p1, Branch: b1, LastRoundEnded: old},
-		{Path: p2, Branch: b2, LastRoundEnded: old},
-	}, now)
-	if err != nil {
+	dir := filepath.Join(heads, "ar", "2")
+	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Removed) != 1 || res.Removed[0].Path != p2 || len(res.Dirty) != 1 || res.Dirty[0].Path != p1 {
-		t.Fatalf("cleanup = %+v", res)
+	if err := os.Symlink(heads, dir); err != nil {
+		t.Fatal(err)
 	}
 
-	after := captureUser(t, repo)
-	if !reflect.DeepEqual(before, after) {
-		t.Errorf("user workdir changed:\nbefore %+v\nafter  %+v", before, after)
+	for name, c := range map[string]Copy{"symbolic ref": sym, "symlinked ref directory": linked} {
+		writeFile(t, filepath.Join(c.Path, "x.txt"), "x\n")
+		if _, err := c.AutoCommit(ctx, 1); !errors.Is(err, ErrUnsafePath) {
+			t.Errorf("%s: AutoCommit err = %v, want ErrUnsafePath", name, err)
+		}
+		if _, err := c.Stats(ctx); !errors.Is(err, ErrUnsafePath) {
+			t.Errorf("%s: Stats err = %v", name, err)
+		}
+		if err := c.MergeObjects(ctx); !errors.Is(err, ErrUnsafePath) {
+			t.Errorf("%s: MergeObjects err = %v", name, err)
+		}
+		res, err := Cleanup(ctx, []Candidate{{Copy: c, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now)
+		if !errors.Is(err, ErrUnsafePath) || len(res.Kept) != 1 || res.Kept[0].Reason != KeepError {
+			t.Errorf("%s: cleanup = %+v, %v", name, res, err)
+		}
+		if got := run(t, repo, "rev-parse", "main"); got != main {
+			t.Fatalf("%s: main moved to %s", name, got)
+		}
 	}
-	if !slices.Contains(strings.Split(run(t, repo, "branch", "--format=%(refname:short)"), "\n"), b2) {
-		t.Errorf("branch %s deleted", b2)
+}
+
+// .git/worktrees/<n> is in the AI's range. Replaced by a symlink to another
+// directory, `git worktree prune` deletes that directory's contents
+// (verified with git 2.50.1). Another task's cleanup and rebuild leave it
+// alone, and the planted task's own operations refuse and remove only the
+// link.
+func TestSymlinkedAdminDirNotFollowed(t *testing.T) {
+	repo := newRepo(t)
+	app := tempDir(t)
+	ctx := context.Background()
+	victim := filepath.Join(tempDir(t), "victim")
+	if err := os.MkdirAll(filepath.Join(victim, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(victim, "keep.txt"), "precious\n")
+
+	planted := newCopy(t, repo, app, 1)
+	other := newCopy(t, repo, app, 2)
+	other3 := newCopy(t, repo, app, 3)
+	if err := os.RemoveAll(planted.adminDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, planted.adminDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.RemoveAll(other.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Cleanup(ctx, []Candidate{{Copy: other3, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now); err != nil || len(res.Removed) != 1 {
+		t.Fatalf("cleanup = %+v, %v", res, err)
+	}
+	if _, err := planted.Stats(ctx); !errors.Is(err, ErrUnsafePath) {
+		t.Errorf("Stats err = %v, want ErrUnsafePath", err)
+	}
+	if exists(planted.adminDir()) {
+		t.Error("planted link still there")
+	}
+	if got := readFile(t, filepath.Join(victim, "keep.txt")); got != "precious\n" || !exists(filepath.Join(victim, "sub")) {
+		t.Errorf("victim changed: keep.txt = %q", got)
 	}
 }
