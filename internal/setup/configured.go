@@ -1,0 +1,280 @@
+package setup
+
+import (
+	"context"
+	"strconv"
+
+	"agentrelay/internal/task"
+)
+
+// Configured is the 「已配置」 view (design: 工作区列表、接单开关、Kiro 的
+// 模型和 effort、通知私聊、三项可选功能).
+type Configured struct {
+	Lines      []LineView    `json:"lines"`
+	Workspaces []Workspace   `json:"workspaces"`
+	Folder     *FolderInfo   `json:"folder,omitempty"` // a picked folder waiting for 「添加」
+	Picking    bool          `json:"picking"`
+	Intake     string        `json:"intake"` // open or paused
+	Kiro       *ModelView    `json:"kiro,omitempty"`
+	NotifyChat int64         `json:"notify_chat"`
+	Features   Features      `json:"features"`
+	Missing    []MissingKind `json:"missing,omitempty"`
+	Channels   []ChannelOpt  `json:"add_channels,omitempty"`
+	Executors  []readiness   `json:"executors"`
+	Busy       bool          `json:"-"`
+}
+
+// LineView is a line in the configured view.
+type LineView struct {
+	Line
+	ChannelName  string     `json:"channel_name"`
+	ExecutorName string     `json:"executor_name"`
+	ReasonText   string     `json:"reason_text,omitempty"`
+	Repair       string     `json:"repair,omitempty"` // login, verify, auto
+	RepairResult *Result    `json:"repair_result,omitempty"`
+	Repairing    bool       `json:"repairing,omitempty"`
+	Switch       *SwitchRun `json:"switch,omitempty"`
+}
+
+// SwitchRun is an executor switch in progress or failed.
+type SwitchRun struct {
+	Draft    int64   `json:"draft"`
+	Executor string  `json:"executor"`
+	Name     string  `json:"name"`
+	Running  bool    `json:"running"`
+	Result   *Result `json:"result,omitempty"`
+}
+
+// ModelView is Kiro's model and effort.
+type ModelView struct {
+	Profile int64    `json:"profile"`
+	Model   string   `json:"model"`
+	Effort  string   `json:"effort"`
+	Models  []Model  `json:"models"`
+	Efforts []string `json:"efforts"`
+}
+
+// Features are the optional features, all off by default.
+type Features struct {
+	IDEPush     bool `json:"ide_push"`
+	DailyStatus bool `json:"daily_status"`
+	LarkMenu    bool `json:"lark_menu"`
+}
+
+// MissingKind is a live workspace kind an in-use executor has not passed
+// the real run for (design: 添加了另一种类型的工作区…时，补做那种类型的验证).
+type MissingKind struct {
+	Profile  int64   `json:"profile"`
+	Executor string  `json:"executor"`
+	Name     string  `json:"name"`
+	Kind     string  `json:"kind"`
+	Label    string  `json:"label"`
+	Running  bool    `json:"running"`
+	Result   *Result `json:"result,omitempty"`
+}
+
+// ChannelOpt is a channel 「添加另一个聊天工具」 can add.
+type ChannelOpt struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func channelName(id string) string {
+	if id == "lark" {
+		return "Lark"
+	}
+	return "钉钉"
+}
+
+func (s *Service) lineView(ctx context.Context, l Line) LineView {
+	v := LineView{Line: l, ChannelName: channelName(l.Channel), ExecutorName: displayName(l.Executor)}
+	if l.State == StatePaused {
+		v.ReasonText = pauseText[l.Reason]
+		if v.ReasonText == "" {
+			v.ReasonText = "需要回到电脑前处理"
+		}
+		switch l.Reason {
+		case task.PauseLoginExpired:
+			v.Repair = "login"
+		case task.PauseDependencyMissing:
+			v.Repair = "auto"
+		default:
+			v.Repair = "verify"
+		}
+		key := repairKey(l.ID)
+		if r, ok := s.lastResult(key); ok {
+			r = withFixes(r, l.Executor)
+			v.RepairResult = &r
+		}
+		v.Repairing = s.isRunning(key)
+	}
+	if d, _ := s.switchDraft(ctx, l.BindingID); d != nil {
+		sr := &SwitchRun{Draft: d.ID, Executor: d.Executor, Name: displayName(d.Executor), Running: s.isRunning(switchKey(l.BindingID))}
+		if r, ok := s.lastResult(switchKey(l.BindingID)); ok {
+			r = withFixes(r, d.Executor)
+			sr.Result = &r
+		}
+		v.Switch = sr
+	}
+	return v
+}
+
+func repairKey(lineID int64) string    { return "line/" + strconv.FormatInt(lineID, 10) }
+func switchKey(bindingID int64) string { return "switch/" + strconv.FormatInt(bindingID, 10) }
+func kindKey(profileID int64) string   { return "verify/" + strconv.FormatInt(profileID, 10) }
+
+func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, error) {
+	c := &Configured{Intake: "open"}
+	_ = s.db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&c.Intake)
+	seen := map[int64]bool{}
+	for _, l := range lines {
+		lv := s.lineView(ctx, l)
+		c.Busy = c.Busy || lv.Repairing || (lv.Switch != nil && lv.Switch.Running)
+		c.Lines = append(c.Lines, lv)
+		if seen[l.ProfileID] || l.ProfileID == 0 {
+			continue
+		}
+		seen[l.ProfileID] = true
+		if _, missing := s.kindsVerified(ctx, l.ProfileID); len(missing) > 0 {
+			for _, k := range missing {
+				m := MissingKind{Profile: l.ProfileID, Executor: l.Executor, Name: displayName(l.Executor), Kind: k, Label: kindLabel(k),
+					Running: s.isRunning(kindKey(l.ProfileID))}
+				if r, ok := s.lastResult(kindKey(l.ProfileID)); ok {
+					r = withFixes(r, l.Executor)
+					m.Result = &r
+				}
+				c.Busy = c.Busy || m.Running
+				c.Missing = append(c.Missing, m)
+			}
+		}
+		if l.Executor == Kiro && c.Kiro == nil {
+			p, err := s.profile(ctx, l.ProfileID)
+			if err == nil {
+				s.mu.Lock()
+				models := s.models[strconv.FormatInt(p.ID, 10)]
+				s.mu.Unlock()
+				c.Kiro = &ModelView{Profile: p.ID, Model: p.Model, Effort: p.Effort, Models: models, Efforts: Efforts}
+			}
+		}
+	}
+	var err error
+	if c.Workspaces, err = s.Workspaces(ctx); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	c.Folder = s.folder
+	s.mu.Unlock()
+	c.Picking = s.isRunning(stepPick)
+	c.Busy = c.Busy || c.Picking
+	st := s.Settings()
+	c.NotifyChat = st.NotifyBinding
+	c.Features = Features{IDEPush: st.IDEPush, DailyStatus: st.DailyStatus, LarkMenu: st.LarkMenu}
+	for _, id := range s.order {
+		if l, _ := s.effectiveFor(ctx, id); l == nil {
+			c.Channels = append(c.Channels, ChannelOpt{ID: id, Name: channelName(id)})
+		}
+	}
+	for _, ex := range []string{Kiro, Codex} {
+		r := readiness{Executor: ex, Name: displayName(ex)}
+		if d, ok := s.lastDetection(ex); ok {
+			r.Found = d.Best()
+			if r.Found != nil && r.Found.Verified {
+				r.LoggedIn, _ = s.loginKnown(ex, r.Found.RealPath)
+			}
+		}
+		r.Ready = r.Found != nil && r.Found.Verified && r.LoggedIn
+		c.Executors = append(c.Executors, r)
+	}
+	if s.isRunning(stepAI) {
+		c.Busy = true
+	}
+	return c, nil
+}
+
+// switchExecutor is 「换成 …」 on a line: a draft with the same binding and
+// the other executor's profile, verified for every live kind, then
+// switched in atomically. The line keeps serving until then.
+func (s *Service) switchExecutor(ctx context.Context, bindingID int64, ex string) error {
+	d, ok := s.lastDetection(ex)
+	if !ok {
+		d = s.Detect(ctx, ex)
+	}
+	b := d.Best()
+	if b == nil || !b.Verified {
+		return ErrWorkspace{"先装好 " + displayName(ex)}
+	}
+	if l := s.CheckLogin(ctx, ex, b.RealPath); !l.LoggedIn {
+		s.rememberLogin(ex, b.RealPath, l)
+		return ErrWorkspace{"先登录 " + displayName(ex)}
+	}
+	pid, err := s.ensureProfile(ctx, ex, b.RealPath, b.Version)
+	if err != nil {
+		return err
+	}
+	_ = s.setLoginState(ctx, pid, true)
+	draft, err := s.StartSwitch(ctx, bindingID, pid)
+	if err != nil {
+		return err
+	}
+	_ = s.forget(switchKey(bindingID))
+	s.goCheck(switchKey(bindingID), func(ctx context.Context) {
+		results, all := s.verifyAll(ctx, pid, false)
+		r := combineKinds(results)
+		r.At = s.nowMs()
+		if all {
+			if err := s.activate(ctx, draft); err != nil {
+				s.logf("switch line: %v", err)
+				r.Items = append(r.Items, Item{ID: "switch", Label: "切换", Status: Fail, Code: "run_failed"})
+			}
+		} else {
+			_, _ = s.setLineState(ctx, draft, StateDraft, StateVerifying)
+		}
+		_ = s.record(switchKey(bindingID), r)
+	})
+	return nil
+}
+
+// repairLine re-runs the check behind a paused line's reason; a pass
+// resumes it (design「线路暂停」).
+func (s *Service) repairLine(ctx context.Context, lineID int64) error {
+	l, err := s.lineByID(ctx, lineID)
+	if err != nil || l == nil || !l.Effective {
+		return ErrWorkspace{"没有这条线路"}
+	}
+	if l.State != StatePaused || l.Reason == task.PauseDependencyMissing {
+		return nil
+	}
+	s.goCheck(repairKey(lineID), func(ctx context.Context) {
+		var r Result
+		if l.Reason == task.PauseLoginExpired {
+			p, err := s.profile(ctx, l.ProfileID)
+			label := [][2]string{{"login", "已登录"}}
+			if err != nil {
+				r = Result{Items: chain(label, 0, Fail, "profile_missing")}
+			} else if st := s.CheckLogin(ctx, p.Executor, p.CLIPath); !st.LoggedIn {
+				_ = s.setLoginState(ctx, p.ID, false)
+				r = Result{Items: chain(label, 0, Fail, st.Code)}
+			} else {
+				_ = s.setLoginState(ctx, p.ID, true)
+				s.resumeLines(ctx, p.ID, task.PauseLoginExpired)
+				r = Result{Items: chain(label, 1, Pass, ""), Note: st.Account}
+			}
+		} else {
+			results, _ := s.verifyAll(ctx, l.ProfileID, true)
+			r = combineKinds(results)
+		}
+		r.At = s.nowMs()
+		_ = s.record(repairKey(lineID), r)
+	})
+	return nil
+}
+
+// verifyMissing runs the real run for the kinds a profile lacks.
+func (s *Service) verifyMissing(profileID int64) {
+	s.goCheck(kindKey(profileID), func(ctx context.Context) {
+		results, _ := s.verifyAll(ctx, profileID, false)
+		r := combineKinds(results)
+		r.At = s.nowMs()
+		_ = s.record(kindKey(profileID), r)
+	})
+}

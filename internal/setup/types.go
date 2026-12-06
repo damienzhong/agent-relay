@@ -1,0 +1,184 @@
+package setup
+
+// Status is the state of one check item (design「每一步的检查」).
+type Status string
+
+const (
+	Pass Status = "pass" // 通过
+	Fail Status = "fail" // 失败，Item.Code 是原因代码
+	// Waiting: the outcome depends on someone else (admin review, a
+	// message from the phone); the service runs the check again every 30
+	// seconds and notifies on a change.
+	Waiting Status = "waiting"
+	// Recorded: the platform has no API for it, so only the owner's
+	// confirmation is recorded; the real-chat verification decides.
+	Recorded Status = "recorded"
+	// Todo: not reached, because an earlier item failed or is waiting.
+	Todo Status = "todo"
+)
+
+// Item is one line of a check result.
+type Item struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"` // everyday wording
+	Status Status `json:"status"`
+	Code   string `json:"code,omitempty"`   // reason code of a failure
+	Detail string `json:"detail,omitempty"` // technical detail, shown under 详细信息
+	Fix    *Fix   `json:"fix,omitempty"`    // what to tell the owner about a failure
+}
+
+// Fix tells the owner why an item failed and how to fix it. Action is a
+// button the step handles; Jump points back at the step that has to be
+// redone.
+type Fix struct {
+	Title  string `json:"title"`
+	Text   string `json:"text"`
+	Button string `json:"button,omitempty"`
+	Action string `json:"action,omitempty"`
+	Jump   string `json:"jump,omitempty"`
+}
+
+// Result is what a check function returns.
+type Result struct {
+	Items []Item `json:"items"`
+	At    int64  `json:"at"` // Unix milliseconds
+	// Note is an extra line shown with the result (for example the
+	// account a login check found).
+	Note string `json:"note,omitempty"`
+}
+
+// Passed reports whether every item passed or was recorded.
+func (r Result) Passed() bool {
+	if len(r.Items) == 0 {
+		return false
+	}
+	for _, it := range r.Items {
+		if it.Status != Pass && it.Status != Recorded {
+			return false
+		}
+	}
+	return true
+}
+
+// Waiting reports whether some item is waiting.
+func (r Result) Waiting() bool {
+	for _, it := range r.Items {
+		if it.Status == Waiting {
+			return true
+		}
+	}
+	return false
+}
+
+// Failure returns the first failed item, or nil.
+func (r Result) Failure() *Item {
+	for i := range r.Items {
+		if r.Items[i].Status == Fail {
+			return &r.Items[i]
+		}
+	}
+	return nil
+}
+
+// same reports whether two results have the same item states; the poller
+// notifies only on a change.
+func (r Result) same(o Result) bool {
+	if len(r.Items) != len(o.Items) {
+		return false
+	}
+	for i := range r.Items {
+		if r.Items[i].ID != o.Items[i].ID || r.Items[i].Status != o.Items[i].Status || r.Items[i].Code != o.Items[i].Code {
+			return false
+		}
+	}
+	return true
+}
+
+// items builds a result from (id, label) pairs: the items before the first
+// non-pass status get pass, that one gets st with code, the rest todo.
+func chain(labels [][2]string, upTo int, st Status, code string) []Item {
+	out := make([]Item, len(labels))
+	for i, l := range labels {
+		out[i] = Item{ID: l[0], Label: l[1], Status: Todo}
+		switch {
+		case i < upTo:
+			out[i].Status = Pass
+		case i == upTo:
+			out[i].Status, out[i].Code = st, code
+		}
+	}
+	return out
+}
+
+// Step is the static part of a step: the texts from setup-web-v4.html and
+// which widget the page shows. Texts are plain; `backticks` become code.
+type Step struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"t"`            // the rail entry
+	Sub     string   `json:"rs,omitempty"` // a small line under it
+	Heading string   `json:"h"`
+	Why     string   `json:"why"`
+	How     []string `json:"how,omitempty"`
+	Link    *Link    `json:"ext,omitempty"`   // an external page, opened in a new tab
+	Check   string   `json:"check,omitempty"` // the check button; empty: no check
+	Widget  string   `json:"widget,omitempty"`
+	Form    []Field  `json:"form,omitempty"` // credential fields, sent only by POST
+	Wait    string   `json:"wait,omitempty"` // shown while the page waits for the phone
+	Pend    string   `json:"pend,omitempty"` // shown when a check is waiting
+	OK      string   `json:"ok,omitempty"`
+	Adv     string   `json:"adv,omitempty"` // technical details, folded
+	Next    string   `json:"next,omitempty"`
+	Actions []Action `json:"alt,omitempty"` // extra buttons next to the check button
+	Demo    string   `json:"demo,omitempty"`
+}
+
+// Link is an external page. The service only records that it was opened.
+type Link struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// Field is a form input. Secret fields go to the keychain at Keychain and
+// come back only as their last 4 characters.
+type Field struct {
+	Name        string       `json:"name"`
+	Label       string       `json:"label"`
+	Placeholder string       `json:"placeholder,omitempty"`
+	Secret      bool         `json:"secret,omitempty"`
+	Keychain    *KeychainRef `json:"-"`
+	// Saved is the masked value of a secret already stored (setup fills it).
+	Saved string `json:"saved,omitempty"`
+}
+
+// KeychainRef is where a secret field is stored.
+type KeychainRef struct {
+	Service string
+	Account string
+}
+
+// Action is an extra button of a step.
+type Action struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Kind  string `json:"kind,omitempty"` // "", "pri", "ext", "link"
+	URL   string `json:"url,omitempty"`  // for kind "ext": opened in a new tab
+}
+
+// Settings are the setup page settings other components read
+// (Service.Settings). The data model has no table for them; they live in
+// the setup state file (see the verification record).
+type Settings struct {
+	// NotifyBinding is the chat for R9.3 and R10 notices; 0 means the
+	// first configured line.
+	NotifyBinding int64 `json:"notify_binding,omitempty"`
+	IDEPush       bool  `json:"ide_push"`     // R9.3, default off
+	DailyStatus   bool  `json:"daily_status"` // R10.4, default off
+	LarkMenu      bool  `json:"lark_menu"`    // R5.12, default off
+	// KiroIDELogin is 「复用 Kiro IDE 登录」 (R2.2), default off.
+	KiroIDELogin bool `json:"kiro_ide_login"`
+	// LoginPath and Lang come from the owner's login shell; executors and
+	// project commands use them (Finder-started processes lack them).
+	LoginPath string `json:"login_path,omitempty"`
+	Lang      string `json:"lang,omitempty"`
+	SkipMove  bool   `json:"skip_move,omitempty"` // 「先不移，继续」
+}

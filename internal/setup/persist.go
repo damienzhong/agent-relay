@@ -1,0 +1,151 @@
+package setup
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+const stateFileName = "setup-state.json"
+
+// Flow is what the wizard is configuring. It records choices, never a step:
+// the current step is derived from the check results.
+type Flow struct {
+	// Channel is the channel of the line being set up; "" when the wizard
+	// is not configuring a line (the configured view, or Executor mode).
+	Channel string `json:"channel,omitempty"`
+	// Executor is the executor chosen on 「选 AI 助手」.
+	Executor string `json:"executor,omitempty"`
+	// ExecutorOnly: the configured view sent the owner to 「连接 AI 助手」 to
+	// install or log in another executor; only that stage is shown.
+	ExecutorOnly bool `json:"executor_only,omitempty"`
+	// Adding: 「添加另一个聊天工具」 from the configured view; the wizard
+	// starts at 「选聊天工具」 even though a line is active.
+	Adding bool `json:"adding,omitempty"`
+}
+
+// persisted is the setup state file. It holds what the database has no
+// place for: choices, recorded confirmations, link marks, check results
+// for display, masked credentials and the settings.
+type persisted struct {
+	Flow    Flow              `json:"flow"`
+	Records map[string]Result `json:"records,omitempty"` // step key → last check result
+	Opened  map[string]int64  `json:"opened,omitempty"`  // step key → when its external link was opened
+	Acks    map[string]int64  `json:"acks,omitempty"`    // confirmations without a check (欢迎, 我知道了, 模型)
+	Masked  map[string]string `json:"masked,omitempty"`  // "<channel>/<step>/<field>" → "••••abcd"
+	// Chosen is the CLI the owner picked with 「选择可执行文件…」.
+	Chosen   map[string]string `json:"chosen,omitempty"`
+	Settings Settings          `json:"settings"`
+	Notify   NotifyState       `json:"notify"`
+	// FirstLine is the binding of the first line that became active, the
+	// default notification chat.
+	FirstLine int64 `json:"first_line,omitempty"`
+}
+
+// NotifyState is the notification permission, asked for only on 「提醒我」.
+type NotifyState struct {
+	Asked   bool `json:"asked"`
+	Granted bool `json:"granted"`
+}
+
+// stateFile keeps persisted in memory and writes it atomically (0600) on
+// every change.
+type stateFile struct {
+	path string
+	mu   sync.Mutex
+	p    persisted
+}
+
+func openState(path string) (*stateFile, error) {
+	f := &stateFile{path: path}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, fmt.Errorf("setup: read state: %w", err)
+	default:
+		if err := json.Unmarshal(b, &f.p); err != nil {
+			return nil, fmt.Errorf("setup: state file %s is damaged: %w", filepath.Base(path), err)
+		}
+	}
+	return f, nil
+}
+
+func (f *stateFile) read(fn func(p *persisted)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(&f.p)
+}
+
+// update applies fn and writes the file; on a write error the change is
+// kept in memory and the error returned.
+func (f *stateFile) update(fn func(p *persisted)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(&f.p)
+	b, err := json.MarshalIndent(&f.p, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := f.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return fmt.Errorf("setup: write state: %w", err)
+	}
+	if err := os.Rename(tmp, f.path); err != nil {
+		return fmt.Errorf("setup: write state: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) record(key string, r Result) error {
+	return s.state.update(func(p *persisted) {
+		if p.Records == nil {
+			p.Records = map[string]Result{}
+		}
+		p.Records[key] = r
+	})
+}
+
+func (s *Service) lastResult(key string) (Result, bool) {
+	var r Result
+	var ok bool
+	s.state.read(func(p *persisted) { r, ok = p.Records[key] })
+	return r, ok
+}
+
+func (s *Service) forget(keys ...string) error {
+	return s.state.update(func(p *persisted) {
+		for _, k := range keys {
+			delete(p.Records, k)
+			delete(p.Opened, k)
+		}
+	})
+}
+
+func (s *Service) ack(key string) error {
+	return s.state.update(func(p *persisted) {
+		if p.Acks == nil {
+			p.Acks = map[string]int64{}
+		}
+		p.Acks[key] = s.nowMs()
+	})
+}
+
+func (s *Service) acked(key string) bool {
+	var ok bool
+	s.state.read(func(p *persisted) { _, ok = p.Acks[key] })
+	return ok
+}
+
+func (s *Service) flow() Flow {
+	var f Flow
+	s.state.read(func(p *persisted) { f = p.Flow })
+	return f
+}
+
+func (s *Service) setFlow(fn func(f *Flow)) error {
+	return s.state.update(func(p *persisted) { fn(&p.Flow) })
+}

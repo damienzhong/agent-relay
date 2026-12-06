@@ -1,0 +1,271 @@
+package setup
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
+)
+
+// Detected is one CLI found on the Mac.
+type Detected struct {
+	Executor string `json:"executor"`
+	Path     string `json:"path"`      // where it was found
+	RealPath string `json:"real_path"` // symbolic links resolved: what runs
+	Version  string `json:"version,omitempty"`
+	Verified bool   `json:"verified"`
+	// Source is where the candidate came from: chosen (picked by the
+	// owner), saved (an executor profile), official, tools (one-click
+	// install) or path (the recorded login PATH).
+	Source string `json:"source"`
+	Error  string `json:"error,omitempty"` // the version could not be read
+}
+
+// Detection is what was found for one executor.
+type Detection struct {
+	Executor string     `json:"executor"`
+	Found    []Detected `json:"found"`
+	At       int64      `json:"at"`
+}
+
+// Best is the first verified CLI, else the first found, else nil.
+func (d Detection) Best() *Detected {
+	for i := range d.Found {
+		if d.Found[i].Verified {
+			return &d.Found[i]
+		}
+	}
+	if len(d.Found) > 0 {
+		return &d.Found[0]
+	}
+	return nil
+}
+
+// binName is the executable's file name.
+func binName(exec string) string {
+	if exec == Kiro {
+		return "kiro-cli"
+	}
+	return "codex"
+}
+
+func displayName(exec string) string {
+	if exec == Kiro {
+		return "Kiro"
+	}
+	return "OpenAI Codex"
+}
+
+// verifiedVersion is the first verified version, the one one-click install
+// installs.
+func verifiedVersion(exec string) string {
+	if exec == Kiro {
+		return kiro.VerifiedVersions[0]
+	}
+	var vs []string
+	for v := range codexapp.VerifiedVersions {
+		vs = append(vs, v)
+	}
+	sort.Strings(vs)
+	return vs[len(vs)-1]
+}
+
+func isVerified(exec, version string) bool {
+	if exec == Kiro {
+		for _, v := range kiro.VerifiedVersions {
+			if v == version {
+				return true
+			}
+		}
+		return false
+	}
+	return codexapp.Verified(version)
+}
+
+// DefaultLocations are the official install locations: kiro-cli's
+// installer writes ~/.local/bin; codex comes from Homebrew or npm.
+func DefaultLocations(home string) map[string][]string {
+	return map[string][]string{
+		Kiro:  {filepath.Join(home, ".local", "bin", "kiro-cli")},
+		Codex: {"/opt/homebrew/bin/codex", "/usr/local/bin/codex", filepath.Join(home, ".local", "bin", "codex")},
+	}
+}
+
+// toolsDir is where one-click install puts executors.
+func (s *Service) toolsDir() string { return filepath.Join(s.cfg.DataDir, "tools") }
+
+// candidates lists the places to look, in the design's order: the saved
+// absolute path, the official locations, tools/ and the recorded PATH. A
+// CLI the owner picked comes first.
+func (s *Service) candidates(ctx context.Context, exec string) []Detected {
+	var out []Detected
+	add := func(path, source string) {
+		if path != "" && filepath.IsAbs(path) {
+			out = append(out, Detected{Executor: exec, Path: filepath.Clean(path), Source: source})
+		}
+	}
+	s.state.read(func(p *persisted) {
+		if c := p.Chosen[exec]; within(c, s.toolsDir()) {
+			add(c, "tools")
+		} else {
+			add(c, "chosen")
+		}
+	})
+	rows, err := s.db.QueryContext(ctx, `SELECT cli_path FROM executor_profile WHERE executor=? ORDER BY id DESC`, exec)
+	if err == nil {
+		for rows.Next() {
+			var p string
+			if rows.Scan(&p) == nil {
+				add(p, "saved")
+			}
+		}
+		rows.Close()
+	}
+	for _, p := range s.cfg.Locations[exec] {
+		add(p, "official")
+	}
+	matches, _ := filepath.Glob(filepath.Join(s.toolsDir(), exec, "*", binName(exec)))
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	for _, p := range matches {
+		add(p, "tools")
+	}
+	for _, dir := range filepath.SplitList(s.loginPath()) {
+		add(filepath.Join(dir, binName(exec)), "path")
+	}
+	return out
+}
+
+// Detect looks for exec in every candidate location and reads the version
+// of each distinct real binary.
+func (s *Service) Detect(ctx context.Context, exec string) Detection {
+	d := Detection{Executor: exec, At: s.nowMs()}
+	seen := map[string]bool{}
+	for _, c := range s.candidates(ctx, exec) {
+		real, err := filepath.EvalSymlinks(c.Path)
+		if err != nil {
+			continue
+		}
+		fi, err := os.Stat(real)
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 || seen[real] {
+			continue
+		}
+		seen[real] = true
+		c.RealPath = real
+		c.Version, err = s.readVersion(ctx, exec, real)
+		if err != nil {
+			c.Error = "version_unreadable"
+		}
+		c.Verified = err == nil && isVerified(exec, c.Version)
+		d.Found = append(d.Found, c)
+	}
+	s.mu.Lock()
+	s.detect[exec] = d
+	s.mu.Unlock()
+	return d
+}
+
+func (s *Service) readVersion(ctx context.Context, exec, real string) (string, error) {
+	if exec == Kiro {
+		_, v, err := kiro.Resolve(ctx, real, s.envFor(Kiro))
+		return v, err
+	}
+	_, v, err := codexapp.Resolve(real)
+	return v, err
+}
+
+// lastDetection is the latest Detect result for exec, if any.
+func (s *Service) lastDetection(exec string) (Detection, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.detect[exec]
+	return d, ok
+}
+
+// LoginStatus is a login check: kiro-cli whoami or codex login status.
+type LoginStatus struct {
+	LoggedIn bool   `json:"logged_in"`
+	Account  string `json:"account,omitempty"` // the CLI's first line, for the page
+	Code     string `json:"code,omitempty"`    // not_logged_in, cli_failed
+}
+
+// CheckLogin runs the executor's own login check (R2.2, R2.5).
+func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus {
+	args := []string{"whoami"}
+	if exec == Codex {
+		args = []string{"login", "status"}
+	}
+	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, args, s.envFor(exec))
+	if err != nil {
+		return LoginStatus{Code: "cli_failed"}
+	}
+	if res.Exit != 0 {
+		return LoginStatus{Code: "not_logged_in"}
+	}
+	account := oneLine(res.Stdout, 120)
+	if account == "" {
+		account = oneLine(res.Stderr, 120)
+	}
+	return LoginStatus{LoggedIn: true, Account: account}
+}
+
+// readiness is an executor's state on 「选 AI 助手」.
+type readiness struct {
+	Executor string    `json:"executor"`
+	Name     string    `json:"name"`
+	Found    *Detected `json:"found,omitempty"`
+	LoggedIn bool      `json:"logged_in"`
+	Ready    bool      `json:"ready"` // a verified version, logged in
+}
+
+// readyState detects exec and checks its login.
+func (s *Service) readyState(ctx context.Context, exec string) readiness {
+	r := readiness{Executor: exec, Name: displayName(exec)}
+	d := s.Detect(ctx, exec)
+	if b := d.Best(); b != nil {
+		r.Found = b
+		if b.Verified {
+			l := s.CheckLogin(ctx, exec, b.RealPath)
+			r.LoggedIn = l.LoggedIn
+			s.rememberLogin(exec, b.RealPath, l)
+		}
+	}
+	r.Ready = r.Found != nil && r.Found.Verified && r.LoggedIn
+	return r
+}
+
+// rememberLogin keeps the latest login check per CLI for the views.
+func (s *Service) rememberLogin(exec, real string, l LoginStatus) {
+	_ = s.record("login-status/"+exec+"/"+real, Result{At: s.nowMs(), Note: l.Account,
+		Items: []Item{{ID: "login", Label: "已登录", Status: map[bool]Status{true: Pass, false: Fail}[l.LoggedIn], Code: l.Code}}})
+}
+
+func (s *Service) loginKnown(exec, real string) (bool, bool) {
+	r, ok := s.lastResult("login-status/" + exec + "/" + real)
+	return ok && r.Passed(), ok
+}
+
+// ensureProfile returns the executor profile for exec at real, creating it
+// on first use. Profiles are per CLI: another path or version is another
+// profile, so a line keeps its verified one until a draft replaces it.
+func (s *Service) ensureProfile(ctx context.Context, exec, real, version string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM executor_profile WHERE executor=? AND cli_path=? AND cli_version=?
+		ORDER BY id DESC LIMIT 1`, exec, real, version).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if err != sql.ErrNoRows {
+		return 0, err
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO executor_profile (executor, cli_path, cli_version, home_dir, updated_at)
+		VALUES (?, ?, ?, ?, ?)`, exec, real, version, s.homeDir(exec), s.nowMs())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
