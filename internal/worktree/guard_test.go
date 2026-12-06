@@ -56,29 +56,31 @@ func TestFakeGitDirNotExecuted(t *testing.T) {
 	}
 	os.Remove(marker)
 
-	st, err := c.Stats(ctx)
-	if err != nil {
-		t.Fatal(err)
+	step := func(name string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if exists(marker) {
+			t.Errorf("%s ran the forged config or hooks", name)
+			os.Remove(marker)
+		}
 	}
+	st, err := c.Stats(ctx)
+	step("Stats", err)
 	if !st.Dirty || len(st.Files) != 1 || st.Files[0].Path != "new.txt" {
 		t.Errorf("stats = %+v", st)
 	}
 	commit, err := c.AutoCommit(ctx, 1)
-	if err != nil || commit == "" {
-		t.Fatalf("AutoCommit = %q, %v", commit, err)
-	}
-	if err := c.MergeObjects(ctx); err != nil {
-		t.Fatal(err)
-	}
+	step("AutoCommit", err)
+	step("MergeObjects", c.MergeObjects(ctx))
 	res, err := Cleanup(ctx, []Candidate{{Copy: c, LastActivity: now.Add(-8 * 24 * time.Hour)}}, now)
-	if err != nil || len(res.Removed) != 1 {
-		t.Fatalf("cleanup = %+v, %v", res, err)
+	step("Cleanup", err)
+	if len(res.Removed) != 1 {
+		t.Errorf("cleanup = %+v", res)
 	}
-	if exists(marker) {
-		t.Errorf("forged config or hooks ran: %q", readFile(t, marker))
-	}
-	if got := run(t, repo, "show", c.Branch+":new.txt"); got != "round 1" {
-		t.Errorf("committed new.txt = %q", got)
+	if got := run(t, repo, "show", c.Branch+":new.txt"); commit == "" || got != "round 1" {
+		t.Errorf("commit %q, committed new.txt = %q", commit, got)
 	}
 }
 
