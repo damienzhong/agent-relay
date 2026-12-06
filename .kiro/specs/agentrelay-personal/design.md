@@ -40,7 +40,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 后台采用当前用户的 launchd 服务，一台机器上的这个用户只运行一个实例。`start` 和 `stop` 幂等，`status` 显示后台、各线路的 IM 连接与 CLI 认证、正在运行和等待确认的任务，`doctor` 输出脱敏原因和对应恢复步骤。关闭引导页不停止后台。后台从头到尾只有 launchd 拉起的这一个实例：第一次双击时，GUI 进程先用 `SMAppService` 注册包内的 LaunchAgent，等后台报告就绪后再打开引导页（R1.2、R4.2）。注册会触发系统的「后台项目」提示，引导页按 R1.5 提前展示；用户在「系统设置 → 通用 → 登录项」里关掉时，后台无法运行，引导页说明影响并给出打开的位置。
 
-后台开两个 Unix socket，都在应用数据目录下，权限限制为当前用户：`control.sock` 给 GUI 进程和 CLI 用（申请票据、`start`、`stop`、`status`，以及 IDE 完成推送的钩子调用的 `agentrelay ide-notify`，见「接手 IDE 会话和 IDE 完成推送」），`guard.sock` 只接受 `agentrelay guard` 的判定请求。`control.sock` 用 `LOCAL_PEERPID` 取对端进程，沿父进程链能找到受管执行器、或者在 `internal/proc` 记录的子孙进程里（包括已脱离进程组的孙进程）时拒绝，所以 AI 拿不到引导页票据，也停不了后台。Kiro IDE 不是受管执行器，它的钩子进程能连上。实测两个执行器的沙箱都不拦 Unix 套接字连接，AI 能连上这两个 socket，对端校验是唯一的防线；`guard.sock` 同样按 `LOCAL_PEERPID` 校验对端：对端可执行文件是应用实际位置的 `agentrelay`；对端不在沙箱里（用 `sandbox_check` 判断，`sandbox-exec` 会 exec 成被包住的命令，所以不能只看进程名）；对端的父进程链上能找到请求里 `AGENTRELAY_RUN` 那次运行登记的 kiro-cli 进程（PID 加进程启动时间）。任一项不满足时按拦截回复，并记一条脱敏日志。IM 使用出站长连接，网页引导使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
+后台开两个 Unix socket，都在应用数据目录下，权限限制为当前用户：`control.sock` 给 GUI 进程和 CLI 用（申请票据、`start`、`stop`、`status`，以及 IDE 完成推送的钩子调用的 `agentrelay ide-notify`，见「接手 IDE 会话和 IDE 完成推送」），`guard.sock` 只接受 `agentrelay guard` 的判定请求。`control.sock` 用 `LOCAL_PEERPID` 取对端进程，沿父进程链能找到受管执行器、或者在 `internal/proc` 记录的子孙进程里（包括已脱离进程组的孙进程）时拒绝，所以 AI 拿不到引导页票据，也停不了后台。Kiro IDE 不是受管执行器，它的钩子进程能连上。实测两个执行器的沙箱都不拦 Unix 套接字连接，AI 能连上这两个 socket，对端校验是唯一的防线；`guard.sock` 同样按 `LOCAL_PEERPID` 校验对端：对端可执行文件是应用实际位置的 `agentrelay`；对端不在沙箱里（用 `sandbox_check` 判断，`sandbox-exec` 会 exec 成被包住的命令，所以不能只看进程名）；对端的父进程链上能找到请求里 `AGENTRELAY_RUN` 那次运行登记的 kiro-cli 进程（PID 加进程启动时间）。任一项不满足时按拦截回复，并记一条脱敏日志。可执行文件路径和是否在沙箱里用 purego 调用 `proc_pidpath`、`sandbox_check` 取得；`ps` 的 `comm` 能被伪造，不用。IM 使用出站长连接，网页引导使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
 
 **EDR 放行说明**随包提供（R8.4），内容为：签名主体和 Team ID、安装路径 `/Applications/AgentRelay.app`（没有管理员权限时为 `~/Applications/AgentRelay.app`）、launchd 服务名、会启动的子进程（`kiro-cli`、`codex`、系统的 `git`、`gh`，以及 AI 在任务副本中运行的项目命令）、出站连接目标（Lark 或钉钉的长连接与 API、执行器各自的模型服务、代为推送时 git 仓库的远端和 GitHub）、本机读取位置（`~/.kiro/steering`、`~/.kiro/skills`、`~/.kiro/sessions`、`~/.codex` 的会话记录）和本机写入位置（应用数据目录、任务副本、git 工作区的 `.git`；放回时由 AgentRelay 写工作区；开启 IDE 完成推送时写钩子文件）、本机引导服务的监听地址、一键安装会访问的下载地址，以及应用会触发的系统授权（管理员授权、文件夹访问、通知、后台项目）。
 
@@ -51,7 +51,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 1. **欢迎页**（R1.1、R1.5、R4.2）：确认应用位置，注册登录项并等后台就绪，见「macOS 分发及启动」。这一页不算阶段。
 2. **连接聊天工具**（R3，见「平台接入与验通」）。凭据输入框只经 POST 交给后台，由后台写入钥匙串，页面和接口只返回末 4 位。
 3. **连接 AI 助手**（R2.1–R2.3、R2.5）。后台依次检查已保存的绝对路径、官方安装位置、`~/Library/Application Support/AgentRelay/tools/` 和记录的 `PATH`，也允许用户选择可执行文件。只有一个执行器已安装且已登录时自动选用；两个都可用时由用户选择；都不可用时提供一键安装：后台从官方来源下载固定版本（Kiro 用官方安装包，Codex 用官方 GitHub release 的独立二进制），核对签名或 SHA-256 后装进上面的 `tools/` 目录，不改 `PATH` 和 shell 配置。两个执行器都只接受已验证的版本（首期 kiro-cli 3.8.2、codex-cli 0.174.0），一键安装装的也是这些版本；AgentRelay 运行 kiro-cli 时在专属 `KIRO_HOME/settings/cli.json` 设 `app.disableAutoupdates: true`，只影响专属 `KIRO_HOME`。版本不在列表中时，该执行器显示「未验证」。登录：Kiro 使用 AgentRelay 专属的绝对路径 `KIRO_HOME` 隔离配置、agent、会话和日志；登录按 R2.2 共用 kiro-cli 的官方登录，因为 kiro-cli 3.8.2 把凭据存放在共享的 `~/Library/Application Support/kiro-cli/data.sqlite3`，`KIRO_HOME` 无法隔离（见 `verification/task-1.md`）。用户开启「复用 Kiro IDE 登录」后按下文的同步流程处理，否则后台在伪终端中运行官方 `kiro-cli login`，由它自己打开浏览器；实测它不在终端里提问，直接打开浏览器登录页，引导页只显示「已打开浏览器，登录后回来点检查」。Codex 共用本机 `~/.codex` 的官方登录，未登录时以同样方式运行官方 `codex login`。用户点「我已登录，检查一下」后，后台用 `kiro-cli whoami` 或 `codex login status` 检查登录状态；真实运行的验证放在选完工作文件夹之后，见「验通」。除用户显式开启的 Kiro IDE 登录同步外，AgentRelay 不读取、复制或转发编码助手的凭据缓存。模型默认沿用 CLI 的默认选择，Kiro 的可选项取自 `kiro-cli chat --list-models`，首期 Codex 只展示默认模型。Kiro 还可设 effort，见「Kiro 执行器」。这一步同时说明：Kiro 会用上你的 steering 和 skills，Codex 会用上你的 `AGENTS.md`；你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行（R2.7）。 [Kiro CLI 环境变量](https://kiro.dev/docs/reference/settings/#environment-variables) · [Codex 身份验证](https://developers.openai.com/codex/auth)
-4. **选工作文件夹**（R2.4）。首次引导只要求添加一个，之后在「已配置」视图里可以再添加或移除。后台请 GUI 进程弹出 `NSOpenPanel`，拿到真实路径后检查当前用户可读写。是 git 仓库的工作树根目录、本机有可用的 git 时，默认记为 `git` 工作区并确定默认分支：本地存在 `main` 或 `master` 之一时直接选用，两者都在或都不在时在引导页让用户选。用户也可以选「按普通文件夹处理」，例如用 git 同步的笔记库；这个选择记在 `workspace` 上。判断 git 是否可用时不直接运行 `/usr/bin/git`，因为没装命令行开发者工具时它会弹出安装框：先用 `xcode-select -p` 检查，再找记录的 `PATH` 里的其他 git。其余情况记为 `plain` 工作区，并统计文件数和总大小，超过上限（10 万个文件或 5GB，依据见 `verification/task-1-v4.md` P22）时请用户换一个更小的文件夹。文件夹在 iCloud 云盘同步的位置时提示可能的影响；克隆遇到只在云端、没下载到本机的文件时的行为，待实测。选择面板授予的访问属于 GUI 进程；后台进程和执行器子进程访问「文稿」等受保护位置时是否再次触发授权，待实测。所以「后台运行时也能访问」这一项由后台实际读一次工作区来判断，失败时引导到「系统设置 → 隐私与安全性 → 文件与文件夹」。同时记录用户登录 shell 中的 `PATH`（运行一次 `$SHELL -lc 'printf %s "$PATH"'`），用作执行器和项目命令的 `PATH`，因为 Finder 启动的后台拿不到 Go、Node 等工具链路径。选完后，这种工作区类型还没有做过执行器的真实运行验证时补做一次，见「验通」。工作区的名字取目录名，重名时引导页请用户改一个。移除工作区只做标记（`removed_at`），不删副本和分支；它的任务不能再放回或接着做。
+4. **选工作文件夹**（R2.4）。首次引导只要求添加一个，之后在「已配置」视图里可以再添加或移除。后台请 GUI 进程弹出 `NSOpenPanel`，拿到真实路径后检查当前用户可读写。是 git 仓库的工作树根目录、本机有可用的 git 时，默认记为 `git` 工作区并确定默认分支：本地存在 `main` 或 `master` 之一时直接选用，两者都在或都不在时在引导页让用户选。用户也可以选「按普通文件夹处理」，例如用 git 同步的笔记库；这个选择记在 `workspace` 上。判断 git 是否可用时不直接运行 `/usr/bin/git`，因为没装命令行开发者工具时它会弹出安装框：先用 `xcode-select -p` 检查，再找记录的 `PATH` 里的其他 git。其余情况记为 `plain` 工作区，并统计文件数和总大小，超过上限（10 万个文件或 5GB，5GB 按十进制，文件数不含目录，依据见 `verification/task-1-v4.md` P22）时请用户换一个更小的文件夹。文件夹在 iCloud 云盘同步的位置时提示可能的影响；克隆遇到只在云端、没下载到本机的文件时的行为，待实测。选择面板授予的访问属于 GUI 进程；后台进程和执行器子进程访问「文稿」等受保护位置时是否再次触发授权，待实测。所以「后台运行时也能访问」这一项由后台实际读一次工作区来判断，失败时引导到「系统设置 → 隐私与安全性 → 文件与文件夹」。同时记录用户登录 shell 中的 `PATH`（运行一次 `$SHELL -lc 'printf %s "$PATH"'`），用作执行器和项目命令的 `PATH`，因为 Finder 启动的后台拿不到 Go、Node 等工具链路径。选完后，这种工作区类型还没有做过执行器的真实运行验证时补做一次，见「验通」。工作区的名字取目录名，重名时引导页请用户改一个。移除工作区只做标记（`removed_at`），不删副本和分支；它的任务不能再放回或接着做。
 5. **试一下**（R4.1）。验通见「验通」。全部成功后显示该线路「配置完成」并开放接单，同时向本人发送欢迎语（R5.9）。
 
 **已配置视图。** 全部完成后再次打开引导页，显示各线路的状态和这些设置：工作区列表（添加、移除、改名、按普通文件夹处理）；接单开关（见「接单开关和运行状态通知」）；Kiro 的模型和 effort；通知私聊（R9.3 和 R10 的通知发到哪个私聊，默认第一条配置完成的线路）；可选功能：IDE 完成推送（R9.3）、每日状态（R10.4）、Lark 机器人菜单（R5.12）。可选功能默认都关。
@@ -105,10 +105,10 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 - **位置。** 任务 worktree 放在 `worktrees/<编号>`，分支为 `ar/<编号>/<简述>`。分支按目录命名，是因为两个执行器的沙箱都只能按目录放开 ref（`verification/task-1-v4.md` P13）。用户的工作目录、当前分支和未提交改动不受影响；git 会在仓库的 `.git/worktrees/` 下记录 worktree 元数据，新分支出现在 `.git/refs/heads/ar/` 下。
 - **简述。** 由 AgentRelay 在启动前从消息中提取：取消息中的 ASCII 单词，转小写，用连字符连接，最多 3 个词、24 个字符；没有 ASCII 单词时简述为 `task`（`ar/14/task`），因为 `ar/14` 是文件，放开不了它下面的目录。不依赖模型命名，因为分支在 AI 启动前就要建好。
-- **创建。** 任务首轮启动时，读取本地默认分支当前提交作为 `base_commit`，执行 `git -C <仓库> worktree add -b <分支> <路径> <base_commit>`。同一仓库上 AgentRelay 自己的 worktree 增删操作用进程内互斥串行执行，避免 `.git/worktrees` 与 ref 锁冲突；AI 在各 worktree 里的 git 命令不经过这个互斥。执行器进程的 git 配置见「两个执行器共用的约定」。
-- **AgentRelay 自己的 git 调用。** worktree 里的 `.git` 文件和 `.git/worktrees/<编号>/` 在 AI 的可写范围内，AI 能把它们指向自己伪造的仓库，在那里写 `core.fsmonitor` 一类会执行程序的配置。AgentRelay 在沙箱外运行 git，所以从不经 worktree 找仓库：一律设 `GIT_DIR=<仓库>/.git`（取自数据库）和 `GIT_WORK_TREE=<worktree>`，加 `-c core.fsmonitor=false -c core.hooksPath=/dev/null`，设 `GIT_CONFIG_NOSYSTEM=1`；`worktree add` 也这样调用，不触发 `post-checkout`。需要 worktree 自己的 index 时，把 `<仓库>/.git/worktrees/<编号>/index` 复制到临时文件再用。
+- **创建。** 任务首轮启动时，读取本地默认分支当前提交作为 `base_commit`，执行 `git -C <仓库> worktree add -b <分支> <路径> <base_commit>`。同一仓库上 AgentRelay 自己的 worktree 增删操作用进程内互斥串行执行，避免 `.git/worktrees` 与 ref 锁冲突；AI 在各 worktree 里的 git 命令不经过这个互斥。执行器进程的 git 配置见「两个执行器共用的约定」。worktree 的元数据目录必须是 `.git/worktrees/<编号>`（沙箱按这个名字放开），已被占用时不创建，报错。
+- **AgentRelay 自己的 git 调用。** worktree 里的 `.git` 文件和 `.git/worktrees/<编号>/` 在 AI 的可写范围内，AI 能把它们指向自己伪造的仓库，在那里写 `core.fsmonitor` 一类会执行程序的配置。AgentRelay 在沙箱外运行 git，所以从不经 worktree 找仓库：一律设 `GIT_DIR=<仓库>/.git`（取自数据库）和 `GIT_WORK_TREE=<worktree>`，加 `-c core.fsmonitor=false -c core.hooksPath=/dev/null`，设 `GIT_CONFIG_NOSYSTEM=1`；`worktree add` 也这样调用，不触发 `post-checkout`。需要 worktree 自己的 index 时，把 `<仓库>/.git/worktrees/<编号>/index` 复制到临时文件再用。AI 可写范围里的路径（worktree、`.git/worktrees/<编号>`、对象目录、分支和 reflog 路径）每次使用前逐级 lstat，遇到符号链接或符号 ref（例如分支 ref 写成 `ref: refs/heads/main`）就拒绝，否则自动提交可能移动默认分支。不用 index 的调用设 `GIT_INDEX_FILE=/dev/null`；diff 带 `--no-ext-diff --no-textconv`；与任务无关的调用（读默认分支提交）不设 `GIT_WORK_TREE` 和 `GIT_OBJECT_DIRECTORY`。
 - **结束时统计。** 每一轮结束后，AgentRelay 用上面的方式调用 git 计算卡片字段：用临时 index 执行 `git add -A`，得到包含未提交改动和未跟踪新文件的树；`git diff --cached --shortstat <base>` 得到改动文件数和增删行数，`--name-status` 得到文件清单，`git diff --cached --quiet <分支>` 判断是否有未提交改动；`git rev-list --count <base>..<分支>` 得到本地提交数。不动 worktree 的真实 index。AgentRelay 自己的 git 调用都设 `LC_ALL=C`，以便解析输出。
-- **自动提交。** 轮次正常结束（`done`）时，有未提交改动就由 AgentRelay 提交到任务分支：用上面的临时 index 执行 `git write-tree` 和 `git commit-tree -p <分支当前提交>`，再 `git update-ref refs/heads/<分支> <新提交> <旧提交>`，最后把临时 index 写回 worktree 的 index，使 worktree 是干净的。提交说明为 `agentrelay: #<编号> 第 <k> 轮`，作者取用户 git 配置里的姓名和邮箱，没有时用 `AgentRelay`。停止、失败、超时不提交（见「两种副本共用的规则」）。这样卡片上的合并命令总能拿到这一轮的改动。
+- **自动提交。** 轮次正常结束（`done`）时，有未提交改动就由 AgentRelay 提交到任务分支：用上面的临时 index 执行 `git write-tree` 和 `git commit-tree -p <分支当前提交>`，再 `git update-ref refs/heads/<分支> <新提交> <旧提交>`，最后把临时 index 写回 worktree 的 index，使 worktree 是干净的。提交说明为 `agentrelay: #<编号> 第 <k> 轮`，作者取用户 global git 配置（`~/.gitconfig` 和 XDG 位置）里的姓名和邮箱，缺一项时用 `AgentRelay <agentrelay@localhost>`，不签名。停止、失败、超时不提交（见「两种副本共用的规则」）。这样卡片上的合并命令总能拿到这一轮的改动。
 - **合并。** 不提供放回。卡片给出合并命令 `git merge <分支>`，提示在工作区目录、默认分支上执行；本人在 IM 里回复「放回」时，回复同样的说明。
 
 ### 代为推送和开 PR
@@ -118,16 +118,16 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **推什么。** 只推本任务分支：`git push <远端> refs/heads/<任务分支>:refs/heads/<任务分支>`，不带 `--force`，不推标签。远端取 AI 命令里写明的远端名，须是仓库里已配置的远端，没写时用 `origin`。AI 命令里的其他 refspec 不采用，确认卡片写明实际要执行的推送。AI 请求推送到默认分支、`--force`/`+` 改写默认分支、`--delete` 默认分支、`--mirror` 时，`Policy` 判为「不做」，不发确认卡片。
 - **怎么调用 git。** 用「AgentRelay 自己的 git 调用」那一条的加固方式（`GIT_DIR` 取自数据库、`core.hooksPath=/dev/null`、`core.fsmonitor=false`），所以 AI 改不了推送用的配置，用户的 `pre-push` 钩子也不执行。认证用用户自己的 git 凭据：Apple 的 git 把 `credential.helper=osxkeychain` 写在 Xcode 或命令行工具自带的 gitconfig 里，实测设了 `GIT_CONFIG_NOSYSTEM=1` 就没有 helper，所以推送不设这个变量，其余加固照旧（系统配置不在 AI 的可写范围内）。推送设 `GIT_TERMINAL_PROMPT=0`，清掉 `GIT_ASKPASS`、`SSH_ASKPASS`，因为没有 helper 或从 IDE 终端继承了 `GIT_ASKPASS` 时，git 会停下来等输入。超时 120 秒。远端拒绝（例如非快进）时如实返回原因，不重试。
 - **开 PR。** 先按上一条推送任务分支，再用记录的 `PATH` 里的 `gh` 执行 `gh pr create --head <任务分支> --base <默认分支> --title <标题> --body <正文>`，`--repo` 由远端地址推出。标题和正文取 AI 命令里的参数，没有时用 `#<编号>` 和这一轮的结论。`gh` 的登录是用户自己的，AgentRelay 不读取。没有 `gh`、`gh auth status` 未登录、或远端不是 GitHub 时，不开 PR，卡片给出网页上开 PR 的链接（GitHub 为 `https://github.com/<所有者>/<仓库>/compare/<默认分支>...<任务分支>?expand=1`）；其他托管平台取推送回显 `remote:` 行里的第一个 `https://` 链接（GitLab、Bitbucket 等推送新分支时会给出，未实测），拿不到时只写分支名。`glab mr create` 同样按开 PR 处理，首期只代开 GitHub 的 PR。
-- **状态和记录。** 每次代为执行是一条 `proxy_action`：`running → succeeded | failed`，重启时还是 `running` 的记为 `unknown`，不自动重试，卡片写「推送结果不明，回到电脑看一下」。结果（推到了哪个远端分支、PR 链接或失败原因）写在任务卡片上，并写审计 `proxy_executed`。
+- **状态和记录。** 每次代为执行是一条 `proxy_action`：`running → succeeded | failed`，重启时还是 `running` 的记为 `unknown`，不自动重试，卡片写「推送结果不明，回到电脑看一下」。结果（推到了哪个远端分支、PR 链接或失败原因）写在任务卡片上，并写审计 `proxy_executed`。代为执行只认这一轮当前的放行（`round.grant_approval_id`），重放清掉放行后，重启前的同意不能再推一次。推送前先校验并并入任务对象目录里的对象（见「两个执行器共用的约定」），远端只会收到校验过的对象。
 - **普通文件夹。** `plain` 工作区没有任务分支（副本里即使有用户的 `.git`，也不是 AgentRelay 管的仓库），推送和开 PR 一律「不做」。
 
 ### `plain` 工作区：克隆目录加基线
 
 - **位置。** 副本为 `copies/<编号>/files/`，基线为 `copies/<编号>/base/`。两者都在应用数据目录里：AI 只能写 `files/`，`base/` 读写都不行，所以 AI 改不了基线。工作区里不新增任何文件。不需要 git。
-- **创建。** 任务首轮启动时，对工作区目录调用 `clonefile(2)`，整个目录一次克隆（`cp -c -R` 逐个文件克隆，实测慢 10 倍），复制两份：`files/` 给 AI 改，`base/` 保存复制那一刻的内容。开启了 IDE 完成推送、钩子写在工作区里时，两份都跳过那个钩子文件，所以它不会出现在改动清单里，也不会被放回（R9.3）。同一卷上几乎不占额外空间，实测 10 万个文件、2GB 约 2 秒一份；不在同一卷或不支持克隆时退回普通复制，并在卡片里说明。复制前检查副本所在卷的剩余空间，不够时这一轮记为「没做完」并说明原因。符号链接按原样复制，不跟随。
-- **改动清单。** 每轮结束后，AgentRelay 按相对路径比较 `files/` 和 `base/`，一律用 lstat，不跟随符号链接：只在 `files/` 里的是新建，只在 `base/` 里的是删除；两边都有时先比大小和修改时间，不同再比 SHA-256，内容不同的是修改。目录只看是否存在，因为克隆后目录的修改时间会变。实测按这种方式比较 10 万个文件约 3.5–7 秒（Python）。重命名按删除加新建显示。卡片的文件清单和数量都来自这里，不取自 AI 的输出。
+- **创建。** 任务首轮启动时，对工作区目录调用 `clonefile(2)`，整个目录一次克隆（`cp -c -R` 逐个文件克隆，实测慢 10 倍），复制两份：先从工作区克隆出 `files/` 给 AI 改，再从 `files/` 克隆出 `base/`，所以两份是同一时刻的内容。开启了 IDE 完成推送、钩子写在工作区里时，两份都跳过那个钩子文件，所以它不会出现在改动清单里，也不会被放回（R9.3）。同一卷上几乎不占额外空间，实测 10 万个文件、2GB 约 2 秒一份；不在同一卷或不支持克隆时退回普通复制，并在卡片里说明。退回普通复制前检查副本所在卷的剩余空间（需要 2 ×（总大小 + 每个条目一个块）），不够时这一轮记为「没做完」并说明原因；克隆不占空间，不检查。符号链接按原样复制，不跟随。
+- **改动清单。** 每轮结束后，AgentRelay 按相对路径比较 `files/` 和 `base/`，一律用 lstat，不跟随符号链接：只在 `files/` 里的是新建，只在 `base/` 里的是删除；两边都有时先比大小和修改时间，不同再比 SHA-256，内容不同的是修改。目录只看是否存在，因为克隆后目录的修改时间会变。空目录的增删不算改动；目录和文件互换记一条修改，不放回；符号链接比较目标；只差大小写或 Unicode 规范化的同名文件按一条比较。已知限制：内容变了但大小和修改时间都没变的文件不会出现在清单里；只改权限或扩展属性不算改动，放回也不带它们。实测按这种方式比较 10 万个文件约 3.5–7 秒（Python）。重命名按删除加新建显示。卡片的文件清单和数量都来自这里，不取自 AI 的输出。
 - **基线就是放回点。** 「还没放回的改动」就是 `files/` 和 `base/` 的差异。放回处理过一个文件（写回或选了保留我的）后，把它在 `files/` 里的版本克隆到 `base/`，这个文件就不再出现在待放回清单里；AI 之后再改它，会重新出现。
-- **不放回的条目。** 只放回普通文件。符号链接、FIFO、设备文件等特殊文件，以及路径中任何一段是 `.git` 的条目（AI 新建的 `.git`，或工作区里原有嵌套仓库的 `.git/config`、`.git/hooks`）都不放回，在卡片上列为「没有放回」。原因是 `PutBack` 在沙箱外运行：跟随 AI 建的符号链接会把 `~/.ssh` 一类位置的内容读进工作区，放回 `.git/hooks` 会让用户以后运行 git 时在沙箱外执行 AI 写的脚本。
+- **不放回的条目。** 只放回普通文件。符号链接、FIFO、设备文件等特殊文件，以及路径中任何一段是 `.git` 的条目（不分大小写，忽略 HFS+ 忽略的零宽字符；AI 新建的 `.git`，或工作区里原有嵌套仓库的 `.git/config`、`.git/hooks`）、`.kiro/hooks`、`.kiro/settings`、`.kiro/agents`、`.codex` 下的条目都不放回，在卡片上列为「没有放回」。原因是 `PutBack` 在沙箱外运行：跟随 AI 建的符号链接会把 `~/.ssh` 一类位置的内容读进工作区，放回 `.git/hooks` 会让用户以后运行 git 时在沙箱外执行 AI 写的脚本。
 
 ### 放回（R5.10）
 
@@ -147,13 +147,13 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 - **停止、失败、超时。** 只结束执行进程，不改副本内容，不自动提交，不放回，不推送。
 - **接着做。** 任务的工作区已被移除时不接着做，回复说明并提示用 `/new`。副本还在时直接使用。`git` 副本已被清理时，用 `git worktree add <路径> <分支>` 从分支重建；分支已被用户删除时，这一轮记为「没做完」，卡片说明分支不存在。`plain` 副本只在没有未放回改动时才会被清理，清理后接着做从工作区的当前状态重新复制 `files/` 和 `base/`，并在卡片里说明。
-- **清理。** 后台每天检查一次最近一次活动（轮次结束、放回、撤回）超过 7 天、没有进行中或排队中的轮次、也没有还在撤回期内的放回的副本。最近一次活动取 `task.last_activity_at`，放回和撤回都会更新它，所以最后一轮结束 6 天后放回的副本，第 8 天不会被删。满足条件的副本：`git` 副本在没有未提交改动（按上文的临时 index 判断）时删除 worktree 目录，再执行 `git worktree prune`（带上文的 git 加固），分支保留；`plain` 副本在没有未放回的改动（`files/` 与 `base/` 一致）时删除整个 `copies/<编号>/`。副本删除时一并删除本任务的收件目录 `inbox/<编号>/`。不满足条件的从不自动删除，列入 `doctor`。
+- **清理。** 后台每天检查一次最近一次活动（轮次结束、放回、撤回）超过 7 天、没有进行中或排队中的轮次、也没有还在撤回期内的放回的副本。最近一次活动取 `task.last_activity_at`，放回和撤回都会更新它，所以最后一轮结束 6 天后放回的副本，第 8 天不会被删。满足条件的副本：`git` 副本在没有未提交改动（按上文的临时 index 判断）时先校验并并入对象目录（失败就不删），再删除 worktree 目录和本任务的 `.git/worktrees/<编号>`（遇到符号链接只删链接），分支保留；不执行 `git worktree prune`，实测 `.git/worktrees/<编号>` 被换成符号链接时它会删光链接目标的内容，而且它处理所有任务的条目；`plain` 副本在没有可放回的改动时删除整个 `copies/<编号>/`（只看能放回的条目，符号链接、特殊文件、`.git` 里的变化等不放回的差异随副本一起删掉）。副本删除时一并删除本任务的收件目录 `inbox/<编号>/`。不满足条件的从不自动删除，列入 `doctor`。
 
 ## 动作分级与拦截
 
 `Policy` 是唯一的判定实现，输入是执行器上报的动作，输出是级别、命中的规则 ID 和脱敏后的目标描述。
 
-**动作的统一形式。** `Action{executor, kind, command, cwd, paths, raw_tool}`，`kind` 为 `read`、`write`、`delete`、`command`、`permission`、`tool`。Kiro 的动作来自钩子收到的 `tool_name`、`tool_input` 和 `cwd`；Codex 的动作来自 `item/commandExecution/requestApproval` 的 `command`、`cwd`、`commandActions`，`item/fileChange/requestApproval` 对应 `item/started` 中同一 `itemId` 的文件改动，以及 `item/permissions/requestApproval` 申请的权限。
+**动作的统一形式。** `Action{executor, kind, command, cwd, paths, raw_tool}`，`kind` 为 `read`、`write`、`delete`、`command`、`stdin`（Codex 命令确认请求的 `writeStdin`，一律「无法判定」）、`permission`、`tool`。Kiro 的动作来自钩子收到的 `tool_name`、`tool_input` 和 `cwd`；Codex 的动作来自 `item/commandExecution/requestApproval` 的 `command`、`cwd`、`commandActions`，`item/fileChange/requestApproval` 对应 `item/started` 中同一 `itemId` 的文件改动，以及 `item/permissions/requestApproval` 申请的权限。
 
 **命令解析。** 用纯 Go 的 shell 解析器（`mvdan.cc/sh/v3/syntax`）把命令拆成简单命令，覆盖 `&&`、`||`、`;`、管道、子 shell、命令替换和重定向目标。`bash -c`、`sh -c`、`zsh -c`、`eval` 的字符串参数递归解析；`python -c`、`node -e`、`perl -e`、`ruby -e` 等内联脚本，以及 `xargs`、`find -exec` 执行的命令无法静态判定，按「先问你」。整条命令取所有部分中最高的级别。解析失败按「先问你」。
 
@@ -165,8 +165,9 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 | 不做 | AgentRelay 自身 | 应用数据目录中本任务副本和本任务对象目录以外的部分（数据库、规则、socket、`KIRO_HOME`、其他任务的副本、收件目录和对象目录、`plain` 副本的基线 `base/`、放回备份），读写都不做，与沙箱一致；本任务的收件目录 `inbox/<编号>/` 可读、禁写；应用本身（取实际位置）和副本内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` 只禁写；调用 `agentrelay` 命令、连接它的 socket 或访问本机引导服务的端口也不做 |
 | 不做 | 关闭沙箱或跳过审批 | 在任务中调用 `kiro-cli`、`codex`、`claude` 等执行器 CLI；`--dangerously-bypass-approvals-and-sandbox`、`--trust-all-tools`、`danger-full-access` 等参数；任何放宽沙箱的权限请求（Codex `item/permissions/requestApproval`），因为同意它会真的放开沙箱 |
 | 不做 | AI 合并到默认分支或改动工作区 | 写入 `refs/heads/<默认分支>`（`git merge`、`git update-ref`、`git branch -f`、`git push . x:main` 等）；写入或删除的路径落在任务工作区的目录内，或在那里执行会改动它的 git 命令。`plain` 工作区只能经放回由 `PutBack` 改动（R5.10），`git` 工作区由本人回到电脑合并 |
-| 不做 | 推送或改写默认分支 | `git push` 的目标是远端的默认分支，或带 `--force`、`+` 前缀、`--delete`、`--mirror` 作用于默认分支；`plain` 工作区任务里的 `git push`、`gh pr create`、`glab mr create` |
-| 先问你 | 推送和 PR（代为执行） | `git push`、`gh pr create`、`glab mr create`；同意后由 `PushProxy` 执行，见「代为推送和开 PR」 |
+| 不做 | 推送或改写默认分支 | `git push` 的目标是远端的默认分支，或带 `--force`、`+` 前缀、`--delete`、`--mirror`、`--all`、`--branches`、匹配 refspec `:`、覆盖默认分支的通配 refspec；`gh pr merge`、`glab mr merge`；`plain` 工作区任务里的 `git push`、`gh pr create`、`glab mr create` |
+| 不做 | 推送目标不是远端名 | `git` 工作区任务里 `git push` 的仓库写成网址、本机路径或变量；`git send-pack`、`git http-push`。`PushProxy` 只推到已配置的远端名，代为执行不了 |
+| 先问你 | 推送和 PR（代为执行） | `git push`、`gh pr create`、`glab mr create`；同意后由 `PushProxy` 执行，见「代为推送和开 PR」。同一条命令里还有别的「先问你」时也按代为执行判定，整条命令不执行；远端取命令里写明的远端名，没写时为 `origin`。`gh api`、`gh pr comment` 等其他写操作是「先问你」，不代为执行 |
 | 先问你 | 上传到网络服务 | `curl` 带 `-T`、`--upload-file`、`-F`、`--form`、`-d @`、`--data-binary @`；`wget --post-file`；`scp`、`sftp`、`rsync` 到远端；`aws s3 cp/sync` 到 `s3://`、`gsutil cp`、`rclone copy/sync` 到远端；`gh gist create`、`gh release upload` |
 | 先问你 | 发布、部署、改服务器或集群 | `kubectl` 写操作、`helm install/upgrade/uninstall`、`argocd app sync`、`ssh`、deploy 或 release 脚本、`make deploy` |
 | 先问你 | 写数据 | `psql`、`mysql`、`redis-cli`、`mongosh` 等客户端的写语句；`DROP`、`DELETE`、`TRUNCATE` |
@@ -177,7 +178,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 | 先问你 | 无法判定 | 解析失败、内联脚本、未知工具 |
 | 直接做 | 其余 | 读副本和非凭据位置；修改、新建、删除副本里的文件；`go build/test/vet`、`npm ci/test/run`、`make` 的非部署目标、`golangci-lint` 等项目命令；按锁文件安装依赖（`npm ci`、`go mod download`、`pip install -r`）；在任务分支上 `git add/commit/status/diff/log` |
 
-**已知边界。** 判定依据是命令文本和工具参数。`Policy` 的工作区路径取任务自己的工作区；其他已添加的工作区同样按「副本以外的写入」处理。AI 写进脚本、测试或构建文件再执行的操作不经过判定，由两个执行器的操作系统沙箱兜底：读不到凭据位置，写不了可写范围以外的位置。「上传到网络服务」同样只在命令层识别：AI 写的脚本、`python` 或 `node` 程序里发起的上传不经过判定，沙箱也不拦网络。推送也一样：AI 写进脚本里的 `git push` 不经过判定，也不经过 `PushProxy`。实测沙箱里读不到钥匙串，HTTPS 远端拿不到 osxkeychain 里的凭据；`~/.ssh` 读不到，但 ssh-agent 的套接字连得上，agent 里加载了密钥时这类推送能成功（`verification/task-1-v4.md` P15）。「新增依赖」只在命令层识别，直接编辑 `go.mod`、`package.json` 增加依赖不会被拦，依赖会在下次构建时下载到依赖缓存。实测 Codex 在 `untrusted` 下连可写范围内的文件改动也发确认请求，没有观察到不经确认执行的动作；万一有，这些动作不经过 `Policy`，只受沙箱约束，事后补记审计（见「审计」）。
+**已知边界。** 判定依据是命令文本和工具参数。程序名不分大小写比较（macOS 卷默认不分大小写），`git-<子命令>` 按 `git <子命令>` 判定，默认分支名也不分大小写；命令的工作目录按读判定。`git add -A` 会对 AI 写的文件执行用户配置里定义的 clean 过滤器（例如 git-lfs），在沙箱外运行；`.gitattributes` 只能选用已定义的过滤器，定义不了新程序，所以保留。`Policy` 的工作区路径取任务自己的工作区；其他已添加的工作区同样按「副本以外的写入」处理。AI 写进脚本、测试或构建文件再执行的操作不经过判定，由两个执行器的操作系统沙箱兜底：读不到凭据位置，写不了可写范围以外的位置。「上传到网络服务」同样只在命令层识别：AI 写的脚本、`python` 或 `node` 程序里发起的上传不经过判定，沙箱也不拦网络。推送也一样：AI 写进脚本里的 `git push` 不经过判定，也不经过 `PushProxy`。实测沙箱里读不到钥匙串，HTTPS 远端拿不到 osxkeychain 里的凭据；`~/.ssh` 读不到，但 ssh-agent 的套接字连得上，agent 里加载了密钥时这类推送能成功（`verification/task-1-v4.md` P15）。「新增依赖」只在命令层识别，直接编辑 `go.mod`、`package.json` 增加依赖不会被拦，依赖会在下次构建时下载到依赖缓存。实测 Codex 在 `untrusted` 下连可写范围内的文件改动也发确认请求，没有观察到不经确认执行的动作；万一有，这些动作不经过 `Policy`，只受沙箱约束，事后补记审计（见「审计」）。
 
 ## 两个执行器共用的约定
 
@@ -186,10 +187,10 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
   - 可写：任务副本（`git` 工作区为 `worktrees/<编号>`，`plain` 工作区为 `copies/<编号>/files/`）；`git` 工作区时，本任务的对象目录 `objects/<编号>/`（在应用数据目录里，见下）、仓库 `.git` 中本任务的分支目录 `refs/heads/ar/<编号>/` 和 `logs/refs/heads/ar/<编号>/`、`worktrees/<编号>/`；`$TMPDIR` 的真实路径；AgentRelay 为执行器准备的构建和依赖缓存 `cache/`（`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`PIP_CACHE_DIR` 等都指向这里，所有任务共用）。不用用户自己的缓存，因为 AI 改过的依赖源码或构建产物会在用户以后不经沙箱构建时被用到。实测两个沙箱都不能按前缀放开分支（Codex 权限配置里写 glob 为 `write` 会使配置加载失败，Kiro 的 `exclude` glob 不放开 shell 写入），所以分支名为 `ar/<编号>/<简述>`，按目录放开。
   - 网络：开放。
   - 不放开 `refs/heads/<默认分支>` 和 `packed-refs`，所以即使命令绕过判定，也无法在系统层面改默认分支。代价是每次提交 git 会输出一行 `packed-refs.lock` 权限错误（退出码仍为 0，提交有效），`git branch -D` 在沙箱内失败。
-  - 仓库的共用对象库 `.git/objects/` 对 AI 只读。实测 git 读松散对象时不校验哈希：对象库可写时，AI 能删掉默认分支上某个文件的对象再换成别的内容，用户之后在沙箱外检出就会拿到被换过的内容（`verification/task-1-v4.md` P14）。所以每个任务用自己的对象目录 `objects/<编号>/`：执行器进程设 `GIT_OBJECT_DIRECTORY` 指向它，它的 `info/alternates` 由 AgentRelay 写成仓库的共用对象库，AI 的提交只写进这里。每次运行结束后，AgentRelay 带同样的变量运行 `git fsck`，通过后把其中的对象复制进共用对象库；不通过时这一轮记为「没做完」，不并入。AgentRelay 自己对这个 worktree 的 git 调用都带这个变量。已知代价：运行期间、并入之前，用户在自己的仓库里看这个任务的分支会报 `bad object`。副本清理时一并删除对象目录。
+  - 仓库的共用对象库 `.git/objects/` 对 AI 只读。实测 git 读松散对象时不校验哈希：对象库可写时，AI 能删掉默认分支上某个文件的对象再换成别的内容，用户之后在沙箱外检出就会拿到被换过的内容（`verification/task-1-v4.md` P14）。所以每个任务用自己的对象目录 `objects/<编号>/`：执行器进程设 `GIT_OBJECT_DIRECTORY` 指向它，它的 `info/alternates` 由 AgentRelay 写成仓库的共用对象库，AI 的提交只写进这里。每次运行结束后，AgentRelay 先重写 `info/alternates`，再逐个校验任务对象目录里的对象（松散对象解压后重新算 SHA-1，必须与文件名一致；pack 用 `git verify-pack`），通过后把对象复制进共用对象库（已存在的跳过）；不通过时这一轮记为「没做完」，不并入。不跑全库的 `git fsck`：它会把别的任务还没并入的分支当起点而失败，在 789MB 的仓库上一次要 64 秒；连通性也不是安全性质，缺对象只会让这个任务的分支不可用。AgentRelay 自己对这个 worktree 的 git 调用都带这个变量。已知代价：运行期间、并入之前，用户在自己的仓库里看这个任务的分支会报 `bad object`。副本清理时一并删除对象目录。
 - **同意过的动作。** 推送和开 PR 由 `PushProxy` 在沙箱外代为执行，见「代为推送和开 PR」。其他「先问你」的动作被同意后（包括本轮放行的）仍在沙箱内执行，不临时放开沙箱。其中需要写可写范围以外位置的动作（部署、删分支、改副本外的文件）在沙箱内执行不成功，卡片如实显示「已同意，但执行失败：<原因>」，提示回到电脑处理。新增依赖写的是依赖缓存，同意后可以成功。
 - **git 配置。** 执行器进程设置 `GIT_CONFIG_GLOBAL` 指向应用数据目录中的一个文件，内容为 `[include] path = ~/.gitconfig` 加 `gc.auto=0`、`maintenance.auto=false`，避免并行任务触发自动 gc 争锁。不用 `GIT_CONFIG_COUNT`：Codex 的命令环境会过滤掉名字含 `KEY` 的变量。
-- **环境。** 只含：引导时记录的 `PATH`、`HOME`、`USER`、`TMPDIR`、`LANG`、`GIT_CONFIG_GLOBAL`、`git` 工作区的 `GIT_OBJECT_DIRECTORY`、执行器的 `KIRO_HOME` 或 `CODEX_HOME`、上面的缓存变量，以及 Kiro 钩子需要的 `AGENTRELAY_TASK`、`AGENTRELAY_RUN`、`AGENTRELAY_SOCKET`（`guard.sock` 的路径）。进程放在独立进程组，用解析过符号链接的真实路径启动。
+- **环境。** 只含：引导时记录的 `PATH`、`HOME`、`USER`、`TMPDIR`、`LANG`、`GIT_CONFIG_GLOBAL`、`git` 工作区的 `GIT_OBJECT_DIRECTORY`、执行器的 `KIRO_HOME` 或 `CODEX_HOME`、上面的缓存变量，以及 Kiro 钩子需要的 `AGENTRELAY_TASK`、`AGENTRELAY_RUN`、`AGENTRELAY_SOCKET`（`guard.sock` 的路径）。进程放在独立进程组，用解析过符号链接的真实路径启动。`LANG` 没有记录时用 `en_US.UTF-8`。缓存变量为 `GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`PIP_CACHE_DIR`、`YARN_CACHE_FOLDER`、`CARGO_HOME`，其他工具写用户目录会被沙箱拒绝。设了 `GIT_CONFIG_GLOBAL` 后 git 不再读 `~/.config/git/config`，生成的文件在它存在时一并 include。
 - **取消和回收。** 运行期间每秒记录进程组和全部子孙进程。取消时先走协议内的取消（Codex `turn/interrupt`），再结束执行器进程（关闭 stdin，对进程组发 SIGINT 或 SIGTERM，5 秒后 SIGKILL），最后逐个回收记录到的、已脱离进程组的子孙进程，全部确认退出后才报告停止。无法确认退出时按中断处理，这一轮不重放，因为旧进程可能还在写副本。
 
 ## Kiro 执行器
@@ -273,7 +274,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 - 新任务建好后成为当前任务。长按某个任务的卡片、完成提醒或续页回复、`/use` 接手会话，都把那个任务设为当前任务。
 - `/new` 设置「下一条开新任务」标记，下一条消息开新任务并清掉标记；标记用条件更新消费，同时到达的两条消息只有一条开新任务，另一条接着这个新任务排队。`/new 内容` 不设标记，直接用这段内容开新任务。
-- `/ws <编号或名字>` 切换当前工作区，同时设置「下一条开新任务」标记，因为当前任务属于原来的工作区。正在运行和排队的轮次照旧在原工作区做完。
+- `/ws <编号或名字>` 切换当前工作区，同时设置「下一条开新任务」标记，因为当前任务属于原来的工作区；切到当前就在的工作区也设标记。引用卡片或 `#n` 指定任务的消息不消费标记。正在运行和排队的轮次照旧在原工作区做完。
 - 当前任务的工作区已被移除时，新消息不接着做，回复说明并提示用 `/new`。当前工作区被移除时，`chat_state.current_workspace_id` 改为剩下的第一个工作区并设置「下一条开新任务」标记，下一条消息的回复里说明。
 - 旧桥接的 `/ws` 是全局切换；这里每个私聊各记各的。群聊绑定工作区不做。
 
@@ -317,11 +318,11 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **新任务**：事务内分配编号，插入任务（`workspace_id` 为私聊当前工作区）、轮次（`accepted`）和运行（`pending`），把它设为私聊的当前任务，提交后立即启动。不同任务之间不设并发上限，不排队。
 - **接着做和排队**：事务内先插入 `accepted` 轮次；任务已有进行中的轮次时，`round` 上的部分唯一索引使插入失败，改为插入 `queued` 轮次，按到达顺序排在后面，并发一张「排队中」的任务卡片。不回复「还在做」。一个轮次结束（任何终态）时，同一事务内把这个任务最早的 `queued` 轮次条件更新为 `accepted` 并插入运行；线路暂停时不提升，等线路恢复。
 - **领取**：`UPDATE run SET state='running', pid=?, started_at=? WHERE id=? AND state='pending'`，影响行数为 1 才启动进程。
-- **计时**：轮次记录运行总时长 `active_ms` 和最近输出时间 `last_output_at`。总时长只在有运行处于 `running`、并且执行器没有停在待确认请求上时累加：Codex 回合停在待确认请求上（包括等待队列里还有请求）时不计；Kiro 创建确认请求之后，模型仍在跑、直到结束这一轮的时间照常计；Kiro 两次运行之间等确认时没有运行，自然不计。执行器每输出一行（Kiro 的 stream-json 行，Codex 的 app-server 通知）就更新 `last_output_at`；从待确认请求恢复、启动新运行时也重置为当前时间。连续 30 分钟没有输出，或总时长超过 6 小时，按停止路径结束，原因为 `timed_out`（R5.3）。已知代价：一条命令自己连续 30 分钟不输出、执行器在这期间也不发事件时，同样按卡住处理。
+- **计时**：轮次记录运行总时长 `active_ms` 和最近输出时间 `last_output_at`。总时长只在有运行处于 `running`、并且执行器没有停在待确认请求上时累加：Codex 回合停在待确认请求上（包括等待队列里还有请求）时不计；Kiro 创建确认请求之后，模型仍在跑、直到结束这一轮的时间照常计；Kiro 两次运行之间等确认时没有运行，自然不计。执行器每输出一行（Kiro 的 stream-json 行，Codex 的 app-server 通知）就更新 `last_output_at`；从待确认请求恢复、启动新运行时也重置为当前时间。连续 30 分钟没有输出，或总时长超过 6 小时，按停止路径结束，原因为 `timed_out`（R5.3）。已知代价：一条命令自己连续 30 分钟不输出、执行器在这期间也不发事件时，同样按卡住处理。实现上 `last_output_at` 同时是当前这一段计时的起点：每行输出把上次起点到现在计入 `active_ms`，并把起点移到现在；停在待确认上（调度器调用「进入等待确认」）或运行结束时计入并置空，离开等待和领取时置为当前时间。重启时丢掉最后一次输出之后的时间，重放沿用已有的 `active_ms`。
 - **确认请求**：`Policy` 返回「先问你」时，按顺序处理：这一轮已放行（`round.grant_approval_id` 不为空）时直接放行，推送和开 PR 交给 `PushProxy`；这一轮已有 `pending` 的确认请求时，Codex 放进等待队列，Kiro 拦截并要求结束这一轮；否则事务内插入确认请求（`expires_at = now + 30 分钟`）、把轮次置为 `waiting_approval`、登记确认卡片待发送，并写审计。`approval` 上 `(round_id) WHERE state='pending'` 的部分唯一索引保证一轮最多一个待确认请求；一个任务同时只有一个进行中的轮次，所以一个任务同时最多一个。
 - **决定**：按钮、回复、超时任务、停止和重启都用同一条条件更新：`UPDATE approval SET state=?, decided_at=?, source=? WHERE id=? AND state='pending'`，影响行数为 1 的那一方生效。生效方在同一事务内：同意时写 `round.grant_approval_id`（本轮放行）；Codex 记录待回复的决定；Kiro 插入继续用的运行（`approval_id` 唯一）。之后才发请求或启动进程。
 - **本轮放行**：`round.grant_approval_id` 只对这一轮有效，Kiro 的继续运行和这一轮之后的运行、Codex 同一回合里的后续请求都按它放行。下一轮（包括排队的下一条消息）重新确认。放行不改变「不做」的判定，也不放开沙箱。重放的轮次清掉本轮放行，重新确认。不同意或超时只针对那一个动作，不写放行。
-- **停止**（R5.7）：解析目标任务，事务内写 `cancel_requested_at`；这个任务 `queued` 的轮次置为 `not_done(cancelled)`；`pending` 运行直接置为 `cancelled`；待确认请求置为 `expired(stop)`；`running` 运行交给执行器取消，进程全部回收后置为 `cancelled`。随后更新涉及的每张任务卡片，回复本人「#n 已停下。改动留在副本里，没有放回。还在做：#a、#b。」，`git` 工作区时写明分支，取消了排队的消息时写明条数。没有可停的任务时回复「现在没有在跑的任务」。
+- **停止**（R5.7）：解析目标任务，事务内写 `cancel_requested_at`；这个任务 `queued` 的轮次置为 `not_done(cancelled)`；`pending` 运行直接置为 `cancelled`；待确认请求置为 `expired(stop)`；`running` 运行交给执行器取消，进程全部回收后置为 `cancelled`。随后更新涉及的每张任务卡片，回复本人「#n 已停下。改动留在副本里，没有放回。还在做：#a、#b。」，`git` 工作区时写明分支，取消了排队的消息时写明条数。没有可停的任务时回复「现在没有在跑的任务」。停止或超时请求之后，运行一律记为 `cancelled`（超时为 `timed_out`），即使执行器报告成功，所以不会自动提交。超时只结束这一轮，不取消排队的轮次。轮次结束时仍为 `pending` 的确认请求记为 `expired(stop)`。
 
 ### 卡片
 
@@ -336,7 +337,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 | IDE 完成推送 | 见「接手 IDE 会话和 IDE 完成推送」 | 「IDE 里的「<会话标题>」做完了：<结论>」 |
 | 文本回复 | 停止、放回、撤回、帮助、欢迎语、私聊指令（`/status`、`/ws`、`/list`、`/use`、`/pause`、`/resume`）、线路暂停或暂停接单时收到的消息、运行状态通知 | 按 `interaction-v4.html` 的文案；本文件新增的指令按 requirements 中的说明 |
 
-- **测试结果**取自本轮实际运行的命令：最后一条识别为测试的命令（`go test`、`npm test`、`pytest`、`make test` 等）的退出码，没有识别到测试命令时不显示这一行。
+- **测试结果**取自本轮实际运行的命令：最后一条识别为测试的命令（`go test`、`npm test`、`pytest`、`make test` 等）的退出码，没有识别到测试命令时不显示这一行。整条命令的退出码不能代表测试命令时（测试命令后面还接了别的命令，或在 `if`、循环里），记为「看不出」。
 - **需要你回到电脑前**：执行器登录失效、CLI 版本不在已验证列表、钩子自检或配置检查失败时使用。线路进入暂停，之后本人再发新任务或接着做只回一句「<原因>还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。」，不建任务。
 - **完整回复。** 和旧桥接一样，AI 的最终回复完整发回。先取出单独成行的 `【图片】/…`、`【文件】/…`（见「附件」），其余正文转成卡片的 Markdown，按行切成页：每页不超过 5000 字（旧桥接的分页长度），同时保证 Lark 卡片请求体不超过 30KB；钉钉卡片的长度上限待实测。第一页放在任务卡片里，其余作为续页依次发出，发送带重试。每页发出前做凭据筛查：私钥块、常见令牌格式（`ghp_`、`github_pat_`、`AKIA`、`sk-`、`xox` 等）、JWT，以及 AgentRelay 钥匙串里应用密钥的原值，替换为「[已隐藏]」。原始工具输出和日志不发。
 - **投递。** 每张卡片有期望修订号和已发修订号，同一张卡片的更新串行执行，进度更新至少间隔 1 秒，Lark 每秒不超过 5 次，终态更新优先并覆盖排队中的进度更新。卡片内容经过长度限制和凭据筛查。续页、完成提醒和 IDE 完成推送的消息也记入 `card` 表，以便引用回复时定位。
@@ -353,7 +354,8 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 和旧桥接一样，重启后自动接着做；这里加了「同一轮最多重放一次」。重启先核对受管进程身份（PID 加进程启动时间），清理确认已不属于本实例的残留执行进程，再处理持久状态：
 
-- `pending` 运行：轮次的绑定和执行器配置仍有效时启动一次；无效时运行记为 `cancelled`，轮次记为 `not_done(invalid_config)`，卡片说明「线路配置变了，这条没有做，可以长按回复再发一次」。
+- `pending` 运行：轮次的绑定和执行器配置仍有效时启动一次；无效时运行记为 `cancelled`，轮次记为 `not_done(invalid_config)`，卡片说明「线路配置变了，这条没有做，可以长按回复再发一次」。配置有效性检查也覆盖被提升的重放运行，无效时同一任务后面的排队轮次依次同样结束。
+- 停止进行中的轮次在重启时按停止原因结束，不重放。重放 prompt 为重启提示加两个换行再加原 prompt；这一轮有结果不明的代为执行时，提示后面再加「上次的推送结果不明。」。
 - `running` 运行：记为 `interrupted`。所属轮次（`running` 或 `waiting_approval`，包括 Kiro 停在 `paused_for_approval` 的）在 `round.replay_count = 0` 时回到 `queued`，`replay_count` 置为 1，清掉本轮放行；它的 ID 比这个任务其他排队的轮次小，所以排在最前，随即被提升并启动。重放的 prompt 为原 prompt（轮次没结束，`round.prompt` 还在）前加一句「上次执行被重启打断了，先看已经做到哪，再接着做完。」，用原会话续接：Kiro 用 `--resume-id`，Codex 用 `thread/resume`；续接失败时在同一份副本上开新会话，卡片注明「原会话无法恢复，已在同一份副本上重新开始」。`replay_count` 已为 1 的轮次记为 `not_done(interrupted)`，卡片提示「可以长按回复接着做」。
 - `pending` 确认请求：置为 `expired(restart)`，确认卡片改为「已失效」，之后的点击和回复只返回这个状态。AI 在重放中需要时会重新申请。
 - `queued` 和 `accepted` 的轮次保留，按顺序执行。
@@ -405,11 +407,11 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 ## 数据模型
 
-原始消息只为执行和恢复保存在 `round.prompt`，轮次结束后清空。数据库、私有运行目录、socket 和日志的权限均限制于当前用户。每一项数据模型决定都配一个守住它最可能被破坏的性质的测试，测试与对应的表结构在同一个提交里实现（tasks 中逐项标出）。
+原始消息只为执行和恢复保存在 `round.prompt`，轮次结束后清空。SQLite 的 `busy_timeout` 为 30 秒。数据库、私有运行目录、socket 和日志的权限均限制于当前用户。每一项数据模型决定都配一个守住它最可能被破坏的性质的测试，测试与对应的表结构在同一个提交里实现（tasks 中逐项标出）。
 
 | 记录 | 持久字段 |
 | --- | --- |
-| `setup_profile` | 渠道绑定引用、所选执行器配置引用、草稿或生效标记、渠道验通状态、线路状态（`draft`、`waiting_for_owner`、`verifying`、`active`、`paused`）、暂停原因代码（`login_expired`、`version_unverified`、`guard_selfcheck_failed`、`config_check_failed`、`dependency_missing` 等）和暂停时间 |
+| `setup_profile` | 渠道绑定引用、所选执行器配置引用、草稿或生效标记、渠道验通状态、线路状态（`draft`、`waiting_for_owner`、`verifying`、`active`、`paused`）、暂停原因代码（`login_expired`、`version_unverified`、`guard_selfcheck_failed`、`config_check_failed`、`dependency_missing` 等）和暂停时间；每个绑定最多一条生效配置（部分唯一索引），线路就是绑定的生效配置，生效配置不是 `active` 时同样不接新任务和接着做 |
 | `executor_profile` | 执行器标识与配置版本、CLI 真实路径和版本、模型、effort（Kiro）、`KIRO_HOME` 或 `CODEX_HOME`、登录验证状态、真实运行验证状态按工作区类型分别记录（`git`、`plain` 各自的状态和时间） |
 | `workspace` | ID、名字、真实路径、检测到的类型、用户是否选择按普通文件夹处理、生效类型 `kind`（`git` 或 `plain`）、默认分支（`git`）、副本根目录、记录的 `PATH`、构建缓存目录、`plain` 的文件数和大小、IDE 完成推送钩子是否已写入、添加时间、`removed_at`；未移除的工作区真实路径唯一 |
 | `binding` | 渠道、平台、应用和钥匙串引用、组织或租户、本人用户与私聊、身份版本 |
