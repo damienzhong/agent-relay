@@ -67,8 +67,8 @@ type AppServer struct {
 	// Env is the process environment (PATH, HOME, USER, TMPDIR, LANG);
 	// nothing else is inherited.
 	Env executor.Env
-	// Dir is the working directory of the process, an existing directory
-	// that is not a workspace.
+	// Dir is the working directory of the process, a directory that is
+	// not a workspace (<AppData>/ide-import); it is made when missing.
 	Dir string
 	// Timeout bounds one call with its process; 0 is one minute.
 	Timeout time.Duration
@@ -205,6 +205,11 @@ func (a *AppServer) session(ctx context.Context, fn func(ctx context.Context, c 
 	}
 	if !codexapp.Verified(version) {
 		return fmt.Errorf("idesessions: codex-cli %s is not verified", version)
+	}
+	if a.Dir != "" {
+		if err := os.MkdirAll(a.Dir, 0o700); err != nil {
+			return err
+		}
 	}
 	inR, inW, err := os.Pipe()
 	if err != nil {
