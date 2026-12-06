@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AgentRelay 一期 · 交互 v3</title><style>
+
+:root{--ink:#16181D;--mu:#5F6672;--ln:#E2E5EA;--ac:#2F6BFF;--ok:#1F9D57;--wa:#B36A00;--req:#E8590C;--dt:#0089FF}
+*{box-sizing:border-box}
+body{margin:0;background:#F4F5F7;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+code{font-family:"SF Mono",Menlo,monospace}
+main{max-width:1480px;margin:0 auto;padding:40px 28px 80px}
+.kick{color:var(--ac);font-weight:600;font-size:14px}
+h1{font-size:30px;margin:4px 0 6px}
+.lead{color:var(--mu);max-width:1060px;margin:0 0 20px}
+h2{font-size:22px;margin:44px 0 4px}
+.sub{color:var(--mu);font-size:14px;margin:0 0 18px;max-width:1060px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.pr{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px 18px}
+.pr b{display:block;font-size:15.5px;margin-bottom:4px}
+.pr p{margin:0;color:var(--mu);font-size:13.5px}
+.pr .n{color:var(--ac);font-weight:700;margin-right:6px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--ln);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--ln);font-size:13.5px;vertical-align:top}
+th{background:#FAFBFC;color:var(--mu);font-size:12.5px}
+td.old{color:#8A909A}
+.spec{font-size:11px;color:var(--req);border:1px dashed var(--req);border-radius:4px;padding:0 6px;font-weight:600;white-space:nowrap}
+.row{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}
+.fig{display:flex;flex-direction:column;gap:10px;width:330px}
+.cap b{display:block;font-size:15px}.cap p{margin:2px 0;color:var(--mu);font-size:13px}
+.phone{width:330px;height:690px;border-radius:44px;background:#111;padding:10px;box-shadow:0 14px 40px #0000002e}
+.scr{width:100%;height:100%;border-radius:35px;overflow:hidden;display:flex;flex-direction:column;background:#F2F3F5}
+.sbar{height:38px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:13px;font-weight:600;background:#fff}
+.chead{height:50px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #E8E9EC}
+.av{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;flex:none}
+.nm{font-weight:600;font-size:14.5px}.tg{font-size:10.5px;color:var(--ac);background:#EEF3FF;padding:0 5px;border-radius:3px;margin-left:4px}
+.plat{margin-left:auto;font-size:11px;color:#999}
+.dt .chead,.dt .sbar{background:var(--dt);color:#fff;border:0}.dt .plat{color:#D6ECFF}.dt .tg{background:#ffffff33;color:#fff}
+.chat{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:9px;justify-content:flex-end}
+.time{align-self:center;font-size:11px;color:#999}
+.me{align-self:flex-end;max-width:80%;background:#D4E3FF;padding:8px 11px;border-radius:10px 2px 10px 10px;font-size:13.5px}
+.dt .me{background:#1B8CFF;color:#fff}
+.q{font-size:11.5px;color:#6B7280;border-left:2px solid #9AA6BF;padding-left:6px;margin-bottom:4px}
+.dt .q{color:#E0EEFF;border-color:#BFDDFF}
+.bot{align-self:flex-start;max-width:88%;background:#fff;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:13.5px}
+.bot ul{margin:4px 0;padding-left:16px}
+.inp{height:54px;flex:none;background:#fff;border-top:1px solid #E8E9EC;display:flex;align-items:center;padding:0 12px}
+.inp div{flex:1;height:34px;border-radius:8px;background:#F2F3F5;font-size:12.5px;color:#aaa;display:flex;align-items:center;padding:0 10px}
+.c2{align-self:flex-start;width:278px;background:#fff;border-radius:10px;border:1px solid #E6E8EB;overflow:hidden;font-size:13px;box-shadow:0 1px 2px #0000000f}
+.c2 .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:600;font-size:14px}
+.c2 .hd i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.c2.run .hd{background:#EEF3FF;color:var(--ac)}
+.c2.ok .hd{background:#E8F6EE;color:var(--ok)}
+.c2.no .hd{background:#F2F3F5;color:var(--mu)}
+.c2.act .hd{background:#FFF4E0;color:var(--wa)}
+.c2 .bd{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.c2 .bd b{font-size:13.5px}
+.c2 ol{margin:0;padding-left:18px}.c2 li{margin:3px 0}
+.c2 code{font-size:11px;background:#F2F3F5;border-radius:3px;padding:0 4px;color:#444}
+.c2 .ctx{font-size:11.5px;color:#8A909A;border-left:2px solid #C9CED6;padding-left:6px}
+.c2 .ft{padding:7px 12px;border-top:1px solid #F0F1F3;color:#8A909A;font-size:11.5px;display:flex;justify-content:space-between;gap:8px}
+.lock{flex:1;background:linear-gradient(160deg,#25324F,#4A3D63 55%,#1B2233);display:flex;flex-direction:column;align-items:center;padding-top:44px;color:#fff}
+.lock .tm{font-size:64px;font-weight:300;line-height:1}
+.lock .dy{font-size:14px;opacity:.85;margin:6px 0 34px}
+.nt{width:92%;background:#ffffffd9;color:#111;border-radius:16px;padding:10px 12px;display:flex;gap:10px;font-size:13px}
+.nt .av{width:34px;height:34px}
+.nt small{color:#666;font-size:11.5px}
+.c2 .steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px;font-size:12.5px}
+.c2 .steps li{display:flex;gap:6px;color:#444}
+.c2 .steps li:before{content:"✓";color:var(--ok);font-weight:700}
+.c2 .steps li.now:before{content:"●";color:var(--ac)}
+.c2 .kv{display:grid;grid-template-columns:44px 1fr;gap:2px 8px;font-size:12.5px}
+.c2 .kv span:nth-child(odd){color:#8A909A}
+.c2 .why{font-size:12px;color:var(--wa);background:#FFF8EC;border-radius:6px;padding:5px 8px}
+.c2 .btns{display:flex;gap:8px;padding:0 12px 12px}
+.c2 .btns span{flex:1;text-align:center;border-radius:7px;padding:7px;font-weight:600;font-size:13px}
+.c2 .btns .y{background:var(--ac);color:#fff}.c2 .btns .n{background:#F2F3F5;color:#333}
+.c2 .btns.done span{background:#F2F3F5;color:#9AA0AA}
+.c2 .cmd{font-family:"SF Mono",Menlo,monospace;font-size:11.5px;background:#16181D;color:#E6E6E6;border-radius:6px;padding:6px 8px;white-space:pre-wrap}
+.c2 .br{font-family:"SF Mono",Menlo,monospace;font-size:11.5px;color:#444}
+.c2 a{color:var(--ac);text-decoration:none}
+.plus{color:var(--ok)}.minus{color:#D23C3C}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cols .pr ul{margin:4px 0 0;padding-left:18px;font-size:13.5px}
+</style></head><body>
+<main>
+<div class="kick">AgentRelay 一期 · 交互 v3（方案稿）· 能改代码、能跑命令</div>
+<h1>人不在电脑前，任务也不会卡住</h1>
+<p class="lead">v3 把一期从「只读看代码」改成「在手机上让 Kiro / Codex 干活」：AI 可以改代码、跑命令、推功能分支、开 PR；合并、推主分支、发布、删除这类动作会先发到手机等你确认。Lark 和钉钉都适用，Kiro 和 Codex 都支持。标 <span class="spec">待实测</span> 的地方需要真机验证。</p>
+
+<div class="grid3">
+ <div class="pr"><b><span class="n">1</span>一个任务一个分支</b><p>每个任务在独立的 git worktree 和分支（<code>ar/14-…</code>）里做，不碰你电脑上正在改的文件。结果以分支或 PR 交回。</p></div>
+ <div class="pr"><b><span class="n">2</span>只有高危动作才停下</b><p>改代码、跑测试、本地提交、推功能分支、开 PR，都直接做。合并、推主分支、强推、发布、删除、改工作区以外的文件，会先问你。</p></div>
+ <div class="pr"><b><span class="n">3</span>确认要单独发一条</b><p>Lark 原地更新卡片不会推送通知，所以确认请求另发一张卡片，手机会响。卡片上写清要做什么、影响多大、命中哪条规则，10 秒内能做决定。</p></div>
+ <div class="pr"><b><span class="n">4</span>长按回复就能接着做</b><p>长按任务卡片回复，会在同一个 AI 会话、同一个分支里继续。直接发新消息，就是新任务、新会话。</p></div>
+ <div class="pr"><b><span class="n">5</span>可以同时跑 3 个</b><p>各自独立的会话和分支，互不影响；3 个都在跑时，新任务才排队。</p></div>
+ <div class="pr"><b><span class="n">6</span>要记的只有「停止」</b><p>「停止」停掉最近发的那个任务；长按某张卡片回复「停止」，停指定的那个。确认用按钮，钉钉没有按钮时回复「同意」或「不同意」。</p></div>
+</div>
+
+<h2>场景</h2>
+<p class="sub">以 Lark + Codex 为例。最后一组是钉钉，以及需要回电脑处理的情况。</p>
+<div class="row" id="r1"></div>
+<div class="row" id="r2" style="margin-top:28px"></div>
+<div class="row" id="r3" style="margin-top:28px"></div>
+
+<h2>哪些动作直接做，哪些先问你</h2>
+<p class="sub">拦截在执行层完成，不靠模型自觉：Kiro 走 ACP 的权限请求，Codex 走 app-server 的审批请求，AgentRelay 按下表判定。规则只能在默认之上加严。</p>
+<div class="cols" style="grid-template-columns:1fr 1fr 1fr">
+ <div class="pr"><b style="color:var(--ok)">直接做</b><ul><li>读代码，修改任务分支里的文件</li><li>构建、测试、lint 等项目命令</li><li>按锁文件安装依赖</li><li>本地提交，推送 <code>ar/*</code> 功能分支</li><li>开 PR、在 PR 上评论</li></ul></div>
+ <div class="pr"><b style="color:var(--wa)">先问你</b><ul><li>合并 PR，推送 main / master，强推</li><li>发布、部署，改服务器或集群（kubectl、helm、ssh）</li><li>写生产数据，删除数据或分支</li><li>新增依赖包</li><li>修改任务分支以外的文件</li></ul></div>
+ <div class="pr"><b style="color:#D23C3C">不做</b><ul><li>读写凭据位置（~/.ssh、~/.aws、钥匙串等）</li><li>修改 AgentRelay 自身的配置和拦截规则</li><li>关闭沙箱或跳过审批（例如 Codex 的 bypass 参数）</li></ul></div>
+</div>
+
+<h2>Kiro 和 Codex 怎么接</h2>
+<table>
+<tr><th style="width:14%">能力</th><th style="width:40%">Kiro</th><th>Codex</th></tr>
+<tr><td>接入方式</td><td>ACP（<code>kiro-cli acp</code>）</td><td><code>codex app-server</code>（JSON-RPC）。<code>codex exec</code> 中途不能等人确认，只能自动评审或完全跳过审批，所以不用它</td></tr>
+<tr><td>确认请求</td><td><code>session/request_permission</code></td><td><code>item/commandExecution/requestApproval</code>、<code>item/fileChange/requestApproval</code>；决定可以是 accept / decline / cancel</td></tr>
+<tr><td>接着做</td><td>同一个会话继续发 prompt；后台重启后用 <code>session/load</code> <span class="spec">待实测</span></td><td><code>thread/resume</code></td></tr>
+<tr><td>沙箱</td><td>自定义 agent 配置限制工具和路径</td><td><code>workspace-write</code>，可写范围限制在任务的 worktree</td></tr>
+<tr><td>依据</td><td>Kiro ACP 文档；task-1 实测过 ACP 握手和权限回调</td><td>本机 codex-cli 0.174.0 的 <code>exec --help</code> 和 <code>app-server generate-ts</code> 生成的协议类型。app-server 标注为 experimental，需要锁定版本做契约测试 <span class="spec">待实测</span></td></tr>
+</table>
+
+<h2>和 v2（只读）的区别</h2>
+<table>
+<tr><th style="width:14%">项目</th><th style="width:36%">v2 只读</th><th>v3</th></tr>
+<tr><td>能做的事</td><td class="old">读代码、回答问题</td><td>改代码、跑命令、推功能分支、开 PR；高危动作要你确认</td></tr>
+<tr><td>卡片</td><td class="old">正在看 / 看完了 / 没做完</td><td>正在做（显示最近 4 步）/ 做完了（改了什么、测试结果、PR）/ 没做完；确认请求另发一张，带按钮</td></tr>
+<tr><td>接着问</td><td class="old">带上上一次的结论，新开会话</td><td>同一个会话、同一个分支里继续</td></tr>
+<tr><td>并行</td><td class="old">同时跑 3 个，只读所以不会冲突</td><td>同时跑 3 个，各自用独立的 worktree 避免冲突</td></tr>
+<tr><td>停止</td><td class="old">停下，目录没有任何改动</td><td>停下，已做的改动留在任务分支里，不推送</td></tr>
+<tr><td>Codex</td><td class="old"><code>codex exec --sandbox read-only</code></td><td><code>codex app-server</code> + <code>workspace-write</code> + 审批请求</td></tr>
+</table>
+
+<h2>要进 Spec 会话重写的部分</h2>
+<table>
+<tr><th style="width:24%">改动</th><th>说明</th></tr>
+<tr><td>范围和 R6</td><td>从「只读」改成「可写，高危需确认」，加上动作分级表、不做清单和审计记录。IM 账号被盗就等于别人能在你的 Mac 上执行代码，所以「只认本人」「确认只认第一次点击」「超时按不同意处理」都要写成需求。</td></tr>
+<tr><td>R5 任务和卡片</td><td>同时跑 3 个；任务分支和 worktree；确认卡片另发；长按回复在原会话里继续；停止后保留分支。</td></tr>
+<tr><td>Lark 按钮回调</td><td>多订阅 <code>card.action.trigger</code>（长连接，旧桥接在用）。</td></tr>
+<tr><td>钉钉确认</td><td>普通版卡片的按钮回调不支持 Stream 模式：一期用回复「同意 / 不同意」，或者改用要建模板的高级版卡片 <span class="spec">待实测</span>。</td></tr>
+<tr><td>Codex 执行器</td><td>任务 4 从 <code>exec</code> 改成 <code>app-server</code>：锁定版本，对审批、取消、恢复做契约测试。</td></tr>
+<tr><td>公司电脑</td><td>代码签名、固定安装路径，给安全团队的放行说明（PoC 被 SentinelOne 隔离过）。</td></tr>
+</table>
+</main>
+<script>
+const C=(k,title,body,ft,btns)=>`<div class="c2 ${k}"><div class="hd"><i></i>${title}</div><div class="bd">${body}</div>${btns||""}${ft?`<div class="ft">${ft}</div>`:""}</div>`;
+const ST=(done,now)=>`<ul class="steps">${done.map(s=>`<li>${s}</li>`).join("")}${now?`<li class="now">${now}</li>`:""}</ul>`;
+const B=(y,n,done)=>`<div class="btns${done?" done":""}"><span class="${done?"":"y"}">${y}</span><span class="${done?"":"n"}">${n}</span></div>`;
+function P(items,o={}){const dt=o.dt;
+ const chat=items.map(([k,a,b])=>k==="t"?`<div class="time">${a}</div>`:k==="me"?`<div class="me">${b?`<div class="q">${b}</div>`:""}${a}</div>`:k==="bot"?`<div class="bot">${a}</div>`:a).join("");
+ return `<div class="phone${dt?" dt":""}"><div class="scr"><div class="sbar"><span>9:41</span><span>●●●</span></div><div class="chead"><span>‹</span><div class="av">AR</div><div><span class="nm">AgentRelay</span><span class="tg">机器人</span></div><span class="plat">${dt?"钉钉":"Lark"}</span></div><div class="chat">${chat}</div><div class="inp"><div>${dt?"发消息…":"发送给 AgentRelay"}</div></div></div></div>`;}
+const LOCK=(t,m)=>`<div class="phone"><div class="scr"><div class="lock"><div class="tm">${t}</div><div class="dy">12月5日 星期五</div>${m.map(x=>`<div class="nt" style="margin-bottom:8px"><div class="av">AR</div><div><b>AgentRelay</b> <small>· Lark · ${x[0]}</small><div>${x[1]}</div></div></div>`).join("")}</div></div></div>`;
+const F=(row,phone,t,p,spec)=>document.getElementById(row).insertAdjacentHTML("beforeend",`<div class="fig">${phone}<div class="cap"><b>${t}${spec?` <span class="spec">${spec}</span>`:""}</b><p>${p}</p></div></div>`);
+const Q="修一下 payment 回调重复入账的问题，跑通测试后开 PR，然后合进去";
+const RUN=C("run","正在做",ST(["建了分支 <code>ar/14-payment-dedup</code>","读了 payment/ 下的 5 个文件","改了 2 个文件"],"在跑 go test ./payment/..."),'<span>#14 · Codex · 已 3 分钟</span><span>发「停止」可停下</span>');
+const ASK=(done)=>C("act",done?"你同意了 · 14:36":"等你确认",`<div>想把 <b>PR #231</b> 合并到 main</div><div class="cmd">gh pr merge 231 --squash</div><div class="kv"><span>影响</span><span>main 多 1 个提交，CI 已通过</span><span>规则</span><span>合并 PR</span></div>`,done?'<span>#14 · 已继续</span><span></span>':'<span>#14 · 30 分钟内没确认就按不同意处理</span><span></span>',B(done?"已同意":"同意",done?"":"不同意",done));
+const DONE=C("ok","做完了",`<b>修好了回调重复入账，测试全部通过，PR #231 已合并。</b><div class="kv"><span>分支</span><span class="br">ar/14-payment-dedup</span><span>改动</span><span>2 个文件 <span class="plus">+38</span> <span class="minus">−6</span></span><span>测试</span><span>go test ./payment/... 通过（42 个）</span><span>PR</span><span><a>#231 修复回调重复入账</a> · 已合并</span></div>`,'<span>#14 · Codex · 6 分 12 秒</span><span>长按回复可接着做</span>');
+
+F("r1",P([["t","10:03"],["bot",`绑定好了。我可以在你 Mac 上的 <b>my service</b> 里改代码、跑命令、开 PR。<br><br>每个任务在单独的分支里做，不动你正在改的文件。合并、推主分支、发布、删除这类操作，会先发给你确认。<br><br>可以这样说：<ul><li>修一下 payment 回调重复入账，测试通过后开 PR</li><li>跑一遍单测，把失败的修掉</li><li>看下这个报错是哪里引起的：…</li></ul>发出后 1–2 秒内会出现卡片；没出现，说明 Mac 不在线。想停下，发「停止」。`]]),
+ "A · 第一次使用","说清能做什么、改动放在哪、什么时候会问你。");
+F("r1",P([["t","14:30"],["me",Q],["x",RUN]]),
+ "B · 正在做","卡片只显示最近 4 步，用人话写。分支名放在第一步，说明改动在哪里。");
+F("r1",P([["t","14:30"],["me",Q],["x",C("run","等你确认 ↓",ST(["改了 2 个文件，测试通过（42 个）","推送分支，开了 PR #231"],"准备合并 PR #231，等你确认"),'<span>#14 · 已 5 分钟</span><span></span>')],["t","14:35"],["x",ASK(false)]]),
+ "C · 要合并了：另发一张确认卡","任务卡片停在「等你确认」，同时另发一张确认卡，手机会响。只认第一次点击，点完按钮立即变灰。");
+F("r1",LOCK("14:35",[["现在","#14 等你确认：想把 PR #231 合并到 main"]]),
+ "D · 锁屏时收到确认请求","通知里直接写要做什么，解锁后点进去就是确认卡。");
+
+F("r2",P([["t","14:35"],["x",ASK(true)],["x",DONE]]),
+ "E · 点同意，做完","确认卡变灰，写明谁在几点同意的；任务卡片继续，最后变成结果：做了什么、改动、测试、PR。超过 1 分钟的任务完成时另发一行提醒（这里省略）。");
+F("r2",P([["t","14:41"],["x",C("ok","没合并",`<b>修好了，测试通过，PR #231 已开，但没有合并。</b><div>你点了「不同意」。PR 保留着，可以回到电脑自己合，或者长按这张卡片回复「合并」。</div>`,'<span>#14 · 6 分钟</span><span>长按回复可接着做</span>')]]),
+ "F · 点了不同意 / 超时没确认","AI 跳过这一步，其余工作照常交付。30 分钟没确认，按不同意处理。");
+F("r2",P([["t","14:50"],["me","重试次数也加个上限，最多 3 次","回复 #14 做完了：修好了回调重复入账…"],["x",C("run","正在做",`<div class="ctx">在 #14 的会话里继续 · 同一个分支</div>`+ST(["改了 payment/retry.go"],"在跑 go test ./payment/..."),'<span>#14 · 已 40 秒</span><span>发「停止」可停下</span>')]]),
+ "G · 长按回复，接着做","AI 记得刚才的上下文，在同一个分支上继续改。直接发新消息，就是一个全新的任务。");
+F("r2",P([["t","15:10"],["x",C("run","正在做",'<div>#15 · 升级 Go 到 1.27，修编译错误</div>','<span>Kiro · 已 4 分钟</span><span></span>')],["x",C("run","正在做",'<div>#16 · 给 order 状态机补单测</div>','<span>Codex · 已 2 分钟</span><span></span>')],["x",C("run","正在做",'<div>#17 · 看下 webhook 签名校验</div>','<span>Kiro · 已 30 秒</span><span></span>')],["me","停止"],["bot","好，#17 已停下。改动留在分支 ar/17-webhook 里，没有推送。<br>还在跑：#15、#16。"]]),
+ "H · 同时跑几个，发「停止」","最多同时 3 个，各用各的分支。「停止」停最近发的那个，回复里说明改动留在哪、还有哪些在跑。要停指定的任务，长按它的卡片回复「停止」。");
+
+F("r3",P([["t","14:35"],["x",C("act","等你确认",`<div>想把 <b>PR #231</b> 合并到 main</div><div class="cmd">gh pr merge 231 --squash</div><div class="kv"><span>影响</span><span>main 多 1 个提交，CI 已通过</span><span>规则</span><span>合并 PR</span></div><div class="why">长按这张卡片回复「同意」或「不同意」</div>`,'<span>#14 · 30 分钟内没确认就按不同意处理</span><span></span>')],["me","同意","回复 等你确认：想把 PR #231 合并到 main"],["bot","好，已同意，#14 继续。"]],{dt:true}),
+ "I · 钉钉：回复确认","普通版卡片的按钮回调不支持 Stream 模式，所以一期在钉钉上回复文字确认。如果拿不到被引用的消息，就退回「同意 #14」。","待实测");
+F("r3",P([["t","16:10"],["me","把 cron 任务迁移到新的调度器"],["x",C("act","需要你回到电脑前",`<div>Mac 上的 Codex 登录过期了，这个任务没开始。</div><div>回到电脑后，在终端运行 <code>agentrelay setup</code> 重新登录，然后重新发送。</div>`,'<span>#19</span><span></span>')],["t","16:25"],["me","再看下日志模块"],["bot","Codex 登录还没恢复，这条也处理不了。回到电脑后运行 agentrelay setup。"]]),
+ "J · 手机上解决不了","只有必须回电脑时才用这张卡片，写明要做哪一步。恢复之前再发消息，只回一句话。");
+F("r3",P([["t","15:40"],["me","帮助"],["bot","直接说要做什么就行，我在 my service 里干活。<br>· 每个任务一个分支，不动你正在改的文件<br>· 合并、推主分支、发布、删除前会问你<br>· 发「停止」：停下最近一个<br>· 长按卡片回复：接着做 / 停下这个<br>· 发出后没出卡片：Mac 不在线"],["t","16:02"],["me","把 ~/.ssh/config 里的跳板机地址改一下"],["bot","这个我不能做：~/.ssh 是凭据位置，任何情况下都不碰。需要的话请在电脑上自己改。"]]),
+ "K · 「帮助」和不做的事","命中「不做」清单时直接说明原因，不发确认卡，因为这类动作确认了也不会做。");
+</script></body></html>
