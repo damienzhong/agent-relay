@@ -2,6 +2,7 @@ package policy
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -377,46 +378,113 @@ func (e *eval) gitRules(sub string, args []arg, t string, ours bool, cx cmdCtx) 
 	}
 }
 
-// gitPush: pushing to a remote is Ask; pushing into the local repository's
-// default branch (git push . x:main) is Deny.
+// remoteName is what git push accepts as the name of a configured remote:
+// no URL scheme, no host:path, no leading "/", "." or "~".
+var remoteName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]{0,63}$`)
+
+func localRepo(s string) bool {
+	return s == "." || s == ".." || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "./") ||
+		strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~") || strings.HasPrefix(s, "file://")
+}
+
+// gitPush grades git push.
+//
+// A plain workspace task has no task branch: every push is Deny. In a git
+// workspace task an approved push is performed by PushProxy, which only
+// pushes the task branch to the remote of the same name and never runs the
+// executor's own command (design「代为推送和开 PR」). So:
+//   - writing the remote's default branch (destination, + or --force onto
+//     it, --delete of it, matching or wildcard refspecs, --all, --branches,
+//     --mirror) is Deny, without a card;
+//   - a repository given as a URL, a path or a variable cannot be proxied
+//     and must not run as written: Deny;
+//   - everything else is Ask, proxied, with the remote named in the
+//     command ("origin" when none is written).
 func (e *eval) gitPush(args []arg, t string, cx cmdCtx, ours bool) {
-	e.hit(Ask, RulePush, t)
+	if e.p.env.WorkspaceKind == WorkspacePlain {
+		e.hit(Deny, RulePushPlain, t)
+		return
+	}
 	p := parseArgs(args, "--repo -o --push-option --receive-pack --exec")
-	remote, ok := p.word(0)
-	if !ok {
-		if len(p.pos) > 0 {
-			e.hit(Ask, RuleUndecidable, t)
+	repo, explicit, refs := arg{s: "origin", lit: true}, false, p.pos
+	if len(p.pos) > 0 {
+		repo, explicit, refs = p.pos[0], true, p.pos[1:]
+	} else if v := p.val("--repo"); len(v) > 0 {
+		repo, explicit = v[len(v)-1], true
+	}
+	switch {
+	case !repo.lit:
+		e.hit(Deny, RulePushTarget, t)
+		return
+	case localRepo(repo.s):
+		e.localPush(repo.s, refs, p, t, cx, ours)
+		e.hit(Deny, RulePushTarget, t)
+		return
+	case !remoteName.MatchString(repo.s) || strings.Contains(repo.s, ".."):
+		e.hit(Deny, RulePushTarget, t)
+		return
+	}
+	if p.has("--all", "--branches", "--mirror") {
+		e.hit(Deny, RulePushDefault, t)
+	}
+	for _, r := range refs {
+		// A refspec that is not a literal may name any branch, but PushProxy
+		// ignores the command's refspecs, so it is proxied like the rest.
+		if r.lit && e.writesDefault(r.s) {
+			e.hit(Deny, RulePushDefault, t)
 		}
-		return
 	}
-	local := remote == "." || strings.HasPrefix(remote, "/") || strings.HasPrefix(remote, "./") ||
-		strings.HasPrefix(remote, "../") || strings.HasPrefix(remote, "~") || strings.HasPrefix(remote, "file://")
-	if !local {
-		return
-	}
-	if remote != "." {
+	e.proxyHit(ProxyPush, repo.s, explicit, t)
+}
+
+// localPush keeps the rule for pushing into a repository on disk: into the
+// default branch of the task's repository (git push . x:main) is Deny.
+func (e *eval) localPush(repo string, refs []arg, p parsed, t string, cx cmdCtx, ours bool) {
+	if repo != "." {
 		// Another repository on disk: only ours if it is the workspace or the copy.
-		abs, ok := e.p.expand(strings.TrimPrefix(remote, "file://"), cx.st.cwd)
+		abs, ok := e.p.expand(strings.TrimPrefix(repo, "file://"), cx.st.cwd)
 		l := locUnknown
 		if ok {
 			l = e.dirLoc(filepath.Clean(abs))
 		}
 		ours = l == locCopy || l == locWorkspace || l == locUnknown
 	}
-	if p.has("--all", "--mirror", "--branches") && ours {
+	if !ours {
+		return
+	}
+	if p.has("--all", "--mirror", "--branches") {
 		e.hit(Deny, RuleDefaultBranch, t)
 	}
-	for _, r := range p.pos[1:] {
-		if !r.lit {
-			e.hit(Ask, RuleUndecidable, t)
-			continue
-		}
-		dst := r.s
-		if _, d, ok := strings.Cut(r.s, ":"); ok {
-			dst = d
-		}
-		if e.isDefaultRef(dst) && ours {
+	for _, r := range refs {
+		if r.lit && e.writesDefault(r.s) {
 			e.hit(Deny, RuleDefaultBranch, t)
 		}
 	}
+}
+
+// writesDefault reports whether one push refspec can write the default
+// branch: its destination ("x:main", "+x:main", ":main", "main") names it,
+// it is the matching refspec ":", or its wildcard covers it.
+func (e *eval) writesDefault(refspec string) bool {
+	r := strings.TrimPrefix(refspec, "+")
+	if r == ":" {
+		return true // matching: every branch both sides have
+	}
+	src, dst, ok := strings.Cut(r, ":")
+	if !ok || dst == "" {
+		dst = src
+	}
+	if e.isDefaultRef(dst) {
+		return true
+	}
+	before, after, wild := strings.Cut(dst, "*")
+	if d := e.p.env.DefaultBranch; wild && d != "" {
+		for _, full := range []string{d, "refs/heads/" + d, "heads/" + d} {
+			if len(full) >= len(before)+len(after) &&
+				strings.EqualFold(full[:len(before)], before) && strings.EqualFold(full[len(full)-len(after):], after) {
+				return true
+			}
+		}
+	}
+	return false
 }

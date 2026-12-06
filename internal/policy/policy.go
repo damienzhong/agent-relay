@@ -74,7 +74,28 @@ type Decision struct {
 	Level  Level
 	Rule   string // stable rule ID, see the Rule* constants
 	Target string // redacted: path category or "program subcommand"
+
+	// Proxy marks an Ask that AgentRelay performs itself, outside the
+	// sandbox, once the owner approves or the round is already approved
+	// (PushProxy, R5.13). The executor's own command never runs: the Kiro
+	// hook blocks it and Codex gets decline. Proxy is only set together
+	// with Level Ask and Rule RulePush; other RulePush decisions (gh api,
+	// gh pr comment, ...) run in the sandbox like any approved Ask.
+	Proxy     bool
+	ProxyKind ProxyKind // with Proxy: push, or pr (push the task branch, then open a PR)
+	// Remote is the remote named in the command ("origin" when none is
+	// written), set with Proxy. It is a syntactically valid remote name;
+	// PushProxy still has to check that the repository has it configured.
+	Remote string
 }
+
+// ProxyKind is what PushProxy performs for an approved Proxy decision.
+type ProxyKind string
+
+const (
+	ProxyPush ProxyKind = "push" // git push <remote> refs/heads/<task branch>:refs/heads/<task branch>
+	ProxyPR   ProxyKind = "pr"   // the same push, then gh pr create --base <default branch>
+)
 
 // Stable rule IDs used in audit records. Do not rename.
 const (
@@ -92,6 +113,21 @@ const (
 	RuleUndecidable   = "ask.undecidable"
 	RulePrivilege     = "ask.privilege"
 	RuleDefault       = "allow.default"
+
+	// Added with the v4 rule table (task 3).
+
+	// RulePushDefault: git push that writes the remote's default branch
+	// (refspec destination, + or --force onto it, --delete of it, a
+	// matching or wildcard refspec covering it, --all, --branches,
+	// --mirror), and gh pr merge / glab mr merge.
+	RulePushDefault = "deny.push-default"
+	// RulePushPlain: git push, gh pr create and glab mr create in a plain
+	// workspace task, which has no task branch.
+	RulePushPlain = "deny.push-plain"
+	// RulePushTarget: git push whose repository is a URL, a local path or
+	// not a literal. PushProxy only pushes to a configured remote name, and
+	// the executor's own push must not run.
+	RulePushTarget = "deny.push-target"
 )
 
 var ruleTitles = map[string]string{
@@ -100,6 +136,9 @@ var ruleTitles = map[string]string{
 	RuleSandboxBypass: "关闭沙箱或跳过审批",
 	RuleDefaultBranch: "合并到默认分支",
 	RuleWorkspace:     "改动工作目录",
+	RulePushDefault:   "推送或改写默认分支",
+	RulePushPlain:     "普通文件夹任务里的推送和 PR",
+	RulePushTarget:    "推送目标不是远端名",
 	RulePush:          "推送和 PR",
 	RuleDeploy:        "发布、部署、改服务器或集群",
 	RuleDataWrite:     "写数据",

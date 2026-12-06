@@ -40,6 +40,23 @@ func (e *eval) forge(prog string, rest []arg, _ cmdCtx) {
 		if s2 != "clone" && !readVerbs[s2] {
 			e.hit(Ask, RulePush, t)
 		}
+	case "pr", "mr":
+		switch {
+		case s2 == "create" || s2 == "new":
+			if e.p.env.WorkspaceKind == WorkspacePlain {
+				e.hit(Deny, RulePushPlain, t)
+				return
+			}
+			// PushProxy pushes the task branch and opens the PR against the
+			// default branch; the command's own flags are not used.
+			e.proxyHit(ProxyPR, "origin", false, t)
+		case s2 == "merge":
+			// Merging writes the PR's base branch on the remote, normally
+			// the default branch: AI merging into the default branch.
+			e.hit(Deny, RulePushDefault, t)
+		case !readVerbs[s2]:
+			e.hit(Ask, RulePush, t)
+		}
 	default:
 		if !readVerbs[s2] {
 			e.hit(Ask, RulePush, t)

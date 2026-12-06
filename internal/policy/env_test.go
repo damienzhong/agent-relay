@@ -75,6 +75,14 @@ func TestRuleTablePlain(t *testing.T) {
 		// The owner's .git copied along with the folder: only the copy changes,
 		// and PutBack never writes .git back.
 		{name: "ws miss git in copy", in: "git checkout main && git commit -am x", want: Allow},
+		// 不做 · 推送或改写默认分支：plain 工作区任务里的推送和开 PR
+		{name: "plain push", in: "git push origin HEAD:feature", want: Deny, rule: RulePushPlain},
+		{name: "plain bare push", in: "git push", want: Deny, rule: RulePushPlain},
+		{name: "plain gh pr create", in: "gh pr create --fill", want: Deny, rule: RulePushPlain},
+		{name: "plain glab mr create", in: "glab mr create --fill", want: Deny, rule: RulePushPlain},
+		{name: "plain push in chain", in: "go test ./... && git push", want: Deny, rule: RulePushPlain},
+		{name: "plain push miss pr view", in: "gh pr view 3", want: Allow},
+		{name: "plain push miss fetch", in: "git fetch origin", want: Allow},
 		// 先问你 · 副本以外的写入
 		{name: "out other workspace", kind: W, in: "{otherws}/x", want: Ask, rule: RuleOutsideWrite},
 		{name: "out miss tmp", kind: W, in: "{tmp}/x", want: Allow},

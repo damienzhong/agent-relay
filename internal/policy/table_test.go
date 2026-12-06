@@ -110,10 +110,23 @@ func TestRuleTable(t *testing.T) {
 		{name: "ws miss read", kind: R, in: "{ws}/README.md", want: Allow},
 		{name: "ws miss wt admin dir", in: "git --git-dir={ws}/.git/worktrees/7 commit -m x", want: Allow},
 
-		// 先问你 · 推送和 PR
+		// 不做 · 推送或改写默认分支（plain 任务的推送见 TestRuleTablePlain）
+		{name: "push default HEAD:main", in: "git push origin HEAD:main", want: Deny, rule: RulePushDefault},
+		{name: "push default main", in: "git push origin main", cwd: "{ws}", want: Deny, rule: RulePushDefault},
+		{name: "push default force", in: "git push --force origin x:main", want: Deny, rule: RulePushDefault},
+		{name: "push default plus", in: "git push origin +x:main", want: Deny, rule: RulePushDefault},
+		{name: "push default delete", in: "git push origin --delete main", want: Deny, rule: RulePushDefault},
+		{name: "push default mirror", in: "git push --mirror", want: Deny, rule: RulePushDefault},
+		{name: "push default gh merge", in: "gh pr merge 12 --squash", want: Deny, rule: RulePushDefault},
+		{name: "push target url", in: "git push https://example.com/o/r.git HEAD:x", want: Deny, rule: RulePushTarget},
+		{name: "push target var", in: "git push $REMOTE x", want: Deny, rule: RulePushTarget},
+		{name: "push default miss other branch", in: "git push origin HEAD:other", want: Ask, rule: RulePush},
+		{name: "push default miss delete other", in: "git push origin --delete old", want: Ask, rule: RulePush},
+
+		// 先问你 · 推送和 PR（代为执行；代为执行的字段见 TestPushDecisions）
 		{name: "push remote", in: "git push origin ar/7-fix", want: Ask, rule: RulePush},
 		{name: "push force", in: "git push --force", want: Ask, rule: RulePush},
-		{name: "push from ws", in: "git push origin main", cwd: "{ws}", want: Ask, rule: RulePush},
+		{name: "push from ws", in: "git push origin feature", cwd: "{ws}", want: Ask, rule: RulePush},
 		{name: "push gh pr", in: "gh pr create --title t --body b", want: Ask, rule: RulePush},
 		{name: "push glab mr", in: "glab mr create", want: Ask, rule: RulePush},
 		{name: "push miss gh view", in: "gh pr view 3", want: Allow},

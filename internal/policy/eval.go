@@ -8,6 +8,9 @@ type eval struct {
 	cwd  string // starting directory; "" when unknown
 	best Decision
 	any  bool
+
+	proxy         *Decision // the push or PR an Ask result is performed as
+	proxyExplicit bool      // proxy.Remote was written in the command
 }
 
 func (p *Policy) newEval(cwd string) *eval {
@@ -31,9 +34,36 @@ func (e *eval) hit(l Level, rule, target string) {
 	}
 }
 
+// proxyHit records a push or PR that PushProxy performs once approved.
+// explicit is false for the implicit "origin" (no remote in the command, or
+// gh pr create): a remote written in a git push of the same command wins.
+// A PR includes the push, so push and PR in one command make a PR.
+func (e *eval) proxyHit(kind ProxyKind, remote string, explicit bool, target string) {
+	switch {
+	case e.proxy == nil:
+		e.proxy = &Decision{Level: Ask, Rule: RulePush, Target: target, Proxy: true, ProxyKind: kind, Remote: remote}
+		e.proxyExplicit = explicit
+	default:
+		if kind == ProxyPR && e.proxy.ProxyKind != ProxyPR {
+			e.proxy.ProxyKind, e.proxy.Target = ProxyPR, target
+		}
+		if explicit && !e.proxyExplicit {
+			e.proxy.Remote, e.proxyExplicit = remote, true
+		}
+	}
+	e.hit(Ask, RulePush, target)
+}
+
+// result is the strictest hit. When that is Ask and the command contains a
+// proxied push or PR, the decision is the proxied action even if another
+// Ask rule matched first: the executor's command never runs then, so none
+// of its other parts run either.
 func (e *eval) result() Decision {
 	if !e.any {
 		return Decision{Level: Allow, Rule: RuleDefault}
+	}
+	if e.best.Level == Ask && e.proxy != nil {
+		return *e.proxy
 	}
 	return e.best
 }
