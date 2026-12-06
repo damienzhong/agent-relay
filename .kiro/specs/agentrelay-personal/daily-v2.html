@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AgentRelay 一期 · 日常交互 v2</title><style>
+:root{--ink:#16181D;--mu:#5F6672;--ln:#E2E5EA;--ac:#2F6BFF;--ok:#1F9D57;--wa:#B36A00;--req:#E8590C;--dt:#0089FF}
+*{box-sizing:border-box}
+body{margin:0;background:#F4F5F7;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+code{font-family:"SF Mono",Menlo,monospace}
+main{max-width:1480px;margin:0 auto;padding:40px 28px 80px}
+.kick{color:var(--ac);font-weight:600;font-size:14px}
+h1{font-size:30px;margin:4px 0 6px}
+.lead{color:var(--mu);max-width:1060px;margin:0 0 20px}
+h2{font-size:22px;margin:44px 0 4px}
+.sub{color:var(--mu);font-size:14px;margin:0 0 18px;max-width:1060px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.pr{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px 18px}
+.pr b{display:block;font-size:15.5px;margin-bottom:4px}
+.pr p{margin:0;color:var(--mu);font-size:13.5px}
+.pr .n{color:var(--ac);font-weight:700;margin-right:6px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--ln);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--ln);font-size:13.5px;vertical-align:top}
+th{background:#FAFBFC;color:var(--mu);font-size:12.5px}
+td.old{color:#8A909A}
+.spec{font-size:11px;color:var(--req);border:1px dashed var(--req);border-radius:4px;padding:0 6px;font-weight:600;white-space:nowrap}
+.row{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}
+.fig{display:flex;flex-direction:column;gap:10px;width:330px}
+.cap b{display:block;font-size:15px}.cap p{margin:2px 0;color:var(--mu);font-size:13px}
+.phone{width:330px;height:690px;border-radius:44px;background:#111;padding:10px;box-shadow:0 14px 40px #0000002e}
+.scr{width:100%;height:100%;border-radius:35px;overflow:hidden;display:flex;flex-direction:column;background:#F2F3F5}
+.sbar{height:38px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:13px;font-weight:600;background:#fff}
+.chead{height:50px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #E8E9EC}
+.av{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;flex:none}
+.nm{font-weight:600;font-size:14.5px}.tg{font-size:10.5px;color:var(--ac);background:#EEF3FF;padding:0 5px;border-radius:3px;margin-left:4px}
+.plat{margin-left:auto;font-size:11px;color:#999}
+.dt .chead,.dt .sbar{background:var(--dt);color:#fff;border:0}.dt .plat{color:#D6ECFF}.dt .tg{background:#ffffff33;color:#fff}
+.chat{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:9px;justify-content:flex-end}
+.time{align-self:center;font-size:11px;color:#999}
+.me{align-self:flex-end;max-width:80%;background:#D4E3FF;padding:8px 11px;border-radius:10px 2px 10px 10px;font-size:13.5px}
+.dt .me{background:#1B8CFF;color:#fff}
+.q{font-size:11.5px;color:#6B7280;border-left:2px solid #9AA6BF;padding-left:6px;margin-bottom:4px}
+.dt .q{color:#E0EEFF;border-color:#BFDDFF}
+.bot{align-self:flex-start;max-width:88%;background:#fff;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:13.5px}
+.bot ul{margin:4px 0;padding-left:16px}
+.inp{height:54px;flex:none;background:#fff;border-top:1px solid #E8E9EC;display:flex;align-items:center;padding:0 12px}
+.inp div{flex:1;height:34px;border-radius:8px;background:#F2F3F5;font-size:12.5px;color:#aaa;display:flex;align-items:center;padding:0 10px}
+.c2{align-self:flex-start;width:278px;background:#fff;border-radius:10px;border:1px solid #E6E8EB;overflow:hidden;font-size:13px;box-shadow:0 1px 2px #0000000f}
+.c2 .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:600;font-size:14px}
+.c2 .hd i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.c2.run .hd{background:#EEF3FF;color:var(--ac)}
+.c2.ok .hd{background:#E8F6EE;color:var(--ok)}
+.c2.no .hd{background:#F2F3F5;color:var(--mu)}
+.c2.act .hd{background:#FFF4E0;color:var(--wa)}
+.c2 .bd{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.c2 .bd b{font-size:13.5px}
+.c2 ol{margin:0;padding-left:18px}.c2 li{margin:3px 0}
+.c2 code{font-size:11px;background:#F2F3F5;border-radius:3px;padding:0 4px;color:#444}
+.c2 .ctx{font-size:11.5px;color:#8A909A;border-left:2px solid #C9CED6;padding-left:6px}
+.c2 .ft{padding:7px 12px;border-top:1px solid #F0F1F3;color:#8A909A;font-size:11.5px;display:flex;justify-content:space-between;gap:8px}
+.lock{flex:1;background:linear-gradient(160deg,#25324F,#4A3D63 55%,#1B2233);display:flex;flex-direction:column;align-items:center;padding-top:44px;color:#fff}
+.lock .tm{font-size:64px;font-weight:300;line-height:1}
+.lock .dy{font-size:14px;opacity:.85;margin:6px 0 34px}
+.nt{width:92%;background:#ffffffd9;color:#111;border-radius:16px;padding:10px 12px;display:flex;gap:10px;font-size:13px}
+.nt .av{width:34px;height:34px}
+.nt small{color:#666;font-size:11.5px}
+</style></head><body>
+<main>
+<div class="kick">AgentRelay 一期 · 日常交互 v2（方案稿）</div>
+<h1>手机上只需要知道两件事：发问题，发「停止」</h1>
+<p class="lead">这一版只改配置完成之后的日常使用，Lark 和钉钉相同。上一版的问题是卡片和回复用的是工程语言（执行器、线路、doctor、任务编号），出错时让人在手机上做只能在电脑上做的事，用户追问也接不上。标 <span class="spec">需改 specs</span> 的地方要你确认后先改文档。</p>
+
+<div class="grid3">
+ <div class="pr"><b><span class="n">1</span>发出就有回应</b><p>1–2 秒内出现卡片。没出现就是 Mac 不在线（合盖、睡眠、断网），欢迎语里提前说清楚。</p></div>
+ <div class="pr"><b><span class="n">2</span>只记一个词</b><p>「停止」停掉最近发的那个任务，不用记编号。要停别的，就长按那张卡片回复「停止」。</p></div>
+ <div class="pr"><b><span class="n">3</span>卡片只有三种样子</b><p>正在看 / 看完了 / 没做完。还有一种橙色的「需要你回到电脑前」，只在手机上解决不了时出现。</p></div>
+ <div class="pr"><b><span class="n">4</span>结论先行，适合手机读</b><p>先一句结论，再列最多 5 点，每点带文件位置，最后一句建议。不放进度条，不放执行器名称。</p></div>
+ <div class="pr"><b><span class="n">5</span>该提醒才提醒</b><p>你还盯着的快任务不另发消息。超过 1 分钟的任务完成时，另发一行带结论的消息，锁屏通知里就能看到答案。</p></div>
+ <div class="pr"><b><span class="n">6</span>能接着问</b><p>长按结果卡片回复，就能接着问。新任务会带上上一个问题和它的结论，不用把背景再讲一遍。<span class="spec">需改 specs</span></p></div>
+</div>
+
+<h2>场景</h2>
+<p class="sub">以 Lark 为例，钉钉的区别见最后一组。卡片和消息文案都是可以直接用的初稿。</p>
+<div class="row" id="r1"></div>
+<div class="row" id="r2" style="margin-top:28px"></div>
+<div class="row" id="r3" style="margin-top:28px"></div>
+
+<h2>和上一版的区别</h2>
+<table>
+<tr><th style="width:12%">项目</th><th style="width:36%">上一版</th><th>v2</th></tr>
+<tr><td>卡片</td><td class="old">12 种样式，标题是状态名（排队中、已中断、线路不可用…）</td><td>3 种样式加 1 种强调样式，标题说人话；排队、执行、正在停止都算「正在看」，只是文案不同</td></tr>
+<tr><td>进度</td><td class="old">进度条、已读文件数、10 分钟上限</td><td>正在看哪些文件、已经用了多久；没有真实进度，就不放进度条</td></tr>
+<tr><td>结果</td><td class="old">结论加列表，末尾写执行器和用时</td><td>一句结论，最多 5 点并带 <code>文件:行号</code>，一句建议；末尾标注「只读，没改文件」</td></tr>
+<tr><td>停止</td><td class="old">「停止 T-0014」，要记编号</td><td>「停止」停最近一个；长按卡片回复「停止」停指定的那个；机器人回一句确认 <span class="spec">需改 specs</span></td></tr>
+<tr><td>完成提醒</td><td class="old">每次都另发一条「已完成，见上方卡片」</td><td>超过 1 分钟的任务才发，消息里直接写结论</td></tr>
+<tr><td>追问</td><td class="old">不支持，追问会被当成一个全新的问题</td><td>长按结果卡片回复，带上原问题和结论；仍然新开会话，不是会话续接 <span class="spec">需改 specs</span></td></tr>
+<tr><td>出错</td><td class="old">「在 Mac 上运行 agentrelay doctor」</td><td>说清手机上能不能解决。能就给做法（比如缩小范围）；不能就说明要回电脑做什么，期间再发消息直接回一句</td></tr>
+<tr><td>第一次使用</td><td class="old">绑定完成后发一段使用说明</td><td>用你授权目录里真实的目录名举 3 个例子，并说明「没反应 = Mac 不在线」</td></tr>
+</table>
+
+<h2>需要你确认的 specs 改动</h2>
+<table>
+<tr><th style="width:24%">改动</th><th style="width:12%">涉及</th><th>说明和代价</th></tr>
+<tr><td>引用回复接着问</td><td>R5.1</td><td>新任务的输入里带上被引用任务的问题和结论摘要，仍然新开会话。方案 v2 把「续聊」放在后续版本，这一条只提前做最轻的一部分。代价：结论摘要会进入下一个任务的输入，但本来就是要发给用户看的内容。钉钉的消息回调里能不能拿到被引用的消息，需要实测。</td></tr>
+<tr><td>「停止」不带编号</td><td>R5.3</td><td>默认停这个私聊里最近发起、还没结束的任务；长按卡片回复「停止」可以停指定任务；「停止 #14」继续支持。钉钉的引用同样待实测。</td></tr>
+<tr><td>长任务完成时另发一行</td><td>R5.2 R5.4</td><td>Lark 原地更新卡片不推送通知（旧桥接实测）。只有超过 1 分钟的任务才发，内容和卡片结论第一句相同，同样经过脱敏和限长。</td></tr>
+<tr><td>欢迎语举例用真实目录名</td><td>R6 数据边界</td><td>授权目录的顶层目录名（如 auth、payment）会发到 IM。要在配置时的数据去向说明里补一句；不想发的话，改用通用例句。</td></tr>
+</table>
+</main>
+<script>
+const C=(k,title,body,ft)=>`<div class="c2 ${k}"><div class="hd"><i></i>${title}</div><div class="bd">${body}</div>${ft?`<div class="ft">${ft}</div>`:""}</div>`;
+const RUN_FT='<span>#14 · 已用 40 秒</span><span>发「停止」可停下</span>';
+const DONE=(id,t)=>C("ok","看完了",`<b>登录流程有 2 处下游调用没设超时。</b><ol><li>调身份服务用的是默认 HTTP 客户端 <code>auth/client.go:31</code></li><li>刷新 token 的重试没有总时长上限 <code>auth/refresh.go:58</code></li></ol><div>建议：统一用带超时的客户端，重试加总时长上限。</div>`,`<span>#${id} · ${t} · 只读，没改文件</span><span>长按回复可接着问</span>`);
+function P(items,o={}){const dt=o.dt;
+ const chat=items.map(([k,a,b])=>k==="t"?`<div class="time">${a}</div>`:k==="me"?`<div class="me">${b?`<div class="q">${b}</div>`:""}${a}</div>`:k==="bot"?`<div class="bot">${a}</div>`:a).join("");
+ return `<div class="phone${dt?" dt":""}"><div class="scr"><div class="sbar"><span>9:41</span><span>●●●</span></div><div class="chead"><span>‹</span><div class="av">AR</div><div><span class="nm">AgentRelay</span><span class="tg">机器人</span></div><span class="plat">${dt?"钉钉":"Lark"}</span></div><div class="chat">${chat}</div><div class="inp"><div>${dt?"发消息…":"发送给 AgentRelay"}</div></div></div></div>`;}
+const LOCK=`<div class="phone"><div class="scr"><div class="lock"><div class="tm">9:47</div><div class="dy">12月5日 星期五</div><div class="nt"><div class="av">AR</div><div><b>AgentRelay</b> <small>· Lark · 现在</small><div>#14 看完了：登录流程有 2 处下游调用没设超时。</div></div></div></div></div></div>`;
+const F=(row,phone,t,p,spec)=>document.getElementById(row).insertAdjacentHTML("beforeend",`<div class="fig">${phone}<div class="cap"><b>${t}${spec?' <span class="spec">需改 specs</span>':""}</b><p>${p}</p></div></div>`);
+
+F("r1",P([["t","10:03"],["bot",`绑定好了。我能<b>只读</b>地看你 Mac 上的 <b>my service</b>，回答关于代码的问题，不会改文件，也不会运行命令。<br><br>可以这样问：<ul><li>auth 的登录流程是怎样的？</li><li>payment 回调哪里可能重复入账？</li><li>贴一段报错，问可能是哪里引起的</li></ul>发出后 1–2 秒内会出现一张卡片。没出现，说明 Mac 不在线（合盖或断网）。<br>想停下，发「停止」。`]]),
+ "A · 第一次使用","验通后机器人发这一条。例子用授权目录里真实的目录名。说明里只教两件事：怎么判断 Mac 不在线、怎么停下。",true);
+F("r1",P([["t","14:29"],["me","帮我看下 auth 模块的登录流程，有没有漏掉超时处理"],["x",C("run","正在看代码",`<div>在看 <code>auth/</code> 下的 6 个文件：login.go、session.go、client.go…</div>`,RUN_FT)]]),
+ "B · 发出问题，立刻出卡片","卡片回复在问题下面。进度只写正在看什么、用了多久，每 20 秒左右更新一次。");
+F("r1",P([["t","14:29"],["me","帮我看下 auth 模块的登录流程，有没有漏掉超时处理"],["x",DONE(14,"2 分 48 秒")]]),
+ "C · 看完了","同一张卡片原地变成结果：一句结论，几点依据（带文件位置），一句建议。你一直看着手机，就不再另发消息。");
+F("r1",LOCK,"D · 锁屏时完成","任务跑了超过 1 分钟，你多半已经锁屏或切走了。完成时另发一行，结论直接写在通知里，不用解锁就知道答案。",true);
+
+F("r2",P([["t","14:33"],["me","第 1 点改成什么样比较好？","回复 #14 看完了：登录流程有 2 处…"],["x",C("run","正在看代码",`<div class="ctx">接着 #14：已带上原问题和结论</div><div>在看 <code>auth/client.go</code> 和调用它的 3 个文件</div>`,'<span>#15 · 已用 12 秒</span><span>发「停止」可停下</span>')]]),
+ "E · 长按卡片回复，接着问","不用重新讲背景。卡片顶部写明带上了哪一个任务。直接发新消息（不引用）就是全新的问题。",true);
+F("r2",P([["t","14:40"],["me","梳理 order 状态机的流转"],["x",C("run","正在看代码",`<div>在看 <code>order/</code> 下的 4 个文件</div>`,'<span>#16 · 已用 30 秒</span><span>发「停止」可停下</span>')],["me","顺便看下 webhook 签名校验"],["x",C("run","排队中",`<div>前面还有 1 个（#16），轮到后开始，最多等 5 分钟。</div>`,'<span>#17</span><span>发「停止」可取消</span>')]]),
+ "F · 连着问两个","两个渠道共用一个执行槽，后发的排队。排队也用蓝色卡片，只是标题和说明不同。");
+F("r2",P([["t","14:40"],["me","梳理 order 状态机的流转"],["x",C("no","已停下",`<div>按你的要求停下了，没有改动任何文件。</div>`,'<span>#16 · 用了 50 秒</span><span></span>')],["me","停止"],["bot","好，#16 已停下。"]]),
+ "G · 发「停止」","停掉这个私聊里最近发的、还没结束的任务，然后回一句确认，因为卡片可能已经被新消息顶到上面去了。要停别的任务，就长按那张卡片回复「停止」。",true);
+F("r2",P([["t","15:02"],["me","把整个仓库的依赖关系都梳理一遍"],["x",C("no","没做完",`<div>10 分钟内没看完，已经停下。</div><div>可以把范围缩小，比如只问 <code>payment/</code> 或某一个文件。</div>`,'<span>#18 · 10 分钟</span><span></span>')]]),
+ "H · 没做完：手机上就能解决","超时、排队太久、Mac 重启导致中断都用灰色卡片：一句原因，一句现在可以怎么做。不会自动重试。");
+
+F("r3",P([["t","16:10"],["me","看下 config 的加载顺序"],["x",C("act","需要你回到电脑前",`<div>Mac 上的 Kiro 登录过期了，这个问题没能处理。</div><div>回到电脑后，在终端运行 <code>agentrelay setup</code> 重新登录，然后重新发送。</div>`,'<span>#19</span><span></span>')],["t","16:25"],["me","再看下日志模块"],["bot","Kiro 登录还没恢复，这条也处理不了。回到电脑后运行 agentrelay setup。"]]),
+ "I · 没做完：要回电脑才能解决","只有手机上解决不了时才用橙色卡片，写明回电脑后做哪一步。恢复之前再发消息，只回一句，不再生成卡片。");
+F("r3",P([["t","13:31"],["me","看下 config 的加载顺序"],["bot","⏸ 已暂停接单，这条不会处理。恢复后请重新发送。"],["t","15:40"],["me","再查一下 webhook 签名校验"],["bot","手上已经有 5 个在排队，这条先不收。稍后再发。"],["me","帮助"],["bot","直接发问题就行，我只读你 Mac 上的 my service。<br>· 发「停止」：停下最近一个<br>· 长按结果回复：接着问<br>· 发出后没出卡片：Mac 不在线"]]),
+ "J · 不处理的情况和「帮助」","暂停接单、排队已满都只回一句话。「帮助」随时可用，内容和欢迎语一致，只是更短。");
+F("r3",P([["t","14:18"],["me","梳理 payment 回调的重试逻辑，列出可能重复入账的地方"],["x",C("ok","看完了",`<b>有 1 处可能重复入账。</b><ol><li>回调重试时没有按支付单号去重 <code>payment/callback.go:77</code></li></ol><div>建议：入账前按支付单号加唯一约束。</div>`,'<span>#13 · 1 分 30 秒 · 只读，没改文件</span><span>长按回复可接着问</span>')],["bot","#13 看完了：有 1 处可能重复入账。"]],{dt:true}),
+ "K · 钉钉","卡片用钉钉互动卡片普通版，内容结构和 Lark 相同。区别有三点：钉钉没有「进入单聊」事件，欢迎语在验通后发；能不能用引用回复接着问或停止，需要实测，不行就退回「停止 #13」；更新卡片会不会推送通知也要实测，会的话就不另发那一行。");
+</script></body></html>

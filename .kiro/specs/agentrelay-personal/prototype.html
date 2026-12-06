@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentRelay 一期 · 用户视角原型</title>
+<style>
+:root{--bg:#F4F5F7;--sf:#fff;--ink:#16181D;--mu:#5F6672;--ln:#E2E5EA;--ac:#2F6BFF;--acl:#EEF3FF;--ok:#1F9D57;--okl:#E8F6EE;--wa:#C77700;--wal:#FFF4E0;--bad:#D23C3C;--badl:#FDECEC;--req:#E8590C;--term:#15171C;--lark:#3370FF;--dt:#0089FF}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+code,pre,.mono{font-family:"SF Mono",Menlo,"JetBrains Mono",monospace}
+a{color:var(--ac)}
+nav.top{position:sticky;top:0;z-index:20;background:#fffffff2;backdrop-filter:blur(6px);border-bottom:1px solid var(--ln);display:flex;gap:2px;align-items:center;padding:10px 28px;flex-wrap:wrap}
+nav.top b{margin-right:16px}
+nav.top a{color:var(--mu);text-decoration:none;padding:5px 10px;border-radius:6px;font-size:13.5px}
+nav.top a:hover{background:var(--acl);color:var(--ac)}
+main{max-width:1480px;margin:0 auto;padding:0 28px 120px}
+section{padding:52px 0 12px;border-bottom:1px solid var(--ln)}
+section>h2{font-size:30px;margin:0 0 6px}
+.kick{color:var(--ac);font-weight:600;font-size:14px;letter-spacing:.04em}
+.lead{color:var(--mu);font-size:15.5px;max-width:1040px;margin:4px 0 22px}
+h3{font-size:19px;margin:34px 0 14px}
+.req{color:var(--req);font-size:12px;font-weight:600;font-family:"SF Mono",Menlo,monospace}
+.box{background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:22px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.fig{display:flex;flex-direction:column;gap:12px;width:min-content}
+.cap b{display:block;font-size:15px}.cap p{margin:2px 0;color:var(--mu);font-size:13.5px}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 9px;border-radius:999px;background:#EEF0F3;color:var(--mu);white-space:nowrap}
+.pill.ok{background:var(--okl);color:var(--ok)}.pill.wa{background:var(--wal);color:var(--wa)}.pill.bad{background:var(--badl);color:var(--bad)}.pill.ac{background:var(--acl);color:var(--ac)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+ul.tight{margin:6px 0;padding-left:18px}ul.tight li{margin:3px 0}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--ln);font-size:13.5px;vertical-align:top}
+th{color:var(--mu);font-weight:600;font-size:12.5px;background:#FAFBFC}
+.note{border-left:3px solid var(--req);background:#FFF6F0;padding:10px 14px;border-radius:0 8px 8px 0;font-size:13.5px;color:#7A3A10}
+.lights{display:flex;gap:7px;margin-right:10px}.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57}.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.cf{font-size:11px;padding:1px 6px;border-radius:4px;font-weight:600;white-space:nowrap}
+.cf.src{background:var(--okl);color:var(--ok)}.cf.doc{background:var(--acl);color:var(--ac)}.cf.inf{background:var(--wal);color:var(--wa)}
+/* terminal */
+.term{background:var(--term);border-radius:10px;overflow:hidden;box-shadow:0 10px 30px #00000033;width:660px}
+.term .bar{height:34px;background:#24272E;display:flex;align-items:center;padding:0 12px;color:#9AA0AA;font-size:12px}
+.term pre{margin:0;padding:16px 18px 20px;color:#D7DAE0;font-size:12.5px;line-height:1.62;white-space:pre-wrap;min-height:200px}
+.d{color:#7D8590}.g{color:#3FB950}.y{color:#D29922}.r{color:#F85149}.b{color:#58A6FF}.w{color:#fff;font-weight:600}.c{color:#56D4DD}.inv{background:#2F6BFF;color:#fff;padding:0 4px;border-radius:3px}
+.qr{display:inline-grid;grid-template-columns:repeat(25,5px);background:#fff;padding:8px;margin:4px 0}
+.qr i{width:5px;height:5px}.qr i.k{background:#111}
+/* mac window + finder */
+.win{background:#fff;border-radius:10px;box-shadow:0 10px 30px #0000001f,0 0 0 1px #00000014;overflow:hidden}
+.win .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#F1F2F4;border-bottom:1px solid #E1E3E7;font-size:13px;color:#555}
+.finder{display:flex;height:300px}
+.finder .side{width:150px;flex:none;background:#F6F6F8;border-right:1px solid #E5E6EA;padding:12px 10px;font-size:12.5px;color:#444}
+.finder .side div{padding:4px 8px;border-radius:6px}.finder .side .on{background:#DCE3F0}.finder .side .h{color:#999;font-size:11px}
+.finder .main{flex:1;display:flex;gap:30px;padding:30px;align-items:flex-start}
+.fi{width:104px;text-align:center;font-size:12px;color:#333}
+.fi .ic{width:64px;height:64px;margin:0 auto 6px;border-radius:14px}
+.fi.sel .lbl{background:var(--ac);color:#fff;border-radius:4px;padding:0 4px}
+.zip{background:linear-gradient(#E9EBEF,#D6D9DF);position:relative;border-radius:6px!important;width:52px!important}
+.zip:after{content:"";position:absolute;left:22px;top:0;width:8px;height:38px;background:repeating-linear-gradient(#888 0 4px,#fff 4px 8px)}
+.appic{background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-weight:800;display:grid;place-items:center;font-size:20px}
+.dlg{position:absolute;left:50%;top:70px;transform:translateX(-50%);width:300px;background:#F6F6F7;border-radius:12px;box-shadow:0 18px 50px #00000040;padding:20px;text-align:center;font-size:12.5px}
+.dlg .btns{display:flex;gap:8px;margin-top:14px}.dlg .btns span{flex:1;background:#fff;border:1px solid #ddd;border-radius:6px;padding:4px}
+/* phone */
+.phone{width:330px;height:690px;border-radius:44px;background:#111;padding:10px;box-shadow:0 14px 40px #0000002e;flex:none}
+.scr{width:100%;height:100%;border-radius:35px;overflow:hidden;display:flex;flex-direction:column;background:#F2F3F5;position:relative}
+.sbar{height:38px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:13px;font-weight:600;background:#fff}
+.chead{height:50px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #E8E9EC}
+.av{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;flex:none}
+.chead .nm{font-weight:600;font-size:14.5px}.tg{font-size:10.5px;color:var(--ac);background:var(--acl);padding:0 5px;border-radius:3px;margin-left:4px}
+.chead .plat{margin-left:auto;font-size:11px;color:#999}
+.dt .chead,.dt .sbar{background:#0089FF;color:#fff;border:0}.dt .chead .plat{color:#D6ECFF}.dt .chead .tg{background:#ffffff33;color:#fff}
+.chat{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:9px}
+.time,.sys{align-self:center;font-size:11px;color:#999;text-align:center}
+.me{align-self:flex-end;max-width:78%;background:#D4E3FF;padding:8px 11px;border-radius:10px 2px 10px 10px;font-size:13.5px}
+.dt .me{background:#1B8CFF;color:#fff}
+.bot{align-self:flex-start;max-width:86%;background:#fff;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:13.5px}
+.quote{font-size:11.5px;color:#888;border-left:2px solid #C9CED6;padding-left:6px;margin-bottom:4px}
+.inp{height:54px;flex:none;background:#fff;border-top:1px solid #E8E9EC;display:flex;align-items:center;padding:0 12px}
+.inp div{flex:1;height:34px;border-radius:8px;background:#F2F3F5;font-size:12.5px;color:#aaa;display:flex;align-items:center;padding:0 10px}
+.inp.typing div{color:var(--ink);background:#fff;border:1.5px solid var(--ac)}
+.pg{flex:1;padding:16px;display:flex;flex-direction:column;gap:12px;background:#fff;font-size:13px;overflow:hidden}
+.srch{height:34px;border-radius:8px;background:#F2F3F5;display:flex;align-items:center;padding:0 10px;font-size:13px}
+.res{display:flex;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid #F0F1F3}
+.res small{display:block;color:#999;font-size:11.5px}
+.stabs{display:flex;gap:16px;font-size:13px;color:#888;border-bottom:1px solid #EEE;padding-bottom:6px}.stabs b{color:var(--dt);border-bottom:2px solid var(--dt);padding-bottom:5px}
+.pbtn{background:var(--lark);color:#fff;text-align:center;border-radius:8px;padding:10px;font-weight:600}
+.pbtn.sec{background:#F2F3F5;color:#333}
+.mk{font-size:10.5px;color:var(--req);border:1px dashed var(--req);border-radius:4px;padding:2px 6px;align-self:flex-start}
+/* IM card */
+.card{align-self:flex-start;width:270px;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px #0000000f;border:1px solid #E6E8EB;font-size:13px}
+.card .ch{padding:9px 12px;color:#fff;font-weight:600;display:flex;justify-content:space-between;align-items:center;font-size:13.5px}
+.card .ch span{font-weight:400;font-size:11.5px;opacity:.9}
+.ch.blue{background:#3370FF}.ch.green{background:#1F9D57}.ch.red{background:#D23C3C}.ch.grey{background:#7A8291}.ch.orange{background:#D97B00}
+.dt .card .ch,.card.dtc .ch{background:#fff!important;color:var(--ink);border-bottom:1px solid #EEF0F3}
+.card.dtc .ch:before,.dt .card .ch:before{content:"";width:4px;height:14px;border-radius:2px;background:var(--k,#3370FF);margin-right:8px}
+.dt .card .ch,.card.dtc .ch{justify-content:flex-start}.dt .card .ch span,.card.dtc .ch span{margin-left:auto;color:#999}
+.card .cb{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.card .meta{color:#8A909A;font-size:11.5px}
+.card .hint{background:#F5F6F8;border-radius:6px;padding:6px 8px;font-size:12px;color:#555}
+.card .bar2{height:5px;border-radius:3px;background:#E6E8EB;overflow:hidden}.card .bar2 i{display:block;height:100%;background:#3370FF}
+.card ol{margin:0;padding-left:18px}
+.upd{font-size:10.5px;color:var(--ac);align-self:flex-start;margin-top:-5px}
+/* dev console browser */
+.browser{background:#fff;border-radius:12px;box-shadow:0 14px 40px #00000024,0 0 0 1px #00000014;overflow:hidden}
+.browser .bar{height:42px;background:#EDEEF1;display:flex;align-items:center;padding:0 14px;gap:12px}
+.url{flex:1;max-width:520px;height:27px;background:#fff;border-radius:7px;display:flex;align-items:center;padding:0 12px;font-size:12.5px;color:#555;gap:6px}
+.dc{display:flex;width:780px;min-height:540px;font-size:13px}
+.dc .nav{width:190px;flex:none;border-right:1px solid var(--ln);padding:14px 10px;background:#FAFBFC}
+.dc .nav .app{display:flex;gap:8px;align-items:center;font-weight:600;padding:4px 6px 12px;border-bottom:1px solid var(--ln);margin-bottom:8px}
+.dc .nav .h{color:#999;font-size:11.5px;padding:8px 8px 2px}
+.dc .nav div.i{padding:5px 10px;border-radius:6px;color:#444}
+.dc .nav div.i.on{background:var(--acl);color:var(--ac);font-weight:600}
+.dc .body{flex:1;padding:20px 24px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.dc .body h5{margin:0;font-size:17px}
+.dc .body .sub{color:var(--mu);font-size:12.5px;margin-top:-6px}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label{font-size:12px;color:var(--mu)}
+.fld .v{border:1px solid #D9DDE3;border-radius:6px;padding:6px 10px;background:#fff;display:flex;justify-content:space-between;align-items:center}
+.fld .v.focus{border-color:var(--ac);box-shadow:0 0 0 3px #2F6BFF22}
+.fld .v small{color:var(--ac);cursor:default}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid var(--ln);border-radius:8px}
+.opt.on{border-color:var(--ac);background:#F7F9FF}
+.opt i{width:14px;height:14px;border-radius:50%;border:1.5px solid #B8BEC8;flex:none;margin-top:3px}
+.opt.on i{border:4px solid var(--ac)}
+.opt.sq i{border-radius:3px}.opt.sq.on i{background:var(--ac);border:1.5px solid var(--ac)}
+.opt small{display:block;color:var(--mu);font-size:11.5px}
+.dbtn{align-self:flex-start;background:var(--ac);color:#fff;border-radius:6px;padding:6px 16px;font-weight:600}
+.dbtn.dtb{background:var(--dt)}
+.ptr{outline:2px dashed var(--req);outline-offset:3px}
+.tbl{border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+.tbl div{display:flex;justify-content:space-between;padding:7px 12px;border-bottom:1px solid var(--ln);font-size:12.5px}.tbl div:last-child{border:0}
+.tbl code{font-size:12px}
+.toast{align-self:flex-start;background:var(--okl);color:var(--ok);border-radius:6px;padding:5px 12px;font-size:12.5px}
+.toast.bad{background:var(--badl);color:var(--bad)}.toast.wa{background:var(--wal);color:var(--wa)}
+/* walkthrough player */
+.route{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.route span{font-size:11.5px;padding:3px 8px;border-radius:5px;cursor:pointer;border:1px solid transparent}
+.route span.on{border-color:var(--ink)}
+.route em{color:#B0B6C0;font-style:normal;font-size:11px}
+.tag{font-size:11px;padding:1px 7px;border-radius:4px;font-weight:600;white-space:nowrap}
+.k-term{background:#24272E;color:#E6E6E6}
+.k-phone{background:var(--acl);color:var(--ac)}
+.k-browser{background:#E9ECF1;color:#444}
+.k-finder{background:#E9ECF1;color:#444}
+.k-admin{background:var(--wal);color:var(--wa)}
+.player{display:grid;grid-template-columns:820px 1fr;gap:0;background:var(--sf);border:1px solid var(--ln);border-radius:14px;overflow:hidden}
+.stage{background:#E9EBEF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:26px 20px;min-height:800px;position:relative}
+.stage .dev{display:flex;justify-content:center;align-items:center;flex:1;position:relative}
+.stage .who{position:absolute;top:14px;left:16px;font-size:12px;color:var(--mu);display:flex;gap:6px;align-items:center}
+.ctrl{display:flex;gap:12px;align-items:center}
+.ctrl button{border:1px solid #C9CED6;background:#fff;border-radius:8px;padding:6px 16px;font-size:13px;cursor:pointer}
+.ctrl button:disabled{opacity:.4;cursor:default}
+.ctrl .cnt{font-size:12.5px;color:var(--mu);min-width:90px;text-align:center}
+.steps{list-style:none;margin:0;padding:10px;max-height:800px;overflow:auto;border-left:1px solid var(--ln)}
+.steps li{border-radius:10px;padding:10px 12px;cursor:pointer}
+.steps li:hover{background:#F6F7F9}
+.steps li.on{background:#F3F6FF;cursor:default;box-shadow:inset 3px 0 0 var(--ac)}
+.sh{display:flex;gap:8px;align-items:center}
+.sh .no{width:22px;height:22px;border-radius:50%;background:#E3E6EB;color:#555;font-size:11.5px;font-weight:700;display:grid;place-items:center;flex:none}
+.on .sh .no{background:var(--ac);color:#fff}
+.sh b{font-size:14px}
+.sd{display:none;padding:8px 0 4px 30px;font-size:13.5px;color:#3A3F47}
+.on .sd{display:block}
+.sd p{margin:0 0 8px}
+.br{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.br button{border:1px dashed #C9CED6;background:#fff;border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;color:var(--mu)}
+.br button.on{border-style:solid;border-color:var(--bad);color:var(--bad);background:var(--badl)}
+.br button.main{border-style:solid}
+.flag{font-size:12px;color:var(--wa);background:var(--wal);border-radius:6px;padding:5px 9px;margin:6px 0}
+.prop{font-size:12px;color:#7A3A10;background:#FFF6F0;border-radius:6px;padding:5px 9px;margin:6px 0}
+.trackTabs{display:flex;gap:8px;margin:0 0 16px}
+.trackTabs button{border:1px solid var(--ln);background:#fff;border-radius:8px;padding:7px 16px;font-size:13.5px;cursor:pointer}
+.trackTabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.facts div{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:12px 14px;font-size:13px}
+.facts b{display:block;font-size:13.5px;margin-bottom:2px}
+.tracks{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.trk{background:var(--sf);border:1px solid var(--ln);border-radius:12px;padding:18px 20px}
+.trk h4{margin:0 0 4px;font-size:18px}
+/* reused for console / sequence / states */
+.sm{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.st{padding:8px 14px;border-radius:8px;background:var(--sf);border:1.5px solid var(--ln);font-size:13px;text-align:center}
+.st small{display:block;color:var(--mu);font-size:11.5px}
+.st.ok{border-color:var(--ok);background:var(--okl)}.st.bad{border-color:var(--bad);background:var(--badl)}.st.wa{border-color:var(--wa);background:var(--wal)}.st.ac{border-color:var(--ac);background:var(--acl)}
+.ar{color:#A0A7B4;font-size:18px}
+.con{display:grid;grid-template-columns:1fr 330px;min-height:600px}
+.con .l{padding:24px 28px;border-right:1px solid var(--ln)}
+.con .rt{padding:24px;background:#FAFBFC}
+.chdr{display:flex;align-items:center;gap:12px;margin-bottom:18px}.chdr h4{margin:0;font-size:20px}
+.btn{border:1px solid var(--ln);background:#fff;border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer;color:var(--ink)}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}.btn.warn{border-color:#F3C27A;color:#9A5B00;background:var(--wal)}.btn.sm{padding:3px 10px;font-size:12px}
+.banner{display:none;background:var(--wal);border:1px solid #F3C27A;color:#7A4A00;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px}
+.paused .banner{display:block}
+.lines{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:22px}
+.line{border:1px solid var(--ln);border-radius:10px;padding:14px 16px}
+.line .t{font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.chk{display:flex;flex-direction:column;gap:5px;margin-top:10px;font-size:13px}.chk span{display:flex;justify-content:space-between}
+.okc{color:var(--ok)}.badc{color:var(--bad)}.wac{color:var(--wa)}
+.kpis{display:flex;gap:12px;margin-bottom:22px}.kpi{flex:1;border:1px solid var(--ln);border-radius:10px;padding:12px 14px}
+.kpi small{color:var(--mu);font-size:12px}.kpi div{font-size:22px;font-weight:700}
+.ops div{border-bottom:1px solid var(--ln);padding:10px 0;font-size:12.5px}.ops div b{display:block;font-size:13px}.ops div span{color:var(--mu)}
+.seq{position:relative;display:grid;grid-template-columns:repeat(8,1fr);row-gap:8px;padding:8px 0 16px}
+.seq .life{position:absolute;top:44px;bottom:0;width:0;border-left:1.5px dashed #C9CED6}
+.seq .lane{grid-row:1;text-align:center;font-weight:600;font-size:13px;background:var(--sf);border:1px solid var(--ln);border-radius:8px;padding:8px 4px;margin:0 8px;z-index:1}
+.seq .lane small{display:block;color:var(--mu);font-weight:400;font-size:11px}
+.m{position:relative;font-size:12.5px;text-align:center;padding:0 6px 6px;border-bottom:2px solid var(--ac);z-index:1}
+.m:after{content:"";position:absolute;right:-1px;bottom:-6px;border:5px solid transparent;border-left:8px solid var(--ac)}
+.m.l:after{right:auto;left:-1px;border-left:5px solid transparent;border-right:8px solid var(--ac)}
+.m.red{border-color:var(--bad)}.m.red:after{border-left-color:var(--bad)}.m.red.l:after{border-left-color:transparent;border-right-color:var(--bad)}
+.self{font-size:12px;background:#FFF9E6;border:1px solid #F0DFA6;border-radius:6px;padding:4px 8px;z-index:1;margin:0 6px;text-align:center}
+.seq .sep{grid-column:1/9;text-align:center;font-size:12px;color:var(--mu);background:var(--bg);z-index:1;padding:6px 0;font-weight:600}
+</style>
+</head>
+<body>
+<nav class="top"><b>AgentRelay 一期原型</b>
+<a href="#overview">总览</a><a href="#pre">开始（两条线共用）</a><a href="#lark">Lark 线</a><a href="#dt">钉钉线</a><a href="#rules">卡片与消息规则</a><a href="#console">控制后台</a><a href="#ops">运维诊断</a><a href="#errors">异常与恢复</a><a href="#research">调研依据</a></nav>
+<main>
+<section id="overview">
+<div class="kick">AgentRelay 个人版 · 一期（首版）· 用户视角可点击原型</div>
+<h2>两条 IM 线：用户从下载到在手机上收到第一张结果卡片</h2>
+<p class="lead">按用户实际要经过的设备讲故事：Mac 终端、IM 开发者后台（浏览器）、手机 IM，必要时还要等管理员。Lark 和钉钉的配置流程差别很大，分成两条线各自走完。每条线都是可点击的分步演示：点右侧步骤或用 ← → 键翻页；虚线按钮是这一步可能出现的分支和异常。平台后台的菜单和权限名来自官方文档和 SDK 源码（见「调研依据」），平台页面是示意图，不是截图。</p>
+<div class="facts">
+ <div><b>4 种组合</b>Lark 国际版 / 钉钉 × Kiro ACP / Codex CLI。两个渠道各选执行器，共用一个授权目录。</div>
+ <div><b>只读</b>只读一个已授权目录；不写文件、不跑命令、不用 MCP 和网页。</div>
+ <div><b>只认本人私聊</b>群聊、其他账号的消息不执行。两个渠道共用 1 个执行槽，排队最多 5 个。</div>
+ <div><b>不在一期</b>飞书、企业微信、Claude Code、卡片按钮审批、续聊、附件、团队控制面。</div>
+</div>
+<div class="tracks">
+ <div class="trk"><h4>Lark 线 · 扫码新建（推荐）</h4><p style="color:var(--mu);font-size:13px;margin:0 0 10px">终端出二维码，手机 Lark 扫码确认，SDK 直接拿到应用凭据和你的 open_id。是否还要发布、等管理员审核，取决于租户设置，待实测。</p><div class="route" data-route="lark"></div>
+  <h4 style="margin-top:14px">Lark 线 · 已有应用</h4><p style="color:var(--mu);font-size:13px;margin:0 0 10px">浏览器里建应用、开权限；事件订阅要等终端的长连接在线才能保存，所以终端和浏览器要来回切。</p><div class="route" data-route="larkm"></div></div>
+ <div class="trk"><h4>钉钉线 · 企业内部应用机器人</h4><p style="color:var(--mu);font-size:13px;margin:0 0 10px">没有扫码一键创建。需要开发者权限，在浏览器里依次建应用、加机器人能力（Stream 模式）、开权限、发布到包含本人的可见范围。卡片用普通版 <code>StandardCard</code>，不用建卡片模板。</p><div class="route" data-route="dt"></div></div>
+</div>
+<div class="note" style="margin-top:18px">范围以已确认的 <code>specs/agentrelay-personal</code> 为准，比产品方案 v2 的 MVP 窄（v2 含飞书、Claude Code、审批按钮、续聊、附件）。调研中发现几处 specs 没写到、但影响用户体验的平台行为，原型里用 <span class="prop" style="display:inline;padding:1px 6px">建议</span> 标出，汇总在「调研依据」末尾，需要你决定是否改 specs。</div>
+</section>
+
+<section id="pre">
+<div class="kick">两条线共用 · Finder + 终端</div>
+<h2>开始：安装和本机准备</h2>
+<p class="lead">没有安装器。双击应用后剩下的事都在终端里完成：选渠道和执行器、用官方 CLI 登录、授权一个目录。完成后按所选渠道进入 Lark 线或钉钉线。<span class="req">R1 R2</span></p>
+<div class="route" data-route="pre"></div>
+<div class="player" id="p-pre"></div>
+</section>
+
+<section id="lark">
+<div class="kick">Lark 线 · 终端 + 手机（+ 浏览器）</div>
+<h2>Lark 国际版：绑定机器人、验通、日常使用</h2>
+<p class="lead">两种接入方式，验通之后的体验相同。Lark 支持「进入私聊」事件，机器人可以在用户第一次打开会话时主动打招呼并给出下一步提示。<span class="req">R3.1 R3.2 R3.3 R4 R5</span></p>
+<div class="trackTabs" data-for="lark"><button class="on" data-p="p-lark">扫码新建（推荐）</button><button data-p="p-larkm">使用已有应用</button></div>
+<div class="route" data-route="lark" data-tab="p-lark"></div>
+<div class="route" data-route="larkm" data-tab="p-larkm" style="display:none"></div>
+<div class="player" id="p-lark"></div>
+<div class="player" id="p-larkm" style="display:none"></div>
+</section>
+
+<section id="dt">
+<div class="kick">钉钉线 · 浏览器 + 终端 + 手机</div>
+<h2>钉钉：企业内部应用机器人、验通、日常使用</h2>
+<p class="lead">配置主要在钉钉开发者后台完成，终端负责收凭据、建 Stream 连接，并逐项检查「凭据 / 机器人 / 权限 / 发布 / 本人单聊 / 卡片」。钉钉没有「进入单聊」事件，用户要先发消息，机器人才能回复。<span class="req">R3.3 R3.4 R4 R5 R7</span></p>
+<div class="route" data-route="dt"></div>
+<div class="player" id="p-dt"></div>
+</section>
+<section id="rules">
+<div class="kick">两条线共用</div>
+<h2>卡片与消息规则</h2>
+<p class="lead">一个任务一张卡片，状态都在这张卡片上原地更新。一期卡片没有按钮，停止靠回复「停止 任务ID」。Lark 用卡片 JSON 2.0 回复在用户消息下面；钉钉用互动卡片普通版，按任务的 <code>cardBizId</code> 覆盖更新。<span class="req">R5.2 R5.4 R7.3</span></p>
+<h3>卡片状态全集（上排 Lark，下排钉钉）</h3>
+<div class="row" id="gallery"></div>
+<div class="row" id="gallery2" style="margin-top:14px"></div>
+<h3>谁的消息会被处理</h3>
+<div class="box" style="padding:0;overflow:hidden"><table>
+<tr><th style="width:32%">消息</th><th style="width:22%">结果</th><th>用户看到什么</th></tr>
+<tr><td>本人私聊机器人，接单开启</td><td><span class="pill ok">创建任务</span></td><td>任务卡片（排队中或执行中）</td></tr>
+<tr><td>本人在群里 @机器人</td><td><span class="pill">不执行</span></td><td>不回复。Lark 群 @ 需要额外权限，一期不申请，所以根本收不到；钉钉群里只能收到 @ 机器人的消息，收到后直接忽略</td></tr>
+<tr><td>其他账号私聊机器人 / 其他组织或租户</td><td><span class="pill">不执行</span></td><td>不回复，也不能停止任何任务。Lark 应用可用范围、钉钉可见范围只设本人，就从源头挡住了</td></tr>
+<tr><td>同一条消息被平台重复投递</td><td><span class="pill">沿用原任务</span></td><td>还是原来那张卡片。Lark 按 <code>message_id</code> 去重，钉钉按 <code>msgId</code> 去重 <span class="req">R7.1</span></td></tr>
+<tr><td>接单已暂停时发来的消息</td><td><span class="pill wa">已拒绝</span></td><td>文字回复「已暂停接单」。恢复后同一条消息被重投，也不会变成任务 <span class="req">R9.4</span></td></tr>
+<tr><td>队列已有 5 个</td><td><span class="pill wa">不接收</span></td><td>文字回复「队列已满」</td></tr>
+<tr><td>在 Lark 发「停止 T-0016」，而 T-0016 来自钉钉</td><td><span class="pill bad">拒绝</span></td><td>文字回复「这个私聊里没有 T-0016」<span class="req">R5.3</span></td></tr>
+<tr><td>IM 断线期间发出的消息</td><td><span class="pill">以平台实际投递为准</span></td><td>重连后新发的消息照常处理；没收到的消息不补造。两个平台的 SDK 都会自动重连 <span class="req">R7.4</span></td></tr>
+<tr><td>同一个 Lark 应用在两台 Mac 上运行</td><td><span class="pill bad">不支持</span></td><td>平台把事件随机推给其中一条连接。向导和 doctor 都提示「一个应用只能在一台 Mac 上用」</td></tr>
+</table></div>
+<h3>任务状态</h3>
+<div class="box">
+ <div class="sm">
+  <div class="st ac">排队中<small>最多 5 个 · 最多等 5 分钟</small></div><span class="ar">→</span>
+  <div class="st ac">执行中<small>全局 1 个 · 最多 10 分钟</small></div><span class="ar">→</span>
+  <div class="st ok">已完成</div><div class="st bad">失败</div><div class="st wa">已超时</div>
+  <span style="width:24px"></span>
+  <div class="st wa">正在停止<small>等进程退出</small></div><span class="ar">→</span><div class="st">已中止</div>
+ </div>
+ <div class="sm" style="margin-top:12px">
+  <div class="st">排队超时<small>未执行</small></div>
+  <div class="st wa">已中断<small>后台重启时还没结束，不自动重跑</small></div>
+  <div class="st">已停止 · 线路不可用<small>原绑定或执行器失效，不改派</small></div>
+ </div>
+ <p style="color:var(--mu);font-size:13px;margin:14px 0 0">切换执行器只影响新任务。卡片更新失败只重试卡片，不重新执行任务。<span class="req">R5.1 R7.2 R7.3</span></p>
+</div>
+<h3>一次任务的完整链路</h3>
+<div class="box">
+ <div class="seq" id="seq">
+  <div class="life" style="left:12.5%"></div><div class="life" style="left:37.5%"></div><div class="life" style="left:62.5%"></div><div class="life" style="left:87.5%"></div>
+  <div class="lane" style="grid-column:1/3">你<small>手机 Lark / 钉钉</small></div>
+  <div class="lane" style="grid-column:3/5">IM 平台<small>Lark 长连接 / 钉钉 Stream</small></div>
+  <div class="lane" style="grid-column:5/7">AgentRelay 后台<small>你的 Mac · 当前用户</small></div>
+  <div class="lane" style="grid-column:7/9">Kiro / Codex CLI<small>官方 CLI · 只读</small></div>
+ </div>
+</div>
+</section>
+<section id="console">
+<div class="kick">两条线共用 · 本机浏览器</div>
+<h2>控制后台</h2>
+<p class="lead">在终端菜单选「打开控制后台」或运行 <code>agentrelay console</code>，默认浏览器打开本机页面。只监听 127.0.0.1，靠终端发的一次性票据进入。页面只有任务编号、来源、时间、状态和脱敏摘要，看不到任务原文、代码、完整日志和凭据。可以点「暂停接单」和「取消」试一下。<span class="req">R9</span></p>
+<div class="browser" id="con">
+ <div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="url">🔒 127.0.0.1:52817/</div><span style="font-size:12px;color:#888">进入后票据已从地址栏清除</span></div>
+ <div class="con">
+  <div class="l">
+   <div class="chdr"><h4>AgentRelay</h4><span class="pill ok"><i class="dot"></i>后台运行中</span><span class="pill" id="intakePill">接单：开启</span><span style="flex:1"></span><button class="btn warn" id="pauseBtn">暂停接单</button></div>
+   <div class="banner">⏸ 已暂停接单。Lark 和钉钉的新消息会收到「已暂停」回复，不会执行；排队和运行中的任务继续，「停止」指令仍然有效。重启后保持暂停。</div>
+   <div class="kpis">
+    <div class="kpi"><small>执行槽</small><div>1 / 1</div><small>T-0014 运行 1 分 12 秒</small></div>
+    <div class="kpi"><small>排队</small><div>2 / 5</div><small>最早一项已等 1 分钟</small></div>
+    <div class="kpi"><small>今天的任务</small><div>9</div><small>完成 6 · 中止 1 · 失败 1</small></div>
+   </div>
+   <div class="lines">
+    <div class="line"><div class="t">Lark 国际版私聊 → Kiro ACP <span class="pill ok"><i class="dot"></i>接单中</span></div>
+     <div class="chk"><span>IM 长连接<b class="okc">已连接</b></span><span>本人绑定<b class="okc">有效</b></span><span>Kiro 登录<b class="okc">有效</b></span><span>受限执行<b class="okc">已验证</b></span><span>真机验通<b class="okc">12-05 10:03</b></span></div></div>
+    <div class="line"><div class="t">钉钉私聊 → OpenAI Codex CLI <span class="pill ok"><i class="dot"></i>接单中</span></div>
+     <div class="chk"><span>Stream 连接<b class="okc">已连接</b></span><span>本人绑定<b class="okc">有效</b></span><span>Codex 登录<b class="okc">有效</b></span><span>受限执行<b class="okc">已验证</b></span><span>卡片更新<b class="wac">1 张重试中</b></span></div></div>
+   </div>
+   <table id="tasks">
+    <tr><th>任务</th><th>来源 → 执行器</th><th>摘要（脱敏）</th><th>状态</th><th>时间</th><th></th></tr>
+   </table>
+  </div>
+  <div class="rt">
+   <b>最近操作</b>
+   <div class="ops" id="ops">
+    <div><b>停止 T-0013</b><span>14:20 · 来源 钉钉私聊 · 已中止，原卡已更新</span></div>
+    <div><b>恢复接单</b><span>13:55 · 来源 控制后台 · 成功</span></div>
+    <div><b>暂停接单</b><span>13:30 · 来源 控制后台 · 成功 · 期间拒绝 1 条</span></div>
+    <div><b>后台重启</b><span>11:02 · 系统 · T-0010 记为已中断</span></div>
+   </div>
+   <div class="note" style="margin-top:20px">这里不能做：首次配置、换执行器、录入凭据、改授权目录。这些在终端运行 <code>agentrelay setup</code>。</div>
+  </div>
+ </div>
+</div>
+<div class="row" style="margin-top:28px">
+ <div class="fig"><div class="line" style="width:420px;background:#fff">
+  <div class="t">钉钉私聊 → OpenAI Codex CLI <span class="pill bad"><i class="dot"></i>已暂停该线路</span></div>
+  <div class="chk"><span>Stream 连接<b class="okc">已连接</b></span><span>本人绑定<b class="okc">有效</b></span><span>Codex 登录<b class="badc">已过期</b></span><span>受限执行<b class="okc">已验证</b></span></div>
+  <p style="font-size:12.5px;color:var(--mu);margin:10px 0 0">在终端运行 <code>agentrelay doctor</code> 查看恢复步骤。另一条线路不受影响。</p></div>
+  <div class="cap"><b>线路异常时</b><p>按线路显示失败环节，只暂停受影响的线路。<span class="req">R4.3 R9.2</span></p></div></div>
+ <div class="fig"><div class="browser" style="width:520px"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="url">127.0.0.1:52817/</div></div>
+  <div style="padding:50px 40px;text-align:center"><div style="font-size:34px">🔒</div><b style="font-size:17px">这个页面需要重新打开</b>
+  <p style="color:var(--mu);font-size:13.5px">会话已过期，或者链接不是从这台 Mac 的终端打开的。<br>在终端运行 <code>agentrelay console</code> 重新进入。</p></div></div>
+  <div class="cap"><b>会话失效 / 非本机访问</b><p>其他设备、过期会话、跨站请求都看不到状态，也不能操作。<span class="req">R9.5</span></p></div></div>
+</div>
+</section>
+
+<section id="ops">
+<div class="kick">两条线共用 · 终端</div>
+<h2>运维与诊断</h2>
+<p class="lead">后台是当前用户的 launchd 服务，关掉终端照常接单。<code>start</code> / <code>stop</code> 重复执行没有副作用。诊断输出只有脱敏原因和恢复步骤。<span class="req">R4.2 R4.3</span></p>
+<div class="grid2">
+ <div class="fig"><div class="term"><div class="bar"><div class="lights"><i></i><i></i><i></i></div>~ % agentrelay status</div>
+<pre><span class="w">后台</span>      <span class="g">● 运行中</span> <span class="d">pid 4182 · 已运行 3 小时</span>
+<span class="w">接单</span>      开启
+<span class="w">执行槽</span>    1/1 <span class="d">T-0014 · Lark → Kiro · 1 分 12 秒</span>
+<span class="w">排队</span>      2/5
+
+<span class="w">线路</span>
+  Lark → Kiro ACP          <span class="g">● 接单中</span>  <span class="d">长连接 ✓ 绑定 ✓ 登录 ✓ 只读 ✓</span>
+  钉钉 → Codex CLI          <span class="g">● 接单中</span>  <span class="d">Stream ✓ 绑定 ✓ 登录 ✓ 只读 ✓</span>
+
+<span class="d">控制后台：agentrelay console · 诊断：agentrelay doctor</span></pre></div>
+  <div class="cap"><b>agentrelay status</b><p>后台、每条线路的连接和登录、正在运行的任务。</p></div></div>
+
+ <div class="fig"><div class="term"><div class="bar"><div class="lights"><i></i><i></i><i></i></div>~ % agentrelay doctor</div>
+<pre><span class="w">Lark → Kiro ACP</span>                       <span class="g">正常</span>
+  <span class="g">✓</span> CLI  ~/.local/bin/kiro-cli 3.8.2   <span class="g">✓</span> 登录   <span class="g">✓</span> 模型 默认
+  <span class="g">✓</span> 目录 /Users/you/code/my service     <span class="g">✓</span> 应用授权
+  <span class="g">✓</span> 长连接   <span class="g">✓</span> 本人绑定   <span class="g">✓</span> 验通回执 12-05 10:03
+
+<span class="w">钉钉 → OpenAI Codex CLI</span>               <span class="r">已暂停该线路</span>
+  <span class="g">✓</span> CLI  codex 0.174.0
+  <span class="r">✗</span> 登录  专属认证位置里的登录已过期
+      <span class="y">恢复：</span>agentrelay setup → 钉钉 → 重新登录 Codex
+  <span class="g">✓</span> Stream   <span class="g">✓</span> 本人绑定
+  <span class="y">!</span> 卡片  T-0011 的最终状态未送达，已排队重试（不会重新执行）
+
+<span class="d">输出不含凭据、消息原文和工具原始输出，可以直接截图发给别人。</span></pre></div>
+  <div class="cap"><b>agentrelay doctor</b><p>按组合列出 CLI、登录、模型、目录、应用授权、长连接、绑定、验通回执，每个失败项带恢复步骤。<span class="req">R4.3 R8 任务 8</span></p></div></div>
+
+ <div class="fig"><div class="term"><div class="bar"><div class="lights"><i></i><i></i><i></i></div>~ % agentrelay stop</div>
+<pre><span class="y">…</span> 停止接单
+<span class="y">…</span> 取消运行中的 T-0014，等待 Kiro 退出 <span class="d">（最多 10 秒）</span>
+<span class="g">✓</span> T-0014 已中止，原卡已更新
+<span class="g">✓</span> 排队中的 2 个任务保留，下次启动后继续
+<span class="g">✓</span> 后台已停止
+
+~ % agentrelay start
+<span class="g">✓</span> 后台已启动 · 两条线路已重连 · 恢复排队任务 2 个</pre></div>
+  <div class="cap"><b>stop / start</b><p>stop 先停接单，再取消并回收执行进程；超时主动终止，拿不到退出结果的记为已中断。<span class="req">R4.2 R7.2</span></p></div></div>
+
+ <div class="box">
+  <b>命令一览</b>
+  <table style="margin-top:8px">
+   <tr><td><code>agentrelay setup</code></td><td>首次配置；已配置时打开菜单（控制后台、切换执行器、接入另一个渠道、重新授权目录）</td></tr>
+   <tr><td><code>agentrelay console</code></td><td>在默认浏览器打开本机控制后台</td></tr>
+   <tr><td><code>agentrelay status</code></td><td>后台、线路和当前任务</td></tr>
+   <tr><td><code>agentrelay doctor</code></td><td>逐项诊断和恢复步骤</td></tr>
+   <tr><td><code>agentrelay start</code> / <code>stop</code></td><td>启动 / 停止后台，重复执行无副作用</td></tr>
+  </table></div>
+</div>
+</section>
+
+<section id="errors">
+<div class="kick">两条线共用</div>
+<h2>异常与恢复</h2>
+<p class="lead">原则：失败不静默，不自动重跑，不自动改派到别的执行器。每个配置步骤都可以退出，下次运行 <code>agentrelay setup</code> 从最早未验证的那一步继续。</p>
+<div class="box" style="padding:0;overflow:hidden"><table>
+<tr><th style="width:24%">情况</th><th style="width:9%">渠道</th><th style="width:14%">在哪里看到</th><th>用户看到 / 怎么恢复</th><th style="width:8%">需求</th></tr>
+<tr><td>没装 kiro-cli 或 codex</td><td>共用</td><td>终端</td><td>打开官方安装说明；装好后按 r 重新检测，也可以手动指定路径</td><td class="req">R2.1 R2.5</td></tr>
+<tr><td>执行器的只读边界证明不了</td><td>共用</td><td>终端、控制后台</td><td>线路显示「受限执行未验证」，不接普通任务；可以改用另一个执行器</td><td class="req">R6.1 R6.4</td></tr>
+<tr><td>二维码过期（10 分钟）/ 确认页上点了拒绝</td><td>Lark</td><td>终端</td><td>SDK 返回 <code>expired_token</code> / <code>access_denied</code>；按 r 重新生成，或改用已有应用</td><td class="req">R3.1</td></tr>
+<tr><td>应用要发布、要等管理员审核</td><td>Lark</td><td>终端、浏览器</td><td>终端给出后台入口和要选的可用范围；审核期间可以退出，审核通过后再运行 setup</td><td class="req">R3.1 R3.2</td></tr>
+<tr><td>事件订阅保存不了</td><td>Lark 已有应用</td><td>浏览器</td><td>长连接没在线时后台不让保存。回终端确认「长连接已建立」后再保存</td><td class="req">R3.2</td></tr>
+<tr><td>没有钉钉开发者权限</td><td>钉钉</td><td>终端</td><td>给出可以转发给管理员的申请说明；或者自建一个测试组织</td><td class="req">R3.4</td></tr>
+<tr><td>Client ID / Secret 填错</td><td>钉钉</td><td>终端</td><td>平台返回「鉴权失败」（已实测）；重新输入，其他步骤保留</td><td class="req">R3.4</td></tr>
+<tr><td>机器人还没发布线上版本</td><td>钉钉</td><td>终端</td><td>消息里缺少员工 ID，无法确认本人。提示先去「版本管理与发布」发布</td><td class="req">R3.3</td></tr>
+<tr><td>可见范围不含本人</td><td>钉钉</td><td>手机</td><td>手机上搜不到机器人。终端在等待页提示检查可见范围</td><td class="req">R3.4</td></tr>
+<tr><td>卡片发不出去（权限没开）</td><td>钉钉</td><td>终端</td><td>验通停在「卡片」，指出要开通的权限；开通后按 r 重试</td><td class="req">R3.4 R4.1</td></tr>
+<tr><td>验证码过期或已用过</td><td>共用</td><td>终端、手机</td><td>机器人回复「验证码无效」；终端按 r 生成新的</td><td class="req">R3.3</td></tr>
+<tr><td>执行成功但卡片没更新</td><td>共用</td><td>终端</td><td>验通不算完成；提供「重试卡片更新」和诊断入口</td><td class="req">R4.1</td></tr>
+<tr><td>专属环境的登录过期</td><td>共用</td><td>卡片、doctor</td><td>卡片显示「失败」，该线路暂停；doctor 给出重新登录步骤</td><td class="req">R2.2 R4.3</td></tr>
+<tr><td>排队超过 5 分钟 / 执行超过 10 分钟</td><td>共用</td><td>卡片</td><td>「排队超时，未执行」/「已超时，已停止」</td><td class="req">R5.2</td></tr>
+<tr><td>后台或 Mac 重启</td><td>共用</td><td>卡片、控制后台</td><td>没开始的排队任务继续；运行中的记为「已中断」，不自动重跑</td><td class="req">R7.2</td></tr>
+<tr><td>卡片首次发送结果不明</td><td>共用</td><td>doctor</td><td>标记「投递待确认」，不新发卡片、不重跑任务</td><td class="req">R7.3</td></tr>
+<tr><td>超过 14 天的旧卡片</td><td>Lark</td><td>—</td><td>平台不允许再更新。一期任务最长约 15 分钟，碰不到这个限制</td><td class="req">—</td></tr>
+<tr><td>Lark 客户端低于 7.20</td><td>Lark</td><td>手机</td><td>卡片 2.0 只显示标题和升级提示。验通时就能发现</td><td class="req">—</td></tr>
+</table></div>
+</section>
+<section id="research" style="border:0">
+<div class="kick">调研依据 · 2026-12-05</div>
+<h2>两个 IM 的配置流程和交互能力</h2>
+<p class="lead">来源分三类：<span class="cf src">源码</span> SDK 源码确认，<span class="cf doc">文档</span> 官方文档，<span class="cf inf">推断</span> 推断或没查到，要在真机上实测。Lark 读的是 <code>larksuite/oapi-sdk-go</code>（commit 096eb92）和 open.larksuite.com，另参考了本机旧桥接 <code>~/.kiro/lark-bridge</code> 的实测经验。钉钉读的是本机 Go 模块缓存里的 <code>dingtalk-stream-sdk-go@v0.9.1</code>、钉钉开发者百科，以及开放平台文档的官方静态镜像。</p>
+<div class="grid2">
+<div class="box"><b style="font-size:16px">Lark 国际版</b><table style="margin-top:8px">
+<tr><td>扫码注册</td><td><code>registration.RegisterApp</code> 走 OAuth 设备码，链接默认 10 分钟有效；SDK 每 5 秒轮询。返回 App ID、Secret、<code>open_id</code> 和租户品牌 <span class="cf src">源码</span> <a href="https://github.com/larksuite/oapi-sdk-go">oapi-sdk-go</a></td></tr>
+<tr><td>品牌</td><td>begin 请求总是发到飞书域名，<code>tenant_brand=lark</code> 时自动切到 larksuite.com <span class="cf src">源码</span>。SDK 会往 stdout 打印 <code>tenant brand:</code>，向导要把它屏蔽掉</td></tr>
+<tr><td>扫码后是否要发布或审核</td><td>SDK 和文档里都没写 <span class="cf inf">推断</span>，要在真实租户上测</td></tr>
+<tr><td>手动创建</td><td>企业自建应用 → 添加机器人 → 权限管理 → 事件与回调（长连接 + <code>im.message.receive_v1</code>）→ 版本管理与发布，等管理员审核 <span class="cf doc">文档</span> <a href="https://open.larksuite.com/document/home/develop-a-bot-in-5-minutes/step-1-create-app-and-enable-robot-capabilities">5 分钟开发机器人</a></td></tr>
+<tr><td>最小权限</td><td><code>im:message.p2p_msg:readonly</code>（收私聊）、<code>im:message:send_as_bot</code>（发送、回复、更新卡片）<span class="cf doc">文档</span></td></tr>
+<tr><td>保存事件订阅</td><td>必须有在线的长连接客户端 <span class="cf doc">文档（飞书版页面）</span>；旧桥接 README 也这样记录</td></tr>
+<tr><td>进入私聊事件</td><td><code>im.chat.access_event.bot_p2p_chat_entered_v1</code>，平台本身不发欢迎语 <span class="cf src">源码</span></td></tr>
+<tr><td>卡片更新</td><td>卡片需要声明 <code>update_multi:true</code>；只能改 14 天内的消息；同一条消息每秒最多更新 5 次；请求体不超过 30KB <span class="cf doc">文档</span> <a href="https://open.larksuite.com/document/server-docs/im-v1/message-card/patch">PATCH</a></td></tr>
+<tr><td>更新不提醒</td><td>原地更新不会推送提醒，旧桥接在任务完成时另发一条回复 <span class="cf inf">旧桥接实测</span></td></tr>
+<tr><td>卡片 2.0</td><td>需要 Lark 7.20 及以上，否则只显示标题和升级提示 <span class="cf doc">文档</span></td></tr>
+<tr><td>多连接</td><td>同一应用有多条长连接时，事件随机推给其中一条；SDK 自动重连 <span class="cf src">源码</span> <span class="cf doc">文档</span></td></tr>
+</table></div>
+<div class="box"><b style="font-size:16px">钉钉</b><table style="margin-top:8px">
+<tr><td>创建入口</td><td>应用开发 → 钉钉应用 → 创建应用。需要「应用开发子管理员」权限，也可以自助提交申请 <span class="cf doc">文档</span></td></tr>
+<tr><td>凭证</td><td>基础信息 → 凭证与基础信息：Client ID（也就是 <code>robotCode</code>）和 Client Secret <span class="cf doc">文档</span></td></tr>
+<tr><td>机器人能力</td><td>应用能力 → 机器人。要填名称、图标（240×240）、简介（不超过 10 字）、描述、消息预览图；消息接收模式选 Stream，然后「发布」<span class="cf doc">文档</span></td></tr>
+<tr><td>权限</td><td>普通版卡片要开机器人发消息权限，大概率是 <code>qyapi_robot_sendmsg</code> <span class="cf inf">推断</span>。高级版卡片要 <code>Card.Instance.Write</code> <span class="cf doc">文档</span>。特殊权限人工审批约 1 个工作日</td></tr>
+<tr><td>卡片模板</td><td>普通版的 <code>cardTemplateId</code> 固定填 <code>StandardCard</code>，不用建模板；用 <code>cardBizId</code> 发送，再用 PUT 覆盖更新 <span class="cf doc">文档</span> <span class="cf src">源码（OpenAPI 路径）</span></td></tr>
+<tr><td>发布</td><td>应用发布 → 版本管理与发布 → 创建新版本，设置可见范围后发布。要求管理员或应用管理权限、企业已认证 <span class="cf doc">文档</span></td></tr>
+<tr><td>员工 ID</td><td><code>senderStaffId</code> 要在机器人发布线上版本之后才返回 <span class="cf doc">文档</span></td></tr>
+<tr><td>手机找机器人</td><td>搜索机器人名称，切到「功能」标签进入单聊 <span class="cf doc">文档</span>。有没有「进入单聊」事件：没查到 <span class="cf inf">推断：没有</span></td></tr>
+<tr><td>消息字段</td><td><code>conversationType</code>（"1" 是单聊）、<code>senderStaffId</code>、<code>senderCorpId</code>、<code>chatbotUserId</code>、<code>msgId</code>、<code>sessionWebhook</code>（约 90 分钟后过期）<span class="cf src">源码</span></td></tr>
+<tr><td>Stream</td><td>多条连接时随机选一条推送；机器人消息不会因为超时重推；SDK 每 3 秒重连一次 <span class="cf src">源码</span> <span class="cf doc">文档</span></td></tr>
+<tr><td>卡片更新频率、是否提醒</td><td>没查到 <span class="cf inf">待实测</span></td></tr>
+</table></div>
+</div>
+<h3>需要你决定是否改 specs 的地方</h3>
+<div class="box"><ol style="margin:0;padding-left:20px">
+<li><b>Lark 进入私聊时的欢迎语。</b>要多订阅 <code>bot_p2p_chat_entered_v1</code> 事件（不需要新增权限）。好处是用户第一次打开会话就知道下一步该做什么。specs 目前只订阅收消息事件。</li>
+<li><b>Lark 任务完成后另发一条短消息提醒。</b>原地更新卡片不会提醒，用户锁屏时不知道任务已经跑完。specs 写的是「同卡投递」，没说提醒。钉钉的情况待实测。</li>
+<li><b>Lark 扫码后的发布和审核。</b>specs 假设扫码就能用；SDK 里看不出是否还要发布，向导需要处理「要发布 / 要审核」这一支。</li>
+<li><b>Lark 已有应用路径的顺序。</b>事件订阅必须在长连接在线时保存，所以向导要先收凭据、建连接，再让用户去后台保存订阅。</li>
+<li><b>钉钉卡片用普通版 <code>StandardCard</code>。</b>不需要卡片模板，和 specs 的 <code>CardBizId</code> 方案一致；所需权限点要实测确认。</li>
+<li><b>钉钉的绑定必须在发布线上版本之后。</b>未发布时拿不到 <code>senderStaffId</code>，所以向导的发布步骤要排在验通之前。</li>
+<li><b>钉钉机器人的图标和预览图。</b>机器人配置要求上传图片，建议随应用附带一套，省得用户自己找。</li>
+</ol></div>
+</section>
+</main>
+
+
+
+<script>
+const L3='<div class="lights"><i></i><i></i><i></i></div>';
+const T=(title,body)=>`<div class="term"><div class="bar">${L3}${title}</div><pre>${body}</pre></div>`;
+const PROG=n=>{const a=["线路","执行器","目录","绑定","验通"];return '<span class="d">进度  </span>'+a.map((x,i)=>i<n?`<span class="g">✓ ${x}</span>`:i==n?`<span class="b">● ${x}</span>`:`<span class="d">○ ${x}</span>`).join("  ")+"\n\n";};
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+function qr(){seed=7;const fp=(x,y)=>{for(const[a,b]of[[0,0],[18,0],[0,18]]){const i=x-a,j=y-b;if(i>=0&&i<7&&j>=0&&j<7)return(i==0||i==6||j==0||j==6||(i>1&&i<5&&j>1&&j<5))?1:0;}return -1;};let h='<span class="qr">';for(let y=0;y<25;y++)for(let x=0;x<25;x++){const f=fp(x,y);h+=(f===1||(f===-1&&rnd()>.52))?'<i class="k"></i>':'<i></i>';}return h+'</span>';}
+
+const S={
+ verifying:{c:"blue",t:"验证中",b:ex=>`<div>${ex} 正在读取本次生成的验证文件…</div><div class="meta">验证任务也占用执行槽</div>`},
+ verify:{c:"green",t:"验证通过",b:ex=>`<div>${ex} 读到了本次生成的验证文件。</div><div>标记尾号 <b>••••3F9A</b>，和 Mac 终端上显示的一致。</div><div class="hint">回到 Mac 终端看配置结果</div>`},
+ queued:{c:"grey",t:"排队中",b:(ex,id)=>`<div>前面还有 <b>1</b> 个任务，轮到后由 ${ex} 只读分析。</div><div class="meta">最多等待 5 分钟</div><div class="hint">回复「停止 ${id}」可取消</div>`},
+ running:{c:"blue",t:"执行中",b:(ex,id)=>`<div>${ex} 正在只读分析</div><div class="bar2"><i style="width:12%"></i></div><div class="meta">已运行 1 分 12 秒 · 上限 10 分钟 · 已读取 9 个文件</div><div class="hint">回复「停止 ${id}」中止</div>`},
+ stopping:{c:"orange",t:"正在停止…",b:ex=>`<div>已收到停止指令，等待 ${ex} 退出。</div><div class="meta">确认进程退出后改为「已中止」</div>`},
+ done:{c:"green",t:"已完成",b:ex=>`<div><b>结论：</b>登录流程里有 2 处下游调用没设超时。</div><ol><li>调用身份服务用的是默认 HTTP 客户端</li><li>刷新 token 的重试循环没有总时长上限</li></ol><div><b>建议：</b>统一用带超时的客户端，重试加总时长上限。</div><div class="meta">${ex} · 用时 2 分 48 秒 · 摘要已脱敏限长</div>`},
+ failed:{c:"red",t:"失败",b:ex=>`<div>${ex} 的登录已过期，任务没有完成。</div><div class="hint">在 Mac 上运行 agentrelay doctor</div>`},
+ cancelled:{c:"grey",t:"已中止",b:ex=>`<div>已按你的指令停止，${ex} 进程已退出。</div><div class="meta">授权目录没有任何改动</div>`},
+ timeout:{c:"orange",t:"已超时",b:()=>`<div>超过单次 10 分钟上限，已停止。</div><div class="hint">把问题拆小一些再发</div>`},
+ expired:{c:"grey",t:"未执行 · 排队超时",b:()=>`<div>排队超过 5 分钟，没有执行。</div><div class="hint">稍后重新发送</div>`},
+ interrupted:{c:"orange",t:"已中断",b:()=>`<div>Mac 上的 AgentRelay 重启时，这个任务还没结束。为避免重复执行，不会自动重跑。</div><div class="hint">需要的话重新发送这条消息</div>`},
+ revoked:{c:"grey",t:"已停止 · 线路不可用",b:()=>`<div>这条线路的执行器已失效，任务没有继续，也不会改派给别的执行器。</div><div class="hint">在 Mac 上运行 agentrelay doctor</div>`}
+};
+const KC={blue:"#3370FF",green:"#1F9D57",red:"#D23C3C",grey:"#7A8291",orange:"#D97B00"};
+const card=(s,id,ex,dt)=>{const d=S[s];return `<div class="card${dt?" dtc":""}" style="--k:${KC[d.c]}"><div class="ch ${d.c}">${d.t}<span>${id}</span></div><div class="cb">${d.b(ex,id)}</div></div>`;};
+
+function chatItems(items,dt){return items.map(it=>{const [k,a,b,c]=it;
+ if(k==="t")return `<div class="time">${a}</div>`;
+ if(k==="sys")return `<div class="sys">${a}</div>`;
+ if(k==="me")return `<div class="me">${a}</div>`;
+ if(k==="bot")return `<div class="bot">${a}</div>`;
+ if(k==="card")return card(a,b,c,dt);
+ if(k==="upd")return `<div class="upd">${a}</div>`;
+ if(k==="mk")return `<div class="mk">${a}</div>`;
+ return "";}).join("");}
+function P(plat,items,o={}){const dt=plat==="dt";
+ const head=o.head===false?"":`<div class="chead"><span>‹</span><div class="av">AR</div><div><span class="nm">AgentRelay</span><span class="tg">机器人</span></div><span class="plat">${dt?"钉钉":"Lark"}</span></div>`;
+ const body=o.page?`<div class="pg">${o.page}</div>`:`<div class="chat">${chatItems(items,dt)}</div>`;
+ const inp=o.page?"":`<div class="inp${o.typing?" typing":""}"><div>${o.typing||(dt?"发消息…":"发送给 AgentRelay")}</div></div>`;
+ return `<div class="phone${dt?" dt":""}"><div class="scr"><div class="sbar"><span>9:41</span><span>●●●</span></div>${head}${body}${inp}</div></div>`;}
+
+const LNAV=[["h","AgentRelay"],["i","凭证与基础信息"],["h","应用能力"],["i","添加应用能力"],["i","机器人"],["h","开发配置"],["i","权限管理"],["i","事件与回调"],["h","应用发布"],["i","版本管理与发布"]];
+const DNAV=[["h","基础信息"],["i","凭证与基础信息"],["h","应用能力"],["i","添加应用能力"],["i","机器人"],["h","开发配置"],["i","权限管理"],["h","应用发布"],["i","版本管理与发布"]];
+function B(plat,url,active,html){const dt=plat==="dt",nav=dt?DNAV:LNAV;
+ const n=active===null?"":`<div class="nav"><div class="app"><div class="av" style="width:24px;height:24px;font-size:10px">AR</div>AgentRelay</div>${nav.map(([k,x])=>k==="h"?`<div class="h">${x}</div>`:`<div class="i${x===active?" on":""}">${x}</div>`).join("")}</div>`;
+ return `<div class="browser"><div class="bar">${L3}<div class="url">🔒 ${url}</div><span style="font-size:11.5px;color:#999">${dt?"钉钉开发者后台":"Lark 开发者后台"} · 示意</span></div><div class="dc">${n}<div class="body">${html}</div></div></div>`;}
+const F=(l,v,o="")=>`<div class="fld"><label>${l}</label><div class="v ${o}">${v}</div></div>`;
+const O=(t,s,on,sq)=>`<div class="opt${on?" on":""}${sq?" sq":""}"><i></i><div>${t}${s?`<small>${s}</small>`:""}</div></div>`;
+const FINDER=(dlg)=>`<div class="win" style="width:560px;position:relative"><div class="bar">${L3}下载</div><div class="finder"><div class="side"><div class="h">个人收藏</div><div>应用程序</div><div>桌面</div><div class="on">下载</div><div>文稿</div></div><div class="main"><div class="fi"><div class="ic zip"></div>AgentRelay-macOS-arm64.zip</div><div class="fi sel"><div class="ic appic">AR</div><span class="lbl">AgentRelay.app</span></div></div></div>${dlg||""}</div>`;
+const TR={};
+TR.pre=[
+{d:"finder",t:"下载，双击打开",req:"R1.1",
+ x:"下载 <code>AgentRelay-macOS-arm64.zip</code>，双击解压，再双击 <code>AgentRelay.app</code>。Terminal 自动打开配置向导。不用安装 Go、Node 或 Python，也不改 shell 配置。",
+ s:FINDER('<div style="position:absolute;right:20px;bottom:16px;font-size:12px;color:var(--mu)">建议先拖进「应用程序」，放好后别再挪</div>'),
+ br:[["开发联调包被系统拦下",FINDER('<div class="dlg"><div class="ic appic" style="width:44px;height:44px;border-radius:10px;margin:0 auto 8px">AR</div><b>无法打开“AgentRelay”</b><p style="margin:6px 0;color:#555">Apple 无法验证它是否包含恶意软件。</p><div class="btns"><span>完成</span><span>移到废纸篓</span></div></div>'),"只有未公证的开发联调包会这样，到「系统设置 → 隐私与安全性」点「仍要打开」。公开发行包已签名并公证，只会出现 macOS 常规的「来自互联网」确认。"]]},
+{d:"term",t:"欢迎页：先说清数据去向",req:"R1.1 R1.2",
+ x:"一屏说明会做什么、大约多久、数据去哪。中途退出会保留进度，再次双击应用或运行 <code>agentrelay setup</code> 从断点继续。",
+ s:T("Terminal — agentrelay setup",`<span class="w">AgentRelay setup</span>  <span class="d">0.1.0 · Apple Silicon</span>
+
+在手机私聊里，给这台 Mac 上的 Kiro 或 Codex 派<span class="w">只读</span>任务。
+
+接下来：选渠道和执行器 → 官方 CLI 登录 → 授权一个目录
+       → 绑定机器人 → 手机上发一条验证消息
+大约 10–15 分钟，不含管理员审批的等待。
+
+<span class="d">数据去向
+  · 任务和获准的代码片段发给你选的编码助手服务（Kiro / OpenAI）
+  · IM 平台保存私聊记录和回包摘要
+  · 机器人密钥存 macOS 钥匙串；完整日志只留在本机</span>
+
+<span class="c">?</span> 开始配置 <span class="d">(回车继续 · q 退出)</span>`)},
+{d:"term",t:"选渠道和执行器",req:"R2.6",
+ x:"渠道和执行器分开选，4 种组合共用后面的流程。以后可以给另一个渠道再配一条线路，或者给这个渠道换执行器。",
+ s:T("agentrelay setup · 选择线路",PROG(0)+`<span class="c">?</span> 用哪个 IM 和机器人私聊
+  <span class="inv">❯ Lark 国际版</span>      <span class="d">可扫码一键创建机器人</span>
+    钉钉            <span class="d">需要组织的开发者权限，在浏览器里配置</span>
+
+<span class="c">?</span> 这个渠道用哪个执行器
+  <span class="inv">❯ Kiro ACP</span>          <span class="d">kiro-cli · 用你的 Kiro 账号</span>
+    OpenAI Codex CLI  <span class="d">codex · 用你的 OpenAI 账号</span>
+
+<span class="d">↑↓ 选择 · 回车确认 · q 退出（进度会保留）</span>`)},
+{d:"term",t:"检测执行器，用官方命令登录",req:"R2.1 R2.2 R2.3 R6.1",
+ x:"先找本机 CLI，再检查 AgentRelay 专属环境里有没有登录。登录由官方 CLI 在同一个终端里完成，AgentRelay 不碰凭据。最后实测只读边界：能读授权目录，写文件、Shell、MCP、网页都被拒绝。",
+ s:T("agentrelay setup · 执行器",PROG(1)+`<span class="g">✓</span> 找到 kiro-cli  <span class="w">~/.local/bin/kiro-cli</span>  <span class="d">3.8.2 · 已验证版本</span>
+<span class="r">✗</span> AgentRelay 专属环境里还没有登录
+<span class="d">  平时用的 Kiro 登录不会被读取或复制，需要单独登录一次。</span>
+
+<span class="c">?</span> 现在运行官方 <span class="w">kiro-cli login</span>？ <span class="d">(Y/n)</span> y
+<span class="d">  → 浏览器已打开登录页，完成后回到这里</span>
+<span class="g">✓</span> 登录就绪 · ACP 会话创建成功
+<span class="g">✓</span> 只读边界验证通过
+<span class="d">  允许：读授权目录里的文本文件
+  拒绝：写文件 · Shell · MCP · 网页 · 子 agent</span>
+  模型：沿用 Kiro 默认 <span class="d">[m] 查看可选模型</span>`),
+ br:[["没装 kiro-cli",T("agentrelay setup · 执行器",PROG(1)+`<span class="r">✗</span> 没找到 kiro-cli
+<span class="d">  查过：已保存的路径 · ~/.local/bin · /opt/homebrew/bin · PATH</span>
+
+  官方安装说明：<span class="b">https://kiro.dev/docs/cli/</span>  <span class="d">[o] 在浏览器打开</span>
+
+<span class="c">?</span> 装好后
+  <span class="inv">❯ 重新检测</span>
+    手动指定 kiro-cli 的路径
+    改用 OpenAI Codex CLI`),"Finder 启动时 PATH 很短，所以检测要覆盖官方安装位置。"],
+  ["选了 Codex，只读边界没通过",T("agentrelay setup · 执行器（Codex）",PROG(1)+`<span class="w">CLI</span>       <span class="g">✓</span> codex 0.174.0 <span class="d">/opt/homebrew/Caskroom/codex/0.174.0/bin/codex</span>
+<span class="w">官方认证</span>  <span class="g">✓</span> codex login status：已登录 <span class="d">（专属认证位置）</span>
+<span class="w">首次执行</span>  <span class="g">✓</span> 读到测试文件
+<span class="w">只读边界</span>  <span class="r">✗</span> 证明不了 Shell 已被禁用
+<span class="d">          越界读取 ✓拒绝 · 写入 ✓拒绝 · Shell ✗未证实</span>
+
+<span class="r">这个组合保持「受限执行未验证」，不接普通任务。</span>
+
+<span class="c">?</span> 下一步
+  <span class="inv">❯ 改用 Kiro ACP</span>
+    保存进度，以后再试`),"这是 task-1 的当前结论：Codex 两个版本都没建立完整边界。"]]},
+{d:"term",t:"授权一个目录",req:"R2.4 R6.2",
+ x:"从 Finder 把目录拖进终端，回车。向导显示解析后的真实路径和会跳过的内容，确认后两条线路共用这个目录。",
+ s:T("agentrelay setup · 目录",PROG(2)+`<span class="c">?</span> 把要授权的项目目录从 Finder 拖进来，回车
+  › <span class="w">'/Users/you/code/my service'</span>
+
+<span class="g">✓</span> 真实路径  <span class="w">/Users/you/code/my service</span>   <span class="g">✓</span> 可读
+<span class="d">  远程任务只读这里的普通文本文件。
+  会跳过：.git 等隐藏目录、符号链接、凭据文件、项目自动配置。
+  执行在单独的临时目录里，不会改动这个目录。</span>
+
+<span class="c">?</span> 确认授权？ <span class="d">(Y/n)</span> y
+<span class="g">✓</span> 已授权
+
+下一步：绑定 <span class="w">Lark</span> 机器人 → 见「Lark 线」
+<span class="d">（选的是钉钉 → 见「钉钉线」）</span>`)}
+];
+const LPAGE_SCAN=`<div style="text-align:center;font-weight:600">创建应用</div><span class="mk">示意 · 待实测</span>
+<div style="display:flex;gap:10px;align-items:center"><div class="av" style="width:44px;height:44px">AR</div><div><b>AgentRelay · Chen Panyu</b><small style="display:block;color:#999">名称和头像可修改</small></div></div>
+<div style="color:#555">AgentRelay 请求在 <b>Acme</b> 租户里为你创建一个机器人应用，并获得：</div>
+<div class="tbl"><div>接收发给机器人的私聊消息</div><div>以机器人身份发送和更新消息</div><div>读取你的用户 ID（open_id）</div></div>
+<div style="flex:1"></div><div class="pbtn">确认创建</div><div class="pbtn sec">拒绝</div>`;
+const LSEARCH=`<div class="srch">🔍 AgentRelay</div><div class="stabs"><span>全部</span><b style="color:var(--lark);border-color:var(--lark)">机器人</b><span>群组</span></div>
+<div class="res"><div class="av">AR</div><div><b>AgentRelay</b><small>机器人 · Acme</small></div></div>
+<div style="color:#999;font-size:12px">也可以从「工作台」找到这个应用，进入后选「机器人」。</div><span class="mk">搜索入口为推断 · 待实测</span>`;
+TR.lark=[
+{d:"term",t:"选接入方式：扫码新建",req:"R3.1",
+ x:"推荐扫码新建：不用开浏览器，也不用复制密钥。已经有自建应用的用户选「使用已有应用」（见上方另一个标签页）。",
+ s:T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="c">?</span> 怎么接入 Lark 机器人
+  <span class="inv">❯ 扫码新建机器人（推荐）</span>  <span class="d">手机 Lark 扫码确认，约 1 分钟</span>
+    使用已有应用            <span class="d">在开发者后台手动配置</span>
+
+<span class="y">!</span> 一个 Lark 应用只能在一台 Mac 上使用。
+<span class="d">  两台 Mac 连同一个应用时，平台会把消息随机分给其中一台。</span>`)},
+{d:"term",t:"终端显示二维码",req:"R3.1",
+ x:"二维码和链接是同一个授权地址，手机扫码或浏览器打开都行，10 分钟内有效。终端每 5 秒查一次结果。",
+ s:T("agentrelay setup · 绑定 Lark",PROG(3)+`用手机 Lark 扫码，或在浏览器打开：
+<span class="b">https://accounts.larksuite.com/…/device?code=••••</span>
+${qr()}
+<span class="d">将申请：接收私聊消息、以机器人身份发送和更新消息
+不含群聊和通讯录 · 10 分钟内有效 · [r] 重新生成</span>
+
+<span class="y">…</span> 等待你在手机上确认`),
+ br:[["二维码过期",T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="r">✗</span> 二维码已过期（10 分钟内没有确认）
+
+  <span class="inv">❯ 重新生成二维码</span>
+    改用已有应用`),"SDK 返回 expired_token。"],
+  ["在确认页点了拒绝",T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="r">✗</span> 你在手机上拒绝了创建应用
+
+  <span class="inv">❯ 重新扫码</span>
+    改用已有应用
+<span class="d">如果是租户不允许成员创建应用，请联系 Lark 管理员，或改用已有应用。</span>`),"SDK 返回 access_denied。"]]},
+{d:"phone",t:"手机 Lark 扫码，确认创建",req:"R3.1",
+ x:"确认页上可以改应用名称和头像。确认后，SDK 拿到 App ID、App Secret 和你的 open_id。确认页的具体样子以 Lark 实际页面为准。",
+ s:P("lark",[],{head:false,page:LPAGE_SCAN})},
+{d:"term",t:"应用已创建，长连接已建立",req:"R3.1 R6.3",
+ x:"品牌必须是 Lark 国际版（不是飞书）。App Secret 直接存进钥匙串，不在屏幕上显示。终端随即建立长连接。",
+ s:T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="g">✓</span> 应用已创建  <span class="w">AgentRelay · Chen Panyu</span>  <span class="d">cli_a1b2••••</span>
+<span class="g">✓</span> 品牌 Lark 国际版 · 租户 Acme
+<span class="g">✓</span> App Secret 已存入钥匙串
+<span class="g">✓</span> 已记下扫码人：Chen Panyu <span class="d">（用于自动确认本人）</span>
+<span class="g">✓</span> 长连接已建立
+<span class="y">…</span> 检查机器人能否收到你的私聊`),
+ br:[["扫到的是飞书账号",T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="r">✗</span> 这是飞书（feishu.cn）的租户，一期只支持 Lark 国际版
+
+<span class="d">刚创建的应用不会被使用，可以在飞书开发者后台删掉。</span>
+  <span class="inv">❯ 用 Lark 账号重新扫码</span>`),"SDK 根据 tenant_brand 区分品牌。"]]},
+{d:"browser",a:1,t:"（如需要）发布版本，等管理员审核",req:"R3.1",
+ x:"扫码创建的应用是否还要发布、要不要管理员审核，SDK 和文档里都没写，取决于租户设置，需要实测。需要的话，终端给出后台链接，用户在浏览器创建版本、把可用范围设成本人、申请发布。审核期间可以退出向导。",
+ s:B("lark","open.larksuite.com/app/cli_a1b2••••/version","版本管理与发布",`<h5>创建版本</h5><div class="sub">示意 · 菜单名来自官方文档</div>
+${F("应用版本号","1.0.0")}${F("更新说明","首次发布")}
+<div class="fld"><label>可用范围</label></div>${O("仅自己","只有你能看到和使用这个机器人",true)}${O("部分成员","")}
+<div class="dbtn ptr">保存并申请线上发布</div>
+<div class="toast wa">⏳ 已提交，等待企业管理员审核</div>`),
+ br:[["终端：等待审核",T("agentrelay setup · 绑定 Lark",PROG(3)+`<span class="y">!</span> 这个应用还没发布，你暂时收不到它的消息
+
+  1. 打开 <span class="b">open.larksuite.com/app/cli_a1b2••••/version</span>  <span class="d">[o] 打开</span>
+  2. 创建版本，可用范围选「仅自己」
+  3. 申请线上发布，等管理员审核
+
+<span class="d">审核可能要等一段时间。可以先按 q 退出，
+审核通过后运行 agentrelay setup，从这一步继续。</span>
+<span class="y">…</span> 每 30 秒检查一次`),"测试租户和设置了免审的租户可以直接发布。"]],
+ prop:"建议：向导自动判断「是否已可用」，可用就直接跳过这一步。"}
+];
+TR.lark.push(
+{d:"phone",t:"手机上找到机器人",req:"R3.3",
+ x:"在 Lark 搜索机器人名称，打开私聊。可用范围只有本人时，别人搜不到这个机器人。",
+ s:P("lark",[],{head:false,page:LSEARCH})},
+{d:"phone",t:"打开私聊，机器人先打招呼",req:"R3.3",
+ x:"打开会话会触发「进入私聊」事件，机器人借此回一句，告诉用户下一步做什么。绑定确认前，机器人只接受验证消息。",
+ prop:"建议：订阅 bot_p2p_chat_entered_v1 事件。specs 目前只订阅收消息事件，这一项不需要新增权限。",
+ s:P("lark",[["t","今天 10:01"],["bot","👋 你好，我是你 Mac 上的 AgentRelay。<br><br>请把 Mac 终端上显示的<b>验证指令</b>发给我，完成绑定。"]])},
+{d:"term",t:"终端给出一次性验证指令",req:"R3.3 R4.1",
+ x:"验证指令只能用一次，10 分钟内有效，只对这一次配置有效。随机标记只写在本机的验证文件里，不出现在指令中。",
+ s:T("agentrelay setup · 手机验通",PROG(4)+`后台已以验证模式启动。在 Lark 私聊「AgentRelay」发送：
+
+      <span class="w" style="font-size:15px">验证 7K3P-Q9</span>
+
+<span class="d">只能用一次 · 10 分钟内有效 · [r] 重新生成</span>
+
+<span class="y">…</span> 等待你的私聊`)},
+{d:"phone",t:"发送验证指令，卡片出现",req:"R4.1 R5.2",
+ x:"机器人把卡片回复在这条消息下面，卡片上是 Kiro 读验证文件的进度。验证任务和普通任务共用一个执行槽。",
+ s:P("lark",[["t","今天 10:02"],["bot","👋 你好，我是你 Mac 上的 AgentRelay。请把 Mac 终端上显示的验证指令发给我。"],["me","验证 7K3P-Q9"],["card","verifying","T-0001","Kiro"]]),
+ br:[["验证码过期或已用过",P("lark",[["me","验证 7K3P-Q9"],["bot","这个验证码已失效。请在 Mac 终端按 r 生成新的验证指令。"]]),"不创建任务，也不生成卡片。"],
+  ["发了别的内容",P("lark",[["me","帮我看看 auth 模块"],["bot","还没完成绑定。请先发送 Mac 终端上显示的验证指令。"]]),"绑定完成前只接受验证消息。"]]},
+{d:"term",t:"自动确认本人，验通完成",req:"R3.3 R4.1 R4.2",
+ x:"发消息的人就是扫码的人（同一个应用、同一个 open_id、私聊），所以自动确认，不用按 Y。Kiro 读到文件、同一张卡片更新成功后，这条线路开始接单。关掉终端后台也照常运行。",
+ s:T("agentrelay setup · 手机验通",PROG(4)+`<span class="g">✓</span> 收到私聊  <span class="d">Chen Panyu · 租户 Acme · 私聊</span>
+<span class="g">✓</span> 发送人就是扫码人，自动确认本人
+<span class="g">✓</span> Kiro 读到验证文件，标记一致 <span class="d">••••3F9A</span>
+<span class="g">✓</span> 原卡片已更新 <span class="y">→ 看一眼手机上的卡片</span>
+<span class="d">─────────────────────────────────────────────</span>
+<span class="g">✔ Lark → Kiro 配置完成，开始接单</span>
+  关掉这个终端，后台继续运行。
+
+  <span class="inv">❯ 打开控制后台</span>   再接一个钉钉   完成`),
+ br:[["发送人和扫码人不同",T("agentrelay setup · 手机验通",PROG(4)+`<span class="y">!</span> 收到私聊，但发送人和扫码人不同
+    发送人  <span class="w">Lin Wei</span> <span class="d">· 租户 Acme · 私聊</span>
+
+<span class="c">?</span> 把这个账号绑定为本人？ <span class="d">(y/N)</span>
+<span class="d">只有本人才能派单。不是你就按 N，验证码会作废。</span>`),"没有可信的对应关系时，由终端确认。"],
+  ["Kiro 执行成功，卡片没更新",T("agentrelay setup · 手机验通",PROG(4)+`<span class="g">✓</span> 本人已确认   <span class="g">✓</span> Kiro 读到验证文件
+<span class="r">✗</span> 卡片更新失败 <span class="d">（网络错误）</span>
+
+验通还没完成：手机上要看到最终结果才算数。
+  <span class="inv">❯ 重试卡片更新</span> <span class="d">（不会重新执行）</span>
+    运行诊断`),"R4.1：只连上或只执行成功都不算完成。"]]},
+{d:"phone",t:"手机上的卡片：验证通过",req:"R4.1",
+ x:"同一张卡片原地变成「验证通过」，机器人再发一句使用说明。",
+ s:P("lark",[["me","验证 7K3P-Q9"],["card","verify","T-0001","Kiro"],["upd","↻ 同一张卡片：验证中 → 验证通过"],["bot","✅ 绑定完成。以后直接发问题，我会只读分析你授权的目录。<br><br>例如：「梳理一下 auth 模块的登录流程」<br>发送「停止 任务ID」可以中止任务。"]])},
+{d:"phone",t:"日常：发一个问题",req:"R5.1 R5.2",
+ x:"一条私聊文本就是一个只读任务。卡片回复在原消息下面；执行中的进度每 20 秒左右更新一次（旧桥接用的就是这个间隔，平台限制是同一条消息每秒最多 5 次）。",
+ s:P("lark",[["t","14:29"],["me","帮我看下 auth 模块的登录流程，有没有漏掉超时处理"],["card","running","T-0014","Kiro"]]),
+ br:[["前面还有任务",P("lark",[["t","14:29"],["me","帮我看下 auth 模块的登录流程，有没有漏掉超时处理"],["card","queued","T-0014","Kiro"]]),"两个渠道共用一个执行槽，按到达顺序排队。"],
+  ["接单已暂停",P("lark",[["me","帮我看下 auth 模块的登录流程"],["bot","⏸ AgentRelay 已暂停接单，这条消息不会执行。恢复后请重新发送。"]]),"在控制后台暂停后，两个渠道都这样回复。"],
+  ["队列已满",P("lark",[["me","再查一下 webhook 签名校验"],["bot","队列已满（5/5），这条消息没有接收。请稍后再发。"]]),""]]},
+{d:"phone",t:"完成：卡片变成结论，再发一条提醒",req:"R5.4",
+ x:"卡片先写结论，再写依据和建议，最后是用时；完整日志只留在本机。原地更新卡片不会推送提醒，所以完成时另发一条很短的回复，让锁屏的手机也能收到通知。",
+ prop:"建议：完成、失败、中止时各另发一条短提醒。specs 只写了同卡更新。",
+ s:P("lark",[["t","14:29"],["me","帮我看下 auth 模块的登录流程，有没有漏掉超时处理"],["card","done","T-0014","Kiro"],["t","14:32"],["bot","<div class='quote'>回复 T-0014</div>✅ 已完成，结论见上方卡片"]]),
+ br:[["失败",P("lark",[["me","帮我看下 auth 模块的登录流程"],["card","failed","T-0014","Kiro"]]),""],["超时",P("lark",[["me","把整个仓库的依赖关系都画出来"],["card","timeout","T-0014","Kiro"]]),""],["Mac 重启导致中断",P("lark",[["me","比较两个缓存实现的差异"],["card","interrupted","T-0010","Kiro"]]),""]]},
+{d:"phone",t:"停止一个运行中的任务",req:"R4.4 R5.3",
+ x:"回复「停止 任务ID」。卡片先变成「正在停止」，确认 Kiro 进程退出后才变成「已中止」。只有发起任务的那个私聊能停止它。",
+ s:P("lark",[["t","14:40"],["me","梳理 order 状态机的流转"],["card","cancelled","T-0015","Kiro"],["upd","↻ 执行中 → 正在停止 → 已中止"],["me","停止 T-0015"]]),
+ br:[["停止别的私聊的任务",P("lark",[["me","停止 T-0016"],["bot","这个私聊里没有 T-0016。只能停止从这个私聊发起的任务。"]]),"T-0016 是从钉钉发起的。"],["任务已经结束",P("lark",[["me","停止 T-0012"],["bot","T-0012 已经结束（已完成），不需要停止。"]]),""]]}
+);
+const LU="open.larksuite.com/app/cli_a1b2••••";
+TR.larkm=[
+{d:"term",t:"选「使用已有应用」，拿到清单",req:"R3.2",
+ x:"终端列出要在后台做的事和最小权限。顺序有讲究：事件订阅必须等终端的长连接在线才能保存，所以要先回终端填凭据。",
+ s:T("agentrelay setup · 绑定 Lark（已有应用）",PROG(3)+`在 Lark 开发者后台准备好机器人  <span class="b">open.larksuite.com/app</span>  <span class="d">[o] 打开</span>
+
+  1. 创建企业自建应用（已有的可以跳过）
+  2. 添加应用能力 → 机器人
+  3. 权限管理，开通这两项：
+     <span class="w">im:message.p2p_msg:readonly</span>  <span class="d">接收私聊消息</span>
+     <span class="w">im:message:send_as_bot</span>      <span class="d">发送、回复、更新卡片</span>
+  4. 回到这里填 App ID 和 App Secret
+  5. 再去「事件与回调」保存订阅 <span class="d">（要先连上，第 4 步之后）</span>
+  6. 发布版本，可用范围选「仅自己」
+
+<span class="d">做完 1–3 步后回车</span>`)},
+{d:"browser",t:"创建企业自建应用",req:"R3.2",
+ x:"名称和描述随意，图标可以用默认的。",
+ s:B("lark","open.larksuite.com/app",null,`<h5>创建企业自建应用</h5><div class="sub">示意</div>${F("应用名称","AgentRelay","focus")}${F("应用描述","在私聊里给我的 Mac 派只读任务")}${F("应用图标","默认图标")}<div class="dbtn ptr">创建</div>`)},
+{d:"browser",t:"添加机器人能力",req:"R3.2",
+ x:"在「添加应用能力」里选「机器人」。",
+ s:B("lark",LU+"/capability","添加应用能力",`<h5>添加应用能力</h5><div class="sub">按能力添加</div>${O("机器人","在私聊和群聊里收发消息",true,true)}${O("网页应用","",false,true)}${O("小程序","",false,true)}<div class="dbtn ptr">添加</div>`)},
+{d:"browser",t:"开通两项最小权限",req:"R3.2",
+ x:"只开收私聊和以机器人身份发消息两项。不开群聊、通讯录、文件权限。",
+ s:B("lark",LU+"/auth","权限管理",`<h5>权限管理</h5><div class="sub">搜索权限名称并开通</div><div class="tbl"><div><span>接收用户发给机器人的单聊消息 <code>im:message.p2p_msg:readonly</code></span><b class="okc">已开通</b></div><div><span>以应用的身份发消息 <code>im:message:send_as_bot</code></span><b class="okc">已开通</b></div><div><span style="color:#999">获取群组中所有消息 <code>im:message.group_msg</code></span><span style="color:#999">不需要</span></div></div>`)},
+{d:"browser",t:"复制 App ID 和 App Secret",req:"R3.2 R6.3",
+ x:"在「凭证与基础信息」里复制，回终端填写。",
+ s:B("lark",LU+"/baseinfo","凭证与基础信息",`<h5>凭证与基础信息</h5>${F("App ID","cli_a1b2c3d4e5f6 <small>复制</small>")}${F("App Secret","•••••••••••••••• <small>复制</small>","focus")}`)},
+{d:"term",t:"填凭据，建立长连接",req:"R3.2 R6.3",
+ x:"App Secret 隐藏输入，直接存进钥匙串。凭据校验通过后终端建立长连接，保持在线，等用户去后台保存事件订阅。",
+ s:T("agentrelay setup · 绑定 Lark（已有应用）",PROG(3)+`<span class="c">?</span> App ID      cli_a1b2c3d4e5f6
+<span class="c">?</span> App Secret  <span class="d">••••••••••••••••（不回显，存入钥匙串）</span>
+
+<span class="g">✓</span> 凭据有效 · 品牌 Lark 国际版
+<span class="g">✓</span> 权限：收私聊 ✓  发消息 ✓
+<span class="g">✓</span> 长连接已建立，保持在线
+
+现在去后台：<span class="w">事件与回调 → 使用长连接接收事件</span>
+           添加事件 <span class="w">im.message.receive_v1</span> 并保存
+<span class="y">…</span> 等待订阅生效 <span class="d">（别关这个终端）</span>`),
+ br:[["凭据错误",T("agentrelay setup · 绑定 Lark（已有应用）",PROG(3)+`<span class="r">✗</span> App ID 或 App Secret 不正确
+<span class="c">?</span> App ID      <span class="d">重新输入…</span>`),""],["缺少权限",T("agentrelay setup · 绑定 Lark（已有应用）",PROG(3)+`<span class="g">✓</span> 凭据有效
+<span class="r">✗</span> 缺少权限 <span class="w">im:message:send_as_bot</span>
+<span class="d">  到「权限管理」开通。权限改动要发布新版本后才生效。</span>
+  <span class="inv">❯ 已开通，重新检查</span>`),""]]},
+{d:"browser",t:"保存事件订阅（长连接在线才能保存）",req:"R3.2",
+ x:"订阅方式选「使用长连接接收事件」，添加 <code>im.message.receive_v1</code>。如果终端没在运行，这里会保存失败。",
+ s:B("lark",LU+"/event","事件与回调",`<h5>事件配置</h5><div class="fld"><label>订阅方式</label></div>${O("使用长连接接收事件","推荐 · 不需要公网地址",true)}${O("将事件发送至开发者服务器","",false)}<div class="tbl"><div><span><code>im.message.receive_v1</code> 接收消息</span><b>已添加</b></div></div><div class="dbtn ptr">保存</div><div class="toast">✓ 已保存</div>`),
+ br:[["终端没在运行",B("lark",LU+"/event","事件与回调",`<h5>事件配置</h5>${O("使用长连接接收事件","",true)}<div class="dbtn">保存</div><div class="toast bad">保存失败：未检测到应用的长连接</div><span class="mk">报错文案为示意</span>`),"回终端重新运行 setup，看到「长连接已建立」后再保存。"]]},
+{d:"browser",a:1,t:"发布版本，等管理员审核",req:"R3.2",
+ x:"权限和事件改动都要发布版本才生效。可用范围选「仅自己」，申请线上发布，等管理员审核。测试租户或设了免审的租户可以直接发布。",
+ s:B("lark",LU+"/version","版本管理与发布",`<h5>创建版本</h5>${F("应用版本号","1.0.0")}<div class="fld"><label>可用范围</label></div>${O("仅自己","",true)}<div class="dbtn ptr">保存并申请线上发布</div><div class="toast wa">⏳ 等待企业管理员审核</div>`)},
+{d:"term",t:"终端确认本人（没有扫码信息）",req:"R3.3",
+ x:"这条路径没有扫码拿到的 open_id，第一条私聊要在终端按 Y 确认是本人。之后的验通、卡片、日常使用和扫码路径一样，见「扫码新建」第 7 步起。",
+ s:T("agentrelay setup · 手机验通",PROG(4)+`在 Lark 私聊「AgentRelay」发送：  <span class="w">验证 4M8D-R2</span>
+
+<span class="g">✓</span> 收到私聊  <span class="w">Chen Panyu</span> <span class="d">· 租户 Acme · 私聊</span>
+<span class="c">?</span> 这是你本人吗？ <span class="d">(Y/n)</span> y
+<span class="g">✓</span> 本人已确认
+<span class="g">✓</span> Kiro 读到验证文件   <span class="g">✓</span> 原卡片已更新
+<span class="g">✔ Lark → Kiro 配置完成，开始接单</span>`)}
+];
+const DU="open-dev.dingtalk.com/fe/app#/corp/app/••••";
+const DSEARCH=`<div class="srch">🔍 AgentRelay</div><div class="stabs"><span>全部</span><span>联系人</span><b>功能</b><span>群组</span></div>
+<div class="res"><div class="av">AR</div><div><b>AgentRelay</b><small>机器人 · Acme 科技</small></div></div>
+<div style="color:#999;font-size:12px">搜不到？检查应用的可见范围是否包含你，以及是否已发布。</div>`;
+TR.dt=[
+{d:"term",t:"开始前：确认有开发者权限",req:"R3.4",
+ x:"钉钉不能扫码一键创建机器人，要在组织的开发者后台手动配置。没有权限时，终端给出一段可以直接转给管理员的说明。",
+ s:T("agentrelay setup · 绑定钉钉",PROG(3)+`钉钉要用你所在组织的<span class="w">企业内部应用机器人</span>，在浏览器里配置。
+需要：
+  · 开发者后台权限（应用开发子管理员）
+  · 发布应用的权限，或者能找管理员帮你发布
+  · 组织已完成认证
+
+<span class="c">?</span> 你能登录 <span class="b">open-dev.dingtalk.com</span> 并创建应用吗
+  <span class="inv">❯ 能，开始配置</span>
+    不能，给我一段发给管理员的说明
+    我想先建一个测试组织`),
+ br:[["没有权限：发给管理员的说明",T("agentrelay setup · 绑定钉钉",`把下面这段发给组织管理员 <span class="d">[c] 复制</span>
+
+<span class="d">┌──────────────────────────────────────────────┐</span>
+ 我想在钉钉里用一个只有我能看到的机器人，让它在我
+ 自己的 Mac 上做只读的代码分析。需要：
+ 1. 给我开「应用开发」权限，或帮我创建企业内部应用；
+ 2. 应用加「机器人」能力，消息接收模式 Stream；
+ 3. 开通机器人发消息权限；
+ 4. 发布时可见范围只选我一个人。
+ 不需要回调地址，不需要通讯录或群聊权限。
+<span class="d">└──────────────────────────────────────────────┘</span>
+进度已保存，拿到权限后运行 agentrelay setup 继续。`),"也可以由主管理员在 OA 后台的「权限管理」里授权，或者自助提交申请。"]]},
+{d:"browser",t:"创建钉钉应用",req:"R3.4",
+ x:"路径：应用开发 → 钉钉应用 → 创建应用。不要用旁边单独的「机器人」入口。",
+ s:B("dt","open-dev.dingtalk.com/fe/app",null,`<h5>创建应用</h5><div class="sub">应用开发 › 钉钉应用 › 创建应用</div>${F("应用名称","AgentRelay","focus")}${F("应用描述","在单聊里给我的 Mac 派只读任务")}${F("应用图标","上传")}<div class="dbtn dtb ptr">保存</div>`)},
+{d:"browser",t:"复制 Client ID 和 Client Secret",req:"R3.4 R6.3",
+ x:"在「基础信息 → 凭证与基础信息」里。Client ID 同时也是机器人的 <code>robotCode</code>。",
+ s:B("dt",DU+"/baseinfo","凭证与基础信息",`<h5>凭证与基础信息</h5>${F("Client ID（原 AppKey）","dingabcd1234efgh <small>复制</small>")}${F("Client Secret（原 AppSecret）","•••••••••••••••• <small>复制</small>","focus")}`)},
+{d:"term",t:"填凭据，建立 Stream 连接",req:"R3.4 R6.3",
+ x:"Secret 隐藏输入，存进钥匙串。随即建立 Stream 连接，后台配置机器人时可以选 Stream 模式。",
+ s:T("agentrelay setup · 绑定钉钉",PROG(3)+`<span class="c">?</span> Client ID      dingabcd1234efgh
+<span class="c">?</span> Client Secret  <span class="d">••••••••••••••••（不回显，存入钥匙串）</span>
+
+<span class="g">✓</span> 凭据有效
+<span class="g">✓</span> Stream 已连接
+
+下一步去后台：<span class="w">应用能力 → 机器人</span>
+  名称 AgentRelay · 简介「只读代码助手」
+  图标和预览图：<span class="b">[o]</span> 在 Finder 打开随包附带的图片
+  消息接收模式：<span class="w">Stream 模式</span>`),
+ br:[["凭据错误",T("agentrelay setup · 绑定钉钉",PROG(3)+`<span class="r">✗</span> 鉴权失败：Client ID 或 Client Secret 不正确
+<span class="d">  到「凭证与基础信息」重新复制，注意不要带空格。</span>
+<span class="c">?</span> Client ID      <span class="d">重新输入…</span>`),"用假凭据实测，平台返回 authFailed「鉴权失败」。"]],
+ prop:"建议：随应用附带 240×240 图标和消息预览图，钉钉配置机器人时必须上传。"}
+];
+TR.dt.push(
+{d:"browser",t:"添加机器人，选 Stream 模式",req:"R3.4",
+ x:"必填：名称、图标（240×240）、简介（不超过 10 字）、描述、消息预览图。消息接收模式选「Stream 模式」，不用填回调地址。最后点「发布」保存机器人配置。",
+ s:B("dt",DU+"/robot","机器人",`<h5>机器人配置</h5>${F("机器人名称","AgentRelay")}${F("机器人图标","agentrelay-240.png ✓")}${F("机器人简介（≤10 字）","只读代码助手")}${F("机器人描述","在单聊里给我的 Mac 派只读任务")}${F("消息预览图","agentrelay-preview.png ✓")}<div class="fld"><label>消息接收模式</label></div>${O("Stream 模式","推荐 · 不需要公网地址",true)}${O("HTTP 模式","",false)}<div class="dbtn dtb ptr">发布</div>`)},
+{d:"browser",t:"开通机器人发消息权限",req:"R3.4",
+ x:"在「权限管理」搜索「机器人」，开通发消息相关的权限。卡片用普通版（<code>StandardCard</code>），不用去卡片平台建模板。具体要开哪个权限点需要实测；特殊权限要钉钉人工审批，约 1 个工作日。",
+ s:B("dt",DU+"/permission","权限管理",`<h5>权限管理</h5>${F("搜索","机器人","focus")}<div class="tbl"><div><span>企业内机器人发送消息权限 <code>qyapi_robot_sendmsg</code></span><b class="ptr" style="color:var(--dt)">立即开通</b></div><div><span style="color:#999">互动卡片实例写权限 <code>Card.Instance.Write</code></span><span style="color:#999">高级版才需要</span></div></div><span class="mk">权限点为推断 · 待实测</span>`)},
+{d:"browser",a:1,t:"发布版本，可见范围只选自己",req:"R3.4",
+ x:"路径：应用发布 → 版本管理与发布 → 创建新版本。勾选机器人，可见范围选本人，直接发布。需要管理员或应用管理权限。<b>必须先发布</b>：未发布时消息里没有员工 ID，无法确认本人。",
+ s:B("dt",DU+"/version","版本管理与发布",`<h5>创建新版本</h5>${F("版本号","1.0.0")}${O("机器人","随本版本发布",true,true)}<div class="fld"><label>应用可见范围</label></div>${O("部分员工","Chen Panyu",true)}${O("全部员工","",false)}<div class="dbtn dtb ptr">保存 › 直接发布</div><div class="toast">✓ 已发布</div>`),
+ br:[["没有发布权限",B("dt",DU+"/version","版本管理与发布",`<h5>创建新版本</h5><div class="toast bad">你没有发布这个应用的权限，请联系管理员</div><span class="mk">文案为示意</span>`),"把终端第 1 步的说明发给管理员，请他帮忙发布。"]]},
+{d:"term",t:"终端给出验证指令，并逐项检查",req:"R3.3 R3.4",
+ x:"终端逐项显示状态。钉钉没有「进入单聊」事件，机器人不能先打招呼，所以终端直接告诉用户怎么找到机器人、发什么。",
+ s:T("agentrelay setup · 手机验通",PROG(4)+`<span class="g">✓</span> 凭据   <span class="g">✓</span> Stream   <span class="g">✓</span> 机器人 <span class="d">（Stream 模式）</span>
+<span class="y">…</span> 本人单聊   <span class="d">○ 卡片</span>
+
+在手机钉钉搜索 <span class="w">AgentRelay</span>，切到「功能」标签，进入单聊，发送：
+
+      <span class="w" style="font-size:15px">验证 9QX2-H7</span>
+
+<span class="d">只能用一次 · 10 分钟内有效 · [r] 重新生成
+搜不到机器人？检查可见范围是否包含你，应用是否已发布。</span>`)},
+{d:"phone",t:"手机钉钉搜索机器人",req:"R3.4",
+ x:"搜索机器人名称，在「功能」标签下找到它，点进去就是单聊。",
+ s:P("dt",[],{head:false,page:DSEARCH})},
+{d:"phone",t:"发送验证指令，卡片出现",req:"R4.1",
+ x:"会话一开始是空的，用户先发消息。机器人用互动卡片普通版回复，之后用同一个 <code>cardBizId</code> 更新这张卡片。",
+ s:P("dt",[["t","今天 10:21"],["sys","你已添加 AgentRelay"],["me","验证 9QX2-H7"],["card","verifying","T-0002","Kiro"]]),
+ br:[["没开卡片权限",P("dt",[["me","验证 9QX2-H7"],["sys","（没有收到任何回复）"]]),"手机上什么都看不到，原因显示在终端：验通停在「卡片」这一项，提示去开通权限。"]]},
+{d:"term",t:"终端确认本人，验通完成",req:"R3.3 R4.1",
+ x:"钉钉没有扫码，所以第一条单聊要在终端确认是本人。确认用的是组织 ID、员工 ID、机器人和单聊会话这些平台字段，不看昵称和头像。",
+ s:T("agentrelay setup · 手机验通",PROG(4)+`<span class="g">✓</span> 收到单聊  <span class="w">陈攀宇</span> <span class="d">· Acme 科技 · 单聊</span>
+<span class="c">?</span> 这是你本人吗？ <span class="d">(Y/n)</span> y
+<span class="g">✓</span> 本人已确认
+<span class="g">✓</span> Kiro 读到验证文件，标记一致 <span class="d">••••8C21</span>
+<span class="g">✓</span> 卡片   原卡片已更新 <span class="y">→ 看一眼手机</span>
+<span class="d">─────────────────────────────────────────────</span>
+<span class="g">✔ 钉钉 → Kiro 配置完成，开始接单</span>
+
+  <span class="inv">❯ 打开控制后台</span>   完成`),
+ br:[["消息里没有员工 ID",T("agentrelay setup · 手机验通",PROG(4)+`<span class="y">!</span> 收到单聊，但消息里没有员工 ID
+<span class="d">  机器人还没有发布线上版本时会这样。</span>
+  到「应用发布 → 版本管理与发布」发布后，重新发送验证指令。`),"文档写明 senderStaffId 要在发布线上版本后才返回。"],
+  ["卡片发送失败",T("agentrelay setup · 手机验通",PROG(4)+`<span class="g">✓</span> 本人已确认   <span class="g">✓</span> Kiro 读到验证文件
+<span class="r">✗</span> 卡片发送失败：缺少机器人发消息权限
+<span class="d">  到「权限管理」开通；需要审批的话，等审批通过。</span>
+  <span class="inv">❯ 已开通，重试</span> <span class="d">（不会重新执行）</span>`),""]]},
+{d:"phone",t:"日常：发问题，看卡片更新",req:"R5.1 R5.2 R5.4",
+ x:"和 Lark 一样，一个任务一张卡片。钉钉卡片的更新频率上限、更新时是否推送提醒，都还没查到，需要实测。",
+ s:P("dt",[["t","14:18"],["me","梳理 payment 回调的重试逻辑，列出可能重复入账的地方"],["card","running","T-0013","Kiro"]]),
+ br:[["完成",P("dt",[["me","梳理 payment 回调的重试逻辑，列出可能重复入账的地方"],["card","done","T-0013","Kiro"],["mk","更新时是否提醒 · 待实测"]]),"如果实测发现更新不提醒，就和 Lark 一样另发一条短提醒。"],["排队中",P("dt",[["me","梳理 payment 回调的重试逻辑"],["card","queued","T-0013","Kiro"]]),""]]},
+{d:"phone",t:"停止任务",req:"R4.4 R5.3",
+ x:"回复「停止 任务ID」，原卡片先显示「正在停止」，进程退出后变成「已中止」。",
+ s:P("dt",[["t","14:18"],["me","梳理 payment 回调的重试逻辑"],["card","cancelled","T-0013","Kiro"],["upd","↻ 执行中 → 正在停止 → 已中止"],["t","14:20"],["me","停止 T-0013"]])}
+);
+const DEV={term:"终端",phone:"手机",browser:"浏览器",finder:"Finder"};
+const players={};
+function mount(id,key){
+ const el=document.getElementById(id),steps=TR[key];let cur=0;
+ el.innerHTML=`<div class="stage"><div class="who"></div><div class="dev"></div><div class="ctrl"><button class="pv">‹ 上一步</button><span class="cnt"></span><button class="nx">下一步 ›</button></div></div><ol class="steps"></ol>`;
+ const dev=el.querySelector(".dev"),who=el.querySelector(".who"),ol=el.querySelector(".steps"),cnt=el.querySelector(".cnt"),pv=el.querySelector(".pv"),nx=el.querySelector(".nx");
+ steps.forEach((s,i)=>{const li=document.createElement("li");
+  const br=(s.br||[]).map((b,j)=>`<button data-b="${j}">${b[0]}</button>`).join("");
+  li.innerHTML=`<div class="sh"><span class="no">${i+1}</span><span class="tag k-${s.d}">${DEV[s.d]}</span>${s.a?'<span class="tag k-admin">可能要等管理员</span>':""}<b>${s.t}</b></div>
+  <div class="sd"><p>${s.x}</p>${s.prop?`<div class="prop">${s.prop}</div>`:""}${br?`<div style="font-size:12px;color:var(--mu)">这一步可能遇到：</div><div class="br"><button class="main on" data-b="-1">主流程</button>${br}</div><div class="bn" style="font-size:12.5px;color:var(--mu)"></div>`:""}<div class="req">${s.req||""}</div></div>`;
+  li.onclick=e=>{if(e.target.dataset.b!==undefined){showBranch(i,+e.target.dataset.b,li);e.stopPropagation();return;}go(i);};
+  ol.appendChild(li);});
+ function showBranch(i,j,li){const s=steps[i];if(i!==cur)go(i);
+  li.querySelectorAll(".br button").forEach(b=>b.classList.toggle("on",+b.dataset.b===j));
+  dev.innerHTML=j<0?s.s:s.br[j][1];li.querySelector(".bn").textContent=j<0?"":s.br[j][2]||"";}
+ function go(i){cur=Math.max(0,Math.min(steps.length-1,i));const s=steps[cur];
+  dev.innerHTML=s.s;who.innerHTML=`<span class="tag k-${s.d}">${DEV[s.d]}</span>${s.a?'<span class="tag k-admin">可能要等管理员</span>':""}<span>${s.t}</span>`;
+  ol.querySelectorAll("li").forEach((l,k)=>{l.classList.toggle("on",k===cur);if(k===cur){l.querySelectorAll(".br button").forEach(b=>b.classList.toggle("on",b.dataset.b==="-1"));const bn=l.querySelector(".bn");if(bn)bn.textContent="";}});
+  cnt.textContent=`第 ${cur+1} / ${steps.length} 步`;pv.disabled=cur===0;nx.disabled=cur===steps.length-1;
+  document.querySelectorAll(`.route[data-route="${key}"] span`).forEach((c,k)=>c.classList.toggle("on",k===cur));
+  const on=ol.children[cur];if(on&&on.scrollIntoViewIfNeeded)on.scrollIntoViewIfNeeded(false);}
+ pv.onclick=()=>go(cur-1);nx.onclick=()=>go(cur+1);
+ el.tabIndex=0;el.addEventListener("keydown",e=>{if(e.key==="ArrowRight"){go(cur+1);e.preventDefault();}if(e.key==="ArrowLeft"){go(cur-1);e.preventDefault();}});
+ el.addEventListener("mouseenter",()=>active=el);
+ players[key]={go,el};go(0);}
+let active=null;
+document.addEventListener("keydown",e=>{if(document.activeElement&&document.activeElement.classList.contains("player"))return;if(!active)return;if(e.key==="ArrowRight"||e.key==="ArrowLeft"){active.dispatchEvent(new KeyboardEvent("keydown",{key:e.key}));e.preventDefault();}});
+[["p-pre","pre"],["p-lark","lark"],["p-larkm","larkm"],["p-dt","dt"]].forEach(([a,b])=>mount(a,b));
+document.querySelectorAll(".route[data-route]").forEach(r=>{const key=r.dataset.route;
+ r.innerHTML=TR[key].map((s,i)=>`<span class="k-${s.a?"admin":s.d}" title="${s.t}">${i+1} ${DEV[s.d]}${s.a?" ⏳":""}</span>`).join("<em>›</em>");
+ r.querySelectorAll("span").forEach((c,i)=>c.onclick=()=>{const p=players[key];if(r.closest("#overview")){const sec=key==="dt"?"dt":key==="pre"?"pre":"lark";if(key==="larkm"||key==="lark")tab(key==="larkm"?"p-larkm":"p-lark");document.getElementById(sec).scrollIntoView({behavior:"smooth"});}p.go(i);});});
+function tab(pid){document.querySelectorAll('.trackTabs[data-for="lark"] button').forEach(b=>b.classList.toggle("on",b.dataset.p===pid));
+ ["p-lark","p-larkm"].forEach(x=>{document.getElementById(x).style.display=x===pid?"":"none";const r=document.querySelector(`#lark .route[data-tab="${x}"]`);if(r)r.style.display=x===pid?"":"none";});}
+document.querySelectorAll('.trackTabs[data-for="lark"] button').forEach(b=>b.onclick=()=>tab(b.dataset.p));
+
+const g1=document.getElementById("gallery"),g2=document.getElementById("gallery2");
+Object.keys(S).forEach(s=>{const id=s==="verify"||s==="verifying"?"T-0001":"T-0014";g1.insertAdjacentHTML("beforeend",card(s,id,"Kiro",false));g2.insertAdjacentHTML("beforeend",card(s,id,"Codex",true));});
+
+const seq=document.getElementById("seq"),LN={me:1,im:2,ar:3,cli:4};
+[["m","me","im","私聊：「帮我看下 auth 模块的登录流程…」"],["m","im","ar","推送消息事件（长连接 / Stream）"],["s","ar","核对本人和私聊 · 按消息 ID 去重 · 检查接单状态 · 创建 T-0014"],["m","ar","im","发送卡片：执行中（或排队中）"],["m","im","me","卡片出现在原消息下面"],["s","ar","准备授权目录的只读视图（单独的临时目录）"],["m","ar","cli","启动只读任务，任务文本走 ACP / stdin"],["m","cli","ar","进度、结果"],["s","ar","脱敏、限长，生成摘要"],["m","ar","im","更新同一张卡片：已完成（Lark 另发一条提醒）"],["m","im","me","卡片原地变成结论"],["sep","停止一个运行中的任务"],["m","me","im","私聊：「停止 T-0014」"],["m","im","ar","推送消息事件"],["s","ar","核对来源私聊和本人 · 记录取消意图"],["m","ar","im","原卡：正在停止…"],["r","ar","cli","取消并回收进程组"],["r","cli","ar","进程已退出"],["m","ar","im","原卡：已中止"],["m","im","me","卡片更新为已中止"]]
+.forEach((st,k)=>{const e=document.createElement("div");e.style.gridRow=k+2;
+ if(st[0]==="sep"){e.className="sep";e.textContent=st[1];}
+ else if(st[0]==="s"){const c=LN[st[1]];e.className="self";e.style.gridColumn=`${2*c-1}/${2*c+1}`;e.textContent=st[2];}
+ else{const a=LN[st[1]],b=LN[st[2]];e.className="m"+(a>b?" l":"")+(st[0]==="r"?" red":"");e.style.gridColumn=`${2*Math.min(a,b)}/${2*Math.max(a,b)}`;e.textContent=st[3];}
+ seq.appendChild(e);});
+const tasks=[
+ ["T-0016","钉钉 → Codex","梳理 payment 回调的重试…","queued","排队中 · 第 2 位","14:32"],
+ ["T-0015","Lark → Kiro","找出 config 的加载顺序…","queued","排队中 · 第 1 位","14:31"],
+ ["T-0014","Lark → Kiro","看下 auth 模块的登录流程…","running","执行中 · 1 分 12 秒","14:29"],
+ ["T-0013","钉钉 → Codex","梳理 payment 回调的重试…","x","已中止（手机）","14:18"],
+ ["T-0012","Lark → Kiro","解释 order 状态机的流转…","ok","已完成","14:05"],
+ ["T-0011","钉钉 → Codex","列出 cron 任务的入口…","bad","失败 · 登录过期","13:40"],
+ ["T-0010","Lark → Kiro","比较两个缓存实现的差异…","wa","已中断 · 后台重启","11:02"]
+];
+const cls={queued:"ac",running:"ac",x:"",ok:"ok",bad:"bad",wa:"wa"};
+const tb=document.getElementById("tasks"),ops=document.getElementById("ops");
+const now=()=>new Date().toTimeString().slice(0,5);
+const addOp=(t,s)=>{const d=document.createElement("div");d.innerHTML=`<b>${t}</b><span>${now()} · 来源 控制后台 · ${s}</span>`;ops.prepend(d);};
+for(const[id,src,sum,k,st,tm]of tasks){const tr=document.createElement("tr");
+ tr.innerHTML=`<td class="mono">${id}</td><td>${src}</td><td style="color:var(--mu)">${sum}</td><td><span class="pill ${cls[k]}">${st}</span></td><td>${tm}</td><td></td>`;
+ if(k==="queued"||k==="running"){const b=document.createElement("button");b.className="btn sm";b.textContent="取消";
+  b.onclick=()=>{const p=tr.querySelector(".pill");b.remove();
+   if(k==="running"){p.className="pill wa";p.textContent="取消处理中…";setTimeout(()=>{p.className="pill";p.textContent="已中止（控制后台）";addOp("取消 "+id,"已中止，原卡已更新");},1600);}
+   else{p.className="pill";p.textContent="已取消（控制后台）";addOp("取消 "+id,"已取消，原卡已更新");}};
+  tr.lastChild.appendChild(b);}
+ tb.appendChild(tr);}
+const con=document.getElementById("con"),pb=document.getElementById("pauseBtn"),ip=document.getElementById("intakePill");
+pb.onclick=()=>{const p=con.classList.toggle("paused");pb.textContent=p?"恢复接单":"暂停接单";pb.className=p?"btn pri":"btn warn";ip.textContent=p?"接单：已暂停":"接单：开启";ip.className=p?"pill wa":"pill";addOp(p?"暂停接单":"恢复接单","成功");};
+</script>
+</body>
+</html>
