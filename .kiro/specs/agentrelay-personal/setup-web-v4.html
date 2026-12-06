@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentRelay · 网页安装引导 v4 设计稿</title>
+<style>
+:root{--bg:#F4F5F7;--sf:#fff;--ink:#16181D;--mu:#5F6672;--ln:#E2E5EA;--ac:#2F6BFF;--acl:#EEF3FF;--ok:#1F9D57;--okl:#E8F6EE;--wa:#C77700;--wal:#FFF4E0;--bad:#D23C3C;--badl:#FDECEC;--req:#E8590C;--lark:#3370FF;--dt:#0089FF}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+code,.mono{font-family:"SF Mono",Menlo,monospace;font-size:.92em}
+a{color:var(--ac)}
+nav.top{position:sticky;top:0;z-index:30;background:#fffffff2;backdrop-filter:blur(6px);border-bottom:1px solid var(--ln);display:flex;gap:2px;align-items:center;padding:10px 28px}
+nav.top b{margin-right:16px}
+nav.top a{color:var(--mu);text-decoration:none;padding:5px 10px;border-radius:6px;font-size:13.5px}
+nav.top a:hover{background:var(--acl);color:var(--ac)}
+main{max-width:1560px;margin:0 auto;padding:0 28px 120px}
+section{padding:48px 0 16px;border-bottom:1px solid var(--ln)}
+section>h2{font-size:28px;margin:0 0 6px}
+.kick{color:var(--ac);font-weight:600;font-size:14px}
+.lead{color:var(--mu);max-width:1080px;margin:4px 0 20px}
+h3{font-size:18px;margin:28px 0 12px}
+.req{color:var(--req);font-size:12px;font-weight:600;font-family:"SF Mono",Menlo,monospace}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--ln);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--ln);font-size:13.5px;vertical-align:top}
+th{color:var(--mu);font-weight:600;font-size:12.5px;background:#FAFBFC}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 9px;border-radius:999px;background:#EEF0F3;color:var(--mu);white-space:nowrap}
+.pill.ok{background:var(--okl);color:var(--ok)}.pill.wa{background:var(--wal);color:var(--wa)}.pill.bad{background:var(--badl);color:var(--bad)}.pill.ac{background:var(--acl);color:var(--ac)}
+.flow{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.flow .fs{flex:1;min-width:200px;background:#fff;border:1px solid var(--ln);border-radius:12px;padding:14px 16px;font-size:13.5px}
+.flow .fs b{display:block;font-size:15px;margin-bottom:4px}
+.flow .fs ol{margin:6px 0 0;padding-left:18px;color:var(--mu)}
+.flow .ar{align-self:center;color:#A0A7B4;font-size:20px}
+.principles{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-top:18px}
+.principles div{background:#fff;border:1px solid var(--ln);border-radius:10px;padding:12px 14px;font-size:13px}
+.principles b{display:block;font-size:14px;margin-bottom:2px}
+/* layout: browser + review panel */
+.proto{display:grid;grid-template-columns:1fr 330px;gap:20px;align-items:start}
+.browser{background:#fff;border-radius:12px;box-shadow:0 14px 40px #00000024,0 0 0 1px #00000014;overflow:hidden}
+.browser .bar{height:42px;background:#EDEEF1;display:flex;align-items:center;padding:0 14px;gap:12px}
+.lights{display:flex;gap:7px}.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57}.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.url{flex:1;max-width:560px;height:27px;background:#fff;border-radius:7px;display:flex;align-items:center;padding:0 12px;font-size:12.5px;color:#555;gap:6px}
+.tabs2{display:flex;gap:4px;font-size:12px}
+.tabs2 span{background:#E2E4E8;border-radius:7px 7px 0 0;padding:4px 12px;color:#666}
+.tabs2 span.on{background:#fff;color:#222}
+/* wizard */
+.wz{min-height:760px;display:flex;flex-direction:column;background:#FAFBFC}
+.wz-h{display:flex;align-items:center;gap:18px;padding:14px 26px;background:#fff;border-bottom:1px solid var(--ln)}
+.logo{display:flex;align-items:center;gap:9px;font-weight:700}
+.logo i{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-style:normal;font-size:12px;font-weight:800;display:grid;place-items:center}
+.stages{display:flex;gap:6px;flex:1;justify-content:center}
+.stg{display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:13.5px;color:var(--mu);cursor:default}
+.stg .n{width:22px;height:22px;border-radius:50%;background:#E3E6EB;color:#555;font-size:12px;font-weight:700;display:grid;place-items:center}
+.stg.on{background:var(--acl);color:var(--ac);font-weight:600}.stg.on .n{background:var(--ac);color:#fff}
+.stg.done{color:var(--ok)}.stg.done .n{background:var(--ok);color:#fff}
+.stg+.stg:before{content:"";width:22px;height:1px;background:#D5D9E0;margin-right:6px}
+.save{font-size:12px;color:var(--mu);white-space:nowrap}
+.wz-b{flex:1;display:grid;grid-template-columns:200px 1fr;min-height:0}
+.rail{border-right:1px solid var(--ln);background:#fff;padding:18px 12px}
+.rail .rt{font-size:12px;color:var(--mu);padding:0 10px 8px;font-weight:600}
+.rail .ri{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;border-radius:8px;font-size:13.5px;color:#444}
+.rail .ri .s{width:20px;height:20px;border-radius:50%;border:1.5px solid #C4CAD3;flex:none;margin-top:1px;display:grid;place-items:center;font-size:11px;color:#fff}
+.rail .ri.on{background:var(--acl);color:var(--ac);font-weight:600}.rail .ri.on .s{border-color:var(--ac);background:#fff;box-shadow:inset 0 0 0 4px var(--ac)}
+.rail .ri.done .s{background:var(--ok);border-color:var(--ok)}
+.rail .ri.skip{color:#A0A7B4}.rail .ri.skip .s{border-style:dashed}
+.rail .ri small{display:block;font-weight:400;color:var(--mu);font-size:11.5px}
+.stepv{padding:26px 34px 22px;display:flex;flex-direction:column;gap:18px}
+.stepv .crumb{font-size:12.5px;color:var(--mu)}
+.stepv h4{margin:0;font-size:24px}
+.stepv .why{color:var(--mu);margin:-10px 0 0;font-size:14px}
+.split{display:grid;grid-template-columns:1fr 410px;gap:26px;align-items:start}
+.how{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px 18px}
+.how .ht{font-weight:600;font-size:14px;margin-bottom:8px;display:flex;justify-content:space-between}
+.how ol{margin:0;padding-left:0;list-style:none;counter-reset:s}
+.how li{counter-increment:s;display:flex;gap:10px;padding:7px 0;font-size:14px;border-top:1px dashed #EDEFF2}
+.how li:first-child{border-top:0}
+.how li:before{content:counter(s);width:22px;height:22px;flex:none;border-radius:50%;background:var(--acl);color:var(--ac);font-size:12px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+.how li.cur{background:#FFFBEA;margin:0 -8px;padding:7px 8px;border-radius:6px}
+.how li small{display:block;color:var(--mu);font-size:12.5px}
+.cp{display:inline-flex;align-items:center;gap:6px;background:#F3F4F6;border:1px solid #E3E6EA;border-radius:6px;padding:1px 4px 1px 8px;font-family:"SF Mono",Menlo,monospace;font-size:12.5px}
+.cp button{border:0;background:#fff;border-radius:4px;font-size:11px;padding:1px 6px;cursor:pointer;color:var(--ac)}
+.act{display:flex;flex-direction:column;gap:12px}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.b{border:1px solid #CDD2DA;background:#fff;border-radius:9px;padding:9px 18px;font-size:14px;cursor:pointer;color:var(--ink);font-family:inherit}
+.b:disabled{opacity:.45;cursor:default}
+.b.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.b.ok{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:600}
+.b.ext:after{content:" ↗"}
+.b.lg{padding:12px 24px;font-size:15px}
+.b.link{border:0;background:none;color:var(--ac);padding:4px 2px}
+.b.pulse{animation:pl 1.6s infinite}
+@keyframes pl{0%{box-shadow:0 0 0 0 #2F6BFF66}70%{box-shadow:0 0 0 10px #2F6BFF00}100%{box-shadow:0 0 0 0 #2F6BFF00}}
+</style>
+<style>
+.opened{font-size:13px;background:var(--acl);color:#244AA8;border-radius:8px;padding:8px 12px}
+.chk{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:7px}
+.chk .ct{font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+.ci{display:flex;gap:9px;align-items:flex-start;font-size:13.5px}
+.ci .ic{width:18px;flex:none;text-align:center;font-weight:700}
+.ci.ok .ic{color:var(--ok)}.ci.bad .ic{color:var(--bad)}.ci.wa .ic{color:var(--wa)}.ci.run .ic{color:var(--ac)}.ci.wait .ic{color:#B6BCC6}
+.ci small{display:block;color:var(--mu);font-size:12.5px}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid #C9D6FF;border-top-color:var(--ac);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.fix{background:var(--badl);border-radius:8px;padding:10px 12px;font-size:13.5px;color:#7A1F1F}
+.fix b{display:block;margin-bottom:2px}
+.pend{background:var(--wal);border-radius:8px;padding:10px 12px;font-size:13.5px;color:#7A4A00}
+.good{background:var(--okl);border-radius:8px;padding:10px 12px;font-size:13.5px;color:#14663A}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.oc{background:#fff;border:1.5px solid var(--ln);border-radius:12px;padding:16px 18px;cursor:pointer;display:flex;flex-direction:column;gap:6px;position:relative}
+.oc:hover{border-color:#9DB6FF}
+.oc.on{border-color:var(--ac);box-shadow:0 0 0 3px #2F6BFF22}
+.oc .ot{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.oc .oi{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px;flex:none}
+.oc p{margin:0;color:var(--mu);font-size:13px}
+.oc .tags{display:flex;gap:6px;flex-wrap:wrap}
+.oc .rec{position:absolute;top:12px;right:12px}
+.fld{display:flex;flex-direction:column;gap:5px}
+.fld label{font-size:13px;color:var(--mu)}
+.fld input,.fld select{border:1px solid #CDD2DA;border-radius:8px;padding:9px 12px;font-size:14px;font-family:inherit;background:#fff}
+.fld input:focus{outline:2px solid #2F6BFF55;border-color:var(--ac)}
+.fld small{color:var(--mu);font-size:12px}
+.big-code{font:700 30px/1.2 "SF Mono",Menlo,monospace;letter-spacing:.08em;background:#fff;border:1.5px dashed #9DB6FF;border-radius:10px;padding:14px 20px;text-align:center}
+.qrbox{display:flex;gap:18px;align-items:center;background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px}
+.qr{display:inline-grid;grid-template-columns:repeat(25,6px);background:#fff;padding:8px;border:1px solid #eee}
+.qr i{width:6px;height:6px}.qr i.k{background:#111}
+.folder{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid var(--ln);border-radius:10px;padding:12px 14px}
+.folder .fic{width:38px;height:30px;border-radius:4px;background:linear-gradient(#7DB8F5,#3F8FE6);position:relative;flex:none}
+.folder .fic:before{content:"";position:absolute;left:0;top:-5px;width:16px;height:7px;border-radius:3px 3px 0 0;background:#7DB8F5}
+.tier{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.tier div{border-radius:10px;padding:12px 14px;font-size:13px;background:#fff;border:1px solid var(--ln)}
+.tier b{display:block;font-size:14px;margin-bottom:4px}
+.tier ul{margin:0;padding-left:16px}.tier li{margin:2px 0}
+.tier .t1 b{color:var(--ok)}.tier .t2 b{color:var(--wa)}.tier .t3 b{color:var(--bad)}
+.adv{font-size:12.5px;color:var(--mu)}
+.adv summary{cursor:pointer;color:var(--mu)}
+.wz-f{display:flex;align-items:center;gap:12px;padding:12px 26px;border-top:1px solid var(--ln);background:#fff}
+.wz-f .sp{flex:1}
+.help{font-size:12.5px;color:var(--mu)}
+.banner{background:var(--wal);border:1px solid #F3C27A;color:#7A4A00;border-radius:10px;padding:10px 14px;font-size:13.5px;display:flex;gap:12px;align-items:center}
+.timeline{display:flex;flex-direction:column;gap:0;background:#fff;border:1px solid var(--ln);border-radius:12px;padding:6px 16px}
+.timeline .ci{padding:9px 0;border-bottom:1px dashed #EDEFF2}.timeline .ci:last-child{border:0}
+/* demo (操作动图) */
+.demo{background:#fff;border:1px solid var(--ln);border-radius:12px;overflow:hidden;position:sticky;top:70px}
+.demo-h{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--ln);font-size:12.5px;color:var(--mu)}
+.demo-h .gif{background:#16181D;color:#fff;font-weight:700;font-size:10.5px;border-radius:4px;padding:1px 6px}
+.demo-h .sp{flex:1}
+.demo-h button{border:1px solid var(--ln);background:#fff;border-radius:6px;font-size:12px;padding:2px 8px;cursor:pointer}
+.stage2{position:relative;height:330px;background:#E9EBEF;overflow:hidden;display:grid;place-items:center}
+.stage2 .scene{transition:opacity .25s}
+.mcur{position:absolute;width:18px;height:18px;z-index:5;transition:left .7s cubic-bezier(.4,.1,.3,1),top .7s cubic-bezier(.4,.1,.3,1);pointer-events:none}
+.mcur:before{content:"";position:absolute;left:0;top:0;border-left:7px solid #111;border-top:0 solid transparent;border-right:7px solid transparent;border-bottom:16px solid transparent;transform:skewX(-12deg) rotate(-8deg);filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
+.mcur.tap:before{display:none}
+.mcur.tap{width:26px;height:26px;border-radius:50%;background:#ffffff99;border:2px solid #2F6BFF;margin:-13px 0 0 -13px}
+.rip{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:3px solid var(--req);animation:rp .6s ease-out forwards;z-index:4;pointer-events:none}
+@keyframes rp{from{transform:scale(.3);opacity:1}to{transform:scale(1.6);opacity:0}}
+.demo-cap{display:flex;gap:10px;align-items:center;padding:10px 14px;font-size:13.5px;min-height:50px;border-top:1px solid var(--ln)}
+.demo-cap .k{background:var(--req);color:#fff;border-radius:50%;width:22px;height:22px;flex:none;display:grid;place-items:center;font-size:12px;font-weight:700}
+.dots{display:flex;gap:4px;padding:0 14px 10px}.dots i{flex:1;height:3px;border-radius:2px;background:#E3E6EB}.dots i.on{background:var(--req)}
+/* mini mockups inside demos */
+.mw{width:380px;background:#fff;border-radius:8px;box-shadow:0 6px 18px #0000001f;overflow:hidden;font-size:11.5px}
+.mw .mb{height:24px;background:#EDEEF1;display:flex;align-items:center;gap:6px;padding:0 8px;color:#777;font-size:10.5px}
+.mw .mb i{width:7px;height:7px;border-radius:50%;background:#FF5F57}.mw .mb i:nth-child(2){background:#FEBC2E}.mw .mb i:nth-child(3){background:#28C840}
+.mw .mb span{flex:1;background:#fff;border-radius:4px;padding:1px 6px;margin-left:6px}
+.mw .mc{display:flex;height:230px}
+.mw .nv{width:100px;background:#FAFBFC;border-right:1px solid #EEE;padding:8px 6px}
+.mw .nv div{padding:3px 6px;border-radius:4px;color:#555}.mw .nv .h{color:#aaa;font-size:10px}.mw .nv .on{background:var(--acl);color:var(--ac);font-weight:600}
+.mw .bd{flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.mw .bd h6{margin:0;font-size:13px}
+.mf{border:1px solid #DDD;border-radius:4px;padding:3px 7px;display:flex;justify-content:space-between}
+.mf.hl,.mbtn.hl,.mo.hl,.hl{outline:2px solid var(--req);outline-offset:2px}
+.mbtn{align-self:flex-start;background:var(--ac);color:#fff;border-radius:4px;padding:3px 12px;font-weight:600}
+.mbtn.dt{background:var(--dt)}
+.mo{display:flex;gap:6px;align-items:center;border:1px solid #E5E5E5;border-radius:5px;padding:4px 7px}
+.mo i{width:9px;height:9px;border-radius:50%;border:1.5px solid #bbb}.mo.on{border-color:var(--ac);background:#F5F8FF}.mo.on i{border:3px solid var(--ac)}
+.mt{color:var(--ok);font-weight:600}
+.ph{width:190px;height:310px;border-radius:26px;background:#111;padding:6px;box-shadow:0 8px 22px #0000002e}
+.ph .ps{width:100%;height:100%;border-radius:21px;background:#F2F3F5;overflow:hidden;display:flex;flex-direction:column;font-size:10.5px}
+.ph .pt{height:30px;background:#fff;display:flex;align-items:center;padding:0 10px;gap:6px;font-weight:600;border-bottom:1px solid #eee;flex:none}
+.ph.dt .pt{background:var(--dt);color:#fff;border:0}
+.ph .pc{flex:1;padding:8px;display:flex;flex-direction:column;gap:6px}
+.ph .me{align-self:flex-end;background:#D4E3FF;border-radius:8px 2px 8px 8px;padding:4px 7px;max-width:80%}
+.ph.dt .me{background:#1B8CFF;color:#fff}
+.ph .bo{align-self:flex-start;background:#fff;border-radius:2px 8px 8px 8px;padding:4px 7px;max-width:86%}
+.ph .cd{align-self:flex-start;width:85%;background:#fff;border-radius:6px;overflow:hidden;border:1px solid #E6E8EB}
+.ph .cd b{display:block;color:#fff;padding:3px 6px;font-size:10px}
+.ph .cd div{padding:4px 6px}
+.ph .pb{background:var(--lark);color:#fff;text-align:center;border-radius:6px;padding:5px;font-weight:600}
+.ph .in{height:30px;background:#fff;border-top:1px solid #eee;display:flex;align-items:center;padding:0 8px;flex:none}
+.ph .in span{flex:1;background:#F2F3F5;border-radius:5px;padding:3px 6px;color:#aaa}
+.ph .in span.ty{color:#222;background:#fff;border:1px solid var(--ac)}
+.vf{width:120px;height:120px;border:2px solid #fff;border-radius:10px;position:relative;margin:auto;background:#0008}
+.vf:after{content:"";position:absolute;left:6px;right:6px;height:2px;background:#3FB950;top:10%;animation:scan 1.4s infinite alternate}
+@keyframes scan{to{top:88%}}
+.dlg{width:300px;background:#F6F6F7;border-radius:12px;box-shadow:0 18px 40px #00000040;padding:16px;text-align:center;font-size:11.5px}
+.dlg .bt{display:flex;gap:8px;margin-top:10px}.dlg .bt span{flex:1;background:#fff;border:1px solid #ddd;border-radius:6px;padding:3px}.dlg .bt span.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+/* review panel */
+.rv{position:sticky;top:64px;display:flex;flex-direction:column;gap:12px}
+.rvb{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:14px 16px;font-size:13px}
+.rvb h5{margin:0 0 8px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center}
+.rvb .row{display:flex;gap:6px;flex-wrap:wrap}
+.sim{border:1px dashed #C9CED6;background:#fff;border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;color:var(--mu);font-family:inherit}
+.sim.on{border-style:solid;border-color:var(--req);color:var(--req);background:#FFF6F0}
+.rvb ul{margin:4px 0;padding-left:16px}.rvb li{margin:3px 0}
+.tg{font-size:10.5px;padding:0 6px;border-radius:4px;font-weight:600;white-space:nowrap}
+.tg.real{background:var(--okl);color:var(--ok)}.tg.todo{background:var(--wal);color:var(--wa)}.tg.late{background:#EEF0F3;color:var(--mu)}
+.jump{display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto}
+.jump button{text-align:left;border:0;background:none;padding:3px 6px;border-radius:5px;font-size:12.5px;cursor:pointer;color:#333;font-family:inherit}
+.jump button:hover{background:#F3F4F6}.jump button.on{background:var(--acl);color:var(--ac);font-weight:600}
+.jump .g{font-size:11px;color:#999;padding:6px 6px 0}
+.sysd{display:flex;gap:14px;align-items:center;background:#F7F9FF;border:1px solid #C9D6FF;border-radius:12px;padding:12px 14px;font-size:13.5px}
+.sysd .mac{width:230px;flex:none;background:#ECECEE;border-radius:10px;box-shadow:0 6px 16px #0000002a;padding:10px 12px;text-align:center;font-size:11px;color:#333}
+.sysd .mac b{display:block;font-size:11.5px;margin:4px 0}
+.mac .bt{display:flex;gap:6px;margin-top:8px}.mac .bt span{flex:1;background:#fff;border:1px solid #ccc;border-radius:5px;padding:2px}.mac .bt span.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+</style>
+</head>
+<body>
+<nav class="top"><b>AgentRelay · 网页安装引导 v4</b>
+<a href="#overview">总览</a><a href="#proto">可点击原型</a><a href="#checks">每步的检查</a><a href="#sys">系统弹窗</a><a href="#decisions">设计决定</a><a href="#spec">要改的规格</a><a href="#open">待定和待实测</a></nav>
+<main>
+<section id="overview">
+<div class="kick">取代 prototype.html#pre 的终端向导 · 面向不熟悉终端的用户</div>
+<h2>双击应用，打开网页，一次只做一件事</h2>
+<p class="lead">双击 <code>AgentRelay.app</code> 后不再打开终端。应用在本机启动配置服务，并用默认浏览器打开 <code>http://127.0.0.1:&lt;端口&gt;/setup</code>。引导分 4 个阶段，每个阶段只处理一件事。每一步都包含三部分：分条的操作说明、一段循环播放的操作动图，以及一个「检查」按钮。需要去外部网站操作的步骤，先给出跳转按钮，用户回来点「我已完成，检查一下」，系统当场检查这一步，没通过就说清楚原因和改法。业务范围按 <code>spec/write-mode-v3</code> 分支上的 requirements（可写、高危确认、首版不推送）。</p>
+<div class="flow">
+ <div class="fs"><b>0 · 欢迎</b>说明会做什么、要多久、数据去哪<ol><li>放到「应用程序」（可能要输密码）</li></ol></div><div class="ar">→</div>
+ <div class="fs"><b>1 · 连接聊天工具</b>选 Lark 或钉钉，建好机器人，绑定本人<ol><li>Lark：扫码 → （如需要）发布 → 手机回「开始」</li><li>钉钉：权限确认 → 建应用 → 贴凭据 → 机器人 → 权限 → 发布 → 手机发验证码</li></ol></div><div class="ar">→</div>
+ <div class="fs"><b>2 · 连接 AI 助手</b>选 Kiro 或 Codex，安装、登录、试跑<ol><li>安装（可一键装官方版本）</li><li>浏览器登录 → 回来检查</li><li>选模型，试跑一次</li></ol></div><div class="ar">→</div>
+ <div class="fs"><b>3 · 选工作文件夹</b>选一个项目文件夹，看清 AI 能做什么<ol><li>选文件夹，macOS 问时点「允许」</li><li>确认 AI 的权限范围</li></ol></div><div class="ar">→</div>
+ <div class="fs"><b>4 · 试一下</b>从手机派第一个任务，看到卡片算完成<ol><li>手机发一句话 → 网页实时显示每一环</li><li>用户确认手机上看到了</li><li>开启后台运行</li></ol></div>
+</div>
+<div class="principles">
+ <div><b>一屏一件事</b>每一步只有一个主按钮。没轮到的步骤在左侧显示为灰色，不提前展示。</div>
+ <div><b>说明 + 动图 + 检查</b>操作说明分条编号，动图播到第几帧，对应的那条说明就高亮。</div>
+ <div><b>外链有回程</b>新标签页打开外部网站，本页显示「做完回到这里」，并给出确认按钮，点了就触发检查。</div>
+ <div><b>能查的当场查</b>平台查不到的项目会写明，留到手机验通时再查，没通过时指回具体是哪一步。</div>
+ <div><b>系统弹窗先预告</b>macOS 弹窗之前，页面先给出弹窗的样子和该点的按钮。点错了，告诉用户去哪里改回来。</div>
+</div>
+</section>
+
+<section id="proto">
+<div class="kick">可点击 · 右侧面板用来跳步骤、模拟检查结果</div>
+<h2>原型</h2>
+<p class="lead">左边是用户看到的网页，右边的评审面板用户看不到。面板可以切换「下次检查的结果」来看失败时的样子，也列出这一步点「检查」时系统实际查了什么，以及对应哪条需求。平台页面和手机画面都是示意，正式版的动图要在真实页面上录制。</p>
+<div class="proto">
+ <div class="browser">
+  <div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="tabs2"><span class="on">AgentRelay 安装引导</span><span id="extTab" style="display:none">外部网站</span></div><div class="url">🔒 <span id="urlText">127.0.0.1:47321/setup</span></div></div>
+  <div class="wz" id="wz"></div>
+ </div>
+ <div class="rv" id="rv"></div>
+</div>
+</section>
+
+<section id="checks">
+<div class="kick">每一步点「检查」时查什么</div>
+<h2>检查清单</h2>
+<p class="lead">从原型的数据生成。<span class="tg real">当场查</span> 表示用已有的凭据或本机状态就能查到。<span class="tg todo">待实测</span> 表示平台是否提供这个接口还没核实，核实前只记录用户的确认。<span class="tg late">验通时查</span> 表示要等手机上真的发来消息才能判断，没通过时网页会指回对应的步骤。</p>
+<div id="checksTable"></div>
+</section>
+
+<section id="sys">
+<div class="kick">用户会遇到的 macOS 授权</div>
+<h2>系统弹窗</h2>
+<p class="lead">git 随 app 打包，和 app 一起签名、公证，不会单独弹窗。Kiro CLI 和 Codex 装在 AgentRelay 自己的目录，不需要管理员密码，登录在浏览器里完成。下面这些弹窗来自 macOS，引导页的做法都一样：弹窗出现前先预告，出现后检查结果，点错了给出改回来的路径。</p>
+<table>
+<tr><th style="width:120px">什么时候</th><th style="width:250px">macOS 弹什么</th><th>引导放在哪</th><th>点错了怎么办</th><th style="width:220px">确定性</th></tr>
+<tr><td>第一次双击 app</td><td>「“AgentRelay”是从互联网下载的 App。你确定要打开它吗？」</td><td>这时网页还没出现。引导放在下载页和压缩包里的「先看我」图片上：双击后会看到这个窗口，点「打开」</td><td>点了「取消」就再双击一次</td><td>确定。已签名并公证的 app 都会问一次</td></tr>
+<tr><td>移到「应用程序」</td><td>普通用户：要求输入管理员的用户名和密码</td><td>欢迎阶段「放到应用程序」这一步，弹窗前预告</td><td>取消或没有权限：可以先不移，继续配置</td><td>普通用户需要授权是确定的。用系统授权框还是让用户自己拖，待实测</td></tr>
+<tr><td>选工作文件夹</td><td>「“AgentRelay”想访问“文稿”文件夹中的文件」</td><td>「选文件夹」这一步，点按钮前预告</td><td>引导去「隐私与安全性 → 文件与文件夹」打开开关</td><td>文件夹在受保护位置时大概率会问。后台进程和 AI 子进程访问时是否再问，待实测</td></tr>
+<tr><td>等审核、等审批</td><td>「“AgentRelay”想给你发送通知」</td><td>出现「等待中」时，用户点「提醒我」才请求</td><td>不允许：说明不会提醒，给出「系统设置 → 通知」的路径</td><td>确定</td></tr>
+<tr><td>开启后台运行</td><td>通知「已添加后台项目」</td><td>「试一下」阶段的「开启后台运行」这一步</td><td>在「登录项」里被关掉：检查时发现，给出打开的路径。控制后台和 <code>doctor</code> 也提示</td><td>确定（macOS 13 起）</td></tr>
+<tr><td>启动本机配置页</td><td>防火墙开着时，可能问「是否允许传入网络连接」</td><td>实测会弹的话，和第一行一样放在下载页说明</td><td>待实测</td><td>待实测。只监听 127.0.0.1，预计不弹</td></tr>
+<tr><td>保存、读取密钥</td><td>一般不弹。app 更新后签名变了才会问</td><td>无</td><td>发版时保证每次都用同一个签名</td><td>确定</td></tr>
+</table>
+</section>
+
+<section id="decisions">
+<div class="kick">和终端版相比改了什么，为什么</div>
+<h2>设计决定</h2>
+<table>
+<tr><th style="width:180px">项目</th><th>做法</th><th style="width:300px">理由</th></tr>
+<tr><td>入口</td><td>双击应用后，启动（或复用）后台实例，再用默认浏览器打开配置页。再次双击时打开同一页：还没配完就从最早一个没验证的步骤继续，配完了就打开控制后台。<code>agentrelay setup</code> 只打印并打开同一个地址，不再维护第二套终端向导。</td><td>只维护一条引导路径。R1.2 的「同一个后台实例」继续成立。</td></tr>
+<tr><td>本机网页的安全</td><td>只监听 <code>127.0.0.1</code>，端口随机。地址里带一次性令牌，打开后换成 <code>HttpOnly</code>、<code>SameSite=Strict</code> 的 cookie。校验 <code>Host</code> 和 <code>Origin</code>，防 DNS 重绑定和跨站请求。密钥只通过 POST 交给本机服务并存进钥匙串，页面上不回显，只显示末 4 位。配置页和控制后台共用这个服务。</td><td>配置页能写入凭据、选择目录，本机其他网页和进程不能调用它。</td></tr>
+<tr><td>选文件夹</td><td>点「选择文件夹」后，由本机服务弹出 macOS 原生的选择面板，选好后网页显示真实路径。</td><td>浏览器的文件选择器拿不到真实路径。</td></tr>
+<tr><td>安装执行器</td><td>检测到已安装且版本可用，这一步自动通过。没装时给「一键安装」按钮：从官方渠道下载经过验证的版本，核对签名或哈希，装在 AgentRelay 自己的目录，不改用户的 shell 配置。同时保留「我自己装」的官方链接和「重新检测」按钮。</td><td>不熟悉终端的用户不会跑安装命令。是否允许由应用代为下载，需要确认（见待定）。</td></tr>
+<tr><td>git</td><td>随 app 打包，和 app 一起签名、公证，任务进程的 <code>PATH</code> 指向这份 git。用户的文件夹不需要是 git 仓库：是就沿用它的分支；不是就在 AgentRelay 的数据目录里维护改动记录，任务在副本里做，本人同意后放回。</td><td>用户不用装 git，也不用知道它的存在。git 是 GPLv2 许可，随包附上源码获取方式。</td></tr>
+<tr><td>阶段顺序</td><td>先连聊天工具并绑定本人，再连 AI 助手，再选文件夹，最后用一条真实任务把整条链路跑通。</td><td>绑定本人（R3.3）不需要执行器。R4.1 的真实验通需要前三项都齐，所以放在最后，作为单独一个阶段。</td></tr>
+<tr><td>钉钉的顺序</td><td>建好应用后马上复制、粘贴 Client ID 和 Client Secret，之后的机器人、权限、发布三步各自都能检查。凭据仍然只粘贴一次。</td><td>R3.4 原来是「浏览器步骤做完再贴凭据」，这样中间的步骤都没法检查，出错要等到验通时才发现。</td></tr>
+<tr><td>本人确认</td><td>终端里按 Y 的确认改到网页上：显示发送人的名字、组织和会话类型，用户点「是我」或「不是我」。</td><td>判据不变，仍然按 R3.3 比对平台字段，只是换到网页上操作。</td></tr>
+<tr><td>系统弹窗</td><td>每个 macOS 弹窗出现前，页面先给出弹窗的样子和该点的按钮。弹窗之后检查结果，点错了就给出去「系统设置」改回来的路径和按钮。清单见「系统弹窗」。</td><td>非技术用户看到系统弹窗容易点「不允许」，也不知道怎么改回来。</td></tr>
+<tr><td>措辞</td><td>正文不出现 ACP、worktree、Stream、open_id、PreToolUse 这类词。需要的技术信息放在每步底部的「详细信息」折叠区。</td><td>面向非技术用户。技术用户展开折叠区就能看到路径、版本和接口。</td></tr>
+<tr><td>操作动图</td><td>正式版在真实页面上录制：静音循环，10 秒以内。每段动图的每一帧对应一条说明，标注录制日期。平台改版后要重录，所以列为发版检查项。</td><td>平台后台的菜单经常改名，动图过时会误导用户。</td></tr>
+<tr><td>等待和中断</td><td>进度保存在本机，页面可以随时关掉。等管理员审核这类需要长时间等待的步骤，后台每 30 秒查一次。状态变了就发一条 macOS 通知，点通知回到这一步。</td><td>审核可能要几小时，不能要求用户一直开着页面。</td></tr>
+</table>
+</section>
+
+<section id="spec">
+<div class="kick">原型确认后，先改 requirements，再改 design 和 tasks</div>
+<h2>要改的规格</h2>
+<table>
+<tr><th style="width:110px">条目</th><th>现在（spec/write-mode-v3）</th><th>改成</th></tr>
+<tr><td class="req">目标和范围</td><td>「开发者下载并解压…」，选一个 git 仓库作为工作区</td><td>使用者包括开发者和非技术人员。工作区是任意一个文件夹。引导页和 IM 里的文案用日常说法，技术信息放在折叠区</td></tr>
+<tr><td class="req">范围 R1.1</td><td>双击应用，在 Terminal 打开 <code>agentrelay setup</code></td><td>双击应用，在默认浏览器打开本机配置页，由本机服务负责引导。补充本机网页的安全要求（只监听本机、一次性令牌、校验 Origin、密钥不回显）。应用不在「应用程序」时一键移过去，普通用户需要管理员授权，也可以先不移</td></tr>
+<tr><td class="req">R1.2 R1.3</td><td>终端引导，从断点继续</td><td>网页引导，从断点继续。还要支持「关掉页面后，等待中的步骤有结果时发通知」，用户点「提醒我」时才请求通知授权</td></tr>
+<tr><td class="req">R1.4</td><td>环境检测结果合并成一屏</td><td>改为按阶段分屏：执行器在阶段 2 检测，文件夹和它的访问授权在阶段 3 检测。每一步都带说明、动图和检查按钮</td></tr>
+<tr><td class="req">R2.1 R2.5</td><td>缺执行器时给官方安装入口</td><td>增加可选的一键安装（官方来源、版本锁定、核对哈希）</td></tr>
+<tr><td class="req">R2.4 R5.2</td><td>工作区必须是可读写的 git 仓库，任务在 worktree 和 <code>ar/*</code> 分支上做</td><td>不再要求 git 仓库。是 git 仓库就沿用分支；不是就在 AgentRelay 的数据目录里维护改动记录，任务在副本里做，本人同意后放回，放回前检测冲突。选文件夹时处理 macOS 的文件夹访问授权</td></tr>
+<tr><td class="req">R3.1 R3.2</td><td>终端显示二维码和链接</td><td>网页显示二维码和链接。外部操作每一步给出跳转和确认检查</td></tr>
+<tr><td class="req">R3.3</td><td>终端显示绑定候选，由用户确认</td><td>改为网页显示绑定候选，由用户确认</td></tr>
+<tr><td class="req">R3.4</td><td>浏览器步骤做完后，只粘贴一次凭据</td><td>建好应用后马上粘贴，仍然只粘贴一次。机器人、权限、发布逐步检查</td></tr>
+<tr><td class="req">R4.1</td><td>验通是绑定流程的一部分</td><td>单独作为最后一个阶段，网页实时显示收到消息、AI 执行、卡片更新这三环，再请用户确认手机上看到了</td></tr>
+<tr><td class="req">R4.2</td><td>向导结束后，后台继续运行</td><td>注册为登录项（<code>SMAppService</code>），开机自动启动。用户在「登录项」里关掉时，引导页、控制后台和 <code>doctor</code> 都要提示</td></tr>
+<tr><td class="req">R5.8 R6.1</td><td>卡片显示分支、改动行数、测试结果；分级表用技术术语</td><td>文件夹不是 git 仓库时，「做完了」卡片显示改了哪些文件、改动在副本里，并给出「放回我的文件夹」的确认；是 git 仓库时保持 v3 的写法。分级表增加一套给用户看的说法，判定规则不变。交互按 <code>interaction-v4.html</code></td></tr>
+<tr><td class="req">R8.4</td><td>给安全团队的放行说明</td><td>增加：本机配置服务的端口和监听范围，一键安装会访问的下载地址，随包的 git（签名、GPLv2 源码获取方式），以及 app 会触发的系统授权清单（见「系统弹窗」）</td></tr>
+</table>
+</section>
+
+<section id="open">
+<div class="kick">需要你决定，或者要实测才知道</div>
+<h2>待定和待实测</h2>
+<table>
+<tr><th style="width:36px">#</th><th>问题</th><th style="width:150px">类型</th><th>原型里的默认做法</th></tr>
+<tr><td>1</td><td>目标用户是谁</td><td><span class="pill ok">已定</span></td><td>开发者和非技术人员都有。文件夹不要求是 git 仓库，正文不出现技术词，示例任务换成整理文档这类。项目的构建和测试需要项目自己的工具链，AgentRelay 装不全，非技术用户基本用不到</td></tr>
+<tr><td>2</td><td>是否允许应用代为下载、安装 Kiro CLI 和 Codex。会多出一个下载来源，需要写进 EDR 放行说明</td><td><span class="pill wa">需要你决定</span></td><td>允许，并保留「我自己装」</td></tr>
+<tr><td>3</td><td>终端向导是否完全去掉</td><td><span class="pill wa">需要你决定</span></td><td>去掉。<code>agentrelay setup</code> 只打开网页</td></tr>
+<tr><td>4</td><td>Lark 扫码创建的应用，是否还要发布、等管理员审核</td><td><span class="pill">待实测</span></td><td>先检查应用是否已经可用，可用就自动跳过发布这一步</td></tr>
+<tr><td>5</td><td>Lark 扫码后，机器人能否主动给本人发第一条私聊（R3.3）</td><td><span class="pill">待实测</span></td><td>能就让本人回复「开始」，不能就退回验证码</td></tr>
+<tr><td>6</td><td>Lark 已有应用：能否用应用凭据查到事件订阅和版本发布状态</td><td><span class="pill">待实测</span></td><td>查不到就只记录用户的确认，到验通时再查</td></tr>
+<tr><td>7</td><td>钉钉：能否用应用凭据查到机器人能力、消息接收模式、权限和发布状态</td><td><span class="pill">待实测</span></td><td>同上。发布状态在验通时用消息里有没有 <code>senderStaffId</code> 判断（已有文档依据）</td></tr>
+<tr><td>8</td><td>钉钉机器人选 Stream 模式时，是否要求连接在线</td><td><span class="pill">待实测</span></td><td>凭据提前粘贴，连接提前建好，在线与否都不影响</td></tr>
+<tr><td>9</td><td>后台进程和 AI 子进程（kiro-cli、codex、git、项目命令）访问「文稿」等位置时，是否算在 AgentRelay 名下，会不会再弹窗</td><td><span class="pill">待实测</span></td><td>选文件夹时请求一次。实测后再定要不要引导开「完全磁盘访问」</td></tr>
+<tr><td>10</td><td>只监听 127.0.0.1 时，macOS 防火墙会不会弹窗</td><td><span class="pill">待实测</span></td><td>预计不弹</td></tr>
+<tr><td>11</td><td>普通用户把 app 移到「应用程序」：用系统授权框，还是让用户自己拖</td><td><span class="pill">待实测</span></td><td>用系统授权框，失败时可以先不移</td></tr>
+<tr><td>12</td><td>文件夹不是 git 仓库时，放回改动之前用户自己也改了同一个文件</td><td><span class="pill wa">需要你决定</span></td><td>检测到冲突就不自动放回，在手机上列出冲突的文件，让用户选「用 AI 的」或「保留我的」</td></tr>
+<tr><td>13</td><td>钉钉对非技术用户门槛高：要开发者权限，后台要做 6 步</td><td><span class="pill ok">已定</span></td><td>用户自己做，靠引导把每一步做到足够简单。没有权限时给出发给管理员的话</td></tr>
+<tr><td>14</td><td>手机上的日常交互采用非技术用户的说法</td><td><span class="pill ok">已定</span></td><td>见 <code>interaction-v4.html</code>：改动先放在副本里，「做完了」卡片带「放回我的文件夹」按钮，技术信息用灰色小字</td></tr>
+</table>
+</section>
+</main>
+
+<script>
+/* ---------- 引擎：状态、导航、检查 ---------- */
+const STAGES=[{n:"欢迎"},{n:"连接聊天工具"},{n:"连接 AI 助手"},{n:"选工作文件夹"},{n:"试一下"}];
+const ST={stage:0,i:0,im:null,ai:null,done:{},opened:{},chk:{},res:"pass",var:{ide:1,needPub:1,notApps:1},hl:-1};
+const $=s=>document.querySelector(s);
+const FLOWS={};
+function stepsOf(k){
+ if(k==0)return FLOWS.welcome;
+ if(k==1)return [FLOWS.im[0],...(ST.im?FLOWS[ST.im]:[])];
+ if(k==2)return [FLOWS.ai[0],...(ST.ai?FLOWS[ST.ai]:[])];
+ return k==3?FLOWS.ws:FLOWS.test;
+}
+const cur=()=>stepsOf(ST.stage)[ST.i];
+const skipped=s=>s.pre&&s.pre();
+const chosen=s=>s.choose?(s.choose in ST?ST[s.choose]:ST.var[s.choose]):true;
+function complete(s){
+ if(skipped(s)||ST.done[s.id])return true;
+ if(s.check||s.end)return false;
+ if(s.choose&&!chosen(s))return false;
+ return !(s.block&&s.block());
+}
+function go(stage,i){ST.stage=stage;ST.i=i;ST.res="pass";ST.hl=-1;render();}
+function next(){const s=cur();if(!s.check)ST.done[s.id]=true;
+ const n=stepsOf(ST.stage).length;if(ST.i+1<n)go(ST.stage,ST.i+1);else if(ST.stage<4)go(ST.stage+1,0);}
+function prev(){if(ST.i>0)go(ST.stage,ST.i-1);else if(ST.stage>0){const k=ST.stage-1;go(k,stepsOf(k).length-1);}}
+function gotoId(id){for(let k=0;k<5;k++){const j=stepsOf(k).findIndex(s=>s.id==id);if(j>=0)return go(k,j);}}
+function runCheck(s){
+ const items=s.check.items,r=ST.res;let fi=-1,pend=false;
+ if(typeof r=="number"){const f=s.fails[r];fi=f.at!=null?f.at:items.length-1;}
+ if(r=="pend")pend=true;
+ const c=ST.chk[s.id]={st:"run",n:0,fi,f:typeof r=="number"?s.fails[r]:null,pend};
+ ST.opened[s.id]=true;refresh();
+ const tick=()=>{if(ST.chk[s.id]!==c)return;
+  if(c.n===fi){c.st="fail";return refresh();}
+  if(pend&&c.n===items.length-1){c.st="pend";return refresh();}
+  c.n++;
+  if(c.n>=items.length){c.st="pass";if(!s.who)ST.done[s.id]=true;ST.res="pass";return refresh();}
+  refresh();setTimeout(tick,520);};
+ setTimeout(tick,650);
+}
+/* ---------- 渲染 ---------- */
+function cp(t){return `<span class="cp">${t}<button data-a="copy">复制</button></span>`;}
+function render(){
+ const s=cur();
+ $("#wz").innerHTML=`<div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages" id="stg"></div><div class="save">✓ 进度已自动保存</div></div>
+ <div class="wz-b"><div class="rail" id="rail"></div><div class="stepv"><div class="split"><div id="left" style="display:flex;flex-direction:column;gap:16px"></div>
+ <div class="demo" id="demo"><div class="demo-h"><span class="gif">动图</span><span id="dtl">操作演示</span><span class="sp"></span><button id="dpause">暂停</button><button id="dre">重播</button></div><div class="stage2" id="dstage"></div><div class="demo-cap"><span class="k" id="dk">1</span><span id="dcap"></span></div><div class="dots" id="ddots"></div></div></div></div></div>
+ <div class="wz-f" id="foot"></div>`;
+ refresh();startDemo(s.demo);
+}
+function refresh(){
+ const s=cur(),steps=stepsOf(ST.stage),c=ST.chk[s.id];
+ $("#stg").innerHTML=STAGES.slice(1).map((g,j)=>{const k=j+1;const dn=k<ST.stage;return `<div class="stg ${k==ST.stage?"on":dn?"done":""}"><span class="n">${dn?"✓":k}</span>${g.n}</div>`;}).join("");
+ $("#rail").innerHTML=`<div class="rt">${STAGES[ST.stage].n}</div>`+steps.map((x,j)=>{const st=j==ST.i?"on":skipped(x)?"skip":ST.done[x.id]?"done":"";
+  return `<div class="ri ${st}"><span class="s">${st=="done"?"✓":""}</span><div>${x.t}${x.rs?`<small>${x.rs}</small>`:""}${skipped(x)?"<small>已自动跳过</small>":""}</div></div>`;}).join("")
+  +(ST.stage==1&&!ST.im||ST.stage==2&&!ST.ai?`<div class="ri" style="color:#A0A7B4"><span class="s" style="border-style:dashed"></span><div>选好后显示后面的步骤</div></div>`:"");
+ const how=s.how?`<div class="how"><div class="ht"><span>怎么做</span><span style="font-weight:400;color:var(--mu);font-size:12.5px">跟着右边的动图做</span></div><ol>${s.how.map((h,j)=>`<li class="${j==ST.hl?"cur":""}"><div>${h}</div></li>`).join("")}</ol></div>`:"";
+ $("#left").innerHTML=`<div class="crumb">${ST.stage?`第 ${ST.stage} 阶段 · `:""}${STAGES[ST.stage].n} · 第 ${ST.i+1} 步，共 ${steps.length}${(ST.stage==1&&!ST.im)||(ST.stage==2&&!ST.ai)?"+":""} 步</div>
+  <h4>${s.h}</h4><p class="why">${s.why}</p>${how}${s.body?s.body():""}<div class="act">${actHTML(s,c)}</div>${s.adv?`<details class="adv"><summary>详细信息（给技术人员看）</summary><div style="margin-top:6px">${s.adv}</div></details>`:""}`;
+ const ok=complete(s),last=ST.stage==4&&ST.i==steps.length-1;
+ $("#foot").innerHTML=`${ST.stage||ST.i?`<button class="b" data-a="prev">← 上一步</button>`:""}<span class="help">遇到问题？<a href="javascript:void 0" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span>
+  ${last?"":`<button class="b ${ok?"pri":""}" data-a="next" ${ok?"":"disabled"}>${s.nextLabel||(ST.stage==0?"开始":"继续")} →</button>`}`;
+ renderReview(s);
+}
+function actHTML(s,c){
+ let h="";const pre=skipped(s);
+ if(pre)return `<div class="good">✓ ${pre}</div>`;
+ if(s.ext){h+=`<div class="btnrow"><button class="b ext ${ST.opened[s.id]||c?"":"pri lg pulse"}" data-a="ext">${s.ext.label}</button><span style="font-size:12.5px;color:var(--mu)">在新标签页打开 <code>${s.ext.url}</code></span></div>`;
+  if(ST.opened[s.id]&&!c)h+=`<div class="opened">已在新标签页打开。按左边的说明做完后，回到这个页面，点下面的按钮。</div>`;}
+ if(s.form)h+=s.form.map(f=>`<div class="fld"><label>${f[0]}</label><input ${f[2]?'type="password"':""} placeholder="${f[1]}" value="${ST.var["f_"+f[0]]||""}" oninput="ST.var['f_${f[0]}']=this.value"></div>`).join("")+`<div style="font-size:12px;color:var(--mu)">🔒 密钥只保存在这台 Mac 的钥匙串里，页面上不会再显示。</div>`;
+ if(s.wait&&!c)h+=`<div class="pend"><span class="spin"></span>&nbsp; ${s.wait}<div style="font-size:12px;margin-top:4px">页面会自动发现，不用点任何按钮。</div></div>`;
+ if(s.check&&(!c||c.st=="fail"&&!c.f.btn&&!c.f.jump)){const p=!s.ext||ST.opened[s.id];
+  h+=`<div class="btnrow"><button class="b ${p&&!s.wait?"pri lg":""}" data-a="check">${c?"重新检查":s.check.btn}</button>${s.alt?s.alt():""}</div>`;}
+ if(c){h+=`<div class="chk"><div class="ct"><span>检查结果</span>${c.st=="run"?'<span class="spin"></span>':""}</div>`+s.check.items.map((it,j)=>{
+   let k="wait",ic="○";if(j<c.n){k="ok";ic="✓";}else if(j==c.n&&c.st=="run"){k="run";ic='<span class="spin"></span>';}else if(j==c.n&&c.st=="fail"){k="bad";ic="✗";}else if(j==c.n&&c.st=="pend"){k="wa";ic="…";}
+   return `<div class="ci ${k}"><span class="ic">${ic}</span><div>${it[0]}</div></div>`;}).join("")+`</div>`;
+  if(c.st=="fail"){const f=c.f;h+=`<div class="fix"><b>${f.r}</b>${f.x}</div><div class="btnrow">${f.btn?`<button class="b pri" data-a="fixbtn">${f.btn}</button>`:""}${f.jump?`<button class="b pri" data-a="jump:${f.jump}">回到「${findStep(f.jump).t}」</button>`:""}${f.btn||f.jump?`<button class="b" data-a="check">重新检查</button>`:""}</div>`;}
+  if(c.st=="pend"){h+=`<div class="pend"><b>${s.pend}</b><div style="font-size:12.5px;margin-top:4px">可以先关掉这个页面，后台每 30 秒查一次。</div></div>`;
+   h+=ST.var.notif?(ST.var.notifDeny?`<div class="fix"><b>你没有允许通知</b>状态变了不会提醒你。审核通过后，请自己再打开 AgentRelay；或者在「系统设置 → 通知 → AgentRelay」里打开「允许通知」。</div>`:`<div class="good">✓ 已允许通知。有结果时会提醒你，点通知回到这一步。</div>`)
+    :SYS("想在有结果时收到提醒，点下面的「提醒我」，再在弹出的窗口里点<b>「允许」</b>。",MAC("🔔","“AgentRelay”想给你发送通知","通知可能包括提醒、声音和图标标记。",["不允许","允许"],"允许"))+`<div class="btnrow"><button class="b pri" data-a="notif">提醒我</button></div>`;
+   h+=`<div class="btnrow"><button class="b" data-a="check">现在再查一次</button></div>`;}
+  if(c.st=="pass"){h+=`<div class="good">✓ ${s.ok||"这一步完成了。"}</div>`;if(s.who&&!ST.done[s.id])h+=s.who.html();}
+ }
+ return h;
+}
+function findStep(id){for(const k in FLOWS){const x=FLOWS[k].find(s=>s.id==id);if(x)return x;}return {t:id};}
+</script>
+
+<script>
+/* ---------- 评审面板 ---------- */
+const TAGN={real:"当场查",todo:"待实测",late:"验通时查"};
+const tag=k=>`<span class="tg ${k}">${TAGN[k]}</span>`;
+function renderReview(s){
+ const paths=`<div class="row"><span style="font-size:12px;color:var(--mu);width:100%">聊天工具</span>${[["lark","Lark 扫码"],["larkm","Lark 已有应用"],["dt","钉钉"]].map(([k,l])=>`<button class="sim ${ST.im==k?"on":""}" data-r="im:${k}">${l}</button>`).join("")}
+  <span style="font-size:12px;color:var(--mu);width:100%;margin-top:4px">AI 助手</span>${[["kiro","Kiro"],["codex","Codex"]].map(([k,l])=>`<button class="sim ${ST.ai==k?"on":""}" data-r="ai:${k}">${l}</button>`).join("")}</div>`;
+ let jump="";for(let k=0;k<5;k++){jump+=`<div class="g">${STAGES[k].n}</div>`+stepsOf(k).map((x,j)=>`<button class="${k==ST.stage&&j==ST.i?"on":""}" data-r="go:${k}:${j}">${j+1}. ${x.t}</button>`).join("");}
+ let sim="";
+ if(s.check){sim=`<div class="rvb"><h5>下次点「${s.check.btn}」的结果</h5><div class="row"><button class="sim ${ST.res=="pass"?"on":""}" data-r="res:pass">通过</button>${(s.fails||[]).map((f,j)=>`<button class="sim ${ST.res===j?"on":""}" data-r="res:${j}">${f.l}</button>`).join("")}${s.pend?`<button class="sim ${ST.res=="pend"?"on":""}" data-r="res:pend">等待中</button><button class="sim ${ST.var.notifDeny?"on":""}" data-r="nvar:notifDeny">通知弹窗点了不允许</button>`:""}</div>${s.wait?`<div style="margin-top:8px"><button class="sim" data-r="phone">▶ 模拟：用户在手机上做完了</button></div>`:""}</div>`;}
+ if(s.vars)sim+=`<div class="rvb"><h5>这一步的其他情况</h5><div class="row">${s.vars.map(([k,l])=>`<button class="sim ${ST.var[k]?"on":""}" data-r="var:${k}">${l}</button>`).join("")}</div></div>`;
+ const chk=s.check?`<ul>${s.check.items.map(it=>`<li>${it[0]} ${tag(it[1])}${it[2]?`<div style="color:var(--mu);font-size:12px">${it[2]}</div>`:""}</li>`).join("")}</ul>`:`<div style="color:var(--mu)">这一步没有检查。${s.later?s.later:""}</div>`;
+ $("#rv").innerHTML=`<div class="rvb"><h5>评审面板 <span class="pill">用户看不到</span></h5>${paths}</div>${sim}
+ <div class="rvb"><h5>点按钮时系统查什么 <span class="req">${s.req||""}</span></h5>${chk}${s.note?`<div style="margin-top:8px;font-size:12.5px;color:#7A3A10;background:#FFF6F0;border-radius:6px;padding:6px 9px">${s.note}</div>`:""}</div>
+ <div class="rvb"><h5>跳到步骤</h5><div class="jump">${jump}</div></div>`;
+}
+/* ---------- 事件 ---------- */
+document.addEventListener("click",e=>{
+ const a=e.target.closest("[data-a]"),r=e.target.closest("[data-r]");
+ if(a){const [k,v]=a.dataset.a.split(":"),s=cur();
+  if(k=="next")next();else if(k=="prev")prev();
+  else if(k=="ext"){ST.opened[s.id]=true;const t=$("#extTab"),u=$("#urlText");t.style.display="";t.classList.add("on");u.textContent=s.ext.url;
+   setTimeout(()=>{t.classList.remove("on");u.textContent="127.0.0.1:47321/setup";},1600);refresh();}
+  else if(k=="check")runCheck(s);
+  else if(k=="fixbtn"){ST.res="pass";runCheck(s);}
+  else if(k=="jump")gotoId(v);
+  else if(k=="choose"){if(s.choose in ST)ST[s.choose]=v;else ST.var[s.choose]=v;refresh();}
+  else if(k=="who"){if(v=="yes")ST.done[s.id]=true;else{delete ST.chk[s.id];ST.var.whoNo=1;}refresh();}
+  else if(k=="var"){ST.var[v]=!ST.var[v];refresh();}
+  else if(k=="copy"||k=="diag"){const o=a.textContent;a.textContent="已复制";setTimeout(()=>a.textContent=o,1200);}
+  else if(k=="notif"){ST.var.notif=1;refresh();}
+  else if(s.on&&s.on[k])s.on[k](v);
+ }
+ if(r){const [k,v,w]=r.dataset.r.split(":");
+  if(k=="im"){ST.im=v;go(1,1);}
+  else if(k=="ai"){ST.ai=v;go(2,1);}
+  else if(k=="go")go(+v,+w);
+  else if(k=="res"){ST.res=v=="pass"||v=="pend"?v:+v;refresh();}
+  else if(k=="var"){ST.var[v]=!ST.var[v];delete ST.chk[cur().id];refresh();}
+  else if(k=="phone"){runCheck(cur());}
+  else if(k=="nvar"){ST.var[v]=!ST.var[v];refresh();}
+ }
+});
+/* ---------- 操作动图播放器 ---------- */
+let DT=null,DP=false,DF=[],DI=0;
+function startDemo(key){clearTimeout(DT);DF=(DEMOS[key]||DEMOS.none);DI=0;DP=false;
+ const st=$("#dstage");st.innerHTML=`<div class="scene" id="dsc"></div><div class="mcur" id="dcur" style="left:380px;top:290px"></div>`;
+ $("#dtl").textContent=DF.title||"操作演示";
+ $("#dpause").onclick=()=>{DP=!DP;$("#dpause").textContent=DP?"播放":"暂停";if(!DP)frame();else clearTimeout(DT);};
+ $("#dre").onclick=()=>{DI=0;DP=false;$("#dpause").textContent="暂停";frame();};
+ frame();}
+function frame(){clearTimeout(DT);const f=DF[DI];if(!f)return;
+ const sc=$("#dsc"),cu=$("#dcur"),st=$("#dstage");if(!sc)return;
+ sc.innerHTML=f.s;cu.className="mcur"+(f.tap?" tap":"");
+ const t=sc.querySelector("[data-t]");
+ if(t){t.classList.add("hl");const a=st.getBoundingClientRect(),b=t.getBoundingClientRect();
+  const x=b.left-a.left+Math.min(b.width/2,60),y=b.top-a.top+b.height/2;cu.style.opacity=1;cu.style.left=x+"px";cu.style.top=y+"px";
+  if(f.k!==false)setTimeout(()=>{if(!$("#dstage"))return;const r=document.createElement("div");r.className="rip";r.style.left=x+"px";r.style.top=y+"px";$("#dstage").appendChild(r);setTimeout(()=>r.remove(),700);},800);}
+ else cu.style.opacity=0;
+ $("#dcap").innerHTML=f.c;$("#dk").textContent=DI+1;
+ $("#ddots").innerHTML=DF.map((_,j)=>`<i class="${j==DI?"on":""}"></i>`).join("");
+ ST.hl=f.h!=null?f.h:-1;document.querySelectorAll("#left .how li").forEach((li,j)=>li.classList.toggle("cur",j==ST.hl));
+ DT=setTimeout(()=>{if(DP)return;DI=(DI+1)%DF.length;frame();},f.d||2300);}
+</script>
+
+<script>
+/* ---------- 步骤数据：欢迎、选聊天工具、Lark ---------- */
+const F=(l,r,x,o={})=>Object.assign({l,r,x},o);
+const opt=(key,v,icon,bg,title,desc,tags,rec)=>{const on=(key in ST?ST[key]:ST.var[key])==v;
+ return `<div class="oc ${on?"on":""}" data-a="choose:${v}">${rec?`<span class="pill ok rec">${rec}</span>`:""}<div class="ot"><span class="oi" style="background:${bg}">${icon}</span>${title}</div><p>${desc}</p><div class="tags">${tags.map(t=>`<span class="pill">${t}</span>`).join("")}</div></div>`;};
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+function qr(){seed=7;const fp=(x,y)=>{for(const[a,b]of[[0,0],[18,0],[0,18]]){const i=x-a,j=y-b;if(i>=0&&i<7&&j>=0&&j<7)return(i==0||i==6||j==0||j==6||(i>1&&i<5&&j>1&&j<5))?1:0;}return -1;};let h='<span class="qr">';for(let y=0;y<25;y++)for(let x=0;x<25;x++){const f=fp(x,y);h+=(f===1||(f===-1&&rnd()>.52))?'<i class="k"></i>':'<i></i>';}return h+'</span>';}
+const whoBox=(name,org,kind)=>({html:()=>`<div class="chk" style="border-color:#9DB6FF"><div class="ct">这是你吗？</div><div style="font-size:14px">收到 <b>${name}</b> 发来的${kind}消息 <span style="color:var(--mu)">· ${org}</span></div><div style="font-size:12.5px;color:var(--mu)">确认后，只有这个账号发的消息会被处理。不是你就点「不是我」，验证码会作废。</div><div class="btnrow"><button class="b pri" data-a="who:yes">是我</button><button class="b" data-a="who:no">不是我</button></div></div>`});
+const MAC=(ic,title,text,btns,pri)=>`<div class="mac"><div style="font-size:20px">${ic}</div><b>${title}</b>${text}${btns.length?`<div class="bt">${btns.map(b=>`<span class="${b==pri?"p":""}">${b}</span>`).join("")}</div>`:""}</div>`;
+const SYS=(lead,mac)=>`<div class="sysd">${mac}<div><b style="display:block;margin-bottom:2px">接下来 macOS 会弹出这样一个窗口</b>${lead}</div></div>`;
+const LKU="open.larksuite.com/app/cli_a1b2••••",DTU="open-dev.dingtalk.com/fe/app#/corp/app/••••";
+
+FLOWS.welcome=[{id:"welcome",t:"欢迎",h:"欢迎使用 AgentRelay",demo:"overview",req:"R1.1 R1.2",
+ why:"装好以后，你在手机的 Lark 或钉钉里发一句话，这台 Mac 上的 AI 助手就会去干活，做完把结果发回手机。",
+ how:["准备好手机，装好 Lark 国际版或钉钉","准备一个 Kiro 账号或 ChatGPT 账号（没有的话，中途可以注册）","留出 15 分钟左右。钉钉可能要等管理员，中途可以关掉页面，进度会保存"],
+ body:()=>`<div class="tier"><div><b>1 · 连接聊天工具</b>Lark 扫一次码，或在钉钉里建一个机器人</div><div><b>2 · 连接 AI 助手</b>安装 Kiro 或 Codex，用你的账号登录</div><div><b>3 · 选工作文件夹 → 4 · 试一下</b>选一个文件夹，从手机派第一个任务</div></div>
+  <details class="adv"><summary>你的数据会去哪</summary><ul><li>任务内容和 AI 需要看的文件，发给你选的 AI 服务（Kiro 或 OpenAI）</li><li>Lark 或钉钉会保存私聊记录和结果摘要</li><li>机器人的密钥存在这台 Mac 的钥匙串里，完整记录只留在本机</li></ul></details>`,
+ note:"双击时 macOS 的「从互联网下载」确认出现在网页之前，引导放在下载页（见「系统弹窗」）。页面地址带一次性令牌，只监听 127.0.0.1。再次双击应用时回到最早一个没完成的步骤。"},
+{id:"w-move",t:"放到「应用程序」",h:"把 AgentRelay 放到「应用程序」",demo:"wMove",req:"R1.1 R8.4",
+ why:"公司电脑上的安全软件按固定位置放行，放在「下载」里可能被拦下。",
+ pre:()=>!ST.var.notApps?"AgentRelay 已经在「应用程序」里了。":ST.var.skipMove&&"你选了先不移。以后想移，在控制后台的「设置」里点「移到应用程序」。",
+ vars:[["notApps","应用在「下载」里（取消则自动跳过）"],["nonAdmin","用户不是管理员"]],
+ how:["点「帮我移过去」","如果 macOS 要你输入密码，输入登录这台 Mac 用的密码，点「好」","AgentRelay 会自动重新打开，回到这一页"],
+ body:()=>SYS(ST.var.nonAdmin?"你的账号不是管理员，macOS 会要<b>管理员</b>的用户名和密码。没有的话，请管理员来输，或者点「先不移，继续」。":"如果 macOS 要求输入密码，输入你登录这台 Mac 用的密码。不要求的话就直接移好了。",MAC("🔒","AgentRelay 想要进行更改。","输入密码以允许此操作。",["取消","好"],"好")),
+ check:{btn:"帮我移过去",items:[["已移到「应用程序」","real"],["已从新位置重新打开","real"]]},
+ alt:()=>`<button class="b" data-a="skipmove">先不移，继续</button>`,
+ on:{skipmove:()=>{ST.var.skipMove=1;refresh();}},
+ fails:[F("密码框点了取消","没有移动","你在密码窗口点了「取消」。再点一次「帮我移过去」；没有管理员密码的话，点「先不移，继续」。",{at:0}),F("没有写入权限","你的账号不能往「应用程序」里放东西","请管理员帮你把 AgentRelay 拖进「应用程序」，或者先不移。公司电脑上不移，可能被安全软件拦下。",{at:0})],
+ ok:"已移到「应用程序」，并从新位置重新打开。",
+ adv:"移动后从新路径重新启动，删除旧位置的副本。页面令牌重新生成，进度不丢。",
+ note:"已经装在 /Applications 的用户，这一步自动跳过。普通用户写 /Applications 需要管理员授权，是用系统授权框还是让用户自己拖，待实测。"}];
+
+FLOWS.im=[{id:"im",t:"选聊天工具",h:"你用哪个聊天工具？",demo:"imCompare",choose:"im",req:"R2.6 R3",
+ why:"AI 助手会在这个聊天工具里和你私聊。以后可以在控制后台再加另一个。",
+ how:["选你手机上常用的那个","Lark 扫一次码就能建好机器人；钉钉要在电脑浏览器里做几步，还需要组织给你开发者权限","飞书暂不支持，只支持 Lark 国际版"],
+ body:()=>`<div class="opts">${opt("im","lark","L","var(--lark)","Lark 国际版","手机扫码，自动建好机器人，不用复制密钥。",["约 2 分钟","不用开浏览器"],"推荐")}${opt("im","dt","钉","var(--dt)","钉钉","在钉钉开发者后台建一个只有你能看到的机器人。一般要请公司的钉钉管理员帮忙。",["约 15 分钟","需要开发者权限","可能要等管理员"])}</div>
+ <div style="font-size:13px;color:var(--mu)">已经有自己建的 Lark 应用（适合技术人员）？<a href="javascript:void 0" data-a="choose:larkm">用已有应用</a>${ST.im=="larkm"?' <span class="pill ac">已选：Lark 已有应用</span>':""}</div>`}];
+
+FLOWS.lark=[
+{id:"lk-scan",t:"扫码创建机器人",h:"用手机 Lark 扫这个码",demo:"lkScan",req:"R3.1",
+ why:"扫码后，Lark 会为你建一个只有你能用的机器人，你不用复制任何密钥。",
+ how:["打开手机上的 Lark","点右上角的「+」，选「扫一扫」","对准下面的二维码","在手机上核对机器人名称，点「确认创建」"],
+ body:()=>`<div class="qrbox">${qr()}<div style="font-size:13px"><b style="font-size:15px">AgentRelay · Chen Panyu</b><br><span style="color:var(--mu)">10 分钟内有效 · <a href="javascript:void 0" data-a="copy">重新生成</a></span><br><br>手机不在身边？<a href="javascript:void 0" data-a="copy">复制链接</a>，在手机上打开</div></div>`,
+ wait:"等你在手机上点「确认创建」…",
+ check:{btn:"我已确认，检查一下",items:[["机器人已创建","real","设备授权接口返回应用凭据"],["是 Lark 国际版，不是飞书","real","按返回的 tenant_brand 判断"],["密钥已存进钥匙串","real"],["和 Lark 的连接已建立","real"]]},
+ fails:[F("二维码过期","二维码已过期","10 分钟内没有确认。点「重新检查」会生成新的二维码，再扫一次。",{at:0}),F("手机上点了拒绝","你在手机上拒绝了创建","重新扫码。如果手机上提示公司不允许成员创建应用，请联系 Lark 管理员，或者用已有应用。",{at:0}),F("扫的是飞书","这是飞书账号","一期只支持 Lark 国际版。请用 Lark 账号重新扫码。刚建的飞书应用可以在飞书开发者后台删掉。",{at:1})],
+ ok:"机器人「AgentRelay · Chen Panyu」已创建。",
+ adv:"Lark 官方 SDK 的设备授权流程，每 5 秒查询一次结果。预填权限：接收私聊消息、以机器人身份发送和更新消息。事件：<code>im.message.receive_v1</code>、<code>card.action.trigger</code>、<code>bot_p2p_chat_entered_v1</code>。",
+ note:"二维码从终端字符画改成网页图片，手机扫码成功率更高。页面自动发现确认结果，「检查一下」按钮用来处理自动发现没反应的情况。"},
+{id:"lk-pub",t:"发布机器人",rs:"如果公司要求",h:"把机器人发布给自己",demo:"lkPub",req:"R3.1",
+ why:"你的公司要求新机器人先发布、经管理员同意后才能用。只发布给你自己，别人看不到。",
+ pre:()=>!ST.var.needPub&&"已检查：你的机器人已经可以用了，不需要发布。",
+ vars:[["needPub","租户要求发布（取消则自动跳过）"]],
+ ext:{label:"打开 Lark 发布页面",url:LKU+"/version"},
+ how:["点下面的按钮，在新标签页打开发布页面","点「创建版本」，版本号填 "+cp("1.0.0"),"「可用范围」选「仅自己」","点「保存并申请线上发布」","回到这里，点「我已提交，检查一下」"],
+ check:{btn:"我已提交，检查一下",items:[["找到新版本","todo"],["可用范围只有你","todo"],["已经发布，可以使用","todo","不确定能否直接查到。查不到时，下一步收到消息即视为可用"]]},
+ pend:"已提交，正在等管理员审核。",
+ fails:[F("没找到新版本","还没找到新版本","回到发布页面，确认点了「保存并申请线上发布」。",{at:0}),F("可用范围太大","可用范围不只你一个人","把可用范围改成「仅自己」，重新提交。",{at:1})],
+ ok:"机器人已发布。",note:"扫码创建的应用是否需要发布、是否要审核，取决于租户设置，待实测。可以用就自动跳过（右上角切换）。"},
+{id:"lk-hello",t:"在手机上回复「开始」",h:"机器人给你发了一条消息",demo:"lkHello",req:"R3.3 R5.9",
+ why:"回复「开始」，AgentRelay 就能确认是你本人在用这个机器人。",
+ how:["打开手机上的 Lark","在消息列表里找到「AgentRelay」发来的消息","回复「开始」两个字"],
+ wait:"等你在手机上回复「开始」…",
+ check:{btn:"我已回复，检查一下",items:[["收到你的回复","late"],["发送人就是刚才扫码的人","real","比对应用、租户、open_id 和私聊类型"],["欢迎语已发出","real"]]},
+ fails:[F("没收到回复","还没收到你的回复","在 Lark 搜索「AgentRelay」，打开私聊再回复「开始」。还是不行，点「改用验证码」。",{at:0,btn:"改用验证码"}),F("回复的不是扫码人","回复你的账号和扫码的账号不一样","请用刚才扫码的 Lark 账号回复。确实换了账号的话，回到上一步重新扫码。",{at:1,jump:"lk-scan"})],
+ ok:"已绑定：Chen Panyu（Acme）。只有你发的消息会被处理。",
+ note:"机器人能否主动给扫码人发第一条私聊，待实测（R3.3）。不成立时，这一步换成和「已有应用」一样的验证码。"}];
+</script>
+
+<script>
+/* ---------- 步骤数据：Lark 已有应用、钉钉 ---------- */
+const codeBody=c=>()=>`<div class="big-code">${c} <button class="b" style="font-size:13px;vertical-align:middle" data-a="copy">复制</button></div><div style="font-size:12.5px;color:var(--mu)">只能用一次，10 分钟内有效。${ST.var.whoNo?'<b style="color:var(--bad)">刚才的验证码已作废，这是新的。</b>':""}</div>`;
+FLOWS.larkm=[
+{id:"lm-app",t:"准备应用",h:"在 Lark 开发者后台准备机器人",demo:"lmApp",req:"R3.2",
+ why:"用你已有的应用，或者新建一个。只需要开两项权限。",
+ ext:{label:"打开 Lark 开发者后台",url:"open.larksuite.com/app"},
+ how:["点下面的按钮，打开开发者后台","新建「企业自建应用」，已有的可以跳过","在「添加应用能力」里添加「机器人」","在「权限管理」搜索并开通："+cp("im:message.p2p_msg:readonly")+" "+cp("im:message:send_as_bot"),"回到这里，点「我已完成，下一步」"],
+ nextLabel:"我已完成，下一步",later:"这时还没有应用凭据，查不了。下一步贴好凭据后，一起检查机器人能力和权限。"},
+{id:"lm-cred",t:"填写 App ID 和 Secret",h:"把应用凭据贴过来",demo:"lmCred",req:"R3.2 R6.5",
+ why:"在「凭证与基础信息」里复制两项，贴到下面。",
+ ext:{label:"打开「凭证与基础信息」",url:LKU+"/baseinfo"},
+ how:["打开「凭证与基础信息」","复制 App ID，贴到下面第一个框","复制 App Secret，贴到第二个框","点「保存并检查」"],
+ form:[["App ID","cli_ 开头"],["App Secret","粘贴后不会显示",1]],
+ check:{btn:"保存并检查",items:[["凭据有效","real"],["是 Lark 国际版","real"],["已添加机器人能力","todo"],["两项权限已开通","todo"],["和 Lark 的连接已建立，保持在线","real"]]},
+ fails:[F("凭据错误","App ID 或 App Secret 不对","回到「凭证与基础信息」重新复制，注意不要多复制空格。",{at:0}),F("缺少权限","缺少权限 im:message:send_as_bot","到「权限管理」开通。改完权限要在第 4 步发布后才生效。",{at:3,jump:"lm-app"})],
+ ok:"凭据已存进钥匙串，连接在线。"},
+{id:"lm-event",t:"保存事件订阅",h:"让机器人能收到你的消息",demo:"lmEvent",req:"R3.2",
+ why:"保存时 Lark 会检查这台 Mac 是否在线，所以做这一步时别关掉这个页面。",
+ ext:{label:"打开「事件与回调」",url:LKU+"/event"},
+ how:["打开「事件与回调」","订阅方式选「使用长连接接收事件」","点「添加事件」，添加 "+cp("im.message.receive_v1")+" 和 "+cp("card.action.trigger"),"点「保存」","回到这里，点「我已保存，检查一下」"],
+ check:{btn:"我已保存，检查一下",items:[["连接在线","real"],["事件已订阅","todo","查不到时，到验证码那一步收到消息再确认"]]},
+ fails:[F("Lark 提示未检测到连接","保存失败：Lark 没检测到连接","保持这个页面打开，等「连接在线」显示 ✓ 后，回 Lark 再点一次「保存」。",{at:0})],
+ ok:"事件订阅已保存。"},
+{id:"lm-pub",t:"发布",h:"发布应用，只给自己用",demo:"lkPub",req:"R3.2",
+ why:"权限和事件的改动，要发布新版本后才生效。",
+ ext:{label:"打开发布页面",url:LKU+"/version"},
+ how:["打开「版本管理与发布」","点「创建版本」，版本号填 "+cp("1.0.0"),"「可用范围」选「仅自己」","点「保存并申请线上发布」","回到这里，点「我已提交，检查一下」"],
+ check:{btn:"我已提交，检查一下",items:[["找到新版本","todo"],["可用范围只有你","todo"],["已经发布","todo"]]},
+ pend:"已提交，正在等管理员审核。",
+ fails:[F("没找到新版本","还没找到新版本","回到发布页面，确认点了「保存并申请线上发布」。",{at:0})],ok:"已发布。"},
+{id:"lm-code",t:"在手机上发验证码",h:"在 Lark 私聊里发这串验证码",demo:"lmCode",req:"R3.3",
+ why:"用来确认是你本人在用这个机器人。",
+ how:["在手机 Lark 搜索你的机器人名称","打开和它的私聊","发送下面这串文字（可以复制后发到手机上）"],
+ body:codeBody("验证 4M8D-R2"),wait:"等你在手机上发送验证码…",
+ check:{btn:"我已发送，检查一下",items:[["收到验证码","late"],["验证码有效、没用过","real"],["是私聊","real"]]},
+ fails:[F("没收到消息","还没收到你的消息","确认发给的是你自己的机器人。如果搜不到，检查第 4 步是否已经发布。",{at:0,jump:"lm-pub"}),F("事件没订阅","Lark 没有把消息转给这台 Mac","回到「保存事件订阅」，确认添加了 im.message.receive_v1 并保存。",{at:0,jump:"lm-event"})],
+ who:whoBox("Chen Panyu","租户 Acme","私聊"),ok:"收到验证码。"}];
+
+FLOWS.dt=[
+{id:"dt-perm",t:"确认权限",h:"你能在钉钉里创建应用吗？",demo:"dtPerm",req:"R3.4",choose:"dtPerm",
+ why:"钉钉的机器人要在组织的开发者后台里建，需要管理员给你开权限。",
+ ext:{label:"打开钉钉开发者后台看看",url:"open-dev.dingtalk.com"},
+ how:["点下面的按钮，在电脑浏览器里打开钉钉开发者后台","用手机钉钉扫码登录","能看到「应用开发」菜单和「创建应用」按钮，就说明有权限","回到这里选一项"],
+ body:()=>`<div class="opts">${opt("dtPerm","yes","✓","var(--ok)","能，我看到了「创建应用」","继续下一步。",[])}${opt("dtPerm","no","?","#7A8291","不能，或者不确定","我们帮你写一段话，发给管理员。",[])}</div>`
+  +(ST.var.dtPerm=="no"?`<div class="chk"><div class="ct"><span>发给管理员的话</span><button class="b" data-a="copy">复制</button></div><div style="font-size:13.5px;line-height:1.8">我想在钉钉里用一个只有我能看到的机器人，让它在我自己的 Mac 上帮我处理代码。需要：<br>1. 给我开「应用开发」权限，或者帮我建一个企业内部应用；<br>2. 应用加上「机器人」能力，消息接收模式选 Stream；<br>3. 开通机器人发消息的权限；<br>4. 发布时可见范围只选我一个人。<br>不需要回调地址，也不需要通讯录和群聊权限。</div></div><div class="pend">进度已保存。管理员开好权限后，再双击 AgentRelay，会回到这一步。</div>`:""),
+ block:()=>ST.var.dtPerm!="yes"},
+{id:"dt-app",t:"创建应用",h:"创建一个钉钉应用",demo:"dtApp",req:"R3.4",
+ why:"这个应用只给你自己用，名称可以随便起。",
+ ext:{label:"打开钉钉开发者后台",url:"open-dev.dingtalk.com/fe/app"},
+ how:["点下面的按钮打开开发者后台","依次点「应用开发」→「钉钉应用」→「创建应用」","名称填 "+cp("AgentRelay")+"，描述随便写","点「保存」，停在应用页面，下一步要用"],
+ nextLabel:"我已创建，下一步",later:"还没有凭据，查不了。下一步贴好凭据后会检查。"},
+{id:"dt-cred",t:"贴凭据",h:"把 Client ID 和 Client Secret 贴过来",demo:"dtCred",req:"R3.4 R6.5",
+ why:"贴好后，这台 Mac 就能连上钉钉，后面每一步都能帮你检查。凭据只贴这一次。",
+ ext:{label:"打开「凭证与基础信息」",url:DTU+"/baseinfo"},
+ how:["在应用左侧点「凭证与基础信息」","复制 Client ID，贴到下面第一个框","复制 Client Secret，贴到第二个框","点「保存并检查」"],
+ form:[["Client ID","ding 开头"],["Client Secret","粘贴后不会显示",1]],
+ check:{btn:"保存并检查",items:[["凭据有效","real","用假凭据实测时，平台返回 authFailed「鉴权失败」"],["和钉钉的连接已建立","real"]]},
+ fails:[F("鉴权失败","Client ID 或 Client Secret 不对","回到「凭证与基础信息」重新复制，注意不要带空格。",{at:0})],
+ ok:"凭据已存进钥匙串，和钉钉连上了。",
+ note:"和 R3.4 不同：凭据提前到建好应用之后马上贴，后面的机器人、权限、发布三步才有东西可查。仍然只贴一次。"},
+{id:"dt-bot",t:"添加机器人",h:"给应用加上机器人",demo:"dtBot",req:"R3.4",
+ why:"机器人的名称、图标、简介都要填。图标和预览图已经准备好了。",
+ ext:{label:"打开「机器人」设置",url:DTU+"/robot"},
+ body:()=>`<div class="btnrow"><button class="b" data-a="icons">⬇ 下载图标和预览图</button>${ST.var.icons?'<span class="pill ok">已在 Finder 中显示：agentrelay-240.png、agentrelay-preview.png</span>':""}</div>`,
+ on:{icons:()=>{ST.var.icons=1;refresh();}},
+ how:["先点「下载图标和预览图」","打开「应用能力」→「机器人」","名称填 AgentRelay，简介填 "+cp("代码助手")+"（不超过 10 个字）","图标和消息预览图：上传刚下载的两张图","「消息接收模式」选「Stream 模式」，点「发布」"],
+ check:{btn:"我已完成，检查一下",items:[["机器人能力已开启","todo"],["消息接收模式是 Stream","todo","查不到时，到最后一步收到消息再确认"]]},
+ fails:[F("选成了 HTTP 模式","消息接收模式不是 Stream","回到机器人设置，把消息接收模式改成「Stream 模式」，再点「发布」。",{at:1})],ok:"机器人已添加。"},
+{id:"dt-permset",t:"开通权限",h:"开通机器人发消息的权限",demo:"dtPermset",req:"R3.4",
+ why:"有了这个权限，机器人才能给你发任务卡片。",
+ ext:{label:"打开「权限管理」",url:DTU+"/permission"},
+ how:["打开「开发配置」→「权限管理」","搜索「机器人」","找到「企业内机器人发送消息权限」，点「立即开通」","如果提示要审批，提交后等审批（约 1 个工作日）"],
+ check:{btn:"我已开通，检查一下",items:[["机器人发消息权限已开通","todo","具体权限点待实测"]]},
+ pend:"权限正在审批。",fails:[F("还没开通","权限还没开通","回到「权限管理」，点「立即开通」。",{at:0})],ok:"权限已开通。"},
+{id:"dt-pub",t:"发布",h:"发布应用，只让自己看到",demo:"dtPub",req:"R3.4",
+ why:"必须先发布，钉钉才会告诉我们发消息的人是谁，才能确认是你本人。",
+ ext:{label:"打开「版本管理与发布」",url:DTU+"/version"},
+ how:["打开「应用发布」→「版本管理与发布」","点「创建新版本」，版本号填 "+cp("1.0.0"),"勾选「机器人」","「应用可见范围」选「部分员工」，只选你自己","点「保存」，再点「直接发布」"],
+ check:{btn:"我已发布，检查一下",items:[["已发布线上版本","todo","查不到时，最后一步用消息里有没有员工 ID 判断"],["可见范围包含你","todo"]]},
+ fails:[F("没有发布权限","你没有发布这个应用的权限","把第 1 步「发给管理员的话」转给管理员，请他帮你发布。",{at:0,jump:"dt-perm"})],ok:"已发布。",
+ adv:"未发布时，消息里没有 <code>senderStaffId</code>（钉钉文档），无法确认本人。"},
+{id:"dt-code",t:"在手机上发验证码",h:"在钉钉里给机器人发这串验证码",demo:"dtCode",req:"R3.3 R3.4",
+ why:"钉钉不会让机器人先给你发消息，所以要你先发一条。",
+ how:["打开手机钉钉，搜索 "+cp("AgentRelay"),"切到「功能」标签，点进去","发送下面这串文字"],
+ body:codeBody("验证 9QX2-H7"),wait:"等你在手机上发送验证码…",
+ check:{btn:"我已发送，检查一下",items:[["收到验证码","late"],["消息里有员工 ID（说明已发布）","late"],["是单聊","late"],["能给你发卡片","late"]]},
+ fails:[F("搜不到机器人","10 分钟内没收到消息","搜不到机器人，一般是还没发布，或者可见范围不包含你。",{at:0,jump:"dt-pub"}),F("没有员工 ID","应用还没发布线上版本","回到「发布」这一步，发布后重新发送验证码。",{at:1,jump:"dt-pub"}),F("卡片发不出去","缺少机器人发消息权限","回到「开通权限」这一步。",{at:3,jump:"dt-permset"})],
+ who:whoBox("陈攀宇","Acme 科技","单聊"),ok:"收到验证码。"}];
+</script>
+
+<script>
+/* ---------- 步骤数据：AI 助手 ---------- */
+FLOWS.ai=[{id:"ai",t:"选 AI 助手",h:"让哪个 AI 助手来干活？",demo:"aiCompare",choose:"ai",req:"R2.1 R2.6",
+ why:"AI 助手装在这台 Mac 上，用你自己的账号。以后可以换，也可以两个聊天工具各用一个。",
+ how:["选你有账号的那个","已经装好、登录好的会标出来，选它最快","都没有账号？下一步登录时可以现场注册"],
+ body:()=>`<div class="opts">${opt("ai","kiro","K","#7B3FE4","Kiro","用 Kiro 账号登录，支持 Google、GitHub 等方式。",[ST.var.kiroReady?"本机已装好并登录":"本机没装"],ST.var.kiroReady?"已检测到":"")}${opt("ai","codex","C","#10A37F","OpenAI Codex","用 ChatGPT 账号登录。",["本机没装"])}</div>`,
+ vars:[["kiroReady","本机已装好 Kiro 并登录"]],
+ note:"R2.1：只有一个执行器已装好且已登录时自动选它，这里仍然让用户看一眼再继续。"}];
+const installStep=(id,name,ver,url,demo)=>({id,t:"安装",h:`安装 ${name}`,demo,req:"R2.1 R2.5",
+ why:`AgentRelay 通过 ${name} 让 AI 干活。已经装过的话这一步会自动跳过。`,
+ pre:()=>(ST.var[id+"Has"]||id=="k-inst"&&ST.var.kiroReady)&&`已检测到 ${name} ${ver}，不用安装。`,
+ vars:[[id+"Has","本机已安装"]],
+ how:["点「一键安装」，从官网下载并安装","大约 1 分钟，不用输入电脑密码","想自己装？点「我自己装」，装好后回来点「重新检测」"],
+ check:{btn:"一键安装",items:[["从官网下载 "+ver,"real"],["核对签名","real"],["装到 AgentRelay 的目录","real","不改 PATH，不改 shell 配置"],["能正常启动，版本可用","real"]]},
+ alt:()=>`<button class="b ext" data-a="selfi">我自己装</button><button class="b link" data-a="check">我已装好，重新检测</button>`,
+ on:{selfi:()=>{const t=$("#extTab");t.style.display="";$("#urlText").textContent=url;setTimeout(()=>$("#urlText").textContent="127.0.0.1:47321/setup",1600);}},
+ fails:[F("下载失败","下载没成功","检查网络后点「重新检查」。公司网络拦了官网的话，点「我自己装」。",{at:0}),F("版本不对","你装的版本没经过验证","点「一键安装」装一份经过验证的版本，放在 AgentRelay 自己的目录，不影响你已有的那份。",{at:3,btn:"一键安装"})],
+ ok:`${name} ${ver} 已装好。`,note:"是否允许应用代为下载安装，见「待定」第 2 条。"});
+const testStep=(id,name,items,fails)=>({id,t:"选模型，试跑一次",h:"选一个模型，试跑一次",demo:"aiTest",req:"R2.3 R6.1 R6.2",
+ why:"不确定就用默认的。试跑会检查 AI 能干活，也会检查安全限制生效了。",
+ how:["在下面选模型，不确定就选「默认」","点「试跑一次」","等大约 20 秒，全部打 ✓ 就好了"],
+ body:()=>`<div class="fld" style="max-width:360px"><label>模型</label><select><option>默认（推荐）</option><option>列表来自 ${id=="k-test"?"kiro-cli chat --list-models":"codex app-server"}（示意）</option></select></div>`,
+ check:{btn:"试跑一次",items},fails,ok:`${name} 可以干活了。`});
+FLOWS.kiro=[installStep("k-inst","Kiro","3.8.2","kiro.dev/docs/cli","install"),
+{id:"k-login",t:"登录",h:"登录你的 Kiro 账号",demo:"kLogin",req:"R2.2",
+ why:"在浏览器里登录一次就好。AgentRelay 不会看到你的密码。",
+ ext:{label:"在浏览器里登录 Kiro",url:"app.kiro.dev/signin"},
+ how:["点「在浏览器里登录 Kiro」","在打开的页面选登录方式：Google、GitHub、AWS Builder ID 或公司账号","看到「登录成功」后，回到这个页面","点「我已登录，检查一下」"],
+ body:()=>ST.var.ide?`<div class="chk" style="background:#F7F9FF;border-color:#C9D6FF"><div class="ct"><span>或者，直接用 Kiro IDE 的登录</span></div><div style="font-size:13px">检测到这台 Mac 上的 Kiro IDE 已经登录（panyu@example.com）。用它的话，不用再登录一次。</div><div class="btnrow"><button class="b" data-a="useide">用 Kiro IDE 的登录</button></div></div>`:"",
+ on:{useide:()=>{ST.opened["k-login"]=true;runCheck(cur());}},
+ vars:[["ide","本机 Kiro IDE 已登录"]],
+ check:{btn:"我已登录，检查一下",items:[["已登录","real","kiro-cli whoami"],["登录有效（试着开一次会话）","real","一次无交互的 kiro-cli chat"]]},
+ fails:[F("还没登录","没检测到登录","回到登录页面完成登录。页面关掉了，就再点一次「在浏览器里登录 Kiro」。",{at:0}),F("登录过期","登录已过期","再登录一次。",{at:1})],
+ ok:"已登录：panyu@example.com。",
+ adv:"登录由官方 <code>kiro-cli login</code> 完成。AgentRelay 和这台 Mac 上的 kiro-cli 共用同一份登录（kiro-cli 3.8.2 的 <code>KIRO_HOME</code> 不隔离登录）。用 IDE 登录时，先备份 kiro-cli 的登录库，不覆盖更新的登录，不输出令牌。",
+ note:"R2.2 要求明确告知「共用同一份登录」，正文不写，放在详细信息里。是否要提到正文，请定。"},
+testStep("k-test","Kiro",[["AI 能正常回答","real"],["模型可用","real","--model 失败时提示改回默认"],["安全限制生效：试着读 ~/.ssh 被拦下","real","PreToolUse 钩子在专属 KIRO_HOME 生效，待实测"]],[F("模型不可用","这个模型在你的账号下用不了","换回「默认」再试一次。",{at:1}),F("安全限制没生效","安全限制没生效","Kiro 不会接任务。点下面的「复制诊断信息」发给帮你安装的人。",{at:2})])];
+FLOWS.codex=[installStep("c-inst","OpenAI Codex","0.174.0","github.com/openai/codex/releases","install"),
+{id:"c-login",t:"登录",h:"用 ChatGPT 账号登录",demo:"cLogin",req:"R2.5",
+ why:"在浏览器里登录一次就好。AgentRelay 不会看到你的密码。",
+ ext:{label:"用 ChatGPT 账号登录",url:"auth.openai.com"},
+ how:["点「用 ChatGPT 账号登录」","在打开的页面登录 ChatGPT，点「继续」","看到「登录成功」后，回到这个页面","点「我已登录，检查一下」"],
+ check:{btn:"我已登录，检查一下",items:[["已登录","real","codex login status"],["登录有效","real"]]},
+ fails:[F("还没登录","没检测到登录","回到登录页面完成登录。",{at:0})],ok:"已登录。",
+ adv:"默认和这台 Mac 上的 codex 共用 <code>~/.codex</code> 的登录。想单独登录，可以在控制后台改成专属登录（<code>--private</code>）。"},
+testStep("c-test","Codex",[["AI 能正常回答","real"],["要你确认的动作会停下来等你","real","app-server 的 requestApproval"],["只能改工作文件夹里的东西","real","workspace-write 沙箱"]],[F("确认请求没出现","没能停下来等确认","Codex 不会接任务。点「复制诊断信息」发给帮你安装的人。",{at:1})])];
+</script>
+
+<script>
+/* ---------- 步骤数据：工作文件夹、试一下 ---------- */
+FLOWS.ws=[
+{id:"ws-pick",t:"选文件夹",h:"选一个让 AI 干活的文件夹",demo:"wsPick",req:"R2.4 R5.2",
+ why:"放着你想让 AI 处理的文件，比如项目、文档、资料。AI 不会直接改它：每个任务都在一份单独的副本里做，你同意后才放回这个文件夹。",
+ how:["点「选择文件夹…」","在弹出的窗口里找到你的文件夹，点「打开」","如果 macOS 问能不能访问这个文件夹，点「允许」","等几秒，看下面的检查结果"],
+ body:()=>ST.chk["ws-pick"]?`<div class="folder"><span class="fic"></span><div><b>my-service</b><div style="font-size:12.5px;color:var(--mu)" class="mono">/Users/you/Documents/my-service</div></div><span style="flex:1"></span><button class="b" data-a="check">换一个</button></div>`:SYS("文件夹在「桌面」「文稿」「下载」里时，macOS 会问一次。请点<b>「允许」</b>。点了「不允许」，AI 就看不到这个文件夹。",MAC("📁","“AgentRelay”想访问“文稿”文件夹中的文件。","",["不允许","允许"],"允许")),
+ check:{btn:"选择文件夹…",items:[["文件夹可以读写","real"],["macOS 已允许访问","real","只有桌面、文稿、下载等受保护位置才会问"],["后台运行时也能访问","todo","后台进程和 AI 子进程访问时是否再问一次，待实测"],["准备好改动记录","real","是 git 仓库就沿用它的分支；不是就记在 AgentRelay 的数据目录，不往你的文件夹里放任何东西"]]},
+ fails:[F("点了不允许","macOS 没有允许 AgentRelay 访问这个文件夹","点「打开系统设置」，在「隐私与安全性 → 文件与文件夹」里找到 AgentRelay，打开对应文件夹的开关，再回来检查。",{at:1,btn:"打开系统设置"}),F("后台访问被拦","后台运行时 macOS 拦下了访问","点「打开系统设置」，在「隐私与安全性 → 文件与文件夹」里打开 AgentRelay 的开关。具体是哪一项，实测后再定。",{at:2,btn:"打开系统设置"}),F("文件夹只读","这个文件夹不能写入","可能是只读的磁盘，或者别人的文件夹。换一个文件夹。",{at:0})],
+ ok:"可以用这个文件夹。",
+ adv:"点按钮后由本机服务弹出 macOS 原生的选择面板，浏览器拿不到真实路径。git 随 app 打包，用户不用安装。文件夹是 git 仓库时，任务在它的 worktree 和 <code>ar/*</code> 分支上做；不是时，在 AgentRelay 的数据目录里维护一个独立的版本库，任务在副本里做，本人同意后再放回。",
+ note:"不再要求文件夹是 git 仓库，也不再引导安装 Xcode 命令行工具（git 随 app 打包）。非 git 文件夹放回时的冲突处理见「待定」第 12 条。"},
+{id:"ws-rule",t:"AI 能做什么",h:"看一眼 AI 能做什么",demo:"wsRule",req:"R6.1 R5.5",
+ why:"有的事 AI 直接做，有的会先在手机上问你，有的永远不做。",
+ how:["看一下下面三类","做完后，卡片上会列出改了哪些文件，你点「放回我的文件夹」才会改到你的文件","「先问你」的其他事，AI 会另发一张确认卡片，你点「同意」才做。30 分钟没回，就当不同意","勾选「我知道了」，点「授权这个文件夹」"],
+ body:()=>`<div class="tier"><div class="t1"><b>直接做</b><ul><li>看文件、改文件、新建和删除文件（都在副本里）</li><li>运行文件夹里自带的检查，比如程序的测试</li><li>在副本里保存改动</li></ul></div><div class="t2"><b>先问你</b><ul><li>把改动放回你的文件夹（「做完了」卡片上的按钮）</li><li>安装新的软件组件</li><li>上传到网上、发布，连服务器</li><li>改这个文件夹以外的文件</li></ul></div><div class="t3"><b>不做</b><ul><li>读写密码、密钥、登录信息</li><li>改 AgentRelay 自己的设置和规则</li><li>关掉安全限制</li></ul></div></div>
+ <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" ${ST.var.ack?"checked":""} data-a="var:ack"> 我知道了。只有我本人发的消息会被处理，确认只认第一次点击。</label>`,
+ block:()=>!ST.var.ack,nextLabel:"授权这个文件夹",
+ adv:"按 R6.1 的分级执行。直接做：读代码；修改任务 worktree 里的文件；构建、测试、lint；按锁文件安装依赖；提交到任务分支。先问你：合并到默认分支；推送、开 PR；发布、部署、改服务器或集群；写生产数据；删除数据或分支；新增依赖包；修改 worktree 以外的文件。不做：读写凭据位置；修改 AgentRelay 自身的配置和拦截规则；关闭沙箱或跳过审批。",
+ later:"不需要检查。分级规则在执行层生效（R6.1），这里只做告知，并要求用户勾选确认。"}];
+FLOWS.test=[
+{id:"t-first",t:"派第一个任务",h:"从手机派第一个任务",demo:"firstTask",req:"R4.1",
+ why:"这一步把整条线跑一遍：手机 → 这台 Mac → AI → 手机。",
+ wait:"等你从手机发消息…",
+ check:{btn:"我已发送，检查一下",items:[["收到你的消息","late"],["AI 开始干活（在副本里）","late"],["AI 做完了","late"],["手机上的卡片已更新","late","只连上、只执行成功都不算完成（R4.1）"]]},
+ fails:[F("没收到消息","还没收到你的消息","确认发给的是 AgentRelay 机器人的私聊。",{at:0}),F("AI 没做完","AI 没能完成任务","最常见的原因是登录过期。回到「连接 AI 助手」重新登录。",{at:2,jump:"ai"}),F("卡片没更新","AI 做完了，但卡片没更新","点「重试卡片更新」。不会重新执行任务。",{at:3,btn:"重试卡片更新"})],
+ who:{html:()=>`<div class="chk" style="border-color:#9DB6FF"><div class="ct">看一眼手机</div><div style="font-size:14px">手机上的卡片变成「做完了」了吗？</div><div class="btnrow"><button class="b pri" data-a="who:yes">看到了</button><button class="b" data-a="seen">没看到</button></div>${ST.var.notSeen?`<div class="fix"><b>我们这边显示卡片已经更新了</b>下拉刷新一下聊天。还是没有的话，点「复制诊断信息」发给帮你安装的人。</div>`:""}</div>`},
+ on:{seen:()=>{ST.var.notSeen=1;refresh();}},ok:"整条线通了。"},
+{id:"t-bg",t:"开启后台运行",h:"让 AgentRelay 一直在后台运行",demo:"tBg",req:"R4.2",
+ why:"这样关掉页面、重启电脑以后，手机上派的活照样有人接。",
+ how:["点「开启后台运行」","右上角会出现通知「已添加后台项目」，不用管它","不要在「系统设置 → 通用 → 登录项」里关掉 AgentRelay，关掉就收不到任务了"],
+ body:()=>ST.chk["t-bg"]?"":SYS("这个通知不需要你做选择，只是告诉你 AgentRelay 会在后台运行。不用点它，它会自己消失。",MAC("⚙️","已添加后台项目","“AgentRelay”添加了可在后台运行的项目。你可以在“登录项”设置中管理。（示意）",[],"")),
+ check:{btn:"开启后台运行",items:[["已添加为后台项目","real","SMAppService 注册"],["「登录项」里是打开的","real","读 SMAppService 状态，被关掉时是 requiresApproval"],["页面关掉后连接不断","real"]]},
+ fails:[F("登录项被关掉","后台运行被关掉了","点「打开登录项设置」，在「允许在后台」里找到 AgentRelay，打开开关，再回来检查。",{at:1,btn:"打开登录项设置"})],
+ ok:"后台运行已开启。关掉这个页面也没关系。",
+ adv:"用 <code>SMAppService</code> 注册登录项（macOS 13 起），系统会发一条「已添加后台项目」通知。用户之后在「登录项」里关掉时，控制后台和 <code>doctor</code> 都会提示。",
+ note:"配置过程中，app 自己的进程一直在运行。这一步再注册为登录项，开机自动启动。放到最后做，是为了不在用户还没决定用之前就添加后台项目。"},
+{id:"t-done",t:"完成",h:"全部设好了",demo:"daily",end:1,req:"R4.2 R9",
+ why:"AgentRelay 会在后台一直运行。关掉这个页面、合上电脑盖再打开，都没关系。",
+ how:["想让 AI 干新的活：直接发一句话","想接着刚才的任务：长按那张卡片，回复你的补充","想停下来：发「停止」","忘了怎么用：发「帮助」"],
+ body:()=>`<div class="chk"><div class="ci ok"><span class="ic">✓</span><div>${ST.im=="dt"?"钉钉":"Lark"} → ${ST.ai=="codex"?"Codex":"Kiro"}<small>已绑定本人，正在接任务</small></div></div><div class="ci ok"><span class="ic">✓</span><div>工作文件夹 my-service<small>任务在单独的副本里做，你同意后才放回这个文件夹</small></div></div></div>
+ <div class="btnrow"><button class="b pri lg" data-a="copy">打开控制后台</button><button class="b" data-r="go:1:0">再加一个聊天工具</button></div>`,
+ later:"R4.2：向导结束或页面关闭后，后台继续运行。"}];
+FLOWS.test[0].how=["打开手机上和 AgentRelay 的私聊","发送："+cp("用三句话介绍一下这个文件夹里有什么"),"看手机：先出现「正在做」的卡片，大约 1 分钟后变成「做完了」","回到这里确认"];
+
+/* ---------- 检查清单表 ---------- */
+function checksTable(){
+ const groups=[["欢迎",FLOWS.welcome],["聊天工具",FLOWS.im],["Lark 扫码",FLOWS.lark],["Lark 已有应用",FLOWS.larkm],["钉钉",FLOWS.dt],["AI 助手",FLOWS.ai],["Kiro",FLOWS.kiro],["Codex",FLOWS.codex],["工作文件夹",FLOWS.ws],["试一下",FLOWS.test]];
+ let h=`<table><tr><th style="width:110px">线路</th><th style="width:170px">步骤</th><th style="width:90px">外链</th><th>点按钮时查什么</th><th style="width:360px">没通过时告诉用户</th><th style="width:80px">需求</th></tr>`;
+ for(const [g,arr] of groups)for(const s of arr){
+  h+=`<tr><td>${g}</td><td><b>${s.t}</b>${s.check?`<div style="font-size:12px;color:var(--mu)">按钮：${s.check.btn}</div>`:""}</td><td>${s.ext?"✓":""}</td>
+  <td>${s.check?s.check.items.map(i=>`<div>${i[0]} ${tag(i[1])}</div>`).join(""):`<span style="color:var(--mu)">${s.later||"无"}</span>`}</td>
+  <td>${(s.fails||[]).map(f=>`<div style="margin-bottom:4px"><b>${f.r}</b>：${f.x}${f.jump?` <span class="pill ac">回到「${findStep(f.jump).t}」</span>`:""}</div>`).join("")}</td><td class="req">${s.req||""}</td></tr>`;}
+ $("#checksTable").innerHTML=h+"</table>";
+}
+</script>
+
+<script>
+/* ---------- 操作动图（示意帧，正式版在真实页面录制） ---------- */
+const LN=["#AgentRelay","凭证与基础信息","#应用能力","添加应用能力","机器人","#开发配置","权限管理","事件与回调","#应用发布","版本管理与发布"];
+const DN=["#基础信息","凭证与基础信息","#应用能力","机器人","#开发配置","权限管理","#应用发布","版本管理与发布"];
+function W(url,nav,on,t,body){const nv=nav.length?`<div class="nv">${nav.map(n=>n[0]=="#"?`<div class="h">${n.slice(1)}</div>`:`<div class="${n==on?"on":""}" ${n==on&&t?"data-t":""}>${n}</div>`).join("")}</div>`:"";
+ return `<div class="mw"><div class="mb"><i></i><i></i><i></i><span>${url}</span></div><div class="mc">${nv}<div class="bd">${body}</div></div></div>`;}
+const Z=inner=>`<div class="mw"><div class="mb"><i></i><i></i><i></i><span>127.0.0.1:47321/setup · AgentRelay</span></div><div class="bd" style="height:230px;padding:14px 16px;gap:9px;display:flex;flex-direction:column">${inner}</div></div>`;
+const MF=(l,v,t)=>`<div style="color:#888;font-size:10px">${l}</div><div class="mf" ${t?"data-t":""}>${v}</div>`;
+const MB=(l,t,dt)=>`<div class="mbtn ${dt?"dt":""}" ${t?"data-t":""}>${l}</div>`;
+const MO=(l,on,t)=>`<div class="mo ${on?"on":""}" ${t?"data-t":""}><i></i>${l}</div>`;
+const ZB=(l,t,sec)=>`<div class="mbtn" ${t?"data-t":""} style="${sec?"background:#fff;color:#333;border:1px solid #ccc":""}">${l}</div>`;
+function P(title,inner,o={}){return `<div class="ph ${o.dt?"dt":""}"><div class="ps"><div class="pt">${title}</div><div class="pc" style="${o.dark?"background:#222;color:#fff;justify-content:center":""}">${inner}</div>${o.inp!=null?`<div class="in"><span class="${o.inp?"ty":""}">${o.inp||"输入消息…"}</span>&nbsp;<b ${o.send?"data-t":""} style="color:var(--ac)">发送</b></div>`:""}</div></div>`;}
+const me=t=>`<div class="me">${t}</div>`,bo=t=>`<div class="bo">${t}</div>`;
+const CD=(c,t,b)=>`<div class="cd"><b style="background:${c}">${t}</b><div>${b}</div></div>`;
+const row=(a,b)=>`<div class="mf"><span>${a}</span>${b}</div>`;
+const ok=t=>`<div style="color:var(--ok);font-weight:600">✓ ${t}</div>`;
+const LKu="open.larksuite.com/app/cli_a1b2••••",DTu="open-dev.dingtalk.com/…/app/••••";
+const DEMOS={none:[{s:"",c:"这一步没有动图"}]};
+DEMOS.overview=[
+ {s:P("AgentRelay",bo("👋 我在，发消息给我派活吧"),{inp:"把这周的会议记录整理成一页周报",send:1}),c:"在手机上发一句话",tap:1},
+ {s:P("AgentRelay",me("把这周的会议记录整理成一页周报")+CD("#3370FF","正在做 #12","读 3 份会议记录 → 写周报")),c:"这台 Mac 上的 AI 开始干活，卡片实时更新"},
+ {s:P("AgentRelay",me("把这周的会议记录整理成一页周报")+CD("#1F9D57","做完了 #12",`新建了 1 个文件：周报.md<br>改动在副本里，等你确认<div style="margin-top:4px"><span style="background:var(--ok);color:#fff;border-radius:4px;padding:1px 8px">放回我的文件夹</span></div>`)),c:"做完了，结果发回手机"}];
+DEMOS.imCompare=[
+ {s:P("扫一扫",`<div class="vf"></div><div style="text-align:center;margin-top:10px">对准二维码</div>`,{dark:1}),c:"Lark：手机扫一次码，机器人就建好了"},
+ {s:W("open-dev.dingtalk.com",DN,"机器人",0,`<h6>机器人配置</h6>${MF("机器人名称","AgentRelay")}${MO("Stream 模式",1)}${MB("发布",0,1)}`),c:"钉钉：要在电脑浏览器里配置几步"}];
+DEMOS.lkScan=[
+ {s:P(`消息<span style="flex:1"></span><b data-t style="font-size:15px">＋</b>`,`<div class="mf">Lin Wei</div><div class="mf">项目群</div>`),c:"打开 Lark，点右上角「+」",h:1,tap:1},
+ {s:P(`消息<span style="flex:1"></span><b>＋</b>`,`<div style="align-self:flex-end;background:#333;color:#fff;border-radius:8px;padding:6px 10px;line-height:2">发起群聊<br><span data-t>扫一扫</span><br>添加好友</div>`),c:"选「扫一扫」",h:1,tap:1},
+ {s:P("扫一扫",`<div class="vf"></div><div style="text-align:center;margin-top:10px">对准电脑屏幕上的二维码</div>`,{dark:1}),c:"对准安装页上的二维码",h:2},
+ {s:P("创建应用",`<b>AgentRelay · Chen Panyu</b><div style="color:#666">将在 Acme 为你创建机器人，并获得：接收私聊消息、以机器人身份发消息</div><div style="flex:1"></div><div class="pb" data-t>确认创建</div><div class="pb" style="background:#eee;color:#333">拒绝</div>`),c:"核对名称，点「确认创建」",h:3,tap:1},
+ {s:Z(ok("机器人已创建")+`<div style="color:#666">页面自动进入下一步，不用点任何按钮</div>`),c:"回到电脑，安装页自动打勾",h:3}];
+DEMOS.lkPub=[
+ {s:W(LKu,LN,"版本管理与发布",1,`<h6>版本管理与发布</h6>${MB("创建版本")}`),c:"左侧点「版本管理与发布」",h:0},
+ {s:W(LKu,LN,"版本管理与发布",0,`<h6>版本管理与发布</h6>${MB("创建版本",1)}`),c:"点「创建版本」",h:1},
+ {s:W(LKu,LN,"版本管理与发布",0,`<h6>创建版本</h6>${MF("应用版本号","1.0.0",1)}${MO("仅自己",0)}`),c:"版本号填 1.0.0",h:1},
+ {s:W(LKu,LN,"版本管理与发布",0,`<h6>创建版本</h6>${MF("应用版本号","1.0.0")}${MO("仅自己",1,1)}${MO("部分成员",0)}`),c:"可用范围选「仅自己」",h:2},
+ {s:W(LKu,LN,"版本管理与发布",0,`<h6>创建版本</h6>${MO("仅自己",1)}${MB("保存并申请线上发布",1)}`),c:"点「保存并申请线上发布」",h:3},
+ {s:Z(`<div style="color:var(--wa)">⏳ 已提交，等管理员审核</div>${ZB("我已提交，检查一下",1)}`),c:"回到安装页，点「我已提交，检查一下」",h:4}];
+DEMOS.lkHello=[
+ {s:P("消息",`<div class="mf" data-t><span><b>AgentRelay</b> 你好，我是你 Mac 上的…</span><span style="color:#fff;background:#E5484D;border-radius:8px;padding:0 5px">1</span></div><div class="mf">Lin Wei</div>`),c:"在消息列表里找到 AgentRelay",h:1,tap:1},
+ {s:P("AgentRelay",bo("👋 你好，我是你 Mac 上的 AgentRelay。回复「开始」完成绑定。"),{inp:"开始",send:1}),c:"回复「开始」",h:2,tap:1},
+ {s:P("AgentRelay",bo("👋 你好，我是你 Mac 上的 AgentRelay。回复「开始」完成绑定。")+me("开始")+bo("✅ 绑定好了。以后直接发消息给我派活。")),c:"机器人回复「绑定好了」，安装页也会自动打勾",h:2}];
+DEMOS.lmApp=[
+ {s:W("open.larksuite.com/app",[],"",0,`<h6>我的应用</h6>${MB("创建企业自建应用",1)}<div class="mf">已有应用 · ProjBot</div>`),c:"新建「企业自建应用」，已有的可以跳过",h:1},
+ {s:W(LKu,LN,"添加应用能力",0,`<h6>添加应用能力</h6>${MO("机器人",0,1)}${MO("网页应用",0)}`),c:"在「添加应用能力」里添加「机器人」",h:2},
+ {s:W(LKu,LN,"权限管理",0,`<h6>权限管理</h6>${MF("搜索","im:message")}${row("im:message.p2p_msg:readonly",'<b data-t style="color:var(--ac)">开通</b>')}${row("im:message:send_as_bot",'<span class="mt">已开通</span>')}`),c:"在「权限管理」开通两项权限",h:3},
+ {s:Z(`${ok("两项权限已开通")}${ZB("我已完成，下一步",1)}`),c:"回到安装页，点「我已完成，下一步」",h:4}];
+const credDemo=(url,nav,a,b,av)=>[
+ {s:W(url,nav,"凭证与基础信息",1,`<h6>凭证与基础信息</h6>${MF(a,av+" <b>复制</b>")}${MF(b,"•••••••• <b>复制</b>")}`),c:"左侧点「凭证与基础信息」",h:0},
+ {s:W(url,nav,"凭证与基础信息",0,`<h6>凭证与基础信息</h6>${MF(a,av+' <b data-t style="color:var(--ac)">复制</b>')}${MF(b,"•••••••• <b>复制</b>")}`),c:`复制 ${a}`,h:1},
+ {s:Z(`<b>贴凭据</b>${MF(a,av,1)}${MF(b,"")}`),c:"贴到安装页第一个框",h:1},
+ {s:W(url,nav,"凭证与基础信息",0,`<h6>凭证与基础信息</h6>${MF(a,av+" <b>复制</b>")}${MF(b,'•••••••• <b data-t style="color:var(--ac)">复制</b>')}`),c:`复制 ${b}`,h:2},
+ {s:Z(`<b>贴凭据</b>${MF(a,av)}${MF(b,"••••••••",1)}`),c:"贴到第二个框",h:2},
+ {s:Z(`<b>贴凭据</b>${MF(a,av)}${MF(b,"••••••••")}${ZB("保存并检查",1)}`),c:"点「保存并检查」",h:3}];
+DEMOS.lmCred=credDemo(LKu,LN,"App ID","App Secret","cli_a1b2c3d4");
+DEMOS.dtCred=credDemo(DTu,DN,"Client ID","Client Secret","dingabcd1234");
+</script>
+
+<script>
+DEMOS.lmEvent=[
+ {s:W(LKu,LN,"事件与回调",1,`<h6>事件与回调</h6>${MO("使用长连接接收事件",0)}${MO("发送至开发者服务器",0)}`),c:"左侧点「事件与回调」",h:0},
+ {s:W(LKu,LN,"事件与回调",0,`<h6>事件与回调</h6>${MO("使用长连接接收事件",1,1)}${MO("发送至开发者服务器",0)}`),c:"订阅方式选「使用长连接接收事件」",h:1},
+ {s:W(LKu,LN,"事件与回调",0,`<h6>事件与回调</h6>${MO("使用长连接接收事件",1)}${MB("添加事件",1)}`),c:"点「添加事件」，加上两个事件",h:2},
+ {s:W(LKu,LN,"事件与回调",0,`<h6>事件与回调</h6>${row("im.message.receive_v1",'<span class="mt">已添加</span>')}${row("card.action.trigger",'<span class="mt">已添加</span>')}${MB("保存",1)}`),c:"点「保存」",h:3},
+ {s:Z(`${ok("连接在线")}${ZB("我已保存，检查一下",1)}`),c:"回到安装页，点「我已保存，检查一下」",h:4}];
+const codeDemo=(dt,code)=>[
+ {s:P(dt?"钉钉":"Lark",`<div class="mf">🔍 AgentRelay</div>${dt?`<div style="display:flex;gap:10px;color:#888">全部 联系人 <b data-t style="color:var(--dt)">功能</b></div><div class="mf">AgentRelay · 机器人</div>`:`<div class="mf" data-t>AgentRelay · 机器人</div>`}`,{dt}),c:dt?"搜索 AgentRelay，切到「功能」标签":"搜索你的机器人，打开私聊",h:dt?1:0,tap:1},
+ {s:P("AgentRelay",dt?`<div style="text-align:center;color:#999">你已添加 AgentRelay</div>`:"",{dt,inp:code,send:1}),c:"把验证码发出去",h:2,tap:1},
+ {s:P("AgentRelay",me(code)+bo("收到。请在电脑上确认是你本人。"),{dt}),c:"回到电脑，点「是我」",h:2}];
+DEMOS.lmCode=codeDemo(0,"验证 4M8D-R2");
+DEMOS.dtCode=codeDemo(1,"验证 9QX2-H7");
+const DH=["#应用开发","钉钉应用","H5 微应用","#其他","机器人"];
+DEMOS.dtPerm=[
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",0,`<h6>钉钉应用</h6>${MB("创建应用",1,1)}<div class="mf">还没有应用</div>`),c:"能看到「创建应用」按钮，就是有权限",h:2,k:false},
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",0,`<h6>钉钉应用</h6><div style="color:var(--bad)">你没有应用开发权限，请联系管理员</div>`),c:"看到「没有权限」，就选「不能」",h:3}];
+DEMOS.dtApp=[
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",1,`<h6>钉钉应用</h6>${MB("创建应用",0,1)}`),c:"点「应用开发」→「钉钉应用」",h:1},
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",0,`<h6>钉钉应用</h6>${MB("创建应用",1,1)}`),c:"点「创建应用」",h:1},
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",0,`<h6>创建应用</h6>${MF("应用名称","AgentRelay",1)}${MF("应用描述","我的代码助手")}`),c:"名称填 AgentRelay",h:2},
+ {s:W("open-dev.dingtalk.com",DH,"钉钉应用",0,`<h6>创建应用</h6>${MF("应用名称","AgentRelay")}${MF("应用描述","我的代码助手")}${MB("保存",1,1)}`),c:"点「保存」",h:3}];
+DEMOS.dtBot=[
+ {s:Z(`<b>添加机器人</b>${ZB("⬇ 下载图标和预览图",1,1)}`),c:"先下载图标和预览图",h:0},
+ {s:W(DTu,DN,"机器人",1,`<h6>机器人配置</h6>${MF("机器人名称","")}`),c:"左侧点「机器人」",h:1},
+ {s:W(DTu,DN,"机器人",0,`<h6>机器人配置</h6>${MF("机器人名称","AgentRelay")}${MF("机器人简介（≤10 字）","代码助手",1)}`),c:"填名称和简介",h:2},
+ {s:W(DTu,DN,"机器人",0,`<h6>机器人配置</h6>${MF("机器人图标","agentrelay-240.png ✓",1)}${MF("消息预览图","agentrelay-preview.png ✓")}`),c:"上传刚下载的两张图",h:3},
+ {s:W(DTu,DN,"机器人",0,`<h6>消息接收模式</h6>${MO("Stream 模式",1,1)}${MO("HTTP 模式",0)}`),c:"消息接收模式选「Stream 模式」",h:4},
+ {s:W(DTu,DN,"机器人",0,`<h6>消息接收模式</h6>${MO("Stream 模式",1)}${MB("发布",1,1)}`),c:"点「发布」",h:4}];
+DEMOS.dtPermset=[
+ {s:W(DTu,DN,"权限管理",1,`<h6>权限管理</h6>${MF("搜索","")}`),c:"左侧点「权限管理」",h:0},
+ {s:W(DTu,DN,"权限管理",0,`<h6>权限管理</h6>${MF("搜索","机器人",1)}`),c:"搜索「机器人」",h:1},
+ {s:W(DTu,DN,"权限管理",0,`<h6>权限管理</h6>${MF("搜索","机器人")}${row("企业内机器人发送消息权限",'<b data-t style="color:var(--dt)">立即开通</b>')}`),c:"点「立即开通」",h:2},
+ {s:W(DTu,DN,"权限管理",0,`<h6>权限管理</h6>${MF("搜索","机器人")}${row("企业内机器人发送消息权限",'<span class="mt">已开通</span>')}`),c:"显示「已开通」就好了",h:2}];
+DEMOS.dtPub=[
+ {s:W(DTu,DN,"版本管理与发布",1,`<h6>版本管理与发布</h6>${MB("创建新版本",0,1)}`),c:"左侧点「版本管理与发布」",h:0},
+ {s:W(DTu,DN,"版本管理与发布",0,`<h6>创建新版本</h6>${MF("版本号","1.0.0",1)}`),c:"创建新版本，版本号填 1.0.0",h:1},
+ {s:W(DTu,DN,"版本管理与发布",0,`<h6>创建新版本</h6>${MO("机器人",1,1)}`),c:"勾选「机器人」",h:2},
+ {s:W(DTu,DN,"版本管理与发布",0,`<h6>应用可见范围</h6>${MO("部分员工：陈攀宇",1,1)}${MO("全部员工",0)}`),c:"可见范围选「部分员工」，只选你自己",h:3},
+ {s:W(DTu,DN,"版本管理与发布",0,`<h6>应用可见范围</h6>${MO("部分员工：陈攀宇",1)}${MB("直接发布",1,1)}`),c:"保存，再点「直接发布」",h:4}];
+DEMOS.aiCompare=[
+ {s:W("app.kiro.dev/signin",[],"",0,`<h6 style="text-align:center">Sign in to Kiro</h6>${ZB("Google",0,1)}${ZB("GitHub",0,1)}${ZB("AWS Builder ID",0,1)}`),c:"Kiro：用 Kiro 账号，可以用 Google、GitHub 登录"},
+ {s:W("auth.openai.com",[],"",0,`<h6 style="text-align:center">登录 ChatGPT</h6>${MF("电子邮件","")}${ZB("继续")}`),c:"Codex：用 ChatGPT 账号"}];
+DEMOS.install=[
+ {s:Z(`<b>安装</b><div style="color:#666">还没在这台 Mac 上找到</div>${ZB("一键安装",1)}`),c:"点「一键安装」",h:0},
+ {s:Z(`<b>安装</b><div>正在下载…</div><div style="height:6px;background:#eee;border-radius:3px"><div style="width:45%;height:100%;background:var(--ac);border-radius:3px"></div></div>`),c:"自动下载、核对签名",h:1},
+ {s:Z(`<b>安装</b>${ok("已装好，版本可用")}`),c:"大约 1 分钟装好",h:1},
+ {s:Z(`<b>安装</b><div style="display:flex;gap:8px">${ZB("一键安装")}<div class="mbtn" data-t style="background:#fff;color:#333;border:1px solid #ccc">我自己装 ↗</div></div>`),c:"想自己装，点「我自己装」，装好回来点「重新检测」",h:2}];
+const loginDemo=(btn,url,page,cont)=>[
+ {s:Z(`<b>登录</b>${ZB(btn+" ↗",1)}`),c:`点「${btn}」`,h:0},
+ {s:W(url,[],"",0,page),c:"在打开的页面登录",h:1},
+ {s:W(url,[],"",0,ok("登录成功，可以回到 AgentRelay 了")),c:"看到「登录成功」，回到安装页",h:2},
+ {s:Z(`<b>登录</b>${ZB("我已登录，检查一下",1)}`),c:"点「我已登录，检查一下」",h:3}];
+DEMOS.kLogin=loginDemo("在浏览器里登录 Kiro","app.kiro.dev/signin",`<h6 style="text-align:center">Sign in to Kiro</h6>${ZB("Google",0,1)}<div class="mbtn" data-t style="background:#fff;color:#333;border:1px solid #ccc">GitHub</div>${ZB("AWS Builder ID",0,1)}`);
+DEMOS.cLogin=loginDemo("用 ChatGPT 账号登录","auth.openai.com",`<h6 style="text-align:center">登录 ChatGPT</h6>${MF("电子邮件","you@example.com")}<div class="mbtn" data-t>继续</div>`);
+DEMOS.aiTest=[
+ {s:Z(`<b>选模型</b>${MF("模型","默认（推荐） ▾",1)}`),c:"不确定就选「默认」",h:0},
+ {s:Z(`<b>选模型</b>${MF("模型","默认（推荐）")}${ZB("试跑一次",1)}`),c:"点「试跑一次」",h:1},
+ {s:Z(`<b>试跑</b>${ok("AI 能正常回答")}<div style="color:var(--ac)">… 检查安全限制</div>`),c:"等大约 20 秒",h:2},
+ {s:Z(`<b>试跑</b>${ok("AI 能正常回答")}${ok("模型可用")}${ok("安全限制生效")}`),c:"全部打 ✓ 就好了",h:2}];
+DEMOS.wsPick=[
+ {s:Z(`<b>选文件夹</b>${ZB("选择文件夹…",1)}`),c:"点「选择文件夹…」",h:0},
+ {s:`<div class="dlg" style="text-align:left"><b>选择要让 AI 干活的文件夹</b><div style="margin-top:8px;background:#fff;border-radius:6px;padding:6px;line-height:1.9">📁 code<br>&nbsp;&nbsp;&nbsp;<span data-t style="background:var(--ac);color:#fff;padding:0 4px;border-radius:3px">📁 my-service</span><br>&nbsp;&nbsp;&nbsp;📁 notes</div><div class="bt"><span>取消</span><span class="p">打开</span></div></div>`,c:"在弹出的窗口里找到你的文件夹",h:1},
+ {s:`<div class="dlg" style="text-align:left"><b>选择要让 AI 干活的文件夹</b><div style="margin-top:8px;background:#fff;border-radius:6px;padding:6px;line-height:1.9">📁 code<br>&nbsp;&nbsp;&nbsp;<span style="background:var(--ac);color:#fff;padding:0 4px;border-radius:3px">📁 my-service</span><br>&nbsp;&nbsp;&nbsp;📁 notes</div><div class="bt"><span>取消</span><span class="p" data-t>打开</span></div></div>`,c:"点「打开」",h:1},
+ {s:`<div class="dlg"><div style="font-size:22px">📁</div><b>“AgentRelay”想访问“文稿”文件夹中的文件。</b><div class="bt"><span>不允许</span><span class="p" data-t>允许</span></div></div>`,c:"macOS 问能不能访问，点「允许」",h:2},
+ {s:Z(`<b>my-service</b><div style="color:#666">/Users/you/code/my-service</div>${ok("可以读写")}${ok("已允许访问")}${ok("准备好改动记录")}`),c:"等几秒，看检查结果",h:3}];
+DEMOS.wsRule=[
+ {s:P("AgentRelay",CD("#D97B00","等你确认 #15",`想把 4 张发票上传到 expense.acme.com，同意吗？<div style="display:flex;gap:6px;margin-top:4px"><span data-t style="background:var(--ok);color:#fff;border-radius:4px;padding:1px 8px">同意</span><span style="border:1px solid #ccc;border-radius:4px;padding:1px 8px">不同意</span></div>`)),c:"上传、装软件这类事，会另发这样一张确认卡片",h:2,tap:1},
+ {s:P("AgentRelay",CD("#7A8291","已同意 #15","你在 14:32 同意了。只认第一次点击。")),c:"30 分钟没回，就当不同意",h:2},
+ {s:Z(`<div class="mf" data-t>☑ 我知道了</div>${ZB("授权这个文件夹")}`),c:"勾选「我知道了」，点「授权这个文件夹」",h:3}];
+DEMOS.firstTask=[
+ {s:P("AgentRelay",bo("✅ 绑定好了。"),{inp:"用三句话介绍一下这个文件夹里有什么",send:1}),c:"在手机上发这句话",h:1,tap:1},
+ {s:P("AgentRelay",me("用三句话介绍一下这个文件夹里有什么")+CD("#3370FF","正在做 #1","看文件列表 → 读几份文件")),c:"先出现「正在做」的卡片",h:2},
+ {s:P("AgentRelay",me("用三句话介绍一下这个文件夹里有什么")+CD("#1F9D57","做完了 #1","这个文件夹里主要是今年的项目资料……")),c:"大约 1 分钟后变成「做完了」",h:2},
+ {s:Z(`<b>看一眼手机</b><div>卡片变成「做完了」了吗？</div>${ZB("看到了",1)}`),c:"回到安装页确认",h:3}];
+DEMOS.daily=[
+ {s:P("AgentRelay",CD("#1F9D57","做完了 #12","周报.md · 等你确认放回")+`<div style="align-self:center;background:#333;color:#fff;border-radius:8px;padding:5px 12px"><span data-t>回复</span> · 复制 · 转发</div>`),c:"想接着做：长按卡片，选「回复」",h:1,tap:1},
+ {s:P("AgentRelay",CD("#1F9D57","做完了 #12","周报.md · 等你确认放回"),{inp:"再加一段下周计划",send:1}),c:"写下补充，发送",h:1,tap:1},
+ {s:P("AgentRelay",me("再加一段下周计划")+CD("#3370FF","正在做 #12 · 第 2 轮","在同一份副本上继续")),c:"在同一个任务、同一份副本上继续",h:1},
+ {s:P("AgentRelay",me("停止")+bo("已停下 #12。改动留在副本里，没有放回你的文件夹。没有别的任务在跑。")),c:"想停下来：发「停止」",h:2}];
+DEMOS.wMove=[
+ {s:Z(`<div style="color:var(--wa)">⚠ AgentRelay 现在在「下载」里</div>${ZB("帮我移过去",1)}`),c:"点「帮我移过去」",h:0},
+ {s:`<div class="dlg"><div style="font-size:22px">🔒</div><b>AgentRelay 想要进行更改。</b>输入密码以允许此操作。<div class="mf" style="margin-top:8px;background:#fff">panyu</div><div class="mf" style="margin-top:4px;background:#fff">••••••</div><div class="bt"><span>取消</span><span class="p" data-t>好</span></div></div>`,c:"macOS 要密码时，输入登录密码，点「好」",h:1},
+ {s:Z(`${ok("已移到「应用程序」")}<div style="color:#666">正在从新位置重新打开…</div>`),c:"自动重新打开，回到这一页",h:2}];
+DEMOS.tBg=[
+ {s:Z(`<b>开启后台运行</b>${ZB("开启后台运行",1)}`),c:"点「开启后台运行」",h:0},
+ {s:Z(`<b>开启后台运行</b><div style="color:#666">正在开启…</div>`)+`<div style="position:absolute;top:12px;right:12px;width:240px;background:#F5F5F7;border-radius:12px;box-shadow:0 6px 18px #0003;padding:10px;font-size:11px;text-align:left"><b>⚙️ 已添加后台项目</b><br>“AgentRelay”添加了可在后台运行的项目。</div>`,c:"右上角出现通知，不用管它",h:1},
+ {s:W("系统设置 › 通用 › 登录项",[],"",0,`<h6>允许在后台</h6>${row("AgentRelay",'<span class="mt" data-t>● 已打开</span>')}${row("其他应用",'<span style="color:#999">…</span>')}`),c:"在「登录项」里保持打开，别关掉",h:2,k:false}];
+/* ---------- 启动 ---------- */
+render();checksTable();
+document.addEventListener("keydown",e=>{if(e.target.tagName=="INPUT")return;if(e.key=="ArrowRight"&&complete(cur()))next();if(e.key=="ArrowLeft")prev();});
+</script>
+</body>
+</html>

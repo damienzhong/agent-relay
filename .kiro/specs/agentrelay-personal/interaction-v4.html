@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AgentRelay 一期 · 交互 v4</title><style>
+
+:root{--ink:#16181D;--mu:#5F6672;--ln:#E2E5EA;--ac:#2F6BFF;--ok:#1F9D57;--wa:#B36A00;--req:#E8590C;--dt:#0089FF}
+*{box-sizing:border-box}
+body{margin:0;background:#F4F5F7;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+code{font-family:"SF Mono",Menlo,monospace}
+main{max-width:1480px;margin:0 auto;padding:40px 28px 80px}
+.kick{color:var(--ac);font-weight:600;font-size:14px}
+h1{font-size:30px;margin:4px 0 6px}
+.lead{color:var(--mu);max-width:1060px;margin:0 0 20px}
+h2{font-size:22px;margin:44px 0 4px}
+.sub{color:var(--mu);font-size:14px;margin:0 0 18px;max-width:1060px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.pr{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px 18px}
+.pr b{display:block;font-size:15.5px;margin-bottom:4px}
+.pr p{margin:0;color:var(--mu);font-size:13.5px}
+.pr .n{color:var(--ac);font-weight:700;margin-right:6px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--ln);border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--ln);font-size:13.5px;vertical-align:top}
+th{background:#FAFBFC;color:var(--mu);font-size:12.5px}
+td.old{color:#8A909A}
+.spec{font-size:11px;color:var(--req);border:1px dashed var(--req);border-radius:4px;padding:0 6px;font-weight:600;white-space:nowrap}
+.row{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}
+.fig{display:flex;flex-direction:column;gap:10px;width:330px}
+.cap b{display:block;font-size:15px}.cap p{margin:2px 0;color:var(--mu);font-size:13px}
+.phone{width:330px;height:690px;border-radius:44px;background:#111;padding:10px;box-shadow:0 14px 40px #0000002e}
+.scr{width:100%;height:100%;border-radius:35px;overflow:hidden;display:flex;flex-direction:column;background:#F2F3F5}
+.sbar{height:38px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:13px;font-weight:600;background:#fff}
+.chead{height:50px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #E8E9EC}
+.av{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#2F6BFF,#163FAF);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;flex:none}
+.nm{font-weight:600;font-size:14.5px}.tg{font-size:10.5px;color:var(--ac);background:#EEF3FF;padding:0 5px;border-radius:3px;margin-left:4px}
+.plat{margin-left:auto;font-size:11px;color:#999}
+.dt .chead,.dt .sbar{background:var(--dt);color:#fff;border:0}.dt .plat{color:#D6ECFF}.dt .tg{background:#ffffff33;color:#fff}
+.chat{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:9px;justify-content:flex-end}
+.time{align-self:center;font-size:11px;color:#999}
+.me{align-self:flex-end;max-width:80%;background:#D4E3FF;padding:8px 11px;border-radius:10px 2px 10px 10px;font-size:13.5px}
+.dt .me{background:#1B8CFF;color:#fff}
+.q{font-size:11.5px;color:#6B7280;border-left:2px solid #9AA6BF;padding-left:6px;margin-bottom:4px}
+.dt .q{color:#E0EEFF;border-color:#BFDDFF}
+.bot{align-self:flex-start;max-width:88%;background:#fff;padding:8px 11px;border-radius:2px 10px 10px 10px;font-size:13.5px}
+.bot ul{margin:4px 0;padding-left:16px}
+.inp{height:54px;flex:none;background:#fff;border-top:1px solid #E8E9EC;display:flex;align-items:center;padding:0 12px}
+.inp div{flex:1;height:34px;border-radius:8px;background:#F2F3F5;font-size:12.5px;color:#aaa;display:flex;align-items:center;padding:0 10px}
+.c2{align-self:flex-start;width:278px;background:#fff;border-radius:10px;border:1px solid #E6E8EB;overflow:hidden;font-size:13px;box-shadow:0 1px 2px #0000000f}
+.c2 .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:600;font-size:14px}
+.c2 .hd i{width:8px;height:8px;border-radius:50%;background:currentColor}
+.c2.run .hd{background:#EEF3FF;color:var(--ac)}
+.c2.ok .hd{background:#E8F6EE;color:var(--ok)}
+.c2.no .hd{background:#F2F3F5;color:var(--mu)}
+.c2.act .hd{background:#FFF4E0;color:var(--wa)}
+.c2 .bd{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.c2 .bd b{font-size:13.5px}
+.c2 ol{margin:0;padding-left:18px}.c2 li{margin:3px 0}
+.c2 code{font-size:11px;background:#F2F3F5;border-radius:3px;padding:0 4px;color:#444}
+.c2 .ctx{font-size:11.5px;color:#8A909A;border-left:2px solid #C9CED6;padding-left:6px}
+.c2 .ft{padding:7px 12px;border-top:1px solid #F0F1F3;color:#8A909A;font-size:11.5px;display:flex;justify-content:space-between;gap:8px}
+.lock{flex:1;background:linear-gradient(160deg,#25324F,#4A3D63 55%,#1B2233);display:flex;flex-direction:column;align-items:center;padding-top:44px;color:#fff}
+.lock .tm{font-size:64px;font-weight:300;line-height:1}
+.lock .dy{font-size:14px;opacity:.85;margin:6px 0 34px}
+.nt{width:92%;background:#ffffffd9;color:#111;border-radius:16px;padding:10px 12px;display:flex;gap:10px;font-size:13px}
+.nt .av{width:34px;height:34px}
+.nt small{color:#666;font-size:11.5px}
+.c2 .steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px;font-size:12.5px}
+.c2 .steps li{display:flex;gap:6px;color:#444}
+.c2 .steps li:before{content:"✓";color:var(--ok);font-weight:700}
+.c2 .steps li.now:before{content:"●";color:var(--ac)}
+.c2 .kv{display:grid;grid-template-columns:44px 1fr;gap:2px 8px;font-size:12.5px}
+.c2 .kv span:nth-child(odd){color:#8A909A}
+.c2 .why{font-size:12px;color:var(--wa);background:#FFF8EC;border-radius:6px;padding:5px 8px}
+.c2 .btns{display:flex;gap:8px;padding:0 12px 12px}
+.c2 .btns span{flex:1;text-align:center;border-radius:7px;padding:7px;font-weight:600;font-size:13px}
+.c2 .btns .y{background:var(--ac);color:#fff}.c2 .btns .n{background:#F2F3F5;color:#333}
+.c2 .btns.done span{background:#F2F3F5;color:#9AA0AA}
+.c2 .cmd{font-family:"SF Mono",Menlo,monospace;font-size:11.5px;background:#16181D;color:#E6E6E6;border-radius:6px;padding:6px 8px;white-space:pre-wrap}
+.c2 .br{font-family:"SF Mono",Menlo,monospace;font-size:11.5px;color:#444}
+.c2 a{color:var(--ac);text-decoration:none}
+.plus{color:var(--ok)}.minus{color:#D23C3C}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cols .pr ul{margin:4px 0 0;padding-left:18px;font-size:13.5px}
+
+.c2 .files{display:flex;flex-direction:column;gap:2px;font-size:12.5px}
+.c2 .files .add{color:var(--ok)}.c2 .files .del{color:#D23C3C}.c2 .files .mod{color:var(--ac)}
+.c2 .det{font-family:"SF Mono",Menlo,monospace;font-size:10.5px;color:#9AA0AA;line-height:1.5}
+.c2 .note{font-size:12px;color:#555;background:#F5F6F8;border-radius:6px;padding:5px 8px}
+.c2.ok.put .hd{background:#F2F3F5;color:var(--mu)}
+td .plain{font-weight:600}
+.pill{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;background:#EEF0F3;color:var(--mu);white-space:nowrap}
+.pill.wa{background:#FFF4E0;color:var(--wa)}.pill.todo{background:#EEF0F3}
+</style></head><body>
+<main>
+<div class="kick">AgentRelay 一期 · 交互 v4（方案稿）· 面向所有人，包括不懂技术的用户 · 取代 v3 的用户侧交互</div>
+<h1>先在副本里做，你说「放回」才改你的文件</h1>
+<p class="lead">v4 沿用 v3 的能力和安全规则：AI 能改文件、跑命令，要紧的动作先问你，只认本人，首版不推送、不开 PR。用户看到的交互按非技术用户重做：不出现分支、PR、测试这些词，所有改动先放在副本里，做完由你决定放不放回。开发者的 git 项目用的是同一套交互，技术信息以灰色小字附在卡片上。安装引导见 <code>setup-web-v4.html</code>。标 <span class="spec">待实测</span> 的地方需要真机验证。</p>
+
+<div class="grid3">
+ <div class="pr"><b><span class="n">1</span>改动先放在副本里</b><p>每件事都在你文件夹的一份副本里做，你电脑上的文件在这期间一点不变。几件事同时做，各用各的副本。</p></div>
+ <div class="pr"><b><span class="n">2</span>你说「放回」才放回</b><p>做完了，卡片上列出新建、修改、删除了哪些文件，你点「放回我的文件夹」才真正改过去。放错了可以撤回。</p></div>
+ <div class="pr"><b><span class="n">3</span>只有影响到副本以外的事才问你</b><p>装软件、上传到网上、改这个文件夹以外的东西，会先发一张确认卡给你，手机会响。副本里的改动不单独问，最后放回时一起看。</p></div>
+ <div class="pr"><b><span class="n">4</span>说人话，技术细节收起来</b><p>卡片先写结论和改了哪些文件。具体命令、分支名这些信息用灰色小字放在最下面，不懂的可以不看。</p></div>
+ <div class="pr"><b><span class="n">5</span>接着改：长按卡片回复</b><p>对结果不满意，长按那张卡片回复「再加一段下周计划」，会在同一份副本上接着改。直接发新消息，就是一件新的事。</p></div>
+ <div class="pr"><b><span class="n">6</span>要记的只有「停止」和「帮助」</b><p>「停止」停下最近一件事，改动留在副本里，不放回。忘了怎么用，发「帮助」。</p></div>
+</div>
+
+<h2>场景</h2>
+<p class="sub">前三组以 Lark、一个放文档的普通文件夹「工作资料」为例。第三组包括钉钉，以及需要回到电脑前的情况。最后一组是开发者的 git 项目，交互一样，只是多了灰色小字。</p>
+<div class="row" id="r1"></div>
+<div class="row" id="r2" style="margin-top:28px"></div>
+<div class="row" id="r3" style="margin-top:28px"></div>
+<div class="row" id="r4" style="margin-top:28px"></div>
+
+<h2>用户看到的卡片</h2>
+<table>
+<tr><th style="width:16%">卡片</th><th style="width:34%">什么时候出现</th><th>上面有什么</th></tr>
+<tr><td class="plain">正在做</td><td>收到消息后 1–2 秒内出现，之后原地更新</td><td>最近 4 步，用日常说法写（「读了 3 份会议记录」）。底部：编号、用时，发「停止」可停下</td></tr>
+<tr><td class="plain">做完了</td><td>原卡片原地更新。超过 1 分钟的任务另发一行提醒，让锁屏的手机也响</td><td>一句结论；新建、修改、删除了哪些文件（删除用红色）；「放回我的文件夹」「先不放」两个按钮。灰色小字是技术信息</td></tr>
+<tr><td class="plain">没做完</td><td>失败、超时、被停下</td><td>一句原因，已做的改动在不在副本里，下一步怎么办</td></tr>
+<tr><td class="plain">需要你回到电脑前</td><td>手机上解决不了，比如 AI 的登录过期了</td><td>要在电脑上做哪一步。统一说「双击 AgentRelay，按页面提示做」</td></tr>
+<tr><td class="plain">等你确认</td><td>另发的一条新消息，手机会响</td><td>要做什么、影响到哪里，「同意」「不同意」。30 分钟没回，就当不同意</td></tr>
+<tr><td class="plain">放回前要你选</td><td>点了「放回」，但你在电脑上也改过同一个文件</td><td>是哪个文件、你什么时候改的，「用 AI 改的」「保留我的」</td></tr>
+</table>
+
+<h2>用户的说法和实际做的事</h2>
+<table>
+<tr><th style="width:14%">用户看到</th><th style="width:43%">文件夹是普通文件夹</th><th>文件夹是 git 仓库（开发者）</th></tr>
+<tr><td class="plain">副本</td><td>AgentRelay 在自己的数据目录里复制一份（APFS 克隆，几乎不占空间 <span class="spec">待实测</span>），用随包的 git 记录改动</td><td>任务专属的 worktree 和 <code>ar/&lt;编号&gt;-&lt;简述&gt;</code> 分支，基于默认分支的最新提交</td></tr>
+<tr><td class="plain">放回我的文件夹</td><td>把副本里的改动拷回原文件夹。拷之前检查原文件有没有被改过，改过就先问你</td><td>把任务分支合并到默认分支。改动有重叠时，按文件让你选</td></tr>
+<tr><td class="plain">先不放</td><td>副本保留，想放回时长按卡片回复「放回」</td><td>分支保留，可以回到电脑自己处理</td></tr>
+<tr><td class="plain">撤回</td><td>用放回前存下的版本恢复，只恢复这次放回涉及的文件</td><td>撤销那次合并（<code>git revert</code>）</td></tr>
+<tr><td class="plain">接着改</td><td colspan="2">同一个 AI 会话、同一份副本或同一个分支继续（R5.6）</td></tr>
+<tr><td class="plain">停止</td><td colspan="2">取消执行，已做的改动留在副本或分支里，不放回（R5.7）</td></tr>
+</table>
+
+<h2>哪些直接做，哪些先问你</h2>
+<p class="sub">判定规则仍然在执行层，不靠模型自觉。和 v3 相比有一处变化：副本里的删除不再单独询问，改到放回卡片上用红色列出，因为放回之前它影响不到你的文件。</p>
+<table>
+<tr><th style="width:10%">级别</th><th style="width:45%">用户看到的说法</th><th>对应的技术动作（R6.1）</th></tr>
+<tr><td style="color:var(--ok);font-weight:600">直接做</td><td>看文件、改文件、新建和删除文件（都在副本里）；运行文件夹里自带的检查，比如程序的测试；在副本里保存改动</td><td>读文件；修改任务 worktree 或副本里的文件；构建、测试、lint；按锁文件安装依赖；提交到任务分支</td></tr>
+<tr><td style="color:var(--wa);font-weight:600">先问你</td><td>把改动放回你的文件夹（就是「做完了」卡片上的按钮）；安装新的软件组件；上传到网上、发布、连服务器；改这个文件夹以外的东西</td><td>合并到默认分支或拷回原文件夹；新增依赖包；推送、发布、部署、改服务器或集群；写生产数据；删除分支；修改 worktree 或副本以外的文件</td></tr>
+<tr><td style="color:#D23C3C;font-weight:600">不做</td><td>碰密码、密钥和登录信息；改 AgentRelay 自己的设置；关掉安全限制</td><td>读写凭据位置；修改 AgentRelay 自身的配置和拦截规则；关闭沙箱或跳过审批</td></tr>
+</table>
+
+<h2>和 v3 的区别</h2>
+<table>
+<tr><th style="width:14%">项目</th><th style="width:36%">v3（开发者）</th><th>v4（所有人）</th></tr>
+<tr><td>改动交回</td><td class="old">留在 <code>ar/*</code> 分支，合并时 AI 发确认卡</td><td>留在副本里，「做完了」卡片直接带「放回我的文件夹」按钮。放回之后还能撤回</td></tr>
+<tr><td>工作文件夹</td><td class="old">必须是 git 仓库</td><td>任意文件夹。是 git 仓库时，副本就是 worktree 和分支</td></tr>
+<tr><td>卡片文字</td><td class="old">分支名、+38 −6、<code>go test</code> 通过</td><td>结论和文件清单。技术信息用灰色小字放在最下面</td></tr>
+<tr><td>中途确认</td><td class="old">合并、删除等都会中途问</td><td>只有影响副本以外的动作才中途问。删除改到放回时一起看</td></tr>
+<tr><td>回电脑处理</td><td class="old">在终端运行 <code>agentrelay setup</code></td><td>双击 AgentRelay，按页面提示做</td></tr>
+<tr><td>推送和 PR</td><td class="old">直接做</td><td>首版不做（和 <code>spec/write-mode-v3</code> 一致）</td></tr>
+</table>
+
+<h2>要改的规格</h2>
+<table>
+<tr><th style="width:14%">条目</th><th>改成</th></tr>
+<tr><td class="spec" style="border:0">R5.2</td><td>工作文件夹不是 git 仓库时，副本建在 AgentRelay 的数据目录里。副本和分支的保留、清理规则不变</td></tr>
+<tr><td class="spec" style="border:0">R5.8</td><td>「做完了」卡片：结论、文件清单（新建、修改、删除分开列）、「放回我的文件夹」「先不放」按钮。技术信息作为附加的灰色小字</td></tr>
+<tr><td class="spec" style="border:0">新增 R5.10</td><td>放回：只认本人第一次点击；放回前检测冲突，有冲突按文件让本人选；放回后可以撤回（保留期见待定）；钉钉用长按回复「放回」「先不放」「撤回」。审计记录要记下放回和撤回</td></tr>
+<tr><td class="spec" style="border:0">R6.1</td><td>副本里的删除改为「直接做」，放回卡片上用红色列出。「合并到默认分支」改为由放回按钮确认，不另发确认卡</td></tr>
+<tr><td class="spec" style="border:0">R5.5 R5.9</td><td>确认卡、欢迎语、「帮助」按 v4 的说法</td></tr>
+<tr><td class="spec" style="border:0">R4.3</td><td>「需要你回到电脑前」统一引导到双击 AgentRelay，不再写终端命令</td></tr>
+</table>
+
+<h2>待定和待实测</h2>
+<table>
+<tr><th style="width:4%">#</th><th>问题</th><th style="width:12%">类型</th><th style="width:34%">稿子里的默认做法</th></tr>
+<tr><td>1</td><td>结果是一份文档时，能不能在手机上看全文。卡片只能放摘要（R5.4 限制长度）；发文件要多开权限，而「附件」不在首版范围内</td><td><span class="pill wa">需要你决定</span></td><td>卡片放结论和要点，全文在放回后到电脑上看</td></tr>
+<tr><td>2</td><td>放回之后可以撤回多久</td><td><span class="pill wa">需要你决定</span></td><td>7 天，和 R5.2 的清理周期一致</td></tr>
+<tr><td>3</td><td>副本里的删除不再中途确认，相当于放宽了 R6.1 的「删除数据」</td><td><span class="pill wa">需要你决定</span></td><td>放宽，放回卡片上用红色列出删除的文件</td></tr>
+<tr><td>4</td><td>Lark 卡片能不能把技术细节折叠起来</td><td><span class="pill">待实测</span></td><td>一期用灰色小字</td></tr>
+<tr><td>5</td><td>大文件夹做副本的耗时和占用空间（APFS 克隆）</td><td><span class="pill">待实测</span></td><td>预计秒级完成，几乎不占空间</td></tr>
+<tr><td>6</td><td>钉钉普通版卡片没有按钮，用长按回复文字（沿用 v3）</td><td><span class="pill">待实测</span></td><td>拿不到被引用的消息时，用「#12 放回」</td></tr>
+</table>
+</main>
+<script>
+const C=(k,title,body,ft,btns)=>`<div class="c2 ${k}"><div class="hd"><i></i>${title}</div><div class="bd">${body}</div>${btns||""}${ft?`<div class="ft">${ft}</div>`:""}</div>`;
+const ST=(done,now)=>`<ul class="steps">${done.map(s=>`<li>${s}</li>`).join("")}${now?`<li class="now">${now}</li>`:""}</ul>`;
+const B=(y,n,done)=>`<div class="btns${done?" done":""}"><span class="${done?"":"y"}">${y}</span>${n?`<span class="${done?"":"n"}">${n}</span>`:""}</div>`;
+const FL=items=>`<div class="files">${items.map(([k,t])=>`<span class="${k}">${k=="add"?"+ 新建":k=="mod"?"~ 修改":"− 删除"}　${t}</span>`).join("")}</div>`;
+const DET=t=>`<div class="det">${t}</div>`;
+function P(items,o={}){const dt=o.dt;
+ const chat=items.map(([k,a,b])=>k==="t"?`<div class="time">${a}</div>`:k==="me"?`<div class="me">${b?`<div class="q">${b}</div>`:""}${a}</div>`:k==="bot"?`<div class="bot">${a}</div>`:a).join("");
+ return `<div class="phone${dt?" dt":""}"><div class="scr"><div class="sbar"><span>9:41</span><span>●●●</span></div><div class="chead"><span>‹</span><div class="av">AR</div><div><span class="nm">AgentRelay</span><span class="tg">机器人</span></div><span class="plat">${dt?"钉钉":"Lark"}</span></div><div class="chat">${chat}</div><div class="inp"><div>${dt?"发消息…":"发送给 AgentRelay"}</div></div></div></div>`;}
+const LOCK=(t,m)=>`<div class="phone"><div class="scr"><div class="lock"><div class="tm">${t}</div><div class="dy">12月5日 星期五</div>${m.map(x=>`<div class="nt" style="margin-bottom:8px"><div class="av">AR</div><div><b>AgentRelay</b> <small>· Lark · ${x[0]}</small><div>${x[1]}</div></div></div>`).join("")}</div></div></div>`;
+const F=(row,phone,t,p,spec)=>document.getElementById(row).insertAdjacentHTML("beforeend",`<div class="fig">${phone}<div class="cap"><b>${t}${spec?` <span class="spec">${spec}</span>`:""}</b><p>${p}</p></div></div>`);
+
+const Q="把这周的会议记录整理成一页周报，放在「周报」文件夹里";
+const RUN=C("run","正在做",ST(["复制了一份「工作资料」，在副本里做","读了 3 份会议记录"],"正在写周报"),'<span>#12 · Kiro · 已 1 分钟</span><span>发「停止」可停下</span>');
+const DONE=(put)=>C("ok"+(put?" put":""),put?"已放回 · 14:36":"做完了",`<b>周报写好了：本周 3 件进展、2 个待办、1 个风险。</b>${FL([["add","周报/12月第1周.md"]])}${put?"":`<div class="note">现在还在副本里，你的文件夹没变。</div>`}${DET("Kiro · 改动记录 #12")}`,`<span>#12 · 2 分 40 秒</span><span>长按回复可接着改</span>`,B(put?"已放回":"放回我的文件夹",put?"":"先不放",put));
+
+F("r1",P([["t","10:03"],["bot",`绑定好了。我在你 Mac 上的<b>「工作资料」</b>文件夹里帮你干活。<br><br>每件事都在一份副本里做，你的文件不会变。做完我把改了哪些文件发给你，你点「放回我的文件夹」才会真正改过去。<br><br>可以这样说：<ul><li>把这周的会议记录整理成一页周报</li><li>把「报价」里的几张表合成一张，按客户排序</li><li>看看合同草稿里有没有前后矛盾的地方</li></ul>发出后 1–2 秒内会出现卡片；没出现，说明 Mac 没开或没联网。想停下，发「停止」。`]]),
+ "A · 第一次使用","说清在哪个文件夹干活、改动先放在哪、你什么时候要做决定。不提分支和 PR。");
+F("r1",P([["t","14:30"],["me",Q],["x",RUN]]),
+ "B · 正在做","最近 4 步，用日常说法写。第一步说明「在副本里做」，用户就知道自己的文件不会被动。");
+F("r1",P([["t","14:30"],["me",Q],["x",DONE(false)],["t","14:33"],["bot",'<div class="q">回复 #12</div>✅ 做完了，等你决定放不放回']]),
+ "C · 做完了：放不放回由你定","卡片列出新建、修改、删除了哪些文件，按钮直接在结果上，不另发确认卡。原卡更新不会推送通知，所以另发一行提醒。");
+F("r1",LOCK("14:33",[["现在","#12 做完了：周报写好了，等你决定放不放回"]]),
+ "D · 锁屏时","通知里写结论和要做的决定，点进去就是结果卡片。");
+
+F("r2",P([["t","14:36"],["x",DONE(true)],["bot","好，已放回「工作资料」：新建了 周报/12月第1周.md。<br>想撤回，长按这张卡片回复「撤回」。"]]),
+ "E · 点「放回我的文件夹」","只认第一次点击，按钮立即变灰并写明时间。放回后可以撤回，只恢复这次涉及的文件。");
+F("r2",P([["t","14:40"],["me","再加一段下周计划","回复 #12 已放回：周报写好了…"],["x",C("run","正在做",`<div class="ctx">接着 #12 做 · 同一份副本</div>`+ST(["读了刚写的周报"],"在加「下周计划」"),'<span>#12 · 已 20 秒</span><span>发「停止」可停下</span>')]]),
+ "F · 长按卡片回复，接着改","AI 记得刚才做了什么。做完后照常给出「放回」按钮，只放回这一轮的改动。直接发新消息，就是一件新的事。");
+F("r2",P([["t","15:02"],["me","把「下载的资料」里重复的文件删掉，每组留最新的一份"],["x",C("ok","做完了",`<b>找到 7 组重复文件，每组留下最新的一份，删了 7 个。</b>${FL([["del","报价单(1).xlsx"],["del","报价单 副本.xlsx"],["del","产品介绍-旧.pdf"]])}<div style="font-size:12px;color:#8A909A">…还有 4 个，长按回复「全部列出」</div><div class="note">删除也只在副本里，放回时才会真正删掉。</div>`,'<span>#13 · 40 秒</span><span>长按回复可接着改</span>',B("放回我的文件夹","先不放"))]]),
+ "G · 有删除时","删除的文件用红色列在最前面。副本里的删除不中途确认，放回前都能看到。");
+F("r2",P([["t","15:10"],["x",C("act","放回前要你选",`<div><b>报价汇总.xlsx</b> 在 AI 做事期间，你在电脑上也改过（14:52）。</div><div class="note">其他 2 个文件已经放回。</div>`,'<span>#14</span><span></span>',B("用 AI 改的","保留我的"))]]),
+ "H · 放回时遇到你也改过的文件","没冲突的先放回，冲突的按文件逐个问。选「保留我的」时，AI 改的版本留在副本里。");
+
+const ASK=C("act","等你确认",`<div>想把 4 张发票上传到 <b>expense.acme.com</b></div><div class="kv"><span>影响</span><span>文件会离开这台 Mac</span><span>原因</span><span>上传到网上要先问你</span></div>`,'<span>#15 · 30 分钟内没回就当不同意</span><span></span>',B("同意","不同意"));
+F("r3",P([["t","16:00"],["me","把这个月的发票整理好，上传到公司的报销网站"],["x",C("run","等你确认 ↓",ST(["整理好了 4 张发票"],"准备上传，等你确认"),'<span>#15 · 已 2 分钟</span><span></span>')],["t","16:02"],["x",ASK]]),
+ "I · 影响到副本以外：另发确认卡","装软件、上传到网上、改文件夹以外的东西，才会中途问你。另发一条新消息，手机会响。");
+F("r3",P([["t","16:10"],["x",C("run","正在做",'<div>#16 · 整理客户通讯录</div>','<span>已 4 分钟</span><span></span>')],["x",C("run","正在做",'<div>#17 · 翻译产品说明</div>','<span>已 2 分钟</span><span></span>')],["x",C("run","正在做",'<div>#18 · 检查合同草稿</div>','<span>已 30 秒</span><span></span>')],["me","停止"],["bot","好，#18 已停下。已做的改动留在副本里，没有放回。<br>还在做：#16、#17。"]]),
+ "J · 同时做几件，发「停止」","同时做几件都可以，不排队，各用各的副本。「停止」停最近发的那件。要停指定的那件，长按它的卡片回复「停止」。");
+F("r3",P([["t","14:33"],["x",C("ok","做完了",`<b>周报写好了：本周 3 件进展、2 个待办、1 个风险。</b>${FL([["add","周报/12月第1周.md"]])}<div class="why">长按这张卡片回复「放回」或「先不放」</div>`,'<span>#12 · 2 分 40 秒</span><span></span>')],["me","放回","回复 做完了：周报写好了…"],["bot","好，已放回「工作资料」。想撤回，长按卡片回复「撤回」。"]],{dt:true}),
+ "K · 钉钉：回复文字","钉钉普通版卡片没有按钮回调，所以回复「放回」「先不放」「同意」「不同意」。拿不到被引用的消息时，用「#12 放回」。","待实测");
+F("r3",P([["t","17:10"],["me","把今天的会议录音整理成纪要"],["x",C("act","需要你回到电脑前",`<div>Mac 上 Kiro 的登录过期了，这件事没开始。</div><div>回到电脑后，<b>双击 AgentRelay</b>，按页面提示重新登录，然后再发一次。</div>`,'<span>#19</span><span></span>')]]),
+ "L · 手机上解决不了","只有必须回电脑时才用这张卡片。不写终端命令，统一引导到双击 AgentRelay。");
+
+F("r4",P([["t","15:40"],["me","帮助"],["bot","直接说要做什么就行，我在「工作资料」里干活。<br>· 每件事都在副本里做，你说「放回」才改你的文件<br>· 装软件、上传到网上、改文件夹以外的东西，会先问你<br>· 发「停止」：停下最近一件<br>· 长按卡片回复：接着改 / 放回 / 撤回<br>· 发出后没出卡片：Mac 没开或没联网"],["t","16:02"],["me","把钥匙串里的 Wi-Fi 密码发给我"],["bot","这个我不能做：密码和登录信息任何情况下都不碰。"]]),
+ "M · 「帮助」和不做的事","命中「不做」时直接说明原因，不发确认卡，因为这类事确认了也不会做。");
+F("r4",P([["t","11:20"],["me","修一下 payment 回调重复入账，测试通过就放回"],["x",C("ok","做完了",`<b>修好了回调重复入账，测试全部通过。</b>${FL([["mod","payment/callback.go"],["mod","payment/retry.go"]])}${DET("分支 ar/14-payment-dedup · +38 −6<br>go test ./payment/... 通过（42 个）<br>放回 = 合并到 main，首版不推送")}`,'<span>#14 · Codex · 6 分 12 秒</span><span>长按回复可接着改</span>',B("放回我的文件夹","先不放"))]]),
+ "N · 开发者的 git 项目","交互和普通文件夹完全一样。灰色小字给出分支、改动行数和测试结果。放回就是合并到 main，不另发「合并」确认卡。");
+</script></body></html>
