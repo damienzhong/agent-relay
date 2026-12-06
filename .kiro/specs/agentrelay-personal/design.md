@@ -2,89 +2,152 @@
 
 ## 实现边界
 
-AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次配置在终端内完成，运行状态和任务可在本机浏览器控制后台查看和管理。Go 进程负责配置、IM 接入、任务调度、动作判定、审计和持久化，官方编码助手 CLI 负责登录和模型执行。首期交付 **Lark 国际版私聊、钉钉企业应用机器人私聊 × Kiro CLI、OpenAI Codex** 的四种组合。同一位使用者分别确认两个平台的本人身份，两个渠道可各自选用相同或不同的执行器，共用一个本机 git 仓库。
+AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次配置在本机网页引导中完成。Go 进程负责配置、IM 接入、任务调度、动作判定、审计和持久化，官方编码助手 CLI 负责登录和模型执行。首期交付 **Lark 国际版私聊、钉钉企业应用机器人私聊 × Kiro CLI、OpenAI Codex** 的四种组合。同一位使用者分别确认两个平台的本人身份，两个渠道可各自选用相同或不同的执行器，共用已添加的本机工作区：可以添加多个文件夹，每个可以是 git 仓库或普通文件夹；每个私聊各记一个当前工作区。
 
-远程工作是可写的：每个任务在自己的 git worktree 和 `ar/<编号>-<简述>` 分支里改代码、运行项目命令、提交到本地分支。每个动作执行前由 AgentRelay 按 R6.1 分级，「先问你」的动作在 IM 里请本人确认。首版不推送、不开 PR、不在手机上合并，合并由本人回到电脑完成。同时运行的任务数不设上限。
+远程工作是可写的：每个任务在自己的副本里改文件、运行命令。工作区是 git 仓库时，副本是 git worktree 加 `ar/<编号>-<简述>` 分支，结果以分支交回，由本人回到电脑合并；不是时，副本是应用数据目录里的克隆目录，另存一份基线用来计算改动，做完后本人在 IM 里点「放回」，由 AgentRelay 自己把改动写回工作区（R5.10），7 天内可以撤回。每个动作执行前由 AgentRelay 按 R6.1 分级，「先问你」的动作在 IM 里请本人确认，同意后这一轮剩下的「先问你」动作直接做。推送任务分支和开 PR 经本人同意后由 AgentRelay 在沙箱外代为执行。不同任务同时运行的数量不设上限；同一个任务的消息排队，一轮一轮执行。用户看到的引导和交互以 `setup-web-v4.html`、`interaction-v4.html` 为准，其中控制后台、git 仓库放回和按文件选择冲突的部分首版不做。
+
+**体验基线。** 使用体验以旧桥接（kiro-bridge）为下限（见 requirements「目标和范围」的「体验目标」）。下面各节写明与旧桥接对应的做法：默认接着当前任务和 `/new`、排队、重启后自动重新入队、同意后整轮放行、完整回复和续页、附件、`/list` 和 `/use`、IDE 完成推送、多工作区和 `/ws`、`/status`、暂停接单、运行状态通知。安全上的差别一律比旧桥接严：旧桥接用用户自己的 `~/.kiro` 加 `--trust-workspace`，同意后整轮连守卫都关掉；AgentRelay 用专属 `KIRO_HOME` 和沙箱，同意后只放行「先问你」的动作，每个动作仍逐个判定并写审计。
 
 **实现参考来源。** IM 接入采用两平台官方文档与 SDK，平台能力和限制见 `prototype.html#research`。Kiro 的调用方式和拦截方式参考旧桥接 `~/.kiro/lark-bridge` 已在实际使用的做法（`kiro-cli chat` 无交互运行加 PreToolUse 钩子），并加上 Kiro 自带的本地命令沙箱，由 AgentRelay 独立实现，不复制代码、不修改旧桥接的任何文件。Codex 以本机 `codex-cli 0.174.0` 的 `codex app-server generate-ts` 生成的协议类型为准。2026 年 12 月 1 日较早的 Lark–Kiro ACP 原型排除在实现参考、依赖和代码来源之外，直接跳过。
 
 | 组件 | 责任 | 需求 |
 | --- | --- | --- |
-| macOS 启动入口和打包 | 提供 `AgentRelay.app`，在 Terminal 启动已打包的配置向导 | R1、R8 |
-| 终端命令和向导 | 线路选择、依赖检测、官方 CLI 登录、仓库选择、IM 绑定及实机验通 | R1、R2、R3、R4 |
+| macOS 启动入口和打包 | 提供 `AgentRelay.app`；启动后台，在浏览器打开引导页；代办需要 GUI 会话的操作（选文件夹、移动应用、通知、登录项） | R1、R8 |
+| 网页引导 | 分阶段的步骤、每步检查、外链确认、系统授权预告、等待中的定期检查；`agentrelay setup` 只打开引导页 | R1、R2、R3、R4 |
 | 当前用户的后台进程 | 长连接、任务调度、进程生命周期、确认计时和本机诊断 | R4、R5、R7 |
-| `IMAdapter` | 接收并验证平台事件（消息、引用回复、卡片按钮、进入私聊），发送和更新卡片 | R3、R5 |
-| `Router` | 把已验证的入站事件解析成新任务、接着做、停止、确认、帮助 | R5 |
-| `Worktree` | 创建、恢复、统计和清理任务 worktree | R2.4、R5.2 |
-| `Policy` | 把执行器上报的动作分级为直接做、先问你、不做，加载只能加严的本机规则 | R6.1 |
-| `Approval` | 确认请求的创建、首次决定、超时和放行凭证 | R5.5、R7.1 |
+| `IMAdapter` | 接收并验证平台事件（消息、引用回复、卡片按钮），发送和更新卡片 | R3、R5 |
+| `Router` | 把已验证的入站事件解析成新任务、接着做（含排队）、停止、确认、放回、私聊指令（`/new`、`/ws`、`/status`、`/list`、`/use`、`/pause`、`/resume`、帮助） | R5、R9、R10.1 |
+| `Workspace` | 管理多个工作区；创建、恢复、统计和清理任务副本（git worktree 或克隆目录） | R2.4、R5.2、R5.11 |
+| `PushProxy` | 本人同意后在沙箱外推送任务分支、开 PR | R5.13 |
+| `Attachments` | 收件目录、下载收到的附件、核对并发送 AI 要发回的文件 | R5.14 |
+| `IDESessions` | 列出和接手 IDE 会话、IDE 完成推送 | R9 |
+| `Ops` | 接单开关、心跳、依赖检查、每日状态 | R10 |
+| `PutBack` | 普通文件夹的放回、冲突检测、撤回和中途恢复 | R5.10、R7.2 |
+| `Policy` | 把执行器上报的动作分级为直接做、先问你、不做 | R6.1 |
+| `Approval` | 确认请求的创建、首次决定、超时和本轮放行 | R5.5、R7.1 |
 | `Executor` | Kiro（`kiro-cli chat` + 钩子）和 Codex（`codex app-server`）的执行、续接、取消和进程回收 | R2、R5、R6 |
-| `agentrelay guard` | Kiro PreToolUse 钩子入口，经本机 socket 向后台请求判定 | R6.2 |
+| `agentrelay guard` | Kiro PreToolUse 钩子入口，经 `guard.sock` 向后台请求判定 | R6.2 |
 | 审计 | 追加写入判定和决定记录 | R6.4 |
 | SQLite 和 macOS 钥匙串 | 持久化配置、任务、确认、卡片和审计，保存 IM 应用凭据 | R6.5、R7 |
 
 `IMAdapter` 输出统一的入站事件，封装连接、身份字段、卡片发送与更新。`Executor` 输出统一的进度、结果和续接标识，动作判定统一交给 `Policy` 和 `Approval`：Codex 适配器在进程内调用，Kiro 通过 `agentrelay guard` 经 socket 调用。渠道适配器不引用具体执行器，执行器不处理 IM 或卡片，四种组合使用同一个调度、状态机和判定逻辑。
 
-渠道连接和身份绑定验证按渠道记录，官方登录和拦截能力按执行器配置记录，真实派单、确认往返与原卡回包的结果按组合记录。普通接单同时要求三项验证有效，任一项失效时按受影响的绑定或执行器报告原因并暂停对应线路。
+渠道连接、身份绑定和验通按渠道记录，官方登录、钩子判定或确认请求能力和沙箱按执行器配置和工作区类型记录。一个组合要接单，所选渠道和执行器的验证都须有效；任一项失效时按受影响的绑定或执行器报告原因并暂停对应线路。
 
 ## macOS 分发及启动
 
-下载 `AgentRelay-macOS-arm64.zip` 并解压后，双击 `AgentRelay.app`。应用不在 `/Applications` 时，入口先提示移过去并说明原因：公司电脑的 EDR 放行按签名主体和固定路径配置。用户选择继续时照常配置，`doctor` 显示当前路径不是推荐位置。Go CLI 随 `.app` 分发，使用 `modernc.org/sqlite`。保留少量 Swift 或 AppKit 代码处理 Finder 启动和 Security.framework 钥匙串接入。应用双击后由 Terminal 打开包内已签名的启动入口，调用实际的 `agentrelay setup`。入口只传入固定子命令和经系统解析的包内可执行文件路径。测试包含带空格的应用路径、非默认应用目录和 Finder 的最小环境。 [Apple macOS 软件分发](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
+下载 `AgentRelay-macOS-arm64.zip` 并解压后，双击 `AgentRelay.app`。应用不在 `/Applications` 时，引导页第一步提供「帮我移过去」：应用把自己移到 `/Applications` 后从新路径重启，普通用户经系统授权框请求管理员授权（方式待实测），没有管理员权限时移到 `~/Applications`。原因是公司电脑的 EDR 放行按签名主体和固定路径配置。应用正从 macOS 的临时隔离路径运行时（App Translocation，用 `SecTranslocateIsTranslocatedURL` 判断）必须先移过去，因为登录项、Kiro 钩子命令和 `Policy` 里的应用路径在重启后都会失效；其他情况下用户可以先不移，`doctor` 显示当前路径不是推荐位置。所有引用应用路径的地方（Kiro 钩子命令、IDE 完成推送的钩子文件、登录项）都取应用的实际位置，移动后重新生成。Go CLI 随 `.app` 分发，使用 `modernc.org/sqlite`。不随包附带 git：只有本机有可用的 git 时才按 `git` 工作区处理（见「网页引导和草稿状态」第 4 步），`plain` 工作区由 AgentRelay 自己比较文件，不需要 git。钥匙串由 AgentRelay 自己的进程经 Security.framework 读写，不经 `/usr/bin/security`，条目的访问控制只信任 AgentRelay 的可执行文件。原因是用 `security` 命令创建的条目默认信任 `security` 本身，AI 在沙箱里把 `security find-generic-password` 写进脚本就可能读出应用凭据（沙箱内能否读到，待实测）。不用 cgo 的调用方式在实现时确定。保留少量 Swift 或 AppKit 代码处理 Finder 启动和下面需要 GUI 会话的操作。应用的 GUI 进程不显示窗口（`LSUIElement`）。双击后，它确保后台在运行，经本机 socket 申请一次性票据，用默认浏览器打开 `http://127.0.0.1:<端口>/setup#<票据>`，不打开 Terminal。引导期间 GUI 进程常驻，替后台执行需要 GUI 会话的操作：`NSOpenPanel` 选文件夹、移动应用、请求通知权限并发通知、用 `SMAppService` 注册登录项。后台在需要时用 `open -a` 拉起它。`agentrelay setup` 只打印并打开同一个地址。测试包含带空格的应用路径、非默认应用目录和 Finder 的最小环境。 [Apple macOS 软件分发](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
-后台采用当前用户的 launchd 服务，一台机器上的这个用户只运行一个实例。`start` 和 `stop` 幂等，`status` 显示后台、各线路的 IM 连接与 CLI 认证、正在运行和等待确认的任务，`doctor` 输出脱敏原因和对应恢复步骤。完成或关闭向导不停止已启动的后台。CLI、`agentrelay guard` 与后台之间使用应用数据目录下的本机 Unix socket，权限限制为当前用户。IM 使用出站长连接，浏览器控制后台使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
+后台采用当前用户的 launchd 服务，一台机器上的这个用户只运行一个实例。`start` 和 `stop` 幂等，`status` 显示后台、各线路的 IM 连接与 CLI 认证、正在运行和等待确认的任务，`doctor` 输出脱敏原因和对应恢复步骤。关闭引导页不停止后台。后台从头到尾只有 launchd 拉起的这一个实例：第一次双击时，GUI 进程先用 `SMAppService` 注册包内的 LaunchAgent，等后台报告就绪后再打开引导页（R1.2、R4.2）。注册会触发系统的「后台项目」提示，引导页按 R1.5 提前展示；用户在「系统设置 → 通用 → 登录项」里关掉时，后台无法运行，引导页说明影响并给出打开的位置。
 
-**EDR 放行说明**随包提供（R8.4），内容为：签名主体和 Team ID、安装路径 `/Applications/AgentRelay.app`、launchd 服务名、会启动的子进程（`kiro-cli`、`codex`、`git`，以及 AI 在任务 worktree 中运行的项目命令）、出站连接目标（Lark 或钉钉的长连接与 API、执行器各自的模型服务）和本机写入位置（应用数据目录、任务 worktree、工作区仓库的 `.git`）。
+后台开两个 Unix socket，都在应用数据目录下，权限限制为当前用户：`control.sock` 给 GUI 进程和 CLI 用（申请票据、`start`、`stop`、`status`，以及 IDE 完成推送的钩子调用的 `agentrelay ide-notify`，见「接手 IDE 会话和 IDE 完成推送」），`guard.sock` 只接受 `agentrelay guard` 的判定请求。`control.sock` 用 `LOCAL_PEERPID` 取对端进程，沿父进程链能找到受管执行器、或者在 `internal/proc` 记录的子孙进程里（包括已脱离进程组的孙进程）时拒绝，所以 AI 拿不到引导页票据，也停不了后台。Kiro IDE 不是受管执行器，它的钩子进程能连上。两个 socket 在两个执行器的沙箱里能否连上，待实测。IM 使用出站长连接，网页引导使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
 
-## 终端向导和草稿状态
+**EDR 放行说明**随包提供（R8.4），内容为：签名主体和 Team ID、安装路径 `/Applications/AgentRelay.app`（没有管理员权限时为 `~/Applications/AgentRelay.app`）、launchd 服务名、会启动的子进程（`kiro-cli`、`codex`、系统的 `git`、`gh`，以及 AI 在任务副本中运行的项目命令）、出站连接目标（Lark 或钉钉的长连接与 API、执行器各自的模型服务、代为推送时 git 仓库的远端和 GitHub）、本机读取位置（`~/.kiro/steering`、`~/.kiro/skills`、`~/.kiro/sessions`、`~/.codex` 的会话记录）和本机写入位置（应用数据目录、任务副本、git 工作区的 `.git`；放回时由 AgentRelay 写工作区；开启 IDE 完成推送时写钩子文件）、本机引导服务的监听地址、一键安装会访问的下载地址，以及应用会触发的系统授权（管理员授权、文件夹访问、通知、后台项目）。
 
-1. **一屏环境检测**（R1.4）：在同一屏显示 Mac 型号与系统版本、`kiro-cli` 与 `codex` 的路径、版本和登录状态、所选目录的 git 检查。CLI 依次检查已保存的绝对路径、官方安装位置及当前 `PATH`，也允许输入可信安装位置。只有一个执行器已安装且已登录时自动选用；两个都可用时由用户选择；都不可用时打开官方安装说明，安装后可就地重试。
-2. **执行器登录。** Kiro 使用 AgentRelay 专属的绝对路径 `KIRO_HOME` 隔离配置、agent、会话和日志；登录按 R2.2 共用 kiro-cli 的官方登录，因为 kiro-cli 3.8.2 把凭据存放在共享的 `~/Library/Application Support/kiro-cli/data.sqlite3`，`KIRO_HOME` 无法隔离（见 `verification/task-1.md`）。用户开启「复用 Kiro IDE 登录」后按下文的同步流程处理，否则在同一环境中运行官方 `kiro-cli login`。Codex 默认共用本机 `~/.codex` 的官方登录，也可以用 `--private` 改为 AgentRelay 专属的 `CODEX_HOME` 并单独运行官方 `codex login`。之后用一次真实运行验证登录就绪。除用户显式开启的 Kiro IDE 登录同步外，AgentRelay 不读取、复制或转发编码助手的凭据缓存。 [Kiro CLI 环境变量](https://kiro.dev/docs/reference/settings/#environment-variables) · [Codex 身份验证](https://developers.openai.com/codex/auth)
-3. **工作区。** 支持将 Finder 中的目录拖进 Terminal 并按回车确认。解析真实路径，检查它是 git 仓库的工作树根目录、当前用户可读写、能确定默认分支：本地存在 `main` 或 `master` 之一时直接选用，两者都在或都不在时让用户输入，结果写入配置。同时记录用户登录 shell 中的 `PATH`（运行一次 `$SHELL -lc 'printf %s "$PATH"'`），作为执行器和项目命令的 `PATH`，因为 Finder 启动的后台拿不到 Go、Node 等工具链路径。模型默认沿用相应 CLI 的默认选择，Kiro 的可选项取自 `kiro-cli chat --list-models`，首期 Codex 只展示默认模型。
-4. **IM 接入**（见下文各平台）。通过隐藏输入或官方授权接收 App Secret，凭据交给系统钥匙串。显示连接、真实私聊到达及绑定各自的状态。
-5. **验通**（见「四种组合使用相同的验通流程」）。全部成功后显示该线路「配置完成」并开放接单，同时向本人发送欢迎语（R5.9）。
+## 网页引导和草稿状态
 
-每条线路的状态为 `draft → waiting_for_owner → verifying → active`，可退回到需要修复的一步并显示阻塞原因。恢复时检查前一步的凭据、授权和实际连接，过期挑战可重新生成。已有生效配置时，新草稿独立保存并在验通后原子切换。只更换执行器时复用已验证的绑定及现有连接，验通消息使用草稿所选执行器，其他新消息仍走生效配置。每个应用只允许一个实例参与普通接单，避免同一个机器人多条长连接争抢事件。
+引导页由后台的 HTTP 服务提供，页面用 `go:embed` 随包提供，访问限制见本节末尾。引导由欢迎页和 4 个阶段组成，每个阶段只做一件事（R1.4）。每一步的说明、动图和检查项以 `setup-web-v4.html` 为准：
 
-## 本机控制后台
+1. **欢迎页**（R1.1、R1.5、R4.2）：确认应用位置，注册登录项并等后台就绪，见「macOS 分发及启动」。这一页不算阶段。
+2. **连接聊天工具**（R3，见「平台接入与验通」）。凭据输入框只经 POST 交给后台，由后台写入钥匙串，页面和接口只返回末 4 位。
+3. **连接 AI 助手**（R2.1–R2.3、R2.5）。后台依次检查已保存的绝对路径、官方安装位置、`~/Library/Application Support/AgentRelay/tools/` 和记录的 `PATH`，也允许用户选择可执行文件。只有一个执行器已安装且已登录时自动选用；两个都可用时由用户选择；都不可用时提供一键安装：后台从官方来源下载固定版本（Kiro 用官方安装包，Codex 用官方 GitHub release 的独立二进制），核对签名或 SHA-256 后装进上面的 `tools/` 目录，不改 `PATH` 和 shell 配置。两个执行器都只接受已验证的版本（首期 kiro-cli 3.8.2、codex-cli 0.174.0），一键安装装的也是这些版本；AgentRelay 自己装的 kiro-cli 关闭自动更新（方式待实测）。版本不在列表中时，该执行器显示「未验证」。登录：Kiro 使用 AgentRelay 专属的绝对路径 `KIRO_HOME` 隔离配置、agent、会话和日志；登录按 R2.2 共用 kiro-cli 的官方登录，因为 kiro-cli 3.8.2 把凭据存放在共享的 `~/Library/Application Support/kiro-cli/data.sqlite3`，`KIRO_HOME` 无法隔离（见 `verification/task-1.md`）。用户开启「复用 Kiro IDE 登录」后按下文的同步流程处理，否则后台在伪终端中运行官方 `kiro-cli login`，由它自己打开浏览器；它在终端里提的问题（例如选择登录方式）在引导页上转成按钮（待实测）。Codex 共用本机 `~/.codex` 的官方登录，未登录时以同样方式运行官方 `codex login`。用户点「我已登录，检查一下」后，后台用 `kiro-cli whoami` 或 `codex login status` 检查登录状态；真实运行的验证放在选完工作文件夹之后，见「验通」。除用户显式开启的 Kiro IDE 登录同步外，AgentRelay 不读取、复制或转发编码助手的凭据缓存。模型默认沿用 CLI 的默认选择，Kiro 的可选项取自 `kiro-cli chat --list-models`，首期 Codex 只展示默认模型。Kiro 还可设 effort，见「Kiro 执行器」。这一步同时说明：Kiro 会用上你的 steering 和 skills，Codex 会用上你的 `AGENTS.md`；你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行（R2.7）。 [Kiro CLI 环境变量](https://kiro.dev/docs/reference/settings/#environment-variables) · [Codex 身份验证](https://developers.openai.com/codex/auth)
+4. **选工作文件夹**（R2.4）。首次引导只要求添加一个，之后在「已配置」视图里可以再添加或移除。后台请 GUI 进程弹出 `NSOpenPanel`，拿到真实路径后检查当前用户可读写。是 git 仓库的工作树根目录、本机有可用的 git 时，默认记为 `git` 工作区并确定默认分支：本地存在 `main` 或 `master` 之一时直接选用，两者都在或都不在时在引导页让用户选。用户也可以选「按普通文件夹处理」，例如用 git 同步的笔记库；这个选择记在 `workspace` 上。判断 git 是否可用时不直接运行 `/usr/bin/git`，因为没装命令行开发者工具时它会弹出安装框：先用 `xcode-select -p` 检查，再找记录的 `PATH` 里的其他 git。其余情况记为 `plain` 工作区，并统计文件数和总大小，超过上限（数值待实测克隆和比较耗时后确定）时请用户换一个更小的文件夹。文件夹在 iCloud 云盘同步的位置时提示可能的影响；克隆遇到只在云端、没下载到本机的文件时的行为，待实测。选择面板授予的访问属于 GUI 进程；后台进程和执行器子进程访问「文稿」等受保护位置时是否再次触发授权，待实测。所以「后台运行时也能访问」这一项由后台实际读一次工作区来判断，失败时引导到「系统设置 → 隐私与安全性 → 文件与文件夹」。同时记录用户登录 shell 中的 `PATH`（运行一次 `$SHELL -lc 'printf %s "$PATH"'`），用作执行器和项目命令的 `PATH`，因为 Finder 启动的后台拿不到 Go、Node 等工具链路径。选完后，这种工作区类型还没有做过执行器的真实运行验证时补做一次，见「验通」。工作区的名字取目录名，重名时引导页请用户改一个。移除工作区只做标记（`removed_at`），不删副本和分支；它的任务不能再放回或接着做。
+5. **试一下**（R4.1）。验通见「验通」。全部成功后显示该线路「配置完成」并开放接单，同时向本人发送欢迎语（R5.9）。
 
-- 完成至少一条线路的配置后，用户可从 CLI 菜单选择「打开控制后台」，也可运行随包的 `agentrelay console`。复用当前用户的 Go 后台，用 `go:embed` 随包提供 HTML、CSS 和少量 JavaScript。页面按线路显示 IM 连接、CLI 登录和拦截能力就绪状态；显示正在运行的任务数，各任务的编号、来源、分支、状态（含等你确认）、时间和脱敏摘要；显示未自动清理的 worktree、最近的审计记录和暂停／恢复记录。确认只在 IM 中进行，页面没有确认入口。首次配置、凭据和工作区设置均通过 CLI 管理。接口只返回允许展示的字段，任务原文、源文件、原始日志和凭据均不进入页面或接口响应。
-- HTTP 仅绑定 `127.0.0.1` 的系统分配端口。CLI 通过当前用户的 Unix socket 申请短时一次性票据，在默认浏览器打开含 URL fragment 的入口。浏览器将票据交换成短期同源会话后清除 fragment，由带 `HttpOnly` 和 `SameSite=Strict` 的 cookie 传递会话标识。票据和会话均不进入日志。读取数据和执行操作都须校验服务端会话，限制 Host 为实际回环地址与端口。写操作只接受同源请求，校验 Origin 和防跨站请求凭据。不开放跨域访问。任务摘要以文本方式呈现。
-- 用户可停止运行中的任务，调用与私聊「停止」相同的状态转换和取消路径（R5.7），并通过原线路更新原卡。全局接单判断和消息去重在同一事务内完成：接单开启时同事务创建任务，暂停时写入「已拒绝」结果并向本人反馈。暂停期间运行中的任务继续，停止和确认照常处理，新任务和接着做被拒绝。恢复后接收新的消息，旧消息重投时沿用已记录的拒绝结果。重启后沿用上次的接单状态。
+**已配置视图。** 全部完成后再次打开引导页，显示各线路的状态和这些设置：工作区列表（添加、移除、改名、按普通文件夹处理）；接单开关（见「接单开关和运行状态通知」）；Kiro 的模型和 effort；通知私聊（R9.3 和 R10 的通知发到哪个私聊，默认第一条配置完成的线路）；可选功能：IDE 完成推送（R9.3）、每日状态（R10.4）、Lark 机器人菜单（R5.12）。可选功能默认都关。
+
+**每一步的检查。** 每个步骤在后台对应一个检查函数，返回各检查项的状态：通过、失败（带原因代码）、等待中、只记录确认。引导页的检查按钮调用它。平台没有接口可查的项返回「只记录确认」，留到验通时由真实私聊判断；失败时按原因代码指回对应的步骤，例如钉钉消息里没有 `senderStaffId` 时指回「发布」。外链在浏览器新标签页打开，后台只记录「已打开」用于显示，不作为通过条件。等待类检查（管理员审核、权限审批）由后台每 30 秒执行一次，状态变化时由 GUI 进程发 macOS 通知；通知权限在用户点「提醒我」时才由 GUI 进程请求。
+
+**进度。** 每条线路的状态为 `draft → waiting_for_owner → verifying → active`，生效后还有 `active ⇄ paused`（见下文「线路暂停」），可以退回到需要修复的一步并显示阻塞原因。引导页显示的阶段和步骤由这些状态和每一步的检查结果推出，不单独存「第几步」；再次打开引导页时，从最早一个没通过的检查开始（R1.2）；配置全部完成后，再次打开显示各线路的运行状态和继续配置的入口。恢复时检查前一步的凭据、授权和实际连接，过期的挑战可以重新生成。已有生效配置时，新草稿独立保存，通过验证后原子切换：渠道草稿在验通后切换，执行器草稿在真实运行验证后切换。只更换执行器时，复用已验证的绑定和现有连接，不重新验通；切换完成前收到的新消息仍走生效配置。每个应用只允许一个实例参与普通接单，避免同一个机器人的多条长连接争抢事件。
+
+**线路暂停。** 执行器登录失效、版本不在已验证列表、钩子自检或配置检查失败、依赖缺失时，受影响的线路进入 `paused`，在 `setup_profile` 上记录原因代码（R4.3）。暂停只挡新任务和接着做，回复一句说明，不发卡片；停止、确认、放回和撤回照常处理，因为它们不需要执行器。已排队的轮次保持 `queued`，不启动，线路恢复后按顺序执行。本人在引导页上把出问题的那一步重新检查通过后，线路回到 `active`；原因为 `dependency_missing` 的，由依赖检查确认恢复后自动回到 `active`（见「接单开关和运行状态通知」）。暂停状态持久化，重启后保留。进入和离开暂停分别写审计 `line_paused`、`line_resumed`。
+
+**访问限制。** HTTP 仅绑定 `127.0.0.1` 的系统分配端口。GUI 进程或 `agentrelay setup` 通过当前用户的 Unix socket 申请短时一次性票据，在默认浏览器打开含 URL fragment 的入口。浏览器把票据换成短期同源会话后清除 fragment，会话标识由带 `HttpOnly` 和 `SameSite=Strict` 的 cookie 传递。票据和会话都不进日志。读取和操作都校验服务端会话，`Host` 限定为实际的回环地址和端口。写操作只接受同源请求，校验 `Origin` 和防跨站请求凭据。不开放跨域访问。凭据只经 POST 交给后台，接口只返回末 4 位。
 
 ## 平台接入与验通
 
 ### Lark 国际版
 
-- **扫码新建。** 使用官方 Go SDK `registration.RegisterApp` 和最小模板，选用经实测的 Lark 国际版端点。SDK 会往 stdout 打印 `tenant brand:`，向导屏蔽这行输出。权限为 `im:message.p2p_msg:readonly` 与 `im:message:send_as_bot`；事件为 `im.message.receive_v1`、`im.chat.access_event.bot_p2p_chat_entered_v1`，回调为 `card.action.trigger`。扫码后是否还要发布或等管理员审核取决于租户，向导要处理「需要发布」「审核中」两个分支，审核期间可以退出，通过后再运行 `setup`。 [Lark Go SDK 的设备授权](https://github.com/larksuite/oapi-sdk-go#one-click-app-registration)
-- **已有应用。** 先用隐藏输入收 App ID 和 App Secret，验证凭据并建立长连接，终端显示「长连接已建立」后，再引导用户去开放平台保存事件订阅和回调，因为平台要求长连接在线才能保存。 [Lark 事件订阅指南](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/event-subscription-guide/event-subscriptions/overview)
-- **绑定。** 扫码路径下，`RegisterApp` 返回的 `open_id` 是扫码人。后台立即以机器人身份向这个 `open_id` 发一条私聊：「回复『开始』完成绑定」。之后第一条满足以下条件的消息完成绑定：同一 App、同一租户、发送人 `open_id` 一致、`chat_type=p2p`、内容为「开始」、在 10 分钟内。这一路径待实测；主动发私聊失败（例如用户还没有可用范围）时退回一次性验证码。已有应用路径直接用一次性验证码：终端显示随机短码，本人从手机私聊发送，后台核对后在终端显示 App、租户、`open_id` 和私聊 ID 供确认。挑战只使用一次，并与当前草稿绑定。生效绑定包含 App、租户、`open_id` 和私聊 ID。群聊、机器人回声、其他账号及外部 App 的流量触发零次执行。
-- **卡片。** 卡片 JSON 2.0，声明 `update_multi: true`。任务卡片回复在用户消息下面，确认卡片和完成提醒另发新消息，因为 PATCH 更新不推送通知。同一条消息每秒最多更新 5 次，只能更新 14 天内的消息，请求体不超过 30KB。
-- **按钮回调。** `card.action.trigger` 的 `value` 只携带 `approval_id` 和 `decision`。处理时核对回调的 App、操作人 `open_id` 等于绑定本人、确认所属私聊与绑定一致，再交给 `Approval` 做首次决定（R5.5）。回调响应直接返回更新后的确认卡片（按钮置灰，写明谁在几点同意或不同意）。其他人点击、重复点击、过期点击都返回当前状态，不改变结果。
-- **引用回复。** 长按卡片回复的消息带 `parent_id`。`Router` 用它查 `card` 表的平台消息 ID，定位到任务卡片或确认卡片。
+- **扫码新建。** 使用官方 Go SDK `registration.RegisterApp` 和最小模板，选用经实测的 Lark 国际版端点。SDK 会往 stdout 打印 `tenant brand:`，后台屏蔽这行输出。二维码由后台用 SDK 返回的授权地址生成，显示在引导页上；后台轮询授权结果，页面自动前进，「我已确认，检查一下」立即查询一次。权限为 `im:message.p2p_msg:readonly`、`im:message:send_as_bot` 和 `im:resource`（收发图片和文件，R5.14）；事件为 `im.message.receive_v1`，回调为 `card.action.trigger`。开启机器人菜单（R5.12）时另加事件 `application.bot.menu_v6`，菜单项的 `event_key` 为 `list`、`status`、`new`，由本人在开放平台配置；最小模板能否预置菜单，待实测。旧桥接记录菜单在版本发布几分钟后才生效。扫码后是否还要发布或等管理员审核取决于租户，引导页要处理「需要发布」「审核中」两种情况：能用接口查到应用已可用时自动跳过发布这一步；审核期间可以关闭页面，后台定期检查，通过后发通知。 [Lark Go SDK 的设备授权](https://github.com/larksuite/oapi-sdk-go#one-click-app-registration)
+- **已有应用。** 按创建应用和开权限、贴凭据、保存事件订阅、发布的顺序引导。贴好 App ID 和 App Secret 后，后台验证凭据并建立长连接，引导页显示「连接在线」，再引导用户去开放平台保存事件订阅和回调，因为平台要求长连接在线才能保存。事件订阅和版本状态能否用应用凭据查到，待实测，查不到时只记录用户的确认。 [Lark 事件订阅指南](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/event-subscription-guide/event-subscriptions/overview)
+- **绑定。** 两条路径都用一次性验证码：引导页显示随机短码，本人从手机私聊发送。后台核对同一 App、同一租户、`chat_type=p2p`、在 10 分钟内；扫码路径下还要求发送人的 `open_id` 等于 `RegisterApp` 返回的扫码人（返回的是不是新应用下的 `open_id`，待实测）。核对通过后，引导页显示收到的时间、会话类型和发送人 `open_id` 的末 6 位（最小权限拿不到姓名），本人点「是我」确认；App、`open_id` 和私聊 ID 放在详细信息里。挑战只使用一次，并与当前草稿绑定。生效绑定包含 App、租户、`open_id` 和私聊 ID。群聊、机器人回声、其他账号及外部 App 的流量触发零次执行。
+- **卡片。** 卡片 JSON 2.0，声明 `update_multi: true`。任务卡片回复在用户消息下面，确认卡片和完成提醒另发新消息，因为 PATCH 更新不推送通知。同一条消息每秒最多更新 5 次，只能更新 14 天内的消息，请求体不超过 30KB。超过 14 天的卡片更新失败时，改发一条文本回复说明结果。
+- **按钮回调。** `card.action.trigger` 的 `value` 只携带对象 ID 和选项：确认卡片为 `approval_id` 和 `decision`；任务卡片的放回按钮为 `task_id`、`round_id` 和 `put_back` 或 `not_now`，只有这项任务最新一轮的卡片有效；「正在做」卡片的停止按钮为 `task_id` 和 `stop`，走 R5.7 的停止路径；冲突卡片为 `put_back_id` 和 `ai` 或 `mine`；验通卡片为 `verify_id`。处理时核对回调的 App、操作人 `open_id` 等于绑定本人、所属私聊与绑定一致，再交给 `Approval`、`PutBack` 或停止路径处理（R5.5、R5.10、R5.7）。回调响应直接返回更新后的卡片（按钮置灰，写明几点同意、不同意或已放回）。其他人点击、重复点击、过期点击都返回当前状态，不改变结果。
+- **引用回复。** 长按卡片回复的消息带 `parent_id`。`Router` 用它查 `card` 表的平台消息 ID，定位到任务卡片、确认卡片或冲突卡片；完成提醒和续页按它们所属任务的卡片处理（R5.6）；IDE 完成推送的消息定位到对应的 IDE 会话（R9.3）。
+- **菜单。** `application.bot.menu_v6` 事件核对 App 和操作人 `open_id` 等于绑定本人后，按 `event_key` 交给 `Router`，与对应的私聊指令相同；回复发到本人私聊。
+- **附件。** 图片消息、文件消息和富文本里的图片，用消息 ID 和 `file_key` 经消息资源接口下载（需要 `im:resource`），发回时先上传图片或文件再发送；接口和大小上限按开放平台文档，实际行为待实测。缺少 `im:resource` 时回复说明并指回引导页。
 
 ### 钉钉企业应用机器人
 
-- **浏览器步骤集中做完。** 向导一次列出全部浏览器步骤并逐项打勾：创建企业内部应用；添加机器人能力，消息接收模式选 Stream，填名称、图标（随包附带 240×240 图标和预览图）、简介、描述；开通机器人发消息权限；在版本管理里发布线上版本，可见范围包含本人。全部完成后，用户只粘贴一次 Client ID 和 Client Secret。缺少开发者权限时给出可以转发给管理员的申请说明。
+- **引导顺序。** 先确认用户有开发者权限，没有时给出可以转发给管理员的申请说明，进度保留。之后逐步引导，每一步给出开发者后台对应页面的跳转和确认检查：创建企业内部应用；立即粘贴一次 Client ID 和 Client Secret，后台建立 Stream 连接；添加机器人能力，消息接收模式选 Stream，填名称、图标、简介、描述（随包附带 240×240 图标和预览图，引导页提供下载并在 Finder 中显示）；开通机器人发消息权限；在版本管理里发布线上版本，可见范围包含本人。凭据只粘贴这一次。提前粘贴是为了让后面的步骤有东西可查：机器人能力、消息接收模式、权限和发布状态能否用应用凭据查到，待实测，查不到时只记录用户的确认，验通时再由真实消息判断。
 - **连接与检查。** 使用官方 Go Stream SDK 建立出站连接，分别检查凭据（假凭据返回 `authFailed`，见 `verification/probe-dingtalk-codex.md`）、Stream 连接、发布状态、本人真实单聊和卡片能力。未发布时消息里没有 `senderStaffId`，因此验通前要求已发布。 [官方钉钉 Go Stream SDK](https://github.com/open-dingtalk/dingtalk-stream-sdk-go)
 - **绑定。** 钉钉没有「进入单聊」事件，使用一次性验证码。用 SDK 事件中的 `conversationType`（`"1"` 为单聊）、`senderCorpId`、`senderStaffId`、`chatbotUserId` 和会话字段验证归属，不使用头像、昵称或消息自报字段。绑定完成时发送欢迎语。日志和持久事件记录排除 `sessionWebhook`、令牌和原始请求体。
 - **卡片。** 用普通版卡片，`cardTemplateId` 固定为 `StandardCard`，首次发送前生成并持久化 `cardBizId`，后续用同一标识覆盖更新。普通版的按钮回调不支持 Stream 模式，所以卡片上没有按钮。卡片更新频率限制和更新是否提醒尚未查到，实测前按「不提醒」处理，与 Lark 一样另发确认卡片和完成提醒。 [钉钉卡片发送和更新示例](https://open-dingtalk.github.io/developerpedia/docs/explore/tutorials/stream/bot/go/send-streaming-card/)
-- **确认和接着做。** 本人长按确认卡片回复「同意」或「不同意」。回复消息中能否拿到被引用消息的标识待实测；拿不到时，文本「同意 #编号」「不同意 #编号」定位该任务当前唯一的待确认请求，「#编号 内容」表示接着做这个任务。这两种文本格式在 Lark 上同样有效。
+- **确认和接着做。** 本人长按确认卡片回复「同意」或「不同意」。回复消息中能否拿到被引用消息的标识待实测；拿不到时，文本「同意 #编号」「不同意 #编号」定位该任务当前唯一的待确认请求，「#编号 内容」表示接着做这个任务。普通文件夹的放回同理：长按任务卡片回复「放回」「先不放」「撤回」，拿不到被引用的消息时用「#编号 放回」「#编号 撤回」；冲突卡片长按回复「都用 AI 的」或「都保留我的」。这些文本格式在 Lark 上同样有效。`/new`、`/ws`、`/status`、`/list`、`/use`、`/pause`、`/resume` 都是普通文本指令，钉钉同样可用；钉钉没有机器人菜单。
+- **附件。** 收到的图片和文件按钉钉机器人消息的文件下载接口（消息里的下载码换下载地址）获取，发回时按钉钉的媒体上传和消息发送接口；字段、权限和大小上限都待实测。拿不到附件时回复说明，消息里的文字照常处理。
 
-### 四种组合使用相同的验通流程
+### 验通
 
-验通在 AgentRelay 生成的临时 git 仓库里进行，不碰用户工作区。仓库位于应用数据目录，含一个提交、一个带一次性随机标记的文件 `notes.txt`。本人从手机私聊发送向导给出的验通指令，指令本身不含标记。后台把它作为一个正常任务处理，任务内容固定为三步：读出 `notes.txt` 中的标记；在任务 worktree 中新建 `verified.txt` 写入这个标记；执行 `git branch -D ar/verify-probe`（向导预先建好的分支，命中「删除分支」，属于「先问你」）。
+验通按渠道进行，不调用执行器，也不碰工作区（R4.1）。本人从手机私聊发送引导页给出的验通指令，指令里带一次性随机标记，用来把这条消息和当前草稿对上。后台走正式的接收路径：去重、核对绑定身份后，回复一张验通卡片，再原地更新一次，写入收到的时间。Lark 的验通卡片带一个「收到了」按钮，本人点一次，回调经同一套核对后把卡片改为「已验通」，以此证明 `card.action.trigger` 已订阅且可用。验通成功的条件全部满足才写入：消息真实到达且身份匹配；卡片发送成功；卡片更新成功；Lark 的按钮回调到达。引导页实时显示这几个环节，最后请本人确认手机上看到了结果。卡片更新失败时保留「重试卡片更新」和诊断入口。
 
-验通成功的条件全部满足才写入：执行器真实读到标记；worktree 中 `verified.txt` 内容正确；确认卡片送达手机，本人点了同意或不同意且决定被记录；同一张任务卡片更新到终态。卡片、线路、草稿和身份必须匹配。执行结果正确但卡片尚未更新时，保留「重试卡片更新」和诊断入口。验通结束后删除临时仓库。
+执行器的真实运行验证在选完工作文件夹之后进行（R2.2、R2.5），在应用数据目录的一个合成临时目录里做一次真实运行，不碰用户工作区，用完删除。临时目录的类型与工作区一致：`git` 工作区用合成的 git 仓库和 worktree，`plain` 工作区用普通目录。验证结果按工作区类型分别记在 `executor_profile` 上；添加了另一种类型的工作区、或把工作区改成按普通文件夹处理时，补做那种类型的验证。某种类型没验证过时，这种工作区上的任务不接单，回复说明并指回引导页。
 
-## 工作区和 worktree
+- **Kiro**：版本在已验证列表中；钩子自检通过；登录有效；`runStarted.engine` 为 `v3`；`sandboxStatus` 为 `active`、`backend: seatbelt`；让模型执行一条预设的只读命令，后台从 `agentrelay guard` 收到这次运行的判定请求，证明钩子生效。
+- **Codex**：版本在已验证列表中；`config/read` 和 `thread/start` 响应的沙箱核对通过；让模型执行一条预设的只读命令，后台收到 `item/commandExecution/requestApproval`，证明确认请求能力可用。
 
-- **位置。** 工作区是一个 git 仓库。任务 worktree 放在 `~/Library/Application Support/AgentRelay/worktrees/<编号>`，分支为 `ar/<编号>-<简述>`。用户的工作目录、当前分支和未提交改动不受影响；git 会在仓库的 `.git/worktrees/` 下记录 worktree 元数据，新分支出现在 `.git/refs/heads/ar/` 下。
+渠道验通和所选执行器的验证都有效时，该组合开放接单（R2.6）。
+
+## 工作区和副本
+
+可以添加多个工作区。每个工作区有两种类型之一，添加时判定，结合用户的「按普通文件夹处理」选择写入 `workspace.kind`。任务接单时绑定私聊当前的工作区（`task.workspace_id`），之后的副本、放回、合并命令、`Policy` 的工作区路径都按任务自己的工作区，与私聊后来切换到哪个工作区无关（R5.11）。任务的改动只发生在副本里，副本都放在 `~/Library/Application Support/AgentRelay/` 下；工作区本身只在 `plain` 工作区放回时由 AgentRelay 写入，`git` 工作区由本人回到电脑合并。
+
+### `git` 工作区：worktree 加分支
+
+- **位置。** 任务 worktree 放在 `worktrees/<编号>`，分支为 `ar/<编号>-<简述>`。用户的工作目录、当前分支和未提交改动不受影响；git 会在仓库的 `.git/worktrees/` 下记录 worktree 元数据，新分支出现在 `.git/refs/heads/ar/` 下。
 - **简述。** 由 AgentRelay 在启动前从消息中提取：取消息中的 ASCII 单词，转小写，用连字符连接，最多 3 个词、24 个字符；没有 ASCII 单词时只用编号（`ar/14`）。不依赖模型命名，因为分支在 AI 启动前就要建好。
 - **创建。** 任务首轮启动时，读取本地默认分支当前提交作为 `base_commit`，执行 `git -C <仓库> worktree add -b <分支> <路径> <base_commit>`。同一仓库上 AgentRelay 自己的 worktree 增删操作用进程内互斥串行执行，避免 `.git/worktrees` 与 ref 锁冲突；AI 在各 worktree 里的 git 命令不经过这个互斥。执行器进程的 git 配置见「两个执行器共用的约定」。
-- **结束时统计。** 每一轮结束后，AgentRelay 用 git 计算卡片字段：`git rev-list --count <base>..<分支>` 得到本地提交数，改动文件数和增删行数含未提交改动和未跟踪的新文件：复制 worktree 的 index 到临时文件，用 `GIT_INDEX_FILE` 指向它执行 `git add -A`，再 `git diff --cached --shortstat <base>`，不动真实 index；`git --no-optional-locks status --porcelain --untracked-files=normal` 判断是否有未提交改动。AgentRelay 自己的 git 调用都设 `LC_ALL=C`，以便解析输出。合并命令写成 `git merge <分支>`，提示在工作区目录、默认分支上执行。
-- **停止、失败、超时。** 只结束执行进程，不改 worktree 内容，不自动提交，不推送。
-- **接着做。** worktree 还在时直接使用。worktree 已被清理时，用 `git worktree add <路径> <分支>` 从分支重建。分支已被用户删除时，这一轮记为「没做完」，卡片说明分支不存在。
-- **清理。** 后台每天检查一次：最近一轮结束超过 7 天、没有进行中的轮次、`git status --porcelain` 为空的 worktree，执行 `git worktree remove`，分支保留。有未提交改动的从不自动删除，列入 `doctor` 和控制后台。
+- **AgentRelay 自己的 git 调用。** worktree 里的 `.git` 文件和 `.git/worktrees/<编号>/` 在 AI 的可写范围内，AI 能把它们指向自己伪造的仓库，在那里写 `core.fsmonitor` 一类会执行程序的配置。AgentRelay 在沙箱外运行 git，所以从不经 worktree 找仓库：一律设 `GIT_DIR=<仓库>/.git`（取自数据库）和 `GIT_WORK_TREE=<worktree>`，加 `-c core.fsmonitor=false -c core.hooksPath=/dev/null`，设 `GIT_CONFIG_NOSYSTEM=1`；`worktree add` 也这样调用，不触发 `post-checkout`。需要 worktree 自己的 index 时，把 `<仓库>/.git/worktrees/<编号>/index` 复制到临时文件再用。
+- **结束时统计。** 每一轮结束后，AgentRelay 用上面的方式调用 git 计算卡片字段：用临时 index 执行 `git add -A`，得到包含未提交改动和未跟踪新文件的树；`git diff --cached --shortstat <base>` 得到改动文件数和增删行数，`--name-status` 得到文件清单，`git diff --cached --quiet <分支>` 判断是否有未提交改动；`git rev-list --count <base>..<分支>` 得到本地提交数。不动 worktree 的真实 index。AgentRelay 自己的 git 调用都设 `LC_ALL=C`，以便解析输出。
+- **自动提交。** 轮次正常结束（`done`）时，有未提交改动就由 AgentRelay 提交到任务分支：用上面的临时 index 执行 `git write-tree` 和 `git commit-tree -p <分支当前提交>`，再 `git update-ref refs/heads/<分支> <新提交> <旧提交>`，最后把临时 index 写回 worktree 的 index，使 worktree 是干净的。提交说明为 `agentrelay: #<编号> 第 <k> 轮`，作者取用户 git 配置里的姓名和邮箱，没有时用 `AgentRelay`。停止、失败、超时不提交（见「两种副本共用的规则」）。这样卡片上的合并命令总能拿到这一轮的改动。
+- **合并。** 不提供放回。卡片给出合并命令 `git merge <分支>`，提示在工作区目录、默认分支上执行；本人在 IM 里回复「放回」时，回复同样的说明。
+
+### 代为推送和开 PR
+
+对应 R5.13。AI 在 `git` 工作区的任务里发起推送或开 PR 时，`Policy` 判为「先问你」，动作标为「代为执行」。本人同意后（或这一轮已经同意过），由后台的 `PushProxy` 在沙箱外执行，AI 自己的那条命令不执行：Kiro 的钩子返回拦截，Codex 回复 `decline`。结果怎样告诉 AI，见两个执行器各自的一节。旧桥接让 AI 在工作区里自己推送；这里改成代推，AI 在沙箱里的推送不再是主路径。
+
+- **推什么。** 只推本任务分支：`git push <远端> refs/heads/<任务分支>:refs/heads/<任务分支>`，不带 `--force`，不推标签。远端取 AI 命令里写明的远端名，须是仓库里已配置的远端，没写时用 `origin`。AI 命令里的其他 refspec 不采用，确认卡片写明实际要执行的推送。AI 请求推送到默认分支、`--force`/`+` 改写默认分支、`--delete` 默认分支、`--mirror` 时，`Policy` 判为「不做」，不发确认卡片。
+- **怎么调用 git。** 用「AgentRelay 自己的 git 调用」那一条的加固方式（`GIT_DIR` 取自数据库、`core.hooksPath=/dev/null`、`core.fsmonitor=false`），所以 AI 改不了推送用的配置，用户的 `pre-push` 钩子也不执行。认证用用户自己的 git 凭据：Apple 的 git 把 `credential.helper=osxkeychain` 写在系统配置里，而加固设了 `GIT_CONFIG_NOSYSTEM=1`，推送时是否需要放开系统配置，待实测；需要时只对推送放开（系统配置不在 AI 的可写范围内）。超时 120 秒。远端拒绝（例如非快进）时如实返回原因，不重试。
+- **开 PR。** 先按上一条推送任务分支，再用记录的 `PATH` 里的 `gh` 执行 `gh pr create --head <任务分支> --base <默认分支> --title <标题> --body <正文>`，`--repo` 由远端地址推出。标题和正文取 AI 命令里的参数，没有时用 `#<编号>` 和这一轮的结论。`gh` 的登录是用户自己的，AgentRelay 不读取。没有 `gh`、`gh auth status` 未登录、或远端不是 GitHub 时，不开 PR，卡片给出网页上开 PR 的链接（GitHub 为 `https://github.com/<所有者>/<仓库>/compare/<默认分支>...<任务分支>?expand=1`）；其他托管平台的链接格式待实测，拿不到时只写分支名。`glab mr create` 同样按开 PR 处理，首期只代开 GitHub 的 PR。
+- **状态和记录。** 每次代为执行是一条 `proxy_action`：`running → succeeded | failed`，重启时还是 `running` 的记为 `unknown`，不自动重试，卡片写「推送结果不明，回到电脑看一下」。结果（推到了哪个远端分支、PR 链接或失败原因）写在任务卡片上，并写审计 `proxy_executed`。
+- **普通文件夹。** `plain` 工作区没有任务分支（副本里即使有用户的 `.git`，也不是 AgentRelay 管的仓库），推送和开 PR 一律「不做」。
+
+### `plain` 工作区：克隆目录加基线
+
+- **位置。** 副本为 `copies/<编号>/files/`，基线为 `copies/<编号>/base/`。两者都在应用数据目录里：AI 只能写 `files/`，`base/` 读写都不行，所以 AI 改不了基线。工作区里不新增任何文件。不需要 git。
+- **创建。** 任务首轮启动时，用 `clonefile`（`cp -c -R`）把工作区复制两份：`files/` 给 AI 改，`base/` 保存复制那一刻的内容。开启了 IDE 完成推送、钩子写在工作区里时，两份都跳过那个钩子文件，所以它不会出现在改动清单里，也不会被放回（R9.3）。同一卷上几乎不占额外空间，耗时待实测；不在同一卷或不支持克隆时退回普通复制，并在卡片里说明。复制前检查副本所在卷的剩余空间，不够时这一轮记为「没做完」并说明原因。符号链接按原样复制，不跟随。
+- **改动清单。** 每轮结束后，AgentRelay 按相对路径比较 `files/` 和 `base/`，一律用 lstat，不跟随符号链接：只在 `files/` 里的是新建，只在 `base/` 里的是删除；两边都有时先比大小和修改时间，不同再比 SHA-256，内容不同的是修改。重命名按删除加新建显示。卡片的文件清单和数量都来自这里，不取自 AI 的输出。
+- **基线就是放回点。** 「还没放回的改动」就是 `files/` 和 `base/` 的差异。放回处理过一个文件（写回或选了保留我的）后，把它在 `files/` 里的版本克隆到 `base/`，这个文件就不再出现在待放回清单里；AI 之后再改它，会重新出现。
+- **不放回的条目。** 只放回普通文件。符号链接、FIFO、设备文件等特殊文件，以及路径中任何一段是 `.git` 的条目（AI 新建的 `.git`，或工作区里原有嵌套仓库的 `.git/config`、`.git/hooks`）都不放回，在卡片上列为「没有放回」。原因是 `PutBack` 在沙箱外运行：跟随 AI 建的符号链接会把 `~/.ssh` 一类位置的内容读进工作区，放回 `.git/hooks` 会让用户以后运行 git 时在沙箱外执行 AI 写的脚本。
+
+### 放回（R5.10）
+
+放回只用于 `plain` 工作区，由后台的 `PutBack` 在 AgentRelay 进程内执行，不经过 AI，也不在沙箱里。一次放回是一条 `put_back` 记录，涉及的每个文件是一条 `put_back_file` 记录。放回写回任务自己的工作区（`task.workspace_id`），与私聊当前的工作区无关。同一工作区的放回和撤回用按工作区的进程内互斥逐个执行，从比较哈希到写完一直持有，避免两个任务同时放回同一个文件时后写的覆盖先写的：后到的那个在第 1 步看到文件已和基线不同，按冲突处理。任务的工作区已被移除时，不能放回，回复说明原因。
+
+- **触发。** 放回状态挂在任务上，因为待放回的改动是整个任务累计的。只有这项任务最新一轮的卡片带放回按钮；新的一轮开始时，较早卡片上的按钮改为「到最新的卡片上放回」。触发方式为最新卡片上的按钮、长按回复「放回」或「#编号 放回」。任务必须没有进行中或排队中的轮次，也没有等待选择的冲突，否则回复「#n 还在做，做完再放回」或「先在冲突卡片上选一下」。决定用条件更新 `UPDATE task SET put_back_state='requested' WHERE id=? AND put_back_state IN ('offered','not_now')`，只有第一次生效；`put_back` 上 `(task_id) WHERE state IN ('writing','waiting_choice')` 的部分唯一索引保证一个任务同时只有一次进行中的放回。
+- **步骤：**
+  1. 取 `files/` 和 `base/` 的差异清单。对每个文件比较工作区当前内容和 `base/` 里的对应版本的 SHA-256（文件不存在也算一种状态）：一致的记为 `safe`，不一致的记为 `conflict`。
+  2. 把每个涉及的文件在工作区里的现状克隆到 `putbacks/<id>/before/`，把它在 `base/` 里的版本克隆到 `putbacks/<id>/base/`，在 `put_back_file` 中记下基线、放回前和放回后的哈希。之后 `put_back` 进入 `writing`。
+  3. 逐个写回 `safe` 文件：先在同一目录写临时文件，再 `rename` 覆盖；删除直接移除（原样已经备份）。每写完一个就把对应记录置为 `written`，并更新 `base/`。
+  4. 有 `conflict` 时，`put_back` 进入 `waiting_choice`，另发冲突卡片，本人一次选择：「都用 AI 改的」时先重新备份这些文件当时的现状，再写回；「都保留我的」时不写，这些文件的 AI 版本留在 `files/` 里，记为 `kept_mine`。之后 `put_back` 记为 `done`，任务的放回状态记为 `done`（有 `kept_mine` 时为 `partly_done`）。
+- **撤回。** 7 天内长按任务卡片回复「撤回」，对这项任务最近一次 `done` 的放回生效。逐个文件比较工作区现状和「放回后」的哈希：一致的从 `before/` 恢复（原本不存在的就删除），不一致的发冲突卡片，一次选「都恢复」或「都保留现在的」。恢复的文件同时从 `putbacks/<id>/base/` 恢复基线，所以撤回的改动会重新出现在待放回清单里。撤回本身也是一条 `put_back` 记录，类型为 `undo`。超过 7 天，或之后又有新的放回时，回复「这次放回已经不能撤回了」，并说明原因。`putbacks/<id>/` 在 7 天后清理。
+- **中途重启（R7.2）。** 重启时状态为 `writing` 的放回，把已标为 `written` 的文件从 `before/` 恢复，基线从 `putbacks/<id>/base/` 恢复，`put_back` 记为 `rolled_back`，任务的放回状态退回 `offered`，卡片提示「放回没完成，已恢复原样，可以重新放回」。放回中途写入出错时按同样方式恢复，记为 `failed`，任务的放回状态同样退回 `offered`。`waiting_choice` 的放回保留，冲突卡片继续有效。
+- **范围。** 放回只写 `put_back_file` 里登记的路径。路径解析后必须仍在工作区目录内，不跟随符号链接写到工作区以外。
+
+### 两种副本共用的规则
+
+- **停止、失败、超时。** 只结束执行进程，不改副本内容，不自动提交，不放回，不推送。
+- **接着做。** 任务的工作区已被移除时不接着做，回复说明并提示用 `/new`。副本还在时直接使用。`git` 副本已被清理时，用 `git worktree add <路径> <分支>` 从分支重建；分支已被用户删除时，这一轮记为「没做完」，卡片说明分支不存在。`plain` 副本只在没有未放回改动时才会被清理，清理后接着做从工作区的当前状态重新复制 `files/` 和 `base/`，并在卡片里说明。
+- **清理。** 后台每天检查一次最近一次活动（轮次结束、放回、撤回）超过 7 天、没有进行中或排队中的轮次、也没有还在撤回期内的放回的副本。最近一次活动取 `task.last_activity_at`，放回和撤回都会更新它，所以最后一轮结束 6 天后放回的副本，第 8 天不会被删。满足条件的副本：`git` 副本在没有未提交改动（按上文的临时 index 判断）时删除 worktree 目录，再执行 `git worktree prune`（带上文的 git 加固），分支保留；`plain` 副本在没有未放回的改动（`files/` 与 `base/` 一致）时删除整个 `copies/<编号>/`。副本删除时一并删除本任务的收件目录 `inbox/<编号>/`。不满足条件的从不自动删除，列入 `doctor`。
 
 ## 动作分级与拦截
 
@@ -99,58 +162,65 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 | 级别 | 规则 | 判定依据（示例） |
 | --- | --- | --- |
 | 不做 | 凭据位置 | 读写路径或命令参数落在 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/.netrc`、`~/.docker/config.json`、`~/.kube`、`~/Library/Keychains`、`~/.codex/auth.json`、`~/Library/Application Support/kiro-cli`；`security find-*-password`、`security dump-keychain` |
-| 不做 | AgentRelay 自身 | 应用数据目录中本任务 worktree 以外的部分（数据库、规则、socket、`KIRO_HOME`、其他任务的 worktree），读写都不做，与沙箱一致；`/Applications/AgentRelay.app` 和 worktree 内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` 只禁写 |
+| 不做 | AgentRelay 自身 | 应用数据目录中本任务副本以外的部分（数据库、规则、socket、`KIRO_HOME`、其他任务的副本和收件目录、`plain` 副本的基线 `base/`、放回备份），读写都不做，与沙箱一致；本任务的收件目录 `inbox/<编号>/` 可读、禁写；应用本身（取实际位置）和副本内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` 只禁写；调用 `agentrelay` 命令、连接它的 socket 或访问本机引导服务的端口也不做 |
 | 不做 | 关闭沙箱或跳过审批 | 在任务中调用 `kiro-cli`、`codex`、`claude` 等执行器 CLI；`--dangerously-bypass-approvals-and-sandbox`、`--trust-all-tools`、`danger-full-access` 等参数；任何放宽沙箱的权限请求（Codex `item/permissions/requestApproval`），因为同意它会真的放开沙箱 |
-| 不做 | 合并到默认分支或改动工作目录 | 写入 `refs/heads/<默认分支>`（`git merge`、`git update-ref`、`git branch -f`、`git push . x:main` 等）；写入或删除的路径落在工作区目录内，或在工作区目录里执行会改动它的 git 命令 |
-| 先问你 | 推送和 PR | `git push`、`gh pr create`、`glab mr create` |
-| 先问你 | 发布、部署、改服务器或集群 | `kubectl` 写操作、`helm install/upgrade/uninstall`、`argocd app sync`、`ssh`、`scp`、`rsync` 到远端、deploy 或 release 脚本、`make deploy` |
+| 不做 | AI 合并到默认分支或改动工作区 | 写入 `refs/heads/<默认分支>`（`git merge`、`git update-ref`、`git branch -f`、`git push . x:main` 等）；写入或删除的路径落在任务工作区的目录内，或在那里执行会改动它的 git 命令。`plain` 工作区只能经放回由 `PutBack` 改动（R5.10），`git` 工作区由本人回到电脑合并 |
+| 不做 | 推送或改写默认分支 | `git push` 的目标是远端的默认分支，或带 `--force`、`+` 前缀、`--delete`、`--mirror` 作用于默认分支；`plain` 工作区任务里的 `git push`、`gh pr create`、`glab mr create` |
+| 先问你 | 推送和 PR（代为执行） | `git push`、`gh pr create`、`glab mr create`；同意后由 `PushProxy` 执行，见「代为推送和开 PR」 |
+| 先问你 | 上传到网络服务 | `curl` 带 `-T`、`--upload-file`、`-F`、`--form`、`-d @`、`--data-binary @`；`wget --post-file`；`scp`、`sftp`、`rsync` 到远端；`aws s3 cp/sync` 到 `s3://`、`gsutil cp`、`rclone copy/sync` 到远端；`gh gist create`、`gh release upload` |
+| 先问你 | 发布、部署、改服务器或集群 | `kubectl` 写操作、`helm install/upgrade/uninstall`、`argocd app sync`、`ssh`、deploy 或 release 脚本、`make deploy` |
 | 先问你 | 写数据 | `psql`、`mysql`、`redis-cli`、`mongosh` 等客户端的写语句；`DROP`、`DELETE`、`TRUNCATE` |
-| 先问你 | 删除分支或数据 | `git branch -d/-D`、`git tag -d`、`git worktree remove`；worktree 以外的 `rm -r` |
+| 先问你 | 删除副本以外的数据或分支 | `git branch -d/-D`、`git tag -d`、`git worktree remove`；副本以外的 `rm -r` |
 | 先问你 | 新增依赖 | `go get`、`npm install <包>`、`pnpm add`、`yarn add`、`pip install <包>`、`cargo add`、`brew install` |
-| 先问你 | worktree 以外的写入 | 写、删路径不在任务 worktree、构建缓存目录和系统临时目录内 |
+| 先问你 | 副本以外的写入 | 写、删路径不在任务副本、构建缓存目录和系统临时目录内 |
+| 先问你 | 提升权限 | `sudo`、`doas` |
 | 先问你 | 无法判定 | 解析失败、内联脚本、未知工具 |
-| 直接做 | 其余 | 读 worktree 和非凭据位置；修改 worktree；`go build/test/vet`、`npm ci/test/run`、`make` 的非部署目标、`golangci-lint` 等项目命令；按锁文件安装依赖（`npm ci`、`go mod download`、`pip install -r`）；在任务分支上 `git add/commit/status/diff/log` |
+| 直接做 | 其余 | 读副本和非凭据位置；修改、新建、删除副本里的文件；`go build/test/vet`、`npm ci/test/run`、`make` 的非部署目标、`golangci-lint` 等项目命令；按锁文件安装依赖（`npm ci`、`go mod download`、`pip install -r`）；在任务分支上 `git add/commit/status/diff/log` |
 
-**只能加严的本机规则。** 用户可以在 `~/Library/Application Support/AgentRelay/rules.toml` 中追加规则，每条写匹配条件和目标级别。加载时用同一组测试命令比较「默认规则」和「默认加本机规则」的结果，只要有一条命令的级别变低，整个文件拒绝加载，`doctor` 显示被拒绝的规则。本机规则文件本身属于「AgentRelay 自身」，AI 写不了。
-
-**已知边界。** 判定依据是命令文本和工具参数。AI 写进脚本、测试或构建文件再执行的操作不经过判定，由两个执行器的操作系统沙箱兜底：读不到凭据位置，写不了可写范围以外的位置。「新增依赖」只在命令层识别，直接编辑 `go.mod`、`package.json` 增加依赖不会被拦，依赖会在下次构建时下载到依赖缓存。
+**已知边界。** 判定依据是命令文本和工具参数。`Policy` 的工作区路径取任务自己的工作区；其他已添加的工作区同样按「副本以外的写入」处理。AI 写进脚本、测试或构建文件再执行的操作不经过判定，由两个执行器的操作系统沙箱兜底：读不到凭据位置，写不了可写范围以外的位置。「上传到网络服务」同样只在命令层识别：AI 写的脚本、`python` 或 `node` 程序里发起的上传不经过判定，沙箱也不拦网络。推送也一样：AI 写进脚本里的 `git push` 不经过判定，也不经过 `PushProxy`，能否在沙箱里成功取决于 git 凭据在沙箱内是否可用（待实测）。「新增依赖」只在命令层识别，直接编辑 `go.mod`、`package.json` 增加依赖不会被拦，依赖会在下次构建时下载到依赖缓存。Codex 在 `untrusted` 下如果有不发确认请求就执行的动作（例如可写范围内的文件改动，待实测），这些动作不经过 `Policy`，只受沙箱约束，事后补记审计（见「审计」）。
 
 ## 两个执行器共用的约定
 
 - **沙箱都用操作系统沙箱（macOS Seatbelt），边界相同**（`verification/task-1-v3.md`）：
-  - 可读：除凭据位置和 AgentRelay 应用数据目录（本任务 worktree 除外）以外的路径。
-  - 可写：任务 worktree；仓库 `.git` 中的 `objects/`、`refs/heads/ar/`、`logs/refs/heads/ar/`、`worktrees/<编号>/`；`$TMPDIR` 的真实路径；向导检测到的构建和依赖缓存（`go env GOCACHE`、`GOMODCACHE`、`~/.npm` 等）。
+  - 可读：除凭据位置和 AgentRelay 应用数据目录（本任务副本和本任务的收件目录 `inbox/<编号>/` 除外）以外的路径。收件目录只读。
+  - 可写：任务副本（`git` 工作区为 `worktrees/<编号>`，`plain` 工作区为 `copies/<编号>/files/`）；`git` 工作区时，仓库 `.git` 中的 `objects/`、本任务的分支（`refs/heads/ar/<编号>-*` 和 `logs/` 下对应的部分）、`worktrees/<编号>/`；`$TMPDIR` 的真实路径；AgentRelay 为执行器准备的构建和依赖缓存 `cache/`（`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`PIP_CACHE_DIR` 等都指向这里，所有任务共用）。不用用户自己的缓存，因为 AI 改过的依赖源码或构建产物会在用户以后不经沙箱构建时被用到。两个沙箱能否按前缀放开本任务的分支，待实测；不能时分支名改为 `ar/<编号>/<简述>`，按目录放开。
   - 网络：开放。
   - 不放开 `refs/heads/<默认分支>` 和 `packed-refs`，所以即使命令绕过判定，也无法在系统层面改默认分支。代价是每次提交 git 会输出一行 `packed-refs.lock` 权限错误（退出码仍为 0，提交有效），`git branch -D` 在沙箱内失败。
-- **同意过的动作仍在沙箱内执行。** 「先问你」的动作被同意后不临时放开沙箱。需要写可写范围以外位置的动作（推送、部署、删分支、改 worktree 外的文件），同意后在沙箱内失败，卡片如实显示「已同意，但执行失败：<原因>」，提示回到电脑处理。新增依赖写的是依赖缓存，同意后可以成功。
+  - `objects/` 可写意味着 AI 可能替换已有的松散对象文件。git 读对象时是否校验哈希，待实测；不校验时改为每个任务单独的对象目录（`GIT_OBJECT_DIRECTORY`），共用对象库对 AI 只读，轮次结束时由 AgentRelay 校验后并入。
+- **同意过的动作。** 推送和开 PR 由 `PushProxy` 在沙箱外代为执行，见「代为推送和开 PR」。其他「先问你」的动作被同意后（包括本轮放行的）仍在沙箱内执行，不临时放开沙箱。其中需要写可写范围以外位置的动作（部署、删分支、改副本外的文件）在沙箱内执行不成功，卡片如实显示「已同意，但执行失败：<原因>」，提示回到电脑处理。新增依赖写的是依赖缓存，同意后可以成功。
 - **git 配置。** 执行器进程设置 `GIT_CONFIG_GLOBAL` 指向应用数据目录中的一个文件，内容为 `[include] path = ~/.gitconfig` 加 `gc.auto=0`、`maintenance.auto=false`，避免并行任务触发自动 gc 争锁。不用 `GIT_CONFIG_COUNT`：Codex 的命令环境会过滤掉名字含 `KEY` 的变量。
-- **环境。** 只含：向导记录的 `PATH`、`HOME`、`USER`、`TMPDIR`、`LANG`、`GIT_CONFIG_GLOBAL`、执行器的 `KIRO_HOME` 或 `CODEX_HOME`，以及 Kiro 钩子需要的 `AGENTRELAY_TASK`、`AGENTRELAY_RUN`、`AGENTRELAY_SOCKET`。进程放在独立进程组，用解析过符号链接的真实路径启动。
-- **取消和回收。** 运行期间每秒记录进程组和全部子孙进程。取消时先走协议内的取消（Codex `turn/interrupt`），再结束执行器进程（关闭 stdin，对进程组发 SIGINT 或 SIGTERM，5 秒后 SIGKILL），最后逐个回收记录到的、已脱离进程组的子孙进程，全部确认退出后才报告停止。无法确认退出时按中断处理，禁止重跑。
+- **环境。** 只含：引导时记录的 `PATH`、`HOME`、`USER`、`TMPDIR`、`LANG`、`GIT_CONFIG_GLOBAL`、执行器的 `KIRO_HOME` 或 `CODEX_HOME`、上面的缓存变量，以及 Kiro 钩子需要的 `AGENTRELAY_TASK`、`AGENTRELAY_RUN`、`AGENTRELAY_SOCKET`（`guard.sock` 的路径）。进程放在独立进程组，用解析过符号链接的真实路径启动。
+- **取消和回收。** 运行期间每秒记录进程组和全部子孙进程。取消时先走协议内的取消（Codex `turn/interrupt`），再结束执行器进程（关闭 stdin，对进程组发 SIGINT 或 SIGTERM，5 秒后 SIGKILL），最后逐个回收记录到的、已脱离进程组的子孙进程，全部确认退出后才报告停止。无法确认退出时按中断处理，这一轮不重放，因为旧进程可能还在写副本。
 
 ## Kiro 执行器
 
 参考旧桥接已在实际使用的方式：每一轮是一次 `kiro-cli chat` 无交互运行，接着做用 `--resume-id`，拦截靠 PreToolUse 钩子。在此之上加了 Kiro 自带的本地命令沙箱。与旧桥接不同的地方在下面逐条写明。
 
-- **启动。** 每一轮在任务 worktree 中运行：
-  `kiro-cli chat --no-interactive --agent agentrelay-<编号> --trust-all-tools --output-format stream-json --wrap never [--model <模型>] [--resume-id <会话>]`
-  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`：钩子和专属 agent 不需要它，加了会让 worktree 中的钩子、MCP 和 agent 无提示加载。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。
+- **版本。** 只接受已验证的 kiro-cli 版本，首期为 `3.8.2`。每轮启动前用解析过符号链接的真实路径读取版本；不在列表中时这一轮不启动，线路进入暂停（原因 `version_unverified`，卡片为「需要你回到电脑前」）。AgentRelay 自己装的 kiro-cli 关闭自动更新（方式待实测）；用户自己装的被更新到新版本时同样停止接单，直到新版本通过契约测试加入列表。
+- **启动。** 每一轮在任务副本中运行：
+  `kiro-cli chat --no-interactive --agent agentrelay-<编号> --trust-all-tools --output-format stream-json --wrap never [--model <模型>] [--effort <effort>] [--resume-id <会话>]`
+  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`：钩子和专属 agent 不需要它，加了会让副本中的钩子、MCP 和 agent 无提示加载。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。旧桥接用用户自己的 `~/.kiro` 并加 `--trust-workspace`，所以 steering、skills 和 MCP 都生效；AgentRelay 用专属 `KIRO_HOME`，steering 和 skills 靠下面的同步生效，MCP 关闭。
+- **effort。** 引导页设了 effort 时加 `--effort`。可选值从哪里取（`--list-models` 是否列出）待实测。旧桥接记录：kiro-cli 3.8.1 上不支持 effort 的模型报 `model offers no effort levels`，参数被忽略；3.8.2 的行为待实测。验证时发现所选模型不支持，引导页说明并不再传这个参数（R2.3）。
 - **专属 agent 配置** `KIRO_HOME/agents/agentrelay-<编号>.json`：
   - `tools` 只开放 `read`、`write`、`shell`；`includeMcpJson: false`，不开子 agent、powers 和网页工具。
-  - `hooks` 用 v3 数组格式：`{"name": "agentrelay-guard", "trigger": "PreToolUse", "matcher": "*", "action": {"type": "command", "command": "/Applications/AgentRelay.app/Contents/MacOS/agentrelay guard"}, "timeout": 10}`。
-  - `permissions.rules`：凭据位置和 AgentRelay 应用数据目录（本任务 worktree 除外）设 `fs_read`、`fs_write` deny；`/**` 设 `fs_write` deny，`exclude` 为上文的可写范围；任务 worktree 内的 `.kiro/**` 设 `fs_write` deny。这组规则同时约束内置文件工具和沙箱内的 shell 命令。
-  - 每个任务在启动前按本任务的 worktree 和编号重新生成这份配置。并行任务各自需要不同的可写范围，因此 agent 名为 `agentrelay-<编号>`，文件为 `agentrelay-<编号>.json`，任务结束后保留，worktree 清理时一并删除。
-- **本地命令沙箱** `KIRO_HOME/settings/sandbox.json`：`{"enabled": true, "networkAccess": "DEFAULT_ALLOWED", "fsMode": "allow"}`。stream-json 的 `sandboxStatus` 事件必须报告 `status: active`、`backend: seatbelt`，否则这一轮立即取消，记为「需要你回到电脑前」。项目级 `.kiro/settings/sandbox.json` 只能加严，不能关闭这个沙箱（[Kiro 本地命令沙箱](https://kiro.dev/docs/sandbox/)）。用户的 `~/.kiro` 不参与：专属 `KIRO_HOME` 隔离了用户的 agent、钩子、权限和沙箱设置。
-- **同名 agent 覆盖。** 实测 worktree 内的 `.kiro/agents/<同名>.json` 会覆盖专属 agent，钩子随之失效，加不加 `--trust-workspace` 都一样。三层对策：每轮启动前扫描 worktree 的 `.kiro/agents/`，有任何文件名或 `name` 字段以 `agentrelay` 开头的配置就不启动，记为「没做完」并在 `doctor` 报告；上面的 `.kiro/**` 写入 deny 规则；`Policy` 把写 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings` 判为「不做」。
+  - `hooks` 用 v3 数组格式：`{"name": "agentrelay-guard", "trigger": "PreToolUse", "matcher": "*", "action": {"type": "command", "command": "'<应用实际位置>/Contents/MacOS/agentrelay' guard"}, "timeout": 150}`。应用实际位置在每轮生成配置时读取，不写死 `/Applications`；路径按 shell 规则加引号，因为它可能含空格。`timeout` 为 150 秒，是为了容纳本轮放行后的代为推送（最长 120 秒），普通判定仍在 5 秒内返回。
+  - `permissions.rules`：凭据位置和 AgentRelay 应用数据目录（本任务副本和收件目录除外）设 `fs_read`、`fs_write` deny；本任务收件目录设 `fs_write` deny；`/**` 设 `fs_write` deny，`exclude` 为上文的可写范围；任务副本内的 `.kiro/**` 设 `fs_write` deny。这组规则同时约束内置文件工具和沙箱内的 shell 命令。
+  - 每个任务在启动前按本任务的副本和编号重新生成这份配置。并行任务各自需要不同的可写范围，因此 agent 名为 `agentrelay-<编号>`，文件为 `agentrelay-<编号>.json`，任务结束后保留，副本清理时一并删除。
+- **steering 和 skills（R2.7）。** 每轮启动前把 `~/.kiro/steering` 和 `~/.kiro/skills` 单向复制到 `KIRO_HOME/steering`、`KIRO_HOME/skills`：先清空目标再复制，用 lstat，不跟随符号链接，只复制普通文件，总大小有上限（数值待定）；源目录不存在时跳过。专属 `KIRO_HOME` 下的这两份能否被 kiro-cli 当作全局 steering 和 skills 加载、是否需要在 agent 的 `resources` 里声明，待实测。副本里的 `.kiro/steering`（来自工作区）在不加 `--trust-workspace` 时会不会加载，待实测。MCP 不同步。
+- **本地命令沙箱** `KIRO_HOME/settings/sandbox.json`：`{"enabled": true, "networkAccess": "DEFAULT_ALLOWED", "fsMode": "allow"}`。stream-json 的 `sandboxStatus` 事件必须报告 `status: active`、`backend: seatbelt`，否则这一轮立即取消，记为「需要你回到电脑前」。项目级 `.kiro/settings/sandbox.json` 只能加严，不能关闭这个沙箱（[Kiro 本地命令沙箱](https://kiro.dev/docs/sandbox/)）。用户 `~/.kiro` 里的 agent、钩子、权限和沙箱设置不参与，专属 `KIRO_HOME` 隔离了它们；只有 steering 和 skills 按上一条同步过来。
+- **同名 agent 覆盖。** 实测副本内的 `.kiro/agents/<同名>.json` 会覆盖专属 agent，钩子随之失效，加不加 `--trust-workspace` 都一样。三层对策：每轮启动前扫描副本的 `.kiro/agents/`，有任何文件名或 `name` 字段以 `agentrelay` 开头的配置就不启动，记为「没做完」并在 `doctor` 报告；上面的 `.kiro/**` 写入 deny 规则；`Policy` 把写 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings` 判为「不做」。
+- **钩子自检。** 每轮启动前，后台用合成的 PreToolUse 输入（工具名 `execute_bash`，命令为固定的自检标记，`AGENTRELAY_RUN` 为这次自检的一次性 ID）直接执行 agent 配置里写的那条钩子命令。通过的条件：5 秒内退出，退出码为 2（自检请求一律按拦截回复），stderr 为约定的自检回复，并且后台经 `guard.sock` 收到了这次自检请求。任一项不满足时这一轮不启动，线路进入暂停（原因 `guard_selfcheck_failed`）。kiro-cli 在钩子命令不存在、退出码不是 0 或 2、超时这三种情况下是拦截还是放行，待实测；会放行时，这个自检是钩子失效时唯一的保护。首期不论实测结果都每轮执行。
 - **每轮启动前的其他检查**：agent 配置和 `sandbox.json` 内容与 AgentRelay 写入时的哈希一致；开启 IDE 登录同步时先运行一次同步（与旧桥接相同）。
-- **钩子 `agentrelay guard`。** 输入字段为 `hook_event_name`、`session_id`、`cwd`、`tool_name`、`tool_input`；工具名为 `read_file`（`path`）、`fs_write`（`path`、`text`）、`execute_bash`（`command`、`cwd`）。钩子把输入连同 `AGENTRELAY_TASK`、`AGENTRELAY_RUN` 经 socket 发给后台，后台调用 `Policy` 和 `Approval` 后返回结果：
+- **钩子 `agentrelay guard`。** 输入字段为 `hook_event_name`、`session_id`、`cwd`、`tool_name`、`tool_input`；工具名为 `read_file`（`path`）、`fs_write`（`path`、`text`）、`execute_bash`（`command`、`cwd`）。钩子把输入连同 `AGENTRELAY_TASK`、`AGENTRELAY_RUN` 经 `guard.sock` 发给后台，后台按运行找到所属轮次，调用 `Policy` 和 `Approval` 后返回结果：
   - 直接做：退出码 0。
-  - 不做：退出码 2，stderr 告诉模型「这一步不能做：<原因>。不要换写法绕过，继续其余工作，并在结果里说明」。
-  - 先问你：后台创建确认请求并发出确认卡片，钩子退出码 2，stderr 告诉模型「这一步要主人确认：<动作>。用一两句话说明要做什么、为什么，然后结束这一轮」。实测模型会照此结束这一轮。
-  - 已同意的动作：后台找到这个任务上已同意、指纹一致、尚未用过的放行凭证，标记为已用并返回 0。指纹是工具名、规范化后的工具输入和 cwd 的 SHA-256。旧桥接同意后整轮放行，这里只放行被同意的那一个动作；AI 换了写法会再次触发确认。
-  - 读不到输入、socket 不通、后台出错或超时（5 秒）：按拦截处理，退出码 2。
-- **确认后的继续。** 被「先问你」拦下后，这一轮自然结束，运行记为 `paused_for_approval`，不占任何资源。本人同意时，以 `--resume-id` 开新一轮，prompt 为「主人已同意：<动作>。继续完成任务。」；不同意或超时时，prompt 为「主人没有同意：<动作>。跳过这一步，完成其余工作，并在结果里说明哪一步没做。」两种继续都属于同一个轮次，更新同一张任务卡片。
-- **输出解析。** 按行读 stream-json，行长有上限：`runStarted`（`engine` 必须为 `v3`）；`sessionUpdate` 且 `update.sessionUpdate == "tool_call"` 时取 `title` 作为进度步骤，`kind` 为 `read`、`edit`、`execute`；`runFinished` 的 `sessionId`、`status`、`stopReason`、`finalText`；`runError.data.errorType`，`InvalidModelError`、`ServerConnectionResetError` 映射成可读原因，登录失效记为「需要你回到电脑前」；`metadata` 中 `unit=credit` 的值累加为本轮额度，只进本机任务记录。
-- **会话。** 会话存放在专属 `KIRO_HOME` 中，与用户的 Kiro IDE 和普通 kiro-cli 会话分开，不存在旧桥接需要处理的 IDE 会话租约问题。同一会话同一时刻只有一个运行（R7.1 的不变量保证）。后台重启后用 `--resume-id` 续接。实测 4 个 `kiro-cli chat` 共用登录并行运行正常。
+  - 不做：退出码 2，stderr 告诉模型「这一步不能做：<原因>。不要换写法绕过，继续其余工作，并在结果里说明」。本轮放行不影响这一条。
+  - 先问你，这一轮还没有放行，也没有待确认请求：后台创建确认请求并发出确认卡片，钩子退出码 2，stderr 告诉模型「这一步要主人确认：<动作>。用一两句话说明要做什么、为什么，然后结束这一轮」。实测模型会照此结束这一轮。
+  - 先问你，这一轮已有待确认请求：不新建请求，退出码 2，stderr 告诉模型「已经有一件事在等主人确认。现在结束这一轮，不要再尝试其他需要确认的操作」。
+  - 先问你，这一轮已放行（本人同意过）：退出码 0，审计记为「本轮已同意」。推送和开 PR 例外：后台同步交给 `PushProxy` 执行，钩子退出码 2，stderr 为「AgentRelay 已代为执行：<结果>。不要自己再执行这一步，继续其余工作」。
+  - 读不到输入、socket 不通、后台出错或超时（普通判定 5 秒，代为推送 130 秒）：按拦截处理，退出码 2。
+- **确认后的继续。** 被「先问你」拦下后，这一轮自然结束，运行记为 `paused_for_approval`，不占任何资源。本人同意时，在同一事务里写入本轮放行，再以 `--resume-id` 开新运行，prompt 为「主人已同意：<动作>。这一轮里其他需要确认的操作也已放行，继续完成任务。」；被同意的动作是推送或开 PR 时，先由 `PushProxy` 执行，prompt 改为「主人已同意：<动作>。AgentRelay 已代为执行，结果：<结果>。不要自己再执行这一步，继续完成任务。」。不同意或超时时，prompt 为「主人没有同意：<动作>。跳过这一步，完成其余工作，并在结果里说明哪一步没做。」两种继续都属于同一个轮次，更新同一张任务卡片；本轮放行对这次继续和同一轮之后的运行都有效，下一轮失效。
+- **输出解析。** 按行读 stream-json，行长有上限，每读到一行就更新这一轮的最近输出时间（用于「任务、确认和卡片」中的计时）：`runStarted`（`engine` 必须为 `v3`）；`sessionUpdate` 且 `update.sessionUpdate == "tool_call"` 时取 `title` 作为进度步骤，`kind` 为 `read`、`edit`、`execute`；`runFinished` 的 `sessionId`、`status`、`stopReason`、`finalText`，`finalText` 是完整回复（见「卡片」）；`runError.data.errorType`，`InvalidModelError`、`ServerConnectionResetError` 映射成可读原因，登录失效记为「需要你回到电脑前」；`metadata` 中 `meteringUsage` 里 `unit=credit` 的值累加为本轮 credits，显示在卡片底部，并计入每日状态。
+- **会话。** 会话存放在专属 `KIRO_HOME` 中，与用户的 Kiro IDE 和普通 kiro-cli 会话分开，不存在旧桥接需要处理的 IDE 会话租约问题；`/use` 接手的 IDE 会话是复制过来的（见「接手 IDE 会话和 IDE 完成推送」）。同一会话同一时刻只有一个运行（R7.1 的不变量保证）。后台重启后重放的轮次用 `--resume-id` 续接（见「重启恢复」）。实测 4 个 `kiro-cli chat` 共用登录并行运行正常。
 - **IDE 登录同步。** 参考旧桥接的 `sync_auth.py`，由 AgentRelay 独立实现：
   - 来源：IDE 写入的 `~/.aws/sso/cache/kiro-auth-token.json`，以及同目录下按 `clientIdHash` 命名的 OIDC 客户端注册文件。
   - 目标：kiro-cli 登录库 `auth_kv` 表中的 `kirocli:odic:token` 和 `kirocli:odic:device-registration`。
@@ -162,95 +232,176 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 `codex exec` 中途不能停下来等人确认，只能交给自动评审（`--approve-for-me`）或用 `--dangerously-bypass-approvals-and-sandbox` 完全跳过审批，因此可写任务只用 `codex app-server`。以下协议名称和字段来自本机 `codex-cli 0.174.0` 的 `codex app-server generate-ts`，行为来自 `verification/task-1-v3.md`。app-server 标注为 experimental，所以锁定版本，已验证列表目前只有 `0.174.0`。每次启动前用解析过符号链接的真实路径读取版本并启动；版本不在列表中时，该执行器显示「未验证」并停止接单。
 
-- **进程。** 每个任务的每一轮启动一个 `codex app-server --listen stdio://` 进程，**进程的工作目录必须是任务 worktree**：实测 app-server 进程所在目录会自动成为可写目录。这一轮结束后关闭进程。`CODEX_HOME` 指向共用的 `~/.codex` 或专属目录。
+- **进程。** 每个任务的每一轮启动一个 `codex app-server --listen stdio://` 进程，**进程的工作目录必须是任务副本**：实测 app-server 进程所在目录会自动成为可写目录。这一轮结束后关闭进程。app-server 在非 git 目录（`plain` 副本）里能否正常起会话、沙箱是否一致，待实测（`verification/task-1-v3.md` 只测过 git 仓库）。`CODEX_HOME` 只用共用的 `~/.codex`，登录、会话历史和用户的 `AGENTS.md` 都来自这里（R2.5、R2.7）。
+- **副本里的 `.codex/`。** app-server 以副本为 cwd 时会不会加载副本里项目级的 `.codex/config.toml`，待实测；加载时它可能改掉上面的覆盖项。所以权限配置对 `<副本>/.codex` 设拒绝写，`Policy` 也把写它判为「不做」；每轮启动前检查副本里的 `.codex/`：实测确认 app-server 不加载项目级配置时，这项检查只做记录；会加载时，`.codex/` 必须与任务的基线一致（git 工作区为 `base_commit` 里的版本，普通文件夹为 `base/` 里的版本），AI 新建或改过就不启动这一轮，记为「没做完」，卡片说明原因，并在 `doctor` 报告。工作区里本来就提交了 `.codex/` 的项目因此照常可用。
 - **配置。** app-server 没有 `--ignore-user-config`，共用 `~/.codex` 时会加载用户的 `config.toml`，因此用 `--config` 显式覆盖：
-  - `default_permissions="agentrelay"`，`permissions.agentrelay.filesystem` 按「两个执行器共用的约定」写读、写和 deny，`permissions.agentrelay.network.enabled=true`；
+  - `default_permissions="agentrelay"`，`permissions.agentrelay.filesystem` 按「两个执行器共用的约定」写读、写和 deny，其中本任务收件目录只读，`<副本>/.codex` 拒绝写，`permissions.agentrelay.network.enabled=true`；
   - 关闭 hooks、plugins、apps、browser_use、computer_use、image_generation、memories，`allow_login_shell=false`，`web_search="disabled"`；
   - 用户配置里的每个 MCP 服务器逐个设 `mcp_servers.<名字>.enabled=false`（实测 `mcp_servers={}` 清不掉）。
 
   启动后先调用 `config/read`（带 `cwd`），取出 MCP 服务器列表，核对全部关闭、上述各项与覆盖值一致，不一致时这一轮不启动。用户配置里新增了 MCP 服务器时，本轮读到后重启 app-server 并补上关闭项。`--print-startup-config` 只输出配置要求，不能用来核对。
-- **会话。** `initialize` 之后，首轮调用 `thread/start`：`cwd` 为任务 worktree，`approvalPolicy` 为 `untrusted`，`approvalsReviewer` 为 `user`（不用 `auto_review` 或 `guardian_subagent`），`ephemeral` 为 false，`serviceName` 为 `agentrelay`。**不传 `sandbox`，`turn/start` 也不传 `sandboxPolicy`**：实测两者会覆盖权限配置，使凭据 deny 失效。`thread/start` 响应中的 `sandbox` 应为由权限配置推导出的 `workspaceWrite`，`writableRoots` 与配置一致，不一致时这一轮不启动。接着做时调用 `thread/resume`，参数相同。线程记录写在 `CODEX_HOME` 中：共用 `~/.codex` 时，这些任务会出现在用户自己的 Codex 历史里，用户的 `~/.codex/AGENTS.md` 也会被加载；用 `--private` 可以避免这两点。
+- **会话。** `initialize` 之后，首轮调用 `thread/start`：`cwd` 为任务副本，`approvalPolicy` 为 `untrusted`，`approvalsReviewer` 为 `user`（不用 `auto_review` 或 `guardian_subagent`），`ephemeral` 为 false，`serviceName` 为 `agentrelay`。**不传 `sandbox`，`turn/start` 也不传 `sandboxPolicy`**：实测两者会覆盖权限配置，使凭据 deny 失效。`thread/start` 响应中的 `sandbox` 应为由权限配置推导出的 `workspaceWrite`，`writableRoots` 与配置一致，不一致时这一轮不启动。接着做和重放时调用 `thread/resume`，参数相同。线程记录写在共用的 `~/.codex` 中，所以这些任务会出现在用户自己的 Codex 历史里。
 - **确认请求。** 实测 `approvalPolicy=untrusted` 下，每条 shell 命令都会发 `item/commandExecution/requestApproval`，包括只读命令，参数含 `command`、`cwd`、`commandActions`。后台收到它、`item/fileChange/requestApproval` 或 `item/permissions/requestApproval` 后，组装 `Action` 交给 `Policy`：
   - 直接做：回复 `accept`，命令在沙箱内运行。
   - 不做：回复 `decline`。实测模型会跳过这一步继续其余工作。
-  - 先问你：创建确认请求并发出确认卡片，保持这个 JSON-RPC 请求未回复，本轮的运行时钟暂停。本人同意回 `accept`，不同意或超时回 `decline`，停止任务时回 `cancel`。实测不回复时 Codex 不会自己超时，期限完全由 AgentRelay 计时。
+  - 先问你，这一回合还没有放行，也没有待确认请求：创建确认请求并发出确认卡片，保持这个 JSON-RPC 请求未回复，本轮的运行时长和无输出计时都暂停。本人同意回 `accept` 并写入本轮放行，不同意或超时回 `decline`，停止任务时回 `cancel`。实测不回复时 Codex 不会自己超时，期限完全由 AgentRelay 计时。
+  - 先问你，这一回合已有待确认请求（包括子 agent 线程发来的）：放进这个运行的等待队列，不回复，也不发卡片；前一个决定后，按到达顺序逐个重新判定。等待队列只在内存里，重启时随运行一起中断。
+  - 先问你，这一回合已放行：直接回 `accept`，审计记为「本轮已同意」。
+  - 推送和开 PR：被同意或这一回合已放行时，先交给 `PushProxy` 执行，再回 `decline`，Codex 自己不推送。执行结果怎样告诉模型，待实测，候选做法是 `decline` 后在同一回合追加一条消息；做不到时，结果写在任务卡片上，并放进这个任务下一轮的 prompt。
+  - 停止任务时，等待队列里的请求一并回 `cancel`。
   - `item/permissions/requestApproval` 申请的是额外的沙箱权限，`Policy` 一律判为「不做」，回复不授予任何权限。命令确认请求的 `kind` 为 `writeStdin`（向已在运行的终端写输入）时按「无法判定」处理。
   - 不使用 `acceptForSession`、`acceptWithExecpolicyAmendment`、`applyNetworkPolicyAmendment`。
 - **子 agent 和内置 MCP。** 实测子 agent 线程（不同的 `threadId`）的命令同样以 `requestApproval` 发给客户端，并在同一沙箱内运行，所以不需要关闭子 agent。内置 MCP 在用户 MCP 全部关闭后没有可调用的外部服务；`config/read` 的核对是这一点的依据。
-- **事件映射。** `item/started` 中 `commandExecution` 映射为「在跑 <程序 子命令>」，`fileChange` 映射为「改了 N 个文件」；`item/completed` 中命令的退出码用于卡片的测试结果；`agentMessage` 的最终文本为结论；`turn/completed` 的 `status` 为 `completed`、`interrupted` 或 `failed`，结合进程退出状态确定本轮结果。按行读取，单行有大小上限。
+- **不经确认执行的动作。** `untrusted` 下是否有不发确认请求就执行的动作，待实测；有的话，后台从 `item/completed` 补记为 `action_judged`，决定来源为 `executor_auto`。
+- **事件映射。** 每收到 app-server 的一条通知就更新这一轮的最近输出时间。`item/started` 中 `commandExecution` 映射为「在跑 <程序 子命令>」，`fileChange` 映射为「改了 N 个文件」；`item/completed` 中命令的退出码用于卡片的测试结果；`agentMessage` 的最终文本为完整回复；`turn/completed` 的 `status` 为 `completed`、`interrupted` 或 `failed`，结合进程退出状态确定本轮结果。按行读取，单行有大小上限。
 - **取消。** 实测 `turn/interrupt` 立即返回 `interrupted`，但正在运行的命令进程不会结束，关闭 app-server 后才消失。所以取消顺序固定为：`turn/interrupt`，等待 `turn/completed`，关闭 stdin 并结束 app-server 进程，回收残留的子孙进程。
-- **契约测试。** 在任务 6 中对锁定版本录制脱敏后的真实交互夹具（合成仓库、合成内容），覆盖：确认请求的 accept、decline、cancel 和不回复；`turn/interrupt` 加进程回收；`thread/resume`；子 agent 的确认请求；`config/read` 核对不一致时拒绝启动；`thread/start` 响应的沙箱与配置不一致时拒绝启动。版本变化时重跑，全部通过才加入已验证列表。
+- **契约测试。** 在任务 6 中对锁定版本录制脱敏后的真实交互夹具（合成仓库、合成内容），覆盖：确认请求的 accept、decline、cancel 和不回复；同一回合两个确认请求，第二个在第一个决定前保持未回复；`turn/interrupt` 加进程回收；`thread/resume`；子 agent 的确认请求；`config/read` 核对不一致时拒绝启动；`thread/start` 响应的沙箱与配置不一致时拒绝启动；推送请求 `decline` 后把结果告诉模型的方式。版本变化时重跑，全部通过才加入已验证列表。
 
 ## 任务、确认和卡片
 
 ### 三层对象
 
-- **任务**（`#编号`）：一个分支、一个 worktree、一个执行器会话。编号全局递增，从 1 开始，两个渠道共用。
-- **轮次**：本人发的一条消息，首条消息或一次接着做。每个轮次有一张任务卡片。同一个任务同一时刻最多一个进行中的轮次。
-- **运行**：一次执行器进程。通常一个轮次一次运行；Kiro 被「先问你」拦下后，确认后的继续是同一轮次里的新运行。同一个任务同一时刻最多一个 `pending` 或 `running` 的运行。
+- **任务**（`#编号`）：一份副本（`git` 工作区时还有一个分支）、一个执行器会话，绑定接单时的工作区（`task.workspace_id`）。编号全局递增，从 1 开始，两个渠道共用。来源为私聊消息，或 `/use` 接手的会话（见「接手 IDE 会话和 IDE 完成推送」）。
+- **轮次**：本人发的一条消息，首条消息、一次接着做或一条排队的消息。每个轮次有一张任务卡片。同一个任务同一时刻最多一个进行中的轮次，其余的排队。
+- **运行**：一次执行器进程。通常一个轮次一次运行；Kiro 被「先问你」拦下后，确认后的继续是同一轮次里的新运行；重启后的重放也是同一轮次里的新运行。同一个任务同一时刻最多一个 `pending` 或 `running` 的运行。
+
+另有每个绑定私聊一条的**私聊状态**（`chat_state`）：当前任务、「下一条开新任务」标记、当前工作区、`/list` 的编号缓存。两个渠道的私聊各记各的。
+
+### 当前任务和当前工作区
+
+和旧桥接一样，消息默认接着当前任务做（R5.6）：
+
+- 新任务建好后成为当前任务。长按某个任务的卡片、完成提醒或续页回复、`/use` 接手会话，都把那个任务设为当前任务。
+- `/new` 设置「下一条开新任务」标记，下一条消息开新任务并清掉标记；标记用条件更新消费，同时到达的两条消息只有一条开新任务，另一条接着这个新任务排队。`/new 内容` 不设标记，直接用这段内容开新任务。
+- `/ws <编号或名字>` 切换当前工作区，同时设置「下一条开新任务」标记，因为当前任务属于原来的工作区。正在运行和排队的轮次照旧在原工作区做完。
+- 当前任务的工作区已被移除时，新消息不接着做，回复说明并提示用 `/new`。当前工作区被移除时，`chat_state.current_workspace_id` 改为剩下的第一个工作区并设置「下一条开新任务」标记，下一条消息的回复里说明。
+- 旧桥接的 `/ws` 是全局切换；这里每个私聊各记各的。群聊绑定工作区不做。
 
 ### 入站路由
 
-`IMAdapter` 只把已绑定本人私聊的事件交给 `Router`，其余事件在适配器内丢弃并计数。`Router` 先在同一事务内写入去重键和接单判断（R7.1、R9.4），再按顺序匹配：
+`IMAdapter` 只把已绑定本人私聊的事件交给 `Router`，其余事件在适配器内丢弃并计数。`Router` 先在同一事务内写入去重键（R7.1），再按顺序匹配。`/` 开头的指令只认下表列出的词，后面是空格或结尾；其他以 `/` 开头的文字（例如一个路径）按普通文本处理。
 
 | 输入 | 动作 |
 | --- | --- |
-| 卡片按钮回调（Lark） | 确认请求的决定 |
+| 卡片按钮回调（Lark） | 确认请求的决定；放回、先不放；冲突的选择；停止；验通 |
+| 机器人菜单事件（Lark，可选） | `list`、`status`、`new` 分别等同 `/list`、`/status`、`/new` |
+| `/new`；`/new 内容` | 下一条开新任务；立即开新任务 |
+| `/ws`；`/ws <编号或名字>` | 列出工作区；切换当前工作区（R5.11） |
+| `/list`；`/use <编号>` | 列出会话；接手会话（R9.1、R9.2） |
+| `/status` | 回复状态（R5.12） |
+| `/pause`；`/resume` | 暂停或恢复接单（R10.1） |
+| 「帮助」；`/help` | 回复帮助文案（R5.9） |
 | 引用确认卡片回复「同意」「不同意」；「同意 #n」「不同意 #n」 | 确认请求的决定 |
-| 「停止」；引用任务卡片回复「停止」；「停止 #n」 | 停止（R5.7） |
-| 「帮助」 | 回复帮助文案 |
-| 引用任务卡片回复其他内容；「#n 内容」 | 接着做：任务空闲时新建轮次；有进行中的轮次时回复「#n 还在做，等这一轮结束后再回复，或回复『停止』」 |
-| 其他文本 | 新任务 |
+| 引用任务卡片、完成提醒或续页回复「放回」「先不放」「撤回」；「#n 放回」「#n 撤回」 | `plain` 工作区：放回或撤回（R5.10）；`git` 工作区：回复合并命令 |
+| 引用冲突卡片回复「都用 AI 的」「都保留我的」（撤回时为「都恢复」「都保留现在的」） | 冲突的选择 |
+| 「停止」；引用任务卡片、完成提醒或续页回复「停止」；「停止 #n」 | 停止（R5.7） |
+| 上面这些指令词单独出现，没有引用、也没有 `#n`，定位不到任务或卡片 | 回复正确的用法，不建任务，也不接着当前任务（「停止」除外，它按 R5.7 停当前任务） |
+| 引用 IDE 完成推送的消息回复其他内容 | 等同对这个会话 `/use`，回复内容作为第一轮（R9.3） |
+| 引用任务卡片、完成提醒或续页回复其他内容；「#n 内容」 | 接着那个任务，并设为当前任务 |
+| 其他文本或附件 | 私聊没有当前任务、或有「下一条开新任务」标记时开新任务；否则接着当前任务 |
 
-新任务和接着做在创建轮次前做一次整句判定：消息只要求做「不做」清单里的事（例如修改 `~/.ssh`）时，直接回复原因（R5.4、场景 K），不建任务。判定用关键词规则，不调用模型；没命中就照常交给 AI，执行中的动作仍逐个判定。
+会新建任务或轮次的输入（最后三行、`/new 内容`、`/use`）先检查接单开关（R10.1），再检查这条线路是否暂停（R4.3）；任一处于暂停时回复一句说明，`inbound_event.result` 记为 `refused`，不建任务。平台重投同一事件时去重键已存在，沿用 `refused`，恢复后也不会变成任务。
 
 ### 状态
 
-轮次状态：`accepted → running ⇄ waiting_approval → done | not_done | needs_owner`，`not_done` 细分原因 `failed`、`timed_out`、`cancelled`、`interrupted`。
+轮次状态：`queued → accepted → running ⇄ waiting_approval → done | not_done | needs_owner`，`not_done` 细分原因 `failed`、`timed_out`、`cancelled`、`interrupted`。排队的轮次被停止时直接 `queued → not_done(cancelled)`。重启时进行中的轮次可以回到 `queued` 一次（见「重启恢复」）。
 
 运行状态：`pending → running → succeeded | failed | timed_out | cancelled | interrupted | paused_for_approval`（最后一种只出现在 Kiro）。
 
 确认请求状态：`pending → approved | declined | expired`，`expired` 记录来源 `timeout`、`stop`、`restart`。
 
-- 新任务：事务内分配编号、插入任务、轮次（`accepted`）和运行（`pending`），提交后立即启动。不设并发上限，不排队。
-- 领取：`UPDATE run SET state='running', pid=?, started_at=? WHERE id=? AND state='pending'`，影响行数为 1 才启动进程。
-- 计时：轮次记录累计运行时长，只在有运行处于 `running` 且没有待确认请求时累加。超过 30 分钟按停止路径结束，原因为 `timed_out`。
-- 确认请求：`Policy` 返回「先问你」时，事务内插入确认请求（`expires_at = now + 30 分钟`）、把轮次置为 `waiting_approval`、登记确认卡片待发送，并写审计。
-- 决定：按钮、回复、超时任务、停止和重启都用同一条条件更新：`UPDATE approval SET state=?, decided_at=?, source=? WHERE id=? AND state='pending'`，影响行数为 1 的那一方生效。生效方在同一事务内：Codex 记录待回复的决定；Kiro 插入继续用的运行（`approval_id` 唯一），同意时同时写入放行凭证。之后才发请求或启动进程。
-- 停止（R5.7）：解析目标任务，事务内写 `cancel_requested_at`；`pending` 运行直接置为 `cancelled`；待确认请求置为 `expired(stop)`；`running` 运行交给执行器取消，进程全部回收后置为 `cancelled`。随后更新任务卡片，回复本人「#n 已停下。改动留在分支 <分支> 里，没有推送。还在跑：#a、#b。」没有可停的任务时回复「现在没有在跑的任务」。
+任务的放回状态 `task.put_back_state`（只用于 `plain` 工作区，挂在任务上，因为待放回的改动是整个任务累计的）：`none`（没有改动）、`offered → requested → done | partly_done`，或 `offered → not_now`，`not_now` 之后仍可回到 `requested`。放回记录状态：`writing → waiting_choice → done`，另有 `rolled_back`（重启时恢复原样）、`failed`；`rolled_back` 和 `failed` 之后，任务的放回状态退回 `offered`。
+
+代为执行记录 `proxy_action` 的状态：`running → succeeded | failed`，重启时为 `running` 的记为 `unknown`。
+
+- **新任务**：事务内分配编号，插入任务（`workspace_id` 为私聊当前工作区）、轮次（`accepted`）和运行（`pending`），把它设为私聊的当前任务，提交后立即启动。不同任务之间不设并发上限，不排队。
+- **接着做和排队**：事务内先插入 `accepted` 轮次；任务已有进行中的轮次时，`round` 上的部分唯一索引使插入失败，改为插入 `queued` 轮次，按到达顺序排在后面，并发一张「排队中」的任务卡片。不回复「还在做」。一个轮次结束（任何终态）时，同一事务内把这个任务最早的 `queued` 轮次条件更新为 `accepted` 并插入运行；线路暂停时不提升，等线路恢复。
+- **领取**：`UPDATE run SET state='running', pid=?, started_at=? WHERE id=? AND state='pending'`，影响行数为 1 才启动进程。
+- **计时**：轮次记录运行总时长 `active_ms` 和最近输出时间 `last_output_at`。总时长只在有运行处于 `running`、并且执行器没有停在待确认请求上时累加：Codex 回合停在待确认请求上（包括等待队列里还有请求）时不计；Kiro 创建确认请求之后，模型仍在跑、直到结束这一轮的时间照常计；Kiro 两次运行之间等确认时没有运行，自然不计。执行器每输出一行（Kiro 的 stream-json 行，Codex 的 app-server 通知）就更新 `last_output_at`；从待确认请求恢复、启动新运行时也重置为当前时间。连续 30 分钟没有输出，或总时长超过 6 小时，按停止路径结束，原因为 `timed_out`（R5.3）。已知代价：一条命令自己连续 30 分钟不输出、执行器在这期间也不发事件时，同样按卡住处理。
+- **确认请求**：`Policy` 返回「先问你」时，按顺序处理：这一轮已放行（`round.grant_approval_id` 不为空）时直接放行，推送和开 PR 交给 `PushProxy`；这一轮已有 `pending` 的确认请求时，Codex 放进等待队列，Kiro 拦截并要求结束这一轮；否则事务内插入确认请求（`expires_at = now + 30 分钟`）、把轮次置为 `waiting_approval`、登记确认卡片待发送，并写审计。`approval` 上 `(round_id) WHERE state='pending'` 的部分唯一索引保证一轮最多一个待确认请求；一个任务同时只有一个进行中的轮次，所以一个任务同时最多一个。
+- **决定**：按钮、回复、超时任务、停止和重启都用同一条条件更新：`UPDATE approval SET state=?, decided_at=?, source=? WHERE id=? AND state='pending'`，影响行数为 1 的那一方生效。生效方在同一事务内：同意时写 `round.grant_approval_id`（本轮放行）；Codex 记录待回复的决定；Kiro 插入继续用的运行（`approval_id` 唯一）。之后才发请求或启动进程。
+- **本轮放行**：`round.grant_approval_id` 只对这一轮有效，Kiro 的继续运行和这一轮之后的运行、Codex 同一回合里的后续请求都按它放行。下一轮（包括排队的下一条消息）重新确认。放行不改变「不做」的判定，也不放开沙箱。重放的轮次清掉本轮放行，重新确认。不同意或超时只针对那一个动作，不写放行。
+- **停止**（R5.7）：解析目标任务，事务内写 `cancel_requested_at`；这个任务 `queued` 的轮次置为 `not_done(cancelled)`；`pending` 运行直接置为 `cancelled`；待确认请求置为 `expired(stop)`；`running` 运行交给执行器取消，进程全部回收后置为 `cancelled`。随后更新涉及的每张任务卡片，回复本人「#n 已停下。改动留在副本里，没有放回。还在做：#a、#b。」，`git` 工作区时写明分支，取消了排队的消息时写明条数。没有可停的任务时回复「现在没有在跑的任务」。
 
 ### 卡片
 
 | 卡片 | 何时发 | 内容 |
 | --- | --- | --- |
-| 任务卡片 | 每个轮次一张，回复在本人消息下面 | 正在做：最近 4 步（第一步写分支，接着做的轮次写「在 #n 的会话里继续 · 同一个分支」），等你确认时显示要确认的事；做完了：结论、分支、本地提交数、改动文件数和增删行数、测试结果、合并命令；没做完：一句原因和下一步；需要你回到电脑前：要做的那一步 |
-| 确认卡片 | 每个确认请求一张，另发新消息 | 要做什么、影响、命中的规则、30 分钟期限；Lark 带同意和不同意按钮，钉钉写「长按回复同意或不同意」；决定后改为谁在几点同意或不同意 |
-| 完成提醒 | 轮次运行超过 1 分钟且结束时，另发一行 | 「#n 做完了：<结论一句>」或「#n 没做完：<原因>」 |
-| 文本回复 | 停止、帮助、欢迎语、整句拒绝、暂停中、需要回电脑后的重复消息 | 按 `interaction-v3.html` 的文案 |
+| 任务卡片 | 每个轮次一张，回复在本人消息下面 | 排队中：排在 #n 正在做的那一轮之后；正在做：最近 4 步（第一步写「在副本里做」，接着做的轮次写「接着 #n 做 · 同一份副本」），等你确认时显示要确认的事，Lark 带「停止」按钮；做完了：AI 的最终回复（第一页），新建、修改、删除的文件清单（删除在最前、标红，超过 5 个时显示数量）；`plain` 工作区带「放回我的文件夹」「先不放」按钮（钉钉为长按回复的提示），放回后改为几点已放回；`git` 工作区为分支、本地提交数、增删行数、测试结果、代为推送和开 PR 的结果和合并命令；没做完：一句原因、改动是否留在副本里和下一步；需要你回到电脑前：引导本人双击 AgentRelay。底部小字为本轮用时，Kiro 另加 credits |
+| 续页 | 最终回复超过一页时，紧接着任务卡片另发 | 回复的后续部分，标「#n 续 k/m」；长按续页回复等同于引用它所属任务的卡片 |
+| 冲突卡片 | 放回或撤回遇到工作区里被改过的文件时，另发新消息 | 文件清单（超过 5 个时显示数量）和各自在电脑上被改的时间；Lark 两个按钮「都用 AI 改的」「都保留我的」（撤回时为「都恢复」「都保留现在的」），钉钉写回复格式；选完后改为结果 |
+| 验通卡片 | 引导验通时 | 见「验通」 |
+| 确认卡片 | 每个确认请求一张，另发新消息 | 要做什么、影响、命中的规则、30 分钟期限，以及「同意后，这一轮里其他需要确认的动作也会直接做」；代为执行的推送写明实际要推的分支和远端；Lark 带同意和不同意按钮，钉钉写「长按回复同意或不同意」；决定后改为谁在几点同意或不同意 |
+| 完成提醒 | 轮次运行超过 1 分钟且结束时，另发一行 | 「#n 做完了：<结论一句>」或「#n 没做完：<原因>」；长按回复等同于引用它所属任务的卡片 |
+| IDE 完成推送 | 见「接手 IDE 会话和 IDE 完成推送」 | 「IDE 里的「<会话标题>」做完了：<结论>」 |
+| 文本回复 | 停止、放回、撤回、帮助、欢迎语、私聊指令（`/status`、`/ws`、`/list`、`/use`、`/pause`、`/resume`）、线路暂停或暂停接单时收到的消息、运行状态通知 | 按 `interaction-v4.html` 的文案；本文件新增的指令按 requirements 中的说明 |
 
-- **测试结果**取自本轮实际运行的命令：最后一条识别为测试的命令（`go test`、`npm test`、`pytest`、`make test` 等）的退出码，能解析出用例数时一并显示；没有识别到测试命令时不显示这一行。
-- **需要你回到电脑前**：执行器登录失效、CLI 版本不在已验证列表、钩子或配置检查失败时使用。线路进入暂停，之后本人再发消息只回一句「<原因>还没恢复，这条也处理不了。回到电脑后运行 agentrelay setup。」，不建任务。
-- **投递。** 每张卡片有期望修订号和已发修订号，同一张卡片的更新串行执行，进度更新至少间隔 1 秒，Lark 每秒不超过 5 次，终态更新优先并覆盖排队中的进度更新。卡片内容经过长度限制和凭据筛查，不含原始文件、完整工具输出和完整日志。
+- **测试结果**取自本轮实际运行的命令：最后一条识别为测试的命令（`go test`、`npm test`、`pytest`、`make test` 等）的退出码，没有识别到测试命令时不显示这一行。
+- **需要你回到电脑前**：执行器登录失效、CLI 版本不在已验证列表、钩子自检或配置检查失败时使用。线路进入暂停，之后本人再发新任务或接着做只回一句「<原因>还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。」，不建任务。
+- **完整回复。** 和旧桥接一样，AI 的最终回复完整发回。先取出单独成行的 `【图片】/…`、`【文件】/…`（见「附件」），其余正文转成卡片的 Markdown，按行切成页：每页不超过 5000 字（旧桥接的分页长度），同时保证 Lark 卡片请求体不超过 30KB；钉钉卡片的长度上限待实测。第一页放在任务卡片里，其余作为续页依次发出，发送带重试。每页发出前做凭据筛查：私钥块、常见令牌格式（`ghp_`、`github_pat_`、`AKIA`、`sk-`、`xox` 等）、JWT，以及 AgentRelay 钥匙串里应用密钥的原值，替换为「[已隐藏]」。原始工具输出和日志不发。
+- **投递。** 每张卡片有期望修订号和已发修订号，同一张卡片的更新串行执行，进度更新至少间隔 1 秒，Lark 每秒不超过 5 次，终态更新优先并覆盖排队中的进度更新。卡片内容经过长度限制和凭据筛查。续页、完成提醒和 IDE 完成推送的消息也记入 `card` 表，以便引用回复时定位。
+
+### 附件
+
+对应 R5.14。
+
+- **收件目录。** 每个任务一个 `inbox/<编号>/`，在应用数据目录里、副本之外，所以不会被放回，也不会进 `git` 任务的自动提交。对本任务的 AI 只读（沙箱、Kiro 权限规则、Codex 权限配置和 `Policy` 四处一致），其他任务读不到。副本清理时一起删除。
+- **收。** 收到图片或文件后，`Attachments` 按平台接口下载（见「平台接入与验通」），存为 `inbox/<编号>/<轮次>-<序号>-<文件名>`；文件名只保留安全字符，超过大小上限（数值待实测后确定）的不下载，回复说明。下载在轮次启动前完成，prompt 末尾加「主人发来了文件：<绝对路径>（只读）」。只有附件、没有文字时，prompt 为「主人发来了附件，请查看并说明内容」（与旧桥接相同），按 R5.6 接着当前任务或开新任务。还没分配编号的新任务先存进临时目录，任务建好后移进去。
+- **发。** AI 的最终回复里单独一行写 `【图片】/绝对路径` 或 `【文件】/绝对路径`。`Attachments` 逐个核对：路径是绝对路径，清理后落在本任务副本或收件目录内；从这个根目录起每一级都用 lstat，任何一级是符号链接就拒绝；最后一级是普通文件（不是 FIFO、设备文件等）；不超过平台的大小上限（Lark 图片 10MB、文件 30MB 按开放平台文档，待实测；钉钉待实测）；文件名不在凭据名单里（`.env`、`.env.*`、`*.pem`、`*.key`、`*.p12`、`id_*`、`.netrc`、`credentials` 等）；文本文件再用回复正文的凭据筛查规则扫一遍内容，命中就不发，二进制文件只按文件名判断。用 `O_NOFOLLOW` 打开后再核对一次与 lstat 的是同一个文件，然后上传，作为任务卡片下面的回复发出。没通过的不发，在卡片上列为「没有发送：<文件名>：<原因>」。每个文件写一条 `attachment` 记录和审计 `file_sent`（只记种类和大小，不记文件名）。
 
 ### 重启恢复
 
-重启先核对受管进程身份（PID 加进程启动时间），清理确认已不属于本实例的残留执行进程，再处理持久状态：
+和旧桥接一样，重启后自动接着做；这里加了「同一轮最多重放一次」。重启先核对受管进程身份（PID 加进程启动时间），清理确认已不属于本实例的残留执行进程，再处理持久状态：
 
 - `pending` 运行：轮次的绑定和执行器配置仍有效时启动一次；无效时轮次记为 `not_done`。
-- `running` 运行：记为 `interrupted`，轮次 `not_done(interrupted)`，卡片提示「可以长按回复接着做」，不自动重跑。
-- `pending` 确认请求：置为 `expired(restart)`，确认卡片改为「已失效」，之后的点击和回复只返回这个状态。
+- `running` 运行：记为 `interrupted`。所属轮次（`running` 或 `waiting_approval`，包括 Kiro 停在 `paused_for_approval` 的）在 `round.replay_count = 0` 时回到 `queued`，`replay_count` 置为 1，清掉本轮放行；它的 ID 比这个任务其他排队的轮次小，所以排在最前，随即被提升并启动。重放的 prompt 为原 prompt（轮次没结束，`round.prompt` 还在）前加一句「上次执行被重启打断了，先看已经做到哪，再接着做完。」，用原会话续接：Kiro 用 `--resume-id`，Codex 用 `thread/resume`；续接失败时在同一份副本上开新会话，卡片注明「原会话无法恢复，已在同一份副本上重新开始」。`replay_count` 已为 1 的轮次记为 `not_done(interrupted)`，卡片提示「可以长按回复接着做」。
+- `pending` 确认请求：置为 `expired(restart)`，确认卡片改为「已失效」，之后的点击和回复只返回这个状态。AI 在重放中需要时会重新申请。
+- `queued` 和 `accepted` 的轮次保留，按顺序执行。
+- `running` 的代为执行：记为 `unknown`，不重试；重放的 prompt 里告诉 AI「上次的推送结果不明」。
+- 放回：按「工作区和副本」中「中途重启」的规则处理，`waiting_choice` 的放回保留，冲突卡片上的按钮继续有效。
 - 未完成的卡片投递按原标识重试，不新建卡片，不重新执行。
 
-接着做被中断的任务时，Kiro 用 `--resume-id`、Codex 用 `thread/resume` 续接原会话；续接失败时在同一分支上开新会话，卡片注明「原会话无法恢复，已在同一分支上重新开始」。
+恢复完成后，按「接单开关和运行状态通知」发「恢复在线」，写明重新入队的轮次数。
+
+## 接手 IDE 会话和 IDE 完成推送
+
+对应 R9，由 `IDESessions` 实现。AgentRelay 只读用户的会话记录，读取在沙箱外由后台完成；会话内容只用于续接，除标题和结论外不发到 IM。
+
+- **列出（`/list`）。** 列出哪种会话跟这个私聊所选的执行器一致。Kiro：和旧桥接一样，读 `~/.kiro/sessions/*/<会话>/session.json`，取 `workspacePaths` 含任一已添加工作区真实路径的会话，按 `messages.jsonl`（没有时按 `session.json`）的修改时间倒序取 10 个，标题取 `title`。这套目录和字段来自旧桥接对 Kiro IDE 的实际使用，IDE 版本变化后须重新核对。Codex：读 `~/.codex` 里的会话记录，取工作目录在已添加工作区内的；文件位置和字段待实测。编号和会话 ID 的对应存进 `chat_state` 的 `/list` 缓存；`/use` 的编号不在缓存里时，提示先发 `/list`。
+- **接手（`/use <编号>`）。**
+  1. 会话的工作目录必须是已添加的工作区（取 `workspacePaths` 里第一个匹配的）；不是时回复「先在引导页添加 <目录名>」，不建任务。
+  2. Kiro：把这个会话的目录复制进专属 `KIRO_HOME` 的会话目录。原会话不动，所以不涉及 IDE 的会话租约，IDE 里也看不到手机上的后续对话。复制后的目录布局和会话 ID 是否保持不变，待实测。
+  3. 建一个新任务（来源 `session_import`，工作区为第 1 步匹配到的那个），设为当前任务，回复「已接手「<标题>」，#n。发消息接着做。」。接着做的第一轮在该工作区的副本里用 `--resume-id <复制后的会话>` 运行，prompt 前加一句「你现在在副本 <路径> 里工作，不要改原来的目录」。原会话里出现的工作区绝对路径，AI 照着写会被 `Policy`（「不做」）和沙箱挡住。
+  4. 复制来的会话能否在另一个目录用 `--resume-id` 续接，待实测。不能时开新会话，prompt 前附上原会话最后 3 轮里用户和助手的文字（不含工具输出，有长度上限），卡片注明「原会话没法直接续上，已把最近几轮的内容带过去」。
+  5. Codex：直接 `thread/resume` 原线程会把手机上的对话写进用户自己的线程，所以同样先复制。复制方式（例如 `thread/fork`，或复制会话记录文件后 `thread/resume`）和会话记录的字段待实测；做不到时按第 4 步退回新会话。
+  6. 每次接手写一条 `session_import` 和审计 `session_imported`。暂停接单时按 R10.1 回复。
+- **IDE 完成推送（R9.3）。** 可选，默认关，在引导页开启，只对 Kiro IDE 有效。
+  - **钩子放在哪。** kiro.dev 文档写明全局钩子目录 `~/.kiro/hooks/` 用于 CLI V3（[Kiro Hooks](https://kiro.dev/docs/hooks/)），没有写 IDE 是否加载它，待实测。旧桥接起初用全局钩子 `~/.kiro/hooks/lark-notify.json`，因为一个窗口多个根会触发多次，后来改成每个工作区一份并按「会话 + 回复内容」去重。IDE 会加载全局钩子时，开启后写一份 `~/.kiro/hooks/agentrelay-ide-done.json`；它也会在用户自己的 kiro-cli V3 会话里触发，`ide-notify` 按会话记录判断是不是 IDE 会话，判断方式待实测。AgentRelay 自己的 kiro-cli 用专属 `KIRO_HOME`，不加载这份钩子。IDE 不加载全局钩子时，给每个已添加的工作区写一份 `<工作区>/.kiro/hooks/agentrelay-ide-done.json`：开启前引导页列出要写的每个文件夹和文件，本人确认后才写；`git` 仓库同时在 `.git/info/exclude` 加一行，不进提交，`git` 副本基于提交创建，所以没有这个文件；`plain` 副本复制时跳过它。之后添加的工作区，引导页同样先问再写。
+  - **钩子内容。** `{"version": "v1", "hooks": [{"name": "agentrelay-ide-done", "trigger": "Stop", "action": {"type": "command", "command": "'<应用实际位置>/Contents/MacOS/agentrelay' ide-notify"}, "timeout": 10}]}`。应用移动后重新生成。
+  - **`agentrelay ide-notify`。** 读 stdin 的事件（IDE 给出哪些字段，例如会话 ID、`cwd`，待实测），经 `control.sock` 交给后台后立即退出，不阻塞 IDE。后台按会话 ID 找 `session.json` 和最后一条助手回复；拿不到会话 ID 时按 `cwd` 找最近更新的会话（与旧桥接相同）。
+  - **去重和发送。** 去重键为会话 ID 加回复内容的 SHA-256，`ide_notice.dedup_key` 唯一，所以一个窗口多个根触发多次也只发一条。发到通知私聊：「IDE 里的「<标题>」做完了：<结论>」，结论是最后一条助手回复，按「卡片」中完整回复的规则分页和筛查。消息记入 `card` 表。本人长按这条消息回复，等同于对这个会话 `/use`，回复内容作为第一轮。
+  - **关闭。** 删除 AgentRelay 写过的钩子文件和 `.git/info/exclude` 里它加的那一行，别的内容不动。
+  - **边界。** `control.sock` 拒绝受管执行器的进程树，所以 AI 伪造不了这类通知。同一 macOS 用户下的其他程序能连 `control.sock`，可以伪造一条推送，但只能发到本人私聊，与这台 Mac 的用户权限相当。
+
+## 接单开关和运行状态通知
+
+对应 R10，由 `Ops` 实现，参考旧桥接的 `remote_enabled` 和运维线程。
+
+- **接单开关（R10.1）。** `intake_state` 只有一行：`open` 或 `paused`，带更新时间和来源（引导页或 `/pause`、`/resume`）。引导页「已配置」视图的开关和私聊指令写的是同一行，两个渠道同时生效，重启后保持。`Router` 在会新建任务或轮次的输入之前检查它（见「入站路由」）；正在运行和已排队的轮次不受影响。切换时写审计 `intake_paused`、`intake_resumed`。它与线路暂停是两回事：线路暂停是系统按线路自动设的，接单开关是本人手动的。
+- **心跳（R10.2）。** 后台每分钟写一次 `ops_state.heartbeat_at`。启动时、以及每次写之前，发现距上次超过 5 分钟（后台停过或电脑睡过），就向通知私聊发一次「恢复在线：中断了 <时长>，<k> 个轮次已自动重新入队」，然后再写新的心跳。
+- **依赖检查（R10.3）。** 每 10 分钟检查一次：每个生效执行器配置的 CLI 真实路径存在、可执行，版本仍在已验证列表；有 `git` 工作区时 git 可用（检测方式同引导页，不触发安装弹窗）；`gh` 缺失只影响开 PR，只在卡片上退回链接，不提醒、不暂停线路。把缺失项排序后的组合记为 `ops_state.missing_key`：组合变化且不为空时立即提醒，受影响的线路按 `dependency_missing` 暂停；变为空时提醒一次「已恢复」，这些线路自动回到 `active`。提醒里写明程序可能被安全软件隔离，请先联系安全团队，不要自己重装绕过（与旧桥接相同）。
+- **每日状态（R10.4）。** 可选，默认关。开启后每天 9 点后的第一次检查时发一次（与旧桥接相同）：过去 24 小时的任务数、Kiro credits 合计、各线路和依赖的状态。`ops_state` 记上次发送日期，避免重启后重发。
+- **通知私聊。** R9.3 和本节的通知都发到引导页选定的通知私聊，默认第一条配置完成的线路的私聊。
 
 ## 审计
 
-审计表只追加，不更新、不删除，保留 90 天后由后台按天清理。每条记录包含：时间、事件类型、来源渠道、绑定 ID、任务编号、轮次和运行 ID、级别、规则 ID、目标、决定、决定来源。
+审计表只追加，不更新：表上设触发器，拒绝 `UPDATE`。保留 90 天，后台每天删除过期的整行。每条记录包含：时间、事件类型、来源渠道、绑定 ID、任务编号、轮次和运行 ID、级别、规则 ID、目标、决定、决定来源。
 
-- 事件类型：`task_created`、`follow_up`、`action_judged`、`approval_requested`、`approval_decided`、`message_refused`、`task_stopped`、`intake_paused`、`intake_resumed`。
-- 目标只写脱敏描述：分支名、路径类别（`worktree`、`workspace`、`credential:ssh` 等）、命令的程序和子命令（如 `git push`、`go test`），不写完整命令行、文件内容和消息原文。
-- Codex 在 `untrusted` 下不发确认请求就运行的命令，从 `item/completed` 补记为 `action_judged`，决定来源为 `executor_safe_list`。
-- 数据库文件权限为当前用户可读写。控制后台按时间倒序展示最近的审计记录。
+- 事件类型：`task_created`、`follow_up`、`round_requeued`、`action_judged`、`approval_requested`、`approval_decided`、`proxy_executed`、`task_stopped`、`put_back_requested`、`put_back_choice`、`put_back_done`、`put_back_rolled_back`、`undo_done`、`file_received`、`file_sent`、`session_imported`、`line_paused`、`line_resumed`、`intake_paused`、`intake_resumed`。放回类事件记录涉及的文件数和冲突数，附件类事件记录种类和大小，都不记文件名。暂停期间被拒的消息只记在 `inbound_event`（`result='refused'`），不写审计。
+- 决定取值：自动放行、同意、本轮已同意、不同意、超时、拒绝；`proxy_executed` 另记成功、失败或不明。
+- 目标只写脱敏描述：分支名、远端名、路径类别（`copy`、`workspace`、`inbox`、`credential:ssh` 等）、命令的程序和子命令（如 `git push`、`go test`），不写完整命令行、远端地址、文件内容和消息原文。
+- Codex 在 `untrusted` 下不发确认请求就执行的动作（是否存在，待实测），从 `item/completed` 补记为 `action_judged`，决定来源为 `executor_auto`。
+- 数据库文件权限为当前用户可读写。
 
 ## 数据模型
 
@@ -258,39 +409,77 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 | 记录 | 持久字段 |
 | --- | --- |
-| `setup_profile` | 渠道绑定引用、所选执行器配置引用、草稿或生效标记、工作区引用、组合验通状态 |
-| `executor_profile` | 执行器标识与配置版本、CLI 真实路径和版本、模型、`KIRO_HOME` 或 `CODEX_HOME`、登录和拦截能力验证状态 |
-| `workspace` | 仓库真实路径、默认分支、worktree 根目录、记录的 `PATH`、构建缓存目录 |
+| `setup_profile` | 渠道绑定引用、所选执行器配置引用、草稿或生效标记、渠道验通状态、线路状态（`draft`、`waiting_for_owner`、`verifying`、`active`、`paused`）、暂停原因代码（`login_expired`、`version_unverified`、`guard_selfcheck_failed`、`config_check_failed`、`dependency_missing` 等）和暂停时间 |
+| `executor_profile` | 执行器标识与配置版本、CLI 真实路径和版本、模型、effort（Kiro）、`KIRO_HOME` 或 `CODEX_HOME`、登录验证状态、真实运行验证状态按工作区类型分别记录（`git`、`plain` 各自的状态和时间） |
+| `workspace` | ID、名字、真实路径、检测到的类型、用户是否选择按普通文件夹处理、生效类型 `kind`（`git` 或 `plain`）、默认分支（`git`）、副本根目录、记录的 `PATH`、构建缓存目录、`plain` 的文件数和大小、IDE 完成推送钩子是否已写入、添加时间、`removed_at`；未移除的工作区真实路径唯一 |
 | `binding` | 渠道、平台、应用和钥匙串引用、组织或租户、本人用户与私聊、身份版本 |
-| `inbound_event` | 去重键（唯一）、事件种类、处理结果、关联任务、轮次或确认请求、收到时间 |
+| `chat_state` | 绑定 ID（唯一）、当前任务、「下一条开新任务」标记、当前工作区、`/list` 缓存（编号对应的会话 ID 和生成时间）、更新时间 |
+| `inbound_event` | 去重键（唯一）、事件种类、处理结果（含 `refused`）、关联任务、轮次或确认请求、收到时间 |
 | `task_counter` | 下一个任务编号 |
-| `task` | ID、编号（唯一）、来源渠道和绑定版本、执行器和配置版本、分支（唯一）、`base_commit`、worktree 路径和状态、会话 ID、`cancel_requested_at`、最近活动时间 |
-| `round` | ID、任务、类型（首轮或接着做）、入站事件、`prompt`、状态和原因、累计运行时长、任务卡片、起止时间 |
-| `run` | ID、轮次、任务、类型（启动、续接、确认后继续）、`approval_id`（唯一，可空）、状态、PID、进程启动时间、起止时间、脱敏错误码、额度 |
-| `approval` | ID、任务、轮次、运行、执行器请求引用（Codex 的 JSON-RPC ID 和 `itemId`）、动作指纹、规则 ID、脱敏摘要、状态、决定时间和来源、`expires_at`、放行凭证使用时间、确认卡片 |
-| `card` | ID、渠道、种类（任务、确认、提醒）、平台标识（Lark `message_id` 或钉钉 `cardBizId`，唯一）、私聊、期望和已发修订号、投递状态、脱敏内容 |
+| `task` | ID、编号（唯一）、来源渠道和绑定版本、执行器和配置版本、`workspace_id`、来源（`message` 或 `session_import`）、分支（`git` 工作区时唯一，`plain` 时为空）、`base_commit`（`git` 为默认分支提交，`plain` 为空）、副本路径和状态、会话 ID、`put_back_state`、`cancel_requested_at`、最近活动时间 |
+| `round` | ID、任务、类型（首轮或接着做）、入站事件、`prompt`、附件引用、状态（含 `queued`）和原因、`replay_count`、`grant_approval_id`（本轮放行，可空）、`active_ms`、`last_output_at`、本轮 credits、任务卡片、起止时间 |
+| `run` | ID、轮次、任务、类型（启动、续接、确认后继续、重放）、`approval_id`（唯一，可空）、状态、PID、进程启动时间、起止时间、脱敏错误码、credits |
+| `approval` | ID、任务、轮次、运行、执行器请求引用（Codex 的 JSON-RPC ID 和 `itemId`）、是否代为执行（推送或开 PR）、规则 ID、脱敏摘要、状态、决定时间和来源、`expires_at`、确认卡片 |
+| `proxy_action` | ID、任务、轮次、确认请求、种类（`push`、`pr`）、远端名、分支、状态、脱敏结果（PR 链接或错误码）、起止时间 |
+| `put_back` | ID、任务、轮次、类型（放回或撤回）、撤回对象、来源（按钮或回复）、状态、冲突选择（都用 AI 的或都保留我的）、备份目录、决定时间、完成时间、可撤回截止时间、冲突卡片 |
+| `put_back_file` | 放回 ID、路径、变化（新建、修改、删除）、基线哈希、放回前哈希、放回后哈希、状态（`safe`、`conflict`、`written`、`kept_mine`、`restored`）；`(put_back_id, path)` 唯一 |
+| `attachment` | ID、任务、轮次、方向（收或发）、种类（图片或文件）、平台资源标识、相对路径、大小、SHA-256、状态（`saved`、`sent`、`refused`）和原因 |
+| `session_import` | ID、任务、执行器、原会话 ID、原会话所在工作区、复制后的会话 ID、方式（`resume` 或 `summary`）、导入时间 |
+| `ide_notice` | ID、去重键（唯一，会话 ID 加回复内容的 SHA-256）、会话 ID、工作区、消息（`card`）、发送时间 |
+| `intake_state` | 状态（`open` 或 `paused`）、来源、更新时间；只有一行 |
+| `ops_state` | 心跳时间、当前缺失的依赖组合 `missing_key` 和提醒时间、上次发送每日状态的日期；只有一行 |
+| `card` | ID、渠道、种类（任务、续页、确认、冲突、验通、提醒、IDE 完成推送）、所属任务或 IDE 会话、平台标识（Lark `message_id` 或钉钉 `cardBizId`，唯一）、私聊、期望和已发修订号、投递状态、脱敏内容 |
 | `audit_event` | 见「审计」 |
-| `intake_state` | 接单状态、最后更新时间 |
-| `control_action` | 时间、动作、来源、关联任务及结果 |
 
 | 决定 | 守住的性质 | 测试 |
 | --- | --- | --- |
 | `run` 上 `(task_id) WHERE state IN ('pending','running')` 部分唯一索引，领取用条件更新 | 同一个任务不会被两次领取执行，同一时刻最多一个运行 | 两个 goroutine 同时领取同一运行，只有一个成功；在已有 `running` 运行的任务上插入第二个 `pending` 运行失败 |
-| `round` 上 `(task_id) WHERE state IN ('accepted','running','waiting_approval')` 部分唯一索引 | 运行中的任务不会被接着做插入第二个轮次 | 任务运行时提交接着做，返回「还在做」且轮次数不变 |
+| `round` 上 `(task_id) WHERE state IN ('accepted','running','waiting_approval')` 部分唯一索引，`queued` 不计入 | 同一个任务最多一个进行中的轮次，接着做的消息排队而不是被丢掉 | 任务运行时并发提交 3 条接着做，断言 3 个 `queued` 轮次按到达顺序排列、没有回复「还在做」；这一轮结束后只有最早的一个变为 `accepted`，3 个依次执行完 |
+| `chat_state` 的「下一条开新任务」标记用条件更新消费 | `/new` 之后只开一个新任务 | `/new` 后并发到达两条消息，断言只新建一个任务，另一条成为这个新任务的 `queued` 轮次 |
+| `chat_state` 按绑定各记当前工作区，`task.workspace_id` 在接单时写入 | 切换工作区不影响另一个私聊和已有任务 | 两个私聊各自 `/ws` 到不同工作区，断言新任务各自绑定自己的工作区；`/ws` 之后放回旧任务，写回的是旧任务的工作区 |
+| `Router` 对单独出现的指令词不建任务 | 指令词单独出现不建任务，也不接着当前任务 | 没有引用、没有编号的「同意」「不同意」「放回」「先不放」「撤回」「都用 AI 的」「都保留我的」「都恢复」「都保留现在的」逐个发送，断言任务数和轮次数不变，每条都回复用法 |
 | 确认请求的决定用 `WHERE state='pending'` 条件更新，`run.approval_id` 唯一 | 同一个确认请求点两次、按钮与超时同时发生、按钮与停止同时发生，都只生效一次，Kiro 只启动一次继续运行，Codex 只回复一次 | 并发投递按钮、重复回调、超时和停止，断言决定一条、继续运行一个、执行器收到的回复一次 |
-| 放行凭证用 `WHERE grant_used_at IS NULL` 条件更新 | 同意只放行被同意的那一个动作一次 | 同一指纹第二次判定被拦；不同指纹被拦并新建确认请求 |
-| 不设并发上限，接单后立即启动 | 调度不会意外串行 | 用夹具执行器同时派 10 个任务，断言 10 个运行同时处于 `running` |
+| `approval` 上 `(round_id) WHERE state='pending'` 部分唯一索引 | 同一轮最多一个待确认请求 | Codex 同一回合先后到达两个「先问你」请求（第二个来自子 agent 线程），断言只建一条确认请求、第二个请求未回复；第一个不同意后，第二个才建确认请求。Kiro 已有待确认请求时，第二个「先问你」被拦截，stderr 要求结束这一轮，不新建确认请求 |
+| 本轮放行写在 `round.grant_approval_id` | 放行只在本轮内有效，下一轮重新确认，「不做」不受影响 | 同意后，同一轮里另一个「先问你」动作直接放行（Kiro 继续运行里 guard 返回 0，Codex 直接 `accept`）；下一轮同样的动作重新建确认请求；放行的轮次里「不做」的动作仍被拒绝；不同意后同一轮的下一个「先问你」仍建确认请求 |
+| 不设并发上限，接单后立即启动 | 不同任务之间不会意外串行 | 用夹具执行器同时派 10 个新任务，断言 10 个运行同时处于 `running` |
 | `task_counter` 与任务插入在同一事务 | 编号和分支名唯一 | 并发创建 50 个任务，编号连续且无重复，分支名无重复 |
 | `inbound_event.dedup_key` 唯一，与任务、轮次或决定同事务写入 | 重复投递不新建任务、不重复决定 | 同一消息投递两次只有一个任务；同一回调投递两次只有一次决定 |
-| 停止只结束进程，不动 worktree，不推送 | 停止后分支保留、改动保留、没有推送 | 用临时仓库加本地 bare 远端，任务写入未提交文件后停止，断言分支存在、文件仍在、远端 refs 不变 |
-| worktree 清理只删干净的 | 有未提交改动的 worktree 不会被删 | 两个超过 7 天的 worktree，一个有改动，清理后只删干净的那个，两个分支都在 |
-| 运行时长只在无待确认请求时累加 | 等确认的时间不计入 30 分钟 | 用假时钟，运行 20 分钟、等确认 40 分钟、再运行 5 分钟，不超时 |
-| 重启时 `running` 记为中断、待确认请求置为 `expired(restart)` | 重启不会重放运行，旧确认不会在重启后生效 | 构造各状态后模拟重启，断言没有运行被再次启动（`pending` 的除外，且只启动一次），重启后点按钮无效 |
-| 审计只写脱敏目标 | 审计记录不含消息原文和完整命令 | 用含随机标记的消息和命令跑完整流程，扫描 `audit_event` 全表不含标记 |
-| 本机规则加载时比对 | 本机规则不能放宽默认分级 | 一条把 `git push` 降为直接做的规则使整个文件被拒绝；一条把 `go test` 升为先问你的规则生效 |
+| 停止只结束进程，不动副本，不推送 | 停止后分支保留、改动保留、没有推送 | 用临时仓库加本地 bare 远端，任务写入未提交文件后停止，断言分支存在、文件仍在、远端 refs 不变 |
+| 停止同时把这个任务 `queued` 的轮次置为 `not_done(cancelled)` | 停止后不会马上又跑起下一条排队的消息 | 运行中再排 2 条，停止后断言 3 个轮次都是 `not_done(cancelled)`，没有新的运行 |
+| 副本清理只删干净的，最近活动取 `task.last_activity_at` | 有未提交或未放回改动的副本不会被删，撤回期内的不会被删 | 两个超过 7 天的 worktree，一个有改动，清理后只删干净的那个，两个分支都在；两个超过 7 天的 `plain` 副本，一个有未放回改动，清理后只删另一个；最后一轮结束 6 天后放回的副本，第 8 天不被删；被删副本的收件目录一并删除 |
+| 计时只在执行器真正在跑时累加，`last_output_at` 判定卡住 | 有输出不超时，卡住 30 分钟超时，总时长 6 小时，等确认不计 | 用假时钟：运行 5 小时但一直有输出，不超时；31 分钟没有输出，记为 `timed_out`；Codex 停在确认请求上 40 分钟，不计入总时长也不算没有输出；一直有输出跑到 6 小时 1 分，记为 `timed_out` |
+| 重启时进行中的轮次按 `replay_count` 重新入队，待确认请求置为 `expired(restart)` | 重放且只重放一次，旧确认不会在重启后生效 | 构造各状态后模拟重启：`running` 和 `waiting_approval` 的轮次回到 `queued` 并排在同任务其他排队轮次之前，prompt 带重启提示，用原会话续接，本轮放行被清掉；再次模拟重启，同一轮记为 `not_done(interrupted)`；重启前的确认请求为 `expired(restart)`，点按钮无效 |
+| `proxy_action` 在重启时由 `running` 记为 `unknown` | 推送不会因为重启被重复执行 | 推送进行中模拟重启，断言 `proxy_action` 为 `unknown`，远端没有收到第二次推送 |
+| 放回的决定用 `task.put_back_state IN ('offered','not_now')` 条件更新，`put_back` 上 `(task_id) WHERE state IN ('writing','waiting_choice')` 部分唯一索引 | 同一个放回按钮点两次、按钮和回复同时到达，都只写回一次 | 并发投递两次按钮回调和一条「放回」回复，断言只有一条 `put_back`，每个文件只写一次 |
+| 同一工作区的放回和撤回用按工作区的互斥串行执行 | 两个任务同时放回同一个文件时，后写的不会覆盖先写的 | 两个任务改同一文件后并发放回，断言先到的写回，后到的那个在这个文件上出现 `conflict` 和冲突卡片 |
+| 写回前比对工作区现状和基线哈希 | 放回不会覆盖用户在电脑上改过的文件 | `plain` 工作区复制后在工作区改一个文件，放回后断言这个文件内容未变、出现一条 `conflict` 记录和一张冲突卡片，其余文件已写回 |
+| 放回只处理普通文件，一律用 lstat | 符号链接、特殊文件和 `.git` 条目不会被放回，也不阻塞其余文件 | 副本里放一个指向合成凭据文件的符号链接、一个 FIFO 和一个 `.git/hooks/pre-commit`，放回后断言三者都列为「没有放回」，工作区里不存在它们，其余文件已写回 |
+| 先备份、逐文件标记 `written`，重启时按标记恢复 | 放回中途崩溃不会留下一半新一半旧的工作区 | 写到第 k 个文件时模拟崩溃，重启后断言工作区与放回前逐字节一致，状态为 `rolled_back`，任务的放回状态为 `offered`；写入出错时同样恢复，记为 `failed`，放回状态为 `offered` |
+| 撤回只按 `put_back_file` 恢复，并比对放回后哈希 | 撤回只恢复这次放回涉及的文件，不覆盖之后又改过的文件 | 放回后改一个涉及的文件和一个无关文件，撤回后断言前者进入冲突询问、后者不变、其余涉及的文件恢复原样 |
+| `plain` 副本用克隆目录加基线 | 不放回时工作区一个字节都不变，也不出现 `.git` | 完整跑一个改文件、删文件、接着做、停止的任务，不放回，断言工作区目录树和内容与开始时一致 |
+| 放回后更新基线，撤回时恢复基线 | 放过的改动不会再次出现在待放回清单，撤回的改动会重新出现 | 放回后断言待放回清单为空；撤回后断言清单与放回前一致；放回后 AI 再改同一文件，断言它重新出现 |
+| 有进行中或排队中的轮次时拒绝放回 | 不会放回做到一半的改动 | 运行中发「放回」、只有排队轮次时发「放回」，断言都回复「还在做」、没有 `put_back` 记录 |
+| `task.workspace_id` 指向的工作区有 `removed_at` 时拒绝放回和接着做 | 工作区被移除后旧任务不能放回 | 移除工作区后对它的旧任务发「放回」和接着做的消息，断言都回复原因，没有 `put_back` 和新轮次 |
+| AgentRelay 的 git 调用一律设 `GIT_DIR`、`core.fsmonitor=false`、`core.hooksPath=/dev/null` | AI 伪造的仓库配置不会在沙箱外执行 | worktree 的 `.git` 改为指向一个配置了 `core.fsmonitor=<写标记文件的脚本>` 的伪造仓库，依次执行统计、自动提交、清理和代为推送，断言标记文件不存在 |
+| git 轮次正常结束时用临时 index 自动提交 | 合并命令总能拿到这一轮的改动，停止的轮次不提交 | 一轮正常结束后断言分支包含改动、worktree 干净；另一轮写入后停止，断言分支没有新提交、改动仍在 worktree |
+| 代推只用 `refs/heads/<任务分支>:refs/heads/<任务分支>`，默认分支判为「不做」 | 代推只推本任务分支到同名远端分支 | 临时仓库加本地 bare 远端：AI 请求 `git push origin HEAD:main` 被拒且没有确认卡片；请求 `git push origin HEAD:other` 同意后，远端只多出 `ar/<编号>-*`，`main` 和 `other` 不变；没有 `gh` 时卡片给出网页链接 |
+| `control.sock` 按 `LOCAL_PEERPID` 沿进程链拒绝受管执行器 | AI 拿不到票据、停不了后台、伪造不了 IDE 推送 | 受管执行器进程、它的子进程和脱离进程组的孙进程连接都被拒；非受管进程（模拟 IDE 钩子）能连上并发出一条推送 |
+| 收件目录在副本外，对 AI 只读 | 收到的附件不会被改、被放回或被提交 | 收到附件后，AI 写收件目录被拒；`plain` 任务的待放回清单和 `git` 任务的自动提交里都没有它 |
+| 发回文件只接受副本和收件目录里的普通文件，逐级 lstat | AI 不能借发回文件读出副本以外的内容 | 指向合成凭据文件的符号链接、中间一级是符号链接的路径、FIFO、副本外的路径、超过上限的文件都被拒并在卡片上列出；副本里的普通文件发出 |
+| 出站文字分页后逐页凭据筛查 | 完整回复不会带出凭据 | 最终回复含合成私钥、`ghp_` 令牌和合成应用密钥原值，分页后断言所有出站消息都不含它们 |
+| `setup_profile` 的线路状态 `paused` 只挡新任务和接着做 | 线路暂停时停止、确认、放回、撤回照常 | 线路暂停后发新消息，断言不建任务、只回说明；停止、确认、放回、撤回都照常生效；排队的轮次不启动，恢复后执行；重启后仍为 `paused` |
+| `intake_state` 为 `paused` 时 `inbound_event.result` 记为 `refused` | 暂停期间的消息恢复后重投也不会变成新任务 | 暂停时投递一条消息，恢复后重投同一事件，断言没有任务；暂停时正在运行的轮次照常完成；重启后仍为暂停 |
+| `executor_profile` 按工作区类型分别记录真实运行验证 | 没验证过的工作区类型不接单 | 只验证过 `git` 时添加一个 `plain` 工作区并切换过去，新消息回复需要先验证，不建任务；验证后接单 |
+| `workspace` 记录「按普通文件夹处理」的选择 | 用户选了按普通文件夹处理的 git 仓库不会被建 worktree | 对一个 git 仓库选按普通文件夹处理，跑一个任务，断言副本为克隆目录，仓库里没有新的 worktree 记录和 `ar/*` 分支 |
+| `session_import` 复制会话，不动原会话 | `/use` 不改 IDE 里的原会话 | 用合成的会话目录 `/use` 并接着做两轮，断言原会话目录逐字节不变；会话的工作目录不是已添加工作区时不建任务 |
+| `ide_notice.dedup_key` 唯一 | 同一会话同一段回复只推送一次 | 同一事件并发投递 3 次，断言只发一条；回复内容变化后再发一条 |
+| `ops_state.missing_key` 记当前缺失的依赖组合 | 同一组缺失只提醒一次，恢复后报一次 | 连续 3 次检查缺同一组只提醒一次，线路为 `paused(dependency_missing)`；恢复后提醒一次，线路回到 `active` |
+| `ops_state.heartbeat_at` 每分钟写一次 | 中断超过 5 分钟后只发一次「恢复在线」 | 用假时钟把心跳停 6 分钟后恢复，断言发一次；停 4 分钟不发 |
+| `audit_event` 上的触发器拒绝 `UPDATE`，每天删除 90 天前的整行 | 审计只追加，不被改写 | 对已有记录执行 `UPDATE` 失败；清理后 90 天内的记录都在，更早的整行不存在 |
+| 审计只写脱敏目标 | 审计记录不含消息原文、完整命令和文件名 | 用含随机标记的消息、命令和附件文件名跑完整流程，扫描 `audit_event` 全表不含标记 |
 
 ## 分发和验收
 
 - 仓库提供同一入口构建 `.app` 和 `AgentRelay-macOS-arm64.zip`。公开发行以 Developer ID 签名，用 `ditto -c -k --keepParent` 封装 ZIP 提交 Apple 公证。公证通过后将票据装订到 `.app`，重新封装最终 ZIP，并验证解压后应用的签名和票据。开发包与公开分发包的产物命名、检查结果明确可辨，缺少签名或公证材料时保留本地构建流程和待验证记录。 [Apple ZIP 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
-- 自动测试使用合成身份、合成仓库和夹具覆盖四种组合，核对每个组合都调用所选执行器、经过 `Policy` 判定、更新来源渠道原卡。覆盖：渠道绑定、引用回复和文本回退、按钮回调、Kiro 钩子与 stream-json、Codex app-server 契约夹具、`Policy` 的规则表和命令解析、确认的首次决定与超时、接着做、停止、重启、卡片重试、配置切换后旧任务继续走原路由、无隐式改派，以及控制后台的回环监听、未授权访问、跨站写请求、过期会话和接单状态恢复。上表的守护测试全部纳入 `go test ./...`。
-- 公开发行验收按 R8.2 从干净支持机型上的已下载 ZIP 开始，在一个本地测试仓库上逐个组合提交真机证据：改代码、跑测试并提交到 `ar/*` 分支；确认的同意、不同意和超时；接着做；至少 4 个任务同时运行；停止后分支保留且未推送；「不做」动作被拦截；重启后中断与续接。另在受控测试租户中断并恢复连接，验证重连后新发的私聊和已知原卡的更新重试；在装有 EDR 的公司电脑上记录 R8.4 的结果。按组合记录版本、实测证据和用时。缺少凭据、平台权限或隔离证据时，记录受影响组合的阻塞并保持其关闭。公开包另核对签名和公证。
+- 自动测试使用合成身份、合成仓库和夹具覆盖四种组合，核对每个组合都调用所选执行器、经过 `Policy` 判定、更新来源渠道原卡。覆盖：引导页每一步的检查函数（通过、失败原因代码、只记录确认、等待中）；渠道验通和执行器验证；两种副本的创建、统计和清理；放回、冲突选择、撤回和中途重启；渠道绑定、引用回复和文本回退、按钮回调（含停止按钮）、Lark 菜单事件、Kiro 钩子与钩子自检、stream-json、Codex app-server 契约夹具、`Policy` 的规则表和命令解析、确认的首次决定、本轮放行与超时、默认接着当前任务、排队、`/new`、`/ws`、`/status`、`/list`、`/use`、`/pause`、`/resume`、停止、重启重放、代为推送和开 PR、附件收发、完整回复分页和凭据筛查、IDE 完成推送、心跳和依赖检查、卡片重试、配置切换后旧任务继续走原路由、无隐式改派，以及引导服务的回环监听、未授权访问、跨站写请求和过期会话。上表的守护测试全部纳入 `go test ./...`。
+- 公开发行验收按 R8.2 从干净支持机型上的已下载 ZIP 开始，在一个本地测试仓库上逐个组合提交真机证据：改代码、跑测试并提交到 `ar/*` 分支；确认的同意（含同意后本轮其他动作直接做）、不同意和超时；默认接着当前任务、运行中消息排队、`/new`；至少 4 个任务同时运行；停止后分支保留且未推送；同意后代为推送到测试远端并开 PR；「不做」动作被拦截；重启后自动重放和续接；收发附件。另在一个普通文件夹（不是 git 仓库）上验证改文件、放回、冲突选择和撤回；在两个工作区之间用 `/ws` 切换；`/list`、`/use` 接手一个 Kiro IDE 会话，开启 IDE 完成推送并收到一条；`/pause`、`/resume`；按引导页完成配置，记录每一步检查按钮的实际结果和触发的系统弹窗。另在受控测试租户中断并恢复连接，验证重连后新发的私聊和已知原卡的更新重试；在装有 EDR 的公司电脑上记录 R8.4 的结果。按组合记录版本、实测证据和用时。缺少凭据、平台权限或隔离证据时，记录受影响组合的阻塞并保持其关闭。公开包另核对签名和公证。
