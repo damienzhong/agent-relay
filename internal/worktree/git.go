@@ -17,9 +17,9 @@ const DefaultGit = "git"
 
 const (
 	// gitTimeout bounds every git invocation in addition to the caller's
-	// context; fsck reads the whole shared object store and gets longer.
-	gitTimeout  = 2 * time.Minute
-	fsckTimeout = 10 * time.Minute
+	// context; verify-pack reads a whole pack and gets longer.
+	gitTimeout    = 2 * time.Minute
+	verifyTimeout = 10 * time.Minute
 )
 
 // noIndex is GIT_INDEX_FILE for calls that must not touch any index. With
@@ -87,7 +87,7 @@ func (r Repo) run(ctx context.Context, timeout time.Duration, dir string, extra 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		// fsck reports some problems on stdout.
+		// Some commands report problems on stdout.
 		out := strings.TrimSpace(stderr.String() + "\n" + stdout.String())
 		if len(out) > maxErrOutput {
 			out = out[:maxErrOutput] + "..."

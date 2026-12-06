@@ -122,7 +122,8 @@ func (c Candidate) clean(ctx context.Context) (keep string, err error) {
 		}
 	}
 	// Only the removal is serialised with other adds and removals: a merge
-	// can take a minute on a large repository.
+	// verifies and copies every task object, which takes a while for a
+	// large pack.
 	unlock, err := lockRepo(c.Dir)
 	if err != nil {
 		return "", err
