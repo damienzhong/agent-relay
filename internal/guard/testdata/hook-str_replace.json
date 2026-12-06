@@ -1,0 +1,1 @@
+{"session_id":"sess_00000000-0000-4000-8000-000000000001","hook_event_name":"PreToolUse","cwd":"{{COPY}}","tool_name":"str_replace","tool_input":{"path":"edit-me.txt","oldStr":"line two","newStr":"line 2","replace_all":false}}
