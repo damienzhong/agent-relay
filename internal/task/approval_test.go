@@ -6,40 +6,95 @@ import (
 	"time"
 )
 
-func (e *env) ask(t *testing.T, runID int64, fp string) int64 {
+func (e *env) ask(t *testing.T, runID int64) Requested {
 	t.Helper()
-	id, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: runID, Fingerprint: fp, RuleID: "git.push", Summary: "git push"})
+	r, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: runID, RuleID: "push.proxy", Summary: "git push", Proxied: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	return r
 }
 
-func (e *env) finish(t *testing.T, runID int64, st RunState) Finished {
+func (e *env) askNew(t *testing.T, runID int64) int64 {
 	t.Helper()
-	f, err := e.s.FinishRun(e.ctx, runID, FinishInput{State: st})
-	if err != nil {
-		t.Fatal(err)
+	r := e.ask(t, runID)
+	if r.Granted || r.Busy || r.ApprovalID == 0 {
+		t.Fatalf("want a new approval, got %+v", r)
 	}
-	return f
+	return r.ApprovalID
 }
 
 func TestRequestApprovalWaitsAndExpiresIn30Minutes(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Codex)
-	id := e.ask(t, in.RunID, "fp")
-	if s := e.str(t, `SELECT state FROM round WHERE id=?`, in.RoundID); s != RoundWaitingApproval {
+	r := e.ask(t, in.RunID)
+	if s := e.roundState(t, in.RoundID); s != RoundWaitingApproval {
 		t.Fatalf("round %s", s)
 	}
-	want := e.clock.Now().Add(30 * time.Minute).UnixMilli()
-	if n := e.count(t, `SELECT expires_at FROM approval WHERE id=?`, id); int64(n) != want {
-		t.Fatalf("expires_at=%d want %d", n, want)
+	if want := e.clock.Now().Add(30 * time.Minute); !r.ExpiresAt.Equal(want) {
+		t.Fatalf("expires_at=%v want %v", r.ExpiresAt, want)
 	}
-	if _, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: e.newTask(t, Codex).RunID, Fingerprint: "fp"}); !errors.Is(err, ErrConflict) {
+	if s := e.str(t, `SELECT proxied || '/' || rule_id FROM approval WHERE id=?`, r.ApprovalID); s != "1/push.proxy" {
+		t.Fatalf("approval row %s", s)
+	}
+	if _, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: e.newTask(t, Codex).RunID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("approval on pending run: %v", err)
 	}
-	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceTimeout}); err == nil {
+	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: r.ApprovalID, Decision: Approved, Source: SourceTimeout}); err == nil {
 		t.Fatal("timeout may only expire")
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM audit_event WHERE event_type='approval_requested' AND rule_id='push.proxy'`); n != 1 {
+		t.Fatalf("approval_requested audits=%d", n)
+	}
+}
+
+// Guard: one round has at most one pending approval. Concurrent "ask first"
+// actions (Codex main thread and a sub-agent) create one approval; the rest
+// are Busy and wait. After a decline the next one creates a new approval.
+// Kiro sees Busy too and is told to end the round.
+func TestOnePendingApprovalPerRound(t *testing.T) {
+	e := newEnv(t)
+	in := e.running(t, Codex)
+	results := make([]Requested, 5)
+	errs := parallel(5, func(i int) error {
+		var err error
+		results[i], err = e.s.RequestApproval(e.ctx, ApprovalInput{RunID: in.RunID, RuleID: "deps.add", ExecutorRequestID: "rpc"})
+		return err
+	})
+	created, busy := 0, 0
+	var id int64
+	for i, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if results[i].Busy {
+			busy++
+		} else {
+			created++
+			id = results[i].ApprovalID
+		}
+	}
+	if created != 1 || busy != 4 {
+		t.Fatalf("created=%d busy=%d", created, busy)
+	}
+	for _, r := range results {
+		if r.ApprovalID != id {
+			t.Fatalf("busy result points at %d, want %d", r.ApprovalID, id)
+		}
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM approval WHERE round_id=?`, in.RoundID); n != 1 {
+		t.Fatalf("approvals=%d", n)
+	}
+	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Declined, Source: SourceButton}); err != nil {
+		t.Fatal(err)
+	}
+	if next := e.askNew(t, in.RunID); next == id {
+		t.Fatal("decline reused the approval")
+	}
+	kiro := e.running(t, Kiro)
+	first := e.askNew(t, kiro.RunID)
+	if r := e.ask(t, kiro.RunID); !r.Busy || r.ApprovalID != first {
+		t.Fatalf("Kiro second ask: %+v", r)
 	}
 }
 
@@ -55,11 +110,17 @@ func decider(e *env, id int64, d Decision, src Source, key string) func() (bool,
 	}
 }
 
-func stopper(e *env, taskID int64) func() (bool, error) {
+func stopper(e *env, in Intake) func() (bool, error) {
 	return func() (bool, error) {
-		r, err := e.s.Stop(e.ctx, taskID, ReasonCancelled)
+		r, err := e.s.Stop(e.ctx, StopInput{DedupKey: newKey(), BindingID: bindingOf(e, in.TaskID), TaskID: in.TaskID})
 		return len(r.ExpiredApprovals) == 1, err
 	}
+}
+
+func bindingOf(e *env, taskID int64) int64 {
+	var b int64
+	e.db.QueryRow(`SELECT binding_id FROM task WHERE id=?`, taskID).Scan(&b)
+	return b
 }
 
 // race runs all contenders at once and returns the names that applied.
@@ -83,14 +144,14 @@ func race(t *testing.T, cs []contender) []string {
 	return won
 }
 
-// Guard (Codex): button x2, a duplicate callback, a reply, the timeout and a
-// stop arrive at once; exactly one applies and the executor gets at most
-// one reply (none when the stop won).
+// Guard (Codex): two button clicks, a duplicate callback, a reply, the
+// timeout and a stop arrive at once; exactly one applies and the executor
+// gets at most one reply (none when the stop won).
 func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
 		e := newEnv(t)
 		in := e.running(t, Codex)
-		id := e.ask(t, in.RunID, "fp")
+		id := e.askNew(t, in.RunID)
 		k1, k2 := newKey(), newKey()
 		won := race(t, []contender{
 			{"approve", decider(e, id, Approved, SourceButton, k1)},
@@ -98,7 +159,7 @@ func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 			{"decline", decider(e, id, Declined, SourceButton, k2)},
 			{"reply", decider(e, id, Approved, SourceReply, "")},
 			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
-			{"stop", stopper(e, in.TaskID)},
+			{"stop", stopper(e, in)},
 		})
 		if len(won) != 1 {
 			t.Fatalf("applied by %v, want exactly one", won)
@@ -112,6 +173,9 @@ func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 		}
 		if n := e.count(t, `SELECT COUNT(*) FROM inbound_event WHERE dedup_key IN (?, ?)`, k1, k2); n != 2 {
 			t.Fatalf("decision events=%d", n)
+		}
+		if n := e.count(t, `SELECT COUNT(*) FROM audit_event WHERE event_type='approval_decided'`); n != 1 {
+			t.Fatalf("approval_decided audits=%d", n)
 		}
 		takes := make([]bool, 5)
 		parallel(5, func(i int) error {
@@ -137,7 +201,7 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
 		e := newEnv(t)
 		in := e.running(t, Kiro)
-		id := e.ask(t, in.RunID, "fp")
+		id := e.askNew(t, in.RunID)
 		if f := e.finish(t, in.RunID, RunPausedForApproval); f.RoundState != RoundWaitingApproval || f.ContinueRunID != 0 {
 			t.Fatalf("paused: %+v", f)
 		}
@@ -147,7 +211,7 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 			{"approve-dup", decider(e, id, Approved, SourceButton, k)},
 			{"decline", decider(e, id, Declined, SourceReply, newKey())},
 			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
-			{"stop", stopper(e, in.TaskID)},
+			{"stop", stopper(e, in)},
 		})
 		if len(won) != 1 {
 			t.Fatalf("applied by %v", won)
@@ -159,8 +223,10 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 		if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id=? AND kind='approval_continue'`, id); n != want {
 			t.Fatalf("winner %s: continuation runs=%d, want %d", won[0], n, want)
 		}
-		if n := e.count(t, `SELECT COUNT(*) FROM run WHERE task_id=? AND state IN ('pending', 'running')`, in.TaskID); n != 0 {
-			t.Fatalf("live runs after stop: %d", n)
+		if want == 0 {
+			if n := e.count(t, `SELECT COUNT(*) FROM run WHERE task_id=? AND state IN ('pending', 'running')`, in.TaskID); n != 0 {
+				t.Fatalf("live runs after stop: %d", n)
+			}
 		}
 		if _, ok, _ := e.s.TakeReply(e.ctx, id); ok {
 			t.Fatal("Kiro decision must not queue a Codex reply")
@@ -172,17 +238,18 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 func TestKiroPauseThenDecision(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Kiro)
-	id := e.ask(t, in.RunID, "fp")
+	id := e.askNew(t, in.RunID)
 	e.finish(t, in.RunID, RunPausedForApproval)
 	d, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Declined, Source: SourceReply})
 	if err != nil || !d.Applied || d.ContinueRunID == 0 {
 		t.Fatalf("%+v err=%v", d, err)
 	}
-	if s := e.str(t, `SELECT state FROM round WHERE id=?`, in.RoundID); s != RoundRunning {
+	if s := e.roundState(t, in.RoundID); s != RoundRunning {
 		t.Fatalf("round %s", s)
 	}
-	if err := e.s.Claim(e.ctx, d.ContinueRunID, 99, e.clock.Now()); err != nil {
-		t.Fatal(err)
+	e.claim(t, d.ContinueRunID)
+	if g, _ := e.s.RoundGrant(e.ctx, d.ContinueRunID); g != 0 {
+		t.Fatal("a decline granted the round")
 	}
 }
 
@@ -191,7 +258,7 @@ func TestKiroPauseThenDecision(t *testing.T) {
 func TestKiroDecisionBeforePause(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Kiro)
-	id := e.ask(t, in.RunID, "fp")
+	id := e.askNew(t, in.RunID)
 	d, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton})
 	if err != nil || !d.Applied || d.ContinueRunID != 0 {
 		t.Fatalf("decide while running: %+v err=%v", d, err)
@@ -203,9 +270,7 @@ func TestKiroDecisionBeforePause(t *testing.T) {
 	if f.ContinueRunID == 0 || f.RoundState != RoundRunning {
 		t.Fatalf("finish paused: %+v", f)
 	}
-	if err := e.s.Claim(e.ctx, f.ContinueRunID, 99, e.clock.Now()); err != nil {
-		t.Fatal(err)
-	}
+	e.claim(t, f.ContinueRunID)
 	if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id=?`, id); n != 1 {
 		t.Fatalf("continuation runs=%d", n)
 	}
@@ -217,7 +282,7 @@ func TestKiroDecisionRacesPause(t *testing.T) {
 	for iter := 0; iter < 10; iter++ {
 		e := newEnv(t)
 		in := e.running(t, Kiro)
-		id := e.ask(t, in.RunID, "fp")
+		id := e.askNew(t, in.RunID)
 		errs := parallel(2, func(i int) error {
 			if i == 0 {
 				_, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton})
@@ -241,7 +306,7 @@ func TestKiroDecisionRacesPause(t *testing.T) {
 func TestDuplicateCallbackDecidesOnce(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Codex)
-	id := e.ask(t, in.RunID, "fp")
+	id := e.askNew(t, in.RunID)
 	key := newKey()
 	first, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton, DedupKey: key})
 	if err != nil || !first.Applied {
@@ -266,55 +331,62 @@ func TestDuplicateCallbackDecidesOnce(t *testing.T) {
 	}
 }
 
-// Guard: an approval lets the approved action through once; a different
-// action is blocked and asks again.
-func TestGrantUsedOnce(t *testing.T) {
+// Guard: the grant written by an approval lets the rest of this round's
+// "ask first" actions through (Codex in the same turn, Kiro in the
+// continuation run), and nothing in the next round.
+func TestRoundGrantOnlyThisRound(t *testing.T) {
 	e := newEnv(t)
-	in := e.running(t, Kiro)
-	id := e.ask(t, in.RunID, "fp-push")
-	e.finish(t, in.RunID, RunPausedForApproval)
-	d, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton})
-	if err != nil || !d.Applied {
-		t.Fatal(d, err)
-	}
-	if err := e.s.Claim(e.ctx, d.ContinueRunID, 99, e.clock.Now()); err != nil {
+	codex := e.running(t, Codex)
+	id := e.askNew(t, codex.RunID)
+	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := e.s.ConsumeGrant(e.ctx, in.TaskID, "fp-other"); ok {
-		t.Fatal("different fingerprint passed")
+	if g, err := e.s.RoundGrant(e.ctx, codex.RunID); err != nil || g != id {
+		t.Fatalf("grant %d err=%v", g, err)
 	}
-	oks := make([]bool, 8)
-	parallel(8, func(i int) error {
-		var err error
-		oks[i], err = e.s.ConsumeGrant(e.ctx, in.TaskID, "fp-push")
-		return err
-	})
-	used := 0
-	for _, ok := range oks {
-		if ok {
-			used++
-		}
+	if r := e.ask(t, codex.RunID); !r.Granted || r.ApprovalID != id {
+		t.Fatalf("second ask in the approved round: %+v", r)
 	}
-	if used != 1 {
-		t.Fatalf("grant used %d times", used)
+	if n := e.count(t, `SELECT COUNT(*) FROM approval WHERE round_id=?`, codex.RoundID); n != 1 {
+		t.Fatalf("approvals=%d", n)
 	}
-	if ok, _ := e.s.ConsumeGrant(e.ctx, in.TaskID, "fp-push"); ok {
-		t.Fatal("grant reused")
+	next := e.followUp(t, codex.TaskID)
+	e.finish(t, codex.RunID, RunSucceeded)
+	e.claim(t, e.pendingRunOf(t, next.RoundID))
+	run := e.pendingOrRunning(t, next.RoundID)
+	if g, _ := e.s.RoundGrant(e.ctx, run); g != 0 {
+		t.Fatalf("next round inherited grant %d", g)
 	}
-	if _, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: d.ContinueRunID, Fingerprint: "fp-other"}); err != nil {
-		t.Fatalf("new approval for the other action: %v", err)
+	e.askNew(t, run)
+
+	kiro := e.running(t, Kiro)
+	kid := e.askNew(t, kiro.RunID)
+	e.finish(t, kiro.RunID, RunPausedForApproval)
+	d, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: kid, Decision: Approved, Source: SourceReply})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if s := e.str(t, `SELECT state FROM round WHERE id=?`, in.RoundID); s != RoundWaitingApproval {
-		t.Fatalf("round %s", s)
+	e.claim(t, d.ContinueRunID)
+	if r := e.ask(t, d.ContinueRunID); !r.Granted || r.ApprovalID != kid {
+		t.Fatalf("Kiro continuation ask: %+v", r)
 	}
-	// A declined approval grants nothing.
-	other := e.running(t, Kiro)
-	did := e.ask(t, other.RunID, "fp-x")
-	e.finish(t, other.RunID, RunPausedForApproval)
+	// A declined approval grants nothing: the next ask in that round asks again.
+	other := e.running(t, Codex)
+	did := e.askNew(t, other.RunID)
 	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: did, Decision: Declined, Source: SourceButton}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := e.s.ConsumeGrant(e.ctx, other.TaskID, "fp-x"); ok {
-		t.Fatal("declined approval granted")
+	if r := e.ask(t, other.RunID); r.Granted || r.Busy {
+		t.Fatalf("ask after decline: %+v", r)
 	}
+}
+
+func (e *env) pendingRunOf(t *testing.T, roundID int64) int64 {
+	t.Helper()
+	return int64(e.count(t, `SELECT id FROM run WHERE round_id=? AND state='pending'`, roundID))
+}
+
+func (e *env) pendingOrRunning(t *testing.T, roundID int64) int64 {
+	t.Helper()
+	return int64(e.count(t, `SELECT id FROM run WHERE round_id=? AND state IN ('pending', 'running')`, roundID))
 }

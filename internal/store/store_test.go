@@ -26,6 +26,10 @@ func TestOpenAppliesPragmasAndPersists(t *testing.T) {
 	if mode != "wal" || fk != 1 {
 		t.Fatalf("journal_mode=%s foreign_keys=%d", mode, fk)
 	}
+	var busy int
+	if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busy); err != nil || busy != 30000 {
+		t.Fatalf("busy_timeout=%d err=%v", busy, err)
+	}
 	if _, err := db.Exec("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO kv VALUES ('a', 'b')"); err != nil {
 		t.Fatal(err)
 	}

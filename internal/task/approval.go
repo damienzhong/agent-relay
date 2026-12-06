@@ -17,7 +17,7 @@ type Decision string
 const (
 	Approved Decision = "approved"
 	Declined Decision = "declined"
-	Expired  Decision = "expired" // timeout counts as declined; stop and restart end the round
+	Expired  Decision = "expired" // source timeout counts as declined; stop and restart end the round
 )
 
 // Source says who decided an approval.
@@ -34,42 +34,73 @@ const (
 // ApprovalInput is an "ask first" action reported by a running run.
 type ApprovalInput struct {
 	RunID             int64
-	Fingerprint       string
 	RuleID            string
-	Summary           string // redacted
+	Summary           string // redacted target description
+	Proxied           bool   // push or PR that PushProxy runs after approval
 	ExecutorRequestID string // Codex JSON-RPC id
 	ExecutorItemID    string // Codex itemId
 }
 
-// RequestApproval inserts a pending approval expiring after ApprovalTTL and
-// moves the round to waiting_approval, which pauses the round clock. It
-// returns ErrConflict when the run is not running or a stop is in progress.
-func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (int64, error) {
-	var id int64
+// Requested is the outcome of RequestApproval, in the order of design
+// 「确认请求」.
+type Requested struct {
+	// Granted: the round already has a grant (round.grant_approval_id);
+	// let the action through (push and PR go to PushProxy). ApprovalID is
+	// the grant.
+	Granted bool
+	// Busy: the round already has a pending approval (ApprovalID). Codex
+	// keeps the request in its wait queue; Kiro blocks and ends the round.
+	Busy bool
+	// Otherwise a new pending approval ApprovalID was created and the round
+	// is waiting_approval.
+	ApprovalID int64
+	ExpiresAt  time.Time
+}
+
+// RequestApproval handles a Policy "ask first" on a running run in one
+// transaction. At most one approval per round is pending: the partial unique
+// index approval(round_id) WHERE state='pending' backs the Busy check.
+// It returns ErrConflict when the run is not running or a stop was requested.
+func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (Requested, error) {
+	var out Requested
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.nowMs()
 		var taskID, roundID int64
-		var runState string
+		var grant sql.NullInt64
 		var stopReason sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT x.task_id, x.round_id, x.state, r.reason FROM run x
-			JOIN round r ON r.id = x.round_id WHERE x.id=?`, in.RunID).Scan(&taskID, &roundID, &runState, &stopReason); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-		if runState != "running" || stopReason.Valid {
+		err := tx.QueryRowContext(ctx, `SELECT r.task_id, r.id, r.grant_approval_id, r.reason FROM run x JOIN round r ON r.id = x.round_id
+			WHERE x.id=? AND x.state='running' AND r.state IN ('running', 'waiting_approval')`, in.RunID).
+			Scan(&taskID, &roundID, &grant, &stopReason)
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO approval (task_id, round_id, run_id, executor_request_id, executor_item_id,
-			fingerprint, rule_id, summary, state, expires_at, created_at)
-			VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, 'pending', ?, ?)`,
-			taskID, roundID, in.RunID, in.ExecutorRequestID, in.ExecutorItemID, in.Fingerprint, in.RuleID, in.Summary,
-			now+ApprovalTTL.Milliseconds(), now)
 		if err != nil {
 			return err
 		}
-		id, _ = res.LastInsertId()
+		if stopReason.Valid {
+			return ErrConflict
+		}
+		if grant.Valid {
+			out = Requested{Granted: true, ApprovalID: grant.Int64}
+			return nil
+		}
+		expires := now + ApprovalTTL.Milliseconds()
+		res, err := tx.ExecContext(ctx, `INSERT INTO approval (task_id, round_id, run_id, executor_request_id, executor_item_id,
+			proxied, rule_id, summary, state, expires_at, created_at)
+			VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`,
+			taskID, roundID, in.RunID, in.ExecutorRequestID, in.ExecutorItemID, in.Proxied, in.RuleID, in.Summary, expires, now)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			// The round already has a pending approval.
+			out.Busy = true
+			return tx.QueryRowContext(ctx, `SELECT id FROM approval WHERE round_id=? AND state='pending'`, roundID).Scan(&out.ApprovalID)
+		}
+		out.ApprovalID, _ = res.LastInsertId()
+		out.ExpiresAt = time.UnixMilli(expires)
 		res, err = tx.ExecContext(ctx, `UPDATE round SET state='waiting_approval' WHERE id=? AND state IN ('running', 'waiting_approval')`, roundID)
 		if err := affectedOne(res, err); err != nil {
 			return err
@@ -77,9 +108,19 @@ func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (int64, e
 		if err := touch(ctx, tx, taskID, now); err != nil {
 			return err
 		}
-		return settleClock(ctx, tx, roundID, now)
+		return auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditApprovalRequested, RoundID: roundID, RunID: in.RunID,
+			Level: "ask", RuleID: in.RuleID, Target: in.Summary})
 	})
-	return id, err
+	return out, err
+}
+
+// RoundGrant returns the grant of the run's round: the approval that
+// approved this round (0 when none). It is valid for the rest of this round
+// only; the next round and a replayed round have none.
+func (s *Store) RoundGrant(ctx context.Context, runID int64) (int64, error) {
+	var grant sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT r.grant_approval_id FROM run x JOIN round r ON r.id = x.round_id WHERE x.id=?`, runID).Scan(&grant)
+	return grant.Int64, notFound(err)
 }
 
 // DecideInput is a button, reply or timeout decision. DedupKey is the
@@ -103,9 +144,9 @@ type Decided struct {
 }
 
 // Decide applies the first decision on a pending approval. The winner, in
-// the same transaction, marks the decision for a Codex reply or inserts the
-// Kiro continuation run (approval_id is unique). For Kiro, an approved
-// approval is itself the one-time grant consumed by ConsumeGrant.
+// the same transaction, writes the round grant when approving, marks the
+// decision for the Codex reply, or inserts the Kiro continuation run
+// (run.approval_id is unique).
 func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 	switch {
 	case (in.Source == SourceButton || in.Source == SourceReply) && (in.Decision == Approved || in.Decision == Declined):
@@ -118,7 +159,7 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 		now := s.nowMs()
 		var evID int64
 		if in.DedupKey != "" {
-			ev, dup, err := recordEvent(ctx, tx, in.DedupKey, "decision", now)
+			ev, dup, err := claimEvent(ctx, tx, in.DedupKey, "decision", now)
 			if err != nil {
 				return err
 			}
@@ -136,18 +177,18 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 		if err := loadDecision(ctx, tx, in.ApprovalID, &out); err != nil {
 			return err
 		}
-		if evID != 0 {
-			result := resultStale
-			if out.Applied {
-				result = resultDecided
-			}
-			var taskID int64
-			if err := tx.QueryRowContext(ctx, `SELECT task_id FROM approval WHERE id=?`, in.ApprovalID).Scan(&taskID); err != nil {
-				return err
-			}
-			return finishEvent(ctx, tx, evID, result, taskID, nil, in.ApprovalID)
+		if evID == 0 {
+			return nil
 		}
-		return nil
+		result := ResultStale
+		if out.Applied {
+			result = ResultDecided
+		}
+		var taskID int64
+		if err := tx.QueryRowContext(ctx, `SELECT task_id FROM approval WHERE id=?`, in.ApprovalID).Scan(&taskID); err != nil {
+			return err
+		}
+		return finishEvent(ctx, tx, evID, result, taskID, 0, in.ApprovalID)
 	})
 	return out, err
 }
@@ -156,18 +197,15 @@ func loadDecision(ctx context.Context, tx *sql.Tx, approvalID int64, out *Decide
 	var state string
 	var source sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT state, source FROM approval WHERE id=?`, approvalID).Scan(&state, &source); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
+		return notFound(err)
 	}
 	out.State, out.Source = Decision(state), Source(source.String)
 	return nil
 }
 
 // decideTx is the single conditional update shared by buttons, replies,
-// timeouts, stop and restart. Stop and restart only expire the approval;
-// their callers end the round.
+// timeouts, stop, round ends and restart. Stop and restart only expire the
+// approval; their callers end the round.
 func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src Source, now int64) (applied bool, continueRunID int64, err error) {
 	res, err := tx.ExecContext(ctx, `UPDATE approval SET state=?, decided_at=?, source=? WHERE id=? AND state='pending'`,
 		string(d), now, string(src), approvalID)
@@ -177,15 +215,26 @@ func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src
 		}
 		return false, 0, err
 	}
+	var executor, runState, rule string
+	var roundID, taskID, runID int64
+	if err := tx.QueryRowContext(ctx, `SELECT t.executor, x.state, a.round_id, a.task_id, a.run_id, a.rule_id FROM approval a
+		JOIN task t ON t.id = a.task_id JOIN run x ON x.id = a.run_id WHERE a.id=?`, approvalID).
+		Scan(&executor, &runState, &roundID, &taskID, &runID, &rule); err != nil {
+		return false, 0, err
+	}
+	if err := auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditApprovalDecided, RoundID: roundID, RunID: runID,
+		RuleID: rule, Decision: string(d), DecisionSource: string(src)}); err != nil {
+		return false, 0, err
+	}
 	if src == SourceStop || src == SourceRestart {
 		return true, 0, nil
 	}
-	var executor, runState string
-	var roundID, taskID int64
-	if err := tx.QueryRowContext(ctx, `SELECT t.executor, x.state, a.round_id, a.task_id FROM approval a
-		JOIN task t ON t.id = a.task_id JOIN run x ON x.id = a.run_id WHERE a.id=?`, approvalID).
-		Scan(&executor, &runState, &roundID, &taskID); err != nil {
-		return false, 0, err
+	if d == Approved {
+		// The round grant: the rest of this round's "ask first" actions go through.
+		if _, err := tx.ExecContext(ctx, `UPDATE round SET grant_approval_id=? WHERE id=? AND grant_approval_id IS NULL`,
+			approvalID, roundID); err != nil {
+			return false, 0, err
+		}
 	}
 	switch {
 	case Executor(executor) == Codex && runState == "running":
@@ -199,29 +248,10 @@ func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src
 		// Kiro still running: only the decision is stored; FinishRun with
 		// paused_for_approval inserts the continuation run.
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE round SET state='running' WHERE id=? AND state='waiting_approval'
-		AND NOT EXISTS (SELECT 1 FROM approval WHERE round_id=? AND state='pending')`, roundID, roundID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE round SET state='running' WHERE id=? AND state='waiting_approval'`, roundID); err != nil {
 		return false, 0, err
 	}
-	if err := touch(ctx, tx, taskID, now); err != nil {
-		return false, 0, err
-	}
-	return true, continueRunID, settleClock(ctx, tx, roundID, now)
-}
-
-// insertContinuation inserts the Kiro run that continues after a decision.
-// The unique run.approval_id makes a second insert a no-op (returns 0).
-func insertContinuation(ctx context.Context, tx *sql.Tx, approvalID, now int64) (int64, error) {
-	res, err := tx.ExecContext(ctx, `INSERT INTO run (round_id, task_id, kind, approval_id, state, created_at)
-		SELECT round_id, task_id, 'approval_continue', id, 'pending', ? FROM approval WHERE id=?
-		ON CONFLICT(approval_id) DO NOTHING`, now, approvalID)
-	if err != nil {
-		return 0, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return 0, err
-	}
-	return res.LastInsertId()
+	return true, continueRunID, touch(ctx, tx, taskID, now)
 }
 
 // TakeReply hands a Codex decision to the executor exactly once. ok is false
@@ -236,18 +266,4 @@ func (s *Store) TakeReply(ctx context.Context, approvalID int64) (d Decision, ok
 		return "", false, err
 	}
 	return Decision(state), true, nil
-}
-
-// ConsumeGrant uses the approved, unused approval for this exact action
-// once. A second call with the same fingerprint, or any other fingerprint,
-// returns false.
-func (s *Store) ConsumeGrant(ctx context.Context, taskID int64, fingerprint string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE approval SET grant_used_at=? WHERE id=(SELECT id FROM approval
-		WHERE task_id=? AND fingerprint=? AND state='approved' AND grant_used_at IS NULL LIMIT 1) AND grant_used_at IS NULL`,
-		s.nowMs(), taskID, fingerprint)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
 }
