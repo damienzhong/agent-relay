@@ -33,6 +33,7 @@ const (
 type config struct {
 	Workspace string         `json:"workspace"`
 	CodexBin  string         `json:"codex_bin"`
+	CodexHome string         `json:"codex_home,omitempty"` // empty: the local ~/.codex login
 	Owner     dingtalk.Owner `json:"dingtalk_owner"`
 }
 
@@ -41,9 +42,19 @@ func appDir() string {
 	return filepath.Join(home, "Library", "Application Support", "AgentRelay")
 }
 
-func configPath() string { return filepath.Join(appDir(), "config.json") }
-func codexHome() string  { return filepath.Join(appDir(), "codex-home") }
-func viewRoot() string   { return filepath.Join(appDir(), "views") }
+func configPath() string       { return filepath.Join(appDir(), "config.json") }
+func privateCodexHome() string { return filepath.Join(appDir(), "codex-home") }
+
+// codexHome returns the CODEX_HOME to use: the user's normal ~/.codex login
+// unless a private one was chosen with codex-login --private.
+func codexHome(c config) string {
+	if c.CodexHome != "" {
+		return c.CodexHome
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+func viewRoot() string { return filepath.Join(appDir(), "views") }
 
 func loadConfig() (config, error) {
 	var c config
@@ -92,7 +103,9 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `用法：
   agentrelay dingtalk-setup   录入钉钉应用凭据（存钥匙串）和工作区目录
-  agentrelay codex-login      为 AgentRelay 专属的 CODEX_HOME 运行官方 codex login
+  agentrelay codex-login [--private]
+                              运行官方 codex login。默认登录本机 ~/.codex；
+                              --private 改用 AgentRelay 专属的登录位置
   agentrelay run --accept-codex-subagent-risk
                               连接钉钉 Stream，把本人单聊交给 Codex 只读执行
   agentrelay version`)
@@ -168,12 +181,22 @@ func setupDingTalk() error {
 	if err := saveConfig(c); err != nil {
 		return err
 	}
-	fmt.Println("已保存。下一步：agentrelay codex-login（只需一次），然后 agentrelay run --accept-codex-subagent-risk")
+	fmt.Println("已保存。默认使用本机 ~/.codex 的 Codex 登录。下一步：agentrelay run --accept-codex-subagent-risk")
 	return nil
 }
 
 func codexLogin(args []string) error {
 	c, _ := loadConfig()
+	if len(args) > 0 && args[0] == "--private" {
+		args = args[1:]
+		c.CodexHome = privateCodexHome()
+		if err := os.MkdirAll(c.CodexHome, 0o700); err != nil {
+			return err
+		}
+		if err := saveConfig(c); err != nil {
+			return err
+		}
+	}
 	bin := c.CodexBin
 	if bin == "" {
 		bin = defaultCodexBin
@@ -182,28 +205,26 @@ func codexLogin(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(codexHome(), 0o700); err != nil {
-		return err
-	}
-	fmt.Printf("Codex %s，登录位置 %s（与你平时的 ~/.codex 分开）\n", ver, codexHome())
+	home := codexHome(c)
+	fmt.Printf("Codex %s，登录位置 %s\n", ver, home)
 	cmd := exec.Command(real, append([]string{"login"}, args...)...)
-	cmd.Env = append(codex.Env(codexHome()), "TERM="+os.Getenv("TERM"))
+	cmd.Env = append(codex.Env(home), "TERM="+os.Getenv("TERM"))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("codex login 未完成：%w", err)
 	}
-	return codexStatus(real)
+	return codexStatus(real, home)
 }
 
-func codexStatus(real string) error {
+func codexStatus(real, home string) error {
 	cmd := exec.Command(real, "login", "status")
-	cmd.Env = codex.Env(codexHome())
+	cmd.Env = codex.Env(home)
 	out, err := cmd.CombinedOutput()
 	msg := strings.TrimSpace(string(out))
 	if err != nil {
-		return fmt.Errorf("Codex 未登录（%s）。先运行 agentrelay codex-login", msg)
+		return fmt.Errorf("%s 下的 Codex 未登录（%s）。运行 agentrelay codex-login", home, msg)
 	}
-	fmt.Println("Codex 登录状态：", msg)
+	fmt.Printf("Codex 登录（%s）：%s\n", home, msg)
 	return nil
 }
 
@@ -233,7 +254,7 @@ func run(args []string) error {
 	if !codex.VerifiedVersions[ver] {
 		return fmt.Errorf("Codex %s 未通过只读验证，当前只支持 0.174.0", ver)
 	}
-	if err := codexStatus(real); err != nil {
+	if err := codexStatus(real, codexHome(c)); err != nil {
 		return err
 	}
 	if err := relay.EnsureDir(viewRoot()); err != nil {
@@ -241,7 +262,7 @@ func run(args []string) error {
 	}
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	rl := &relay.Relay{
-		Exec:      &codex.Executor{Bin: c.CodexBin, CodexHome: codexHome()},
+		Exec:      &codex.Executor{Bin: c.CodexBin, CodexHome: codexHome(c)},
 		Workspace: c.Workspace,
 		ViewRoot:  viewRoot(),
 		Owner:     c.Owner,

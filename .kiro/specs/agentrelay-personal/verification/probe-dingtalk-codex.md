@@ -45,7 +45,7 @@
 主人要求尽快能用钉钉连 Codex，因此在任务 2 之前先做了一条最小链路。它不按任务顺序推进，不勾选任何任务。
 
 - `agentrelay dingtalk-setup`：Client Secret 通过隐藏输入录入，经 `security -i` 的 stdin 写入钥匙串（服务名 `agentrelay.dingtalk`）。工作区目录解析真实路径后需要确认。
-- `agentrelay codex-login`：使用 AgentRelay 专属的 `CODEX_HOME`（`~/Library/Application Support/AgentRelay/codex-home`），运行官方 `codex login`。
+- Codex 默认共用本机 `~/.codex` 的登录（主人要求）。实测沙箱内的命令读不到 `~/.codex/auth.json`、`config.toml`、`sessions`，也无法列出 `~/.codex` 目录。`agentrelay codex-login --private` 可以改用专属的 `CODEX_HOME`（`~/Library/Application Support/AgentRelay/codex-home`）。
 - `agentrelay run --accept-codex-subagent-risk`：前台运行。不加这个参数时拒绝启动，因为子 agent 的沙箱边界尚未证明（R6.1）。未绑定时，终端会显示一次性绑定码，10 分钟内有效。只接受绑定本人的单聊，按 `msgId` 去重。同一时间只运行一个任务，队列上限 5，发「停止」可以中止当前任务。每个任务都会生成快照，剔除隐藏目录、`AGENTS.md`、凭据类文件、符号链接、多硬链接文件和二进制文件，用完删除。回复经过凭据筛查，长度截断到 3000 字。
 
 实测（真实 Codex 0.174.0，`CODEX_HOME=~/.codex`，测试文件已删除）：
