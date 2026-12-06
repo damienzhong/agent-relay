@@ -57,6 +57,10 @@ func (e *eval) deployScript(path string) {
 func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 	e.deployScript(raw)
 	switch {
+	case strings.EqualFold(prog, "agentrelay") || e.inBundle(raw, cx.st.cwd):
+		// AgentRelay's own command line (setup, guard, doctor, ...).
+		e.hit(Deny, RuleAgentRelay, "agentrelay")
+		return
 	case executorCLIs[prog]:
 		e.hit(Deny, RuleSandboxBypass, prog)
 		return
@@ -74,6 +78,16 @@ func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 	if h, ok := e.handlers()[prog]; ok {
 		h(prog, rest, cx)
 	}
+}
+
+// inBundle reports whether a program given by path runs from inside the
+// app's actual location (also through a symbolic link).
+func (e *eval) inBundle(raw, cwd string) bool {
+	if !strings.Contains(raw, "/") {
+		return false
+	}
+	abs, ok := e.p.expand(raw, cwd)
+	return ok && (e.p.roots.bundle.contains(filepath.Clean(abs)) || e.p.roots.bundle.contains(realPath(abs)))
 }
 
 type handler func(prog string, rest []arg, cx cmdCtx)

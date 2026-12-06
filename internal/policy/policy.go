@@ -6,8 +6,8 @@
 // lines or file contents).
 //
 // The package does no I/O on its own besides resolving symbolic links of the
-// paths it is asked about; the environment (home, workspace, worktree, ...)
-// is always passed in through Env.
+// paths it is asked about; the environment (home, workspace, the task's copy,
+// ...) is always passed in through Env.
 package policy
 
 import (
@@ -105,7 +105,7 @@ var ruleTitles = map[string]string{
 	RuleDataWrite:     "写数据",
 	RuleDelete:        "删除分支或数据",
 	RuleDependency:    "新增依赖",
-	RuleOutsideWrite:  "worktree 以外的写入",
+	RuleOutsideWrite:  "副本以外的写入",
 	RuleUndecidable:   "无法判定",
 	RulePrivilege:     "提升权限",
 	RuleDefault:       "其余",
@@ -120,17 +120,51 @@ func RuleTitle(id string) string {
 	return id
 }
 
+// WorkspaceKind is the type of the task's own workspace (workspace.kind).
+type WorkspaceKind string
+
+const (
+	// WorkspaceGit: the copy is a git worktree on the task branch
+	// ar/<n>/<slug>; pushes and PRs are performed by PushProxy.
+	WorkspaceGit WorkspaceKind = "git"
+	// WorkspacePlain: the copy is copies/<n>/files/ and only PutBack
+	// writes the workspace; there is no task branch to push.
+	WorkspacePlain WorkspaceKind = "plain"
+)
+
 // Env is the machine and task context the policy grades against. All paths
-// must be absolute. Nothing is read from the process environment.
+// must be absolute; pass real (symlink-resolved) paths. Nothing is read from
+// the process environment.
+//
+// The task's directories normally live in AppDataDir:
+//
+//	worktrees/<n>      Copy (git)
+//	copies/<n>/files   Copy (plain)
+//	copies/<n>/base    Base (plain)
+//	inbox/<n>          Inbox
+//	objects/<n>        Objects (git)
+//	putbacks           PutBacks
+//	cache              CacheDir
+//
+// Everything else in AppDataDir (database, sockets, KIRO_HOME, other tasks'
+// copies, inboxes and object directories) is neither readable nor writable.
 type Env struct {
-	Home          string   // the owner's home directory
-	AppDataDir    string   // ~/Library/Application Support/AgentRelay
-	AppBundle     string   // /Applications/AgentRelay.app
-	Workspace     string   // real path of the owner's repository working directory
-	DefaultBranch string   // e.g. "main"
-	Worktree      string   // this task's worktree
-	CacheDirs     []string // build and dependency caches (GOCACHE, GOMODCACHE, ~/.npm, ...)
-	TempDir       string   // $TMPDIR
+	Home       string // the owner's home directory
+	AppDataDir string // ~/Library/Application Support/AgentRelay
+	AppBundle  string // the app's actual location (…/AgentRelay.app); writes are Deny
+	TempDir    string // real path of $TMPDIR; writable
+	CacheDir   string // AgentRelay's build and dependency cache (AppDataDir/cache); writable
+
+	WorkspaceKind   WorkspaceKind // git or plain
+	Workspace       string        // the task's own workspace; writes are Deny
+	DefaultBranch   string        // its default branch, e.g. "main"; required for git
+	OtherWorkspaces []string      // the other added workspaces; writes are Ask
+
+	Copy     string // the task's copy; reads and writes are Allow
+	Inbox    string // the task's inbox: reads are Allow, writes Deny
+	Objects  string // git only: the task's object directory; reads and writes are Allow
+	Base     string // plain only: the copy's baseline; no access
+	PutBacks string // put-back backups; no access
 }
 
 // Policy grades actions. It is immutable and safe for concurrent use.
@@ -143,20 +177,40 @@ type Policy struct {
 func New(env Env) (*Policy, error) {
 	need := map[string]string{
 		"Home": env.Home, "AppDataDir": env.AppDataDir,
-		"Workspace": env.Workspace, "Worktree": env.Worktree,
+		"Workspace": env.Workspace, "Copy": env.Copy,
 	}
 	for name, p := range need {
 		if p == "" || !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: Env.%s must be an absolute path", name)
 		}
 	}
-	for _, p := range append([]string{env.AppBundle, env.TempDir}, env.CacheDirs...) {
+	for _, p := range []string{env.AppBundle, env.TempDir, env.CacheDir, env.Inbox, env.Objects, env.Base, env.PutBacks} {
 		if p != "" && !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: env path %q must be absolute", p)
 		}
 	}
-	if env.DefaultBranch == "" || strings.ContainsAny(env.DefaultBranch, " \t\n:") {
-		return nil, errors.New("policy: Env.DefaultBranch is required")
+	for _, p := range env.OtherWorkspaces {
+		if !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("policy: Env.OtherWorkspaces entry %q must be an absolute path", p)
+		}
+	}
+	switch env.WorkspaceKind {
+	case WorkspaceGit:
+		if env.DefaultBranch == "" {
+			return nil, errors.New("policy: Env.DefaultBranch is required for a git workspace")
+		}
+		if env.Base != "" {
+			return nil, errors.New("policy: Env.Base only applies to a plain workspace")
+		}
+	case WorkspacePlain:
+		if env.Objects != "" {
+			return nil, errors.New("policy: Env.Objects only applies to a git workspace")
+		}
+	default:
+		return nil, fmt.Errorf("policy: Env.WorkspaceKind %q must be %q or %q", env.WorkspaceKind, WorkspaceGit, WorkspacePlain)
+	}
+	if strings.ContainsAny(env.DefaultBranch, " \t\n:") {
+		return nil, fmt.Errorf("policy: Env.DefaultBranch %q is not a branch name", env.DefaultBranch)
 	}
 	return &Policy{env: env, roots: newRoots(env)}, nil
 }

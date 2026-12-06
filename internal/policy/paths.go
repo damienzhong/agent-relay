@@ -19,20 +19,24 @@ const (
 
 func (a access) writes() bool { return a != accRead }
 
-// class is the category of a path, in the order the rule table checks them.
+// class is the category of a path. The classes up to clsWorkspace are the
+// protected ones (see locate); within a level, a lower class wins.
 type class int
 
 const (
-	clsCredential class = iota // any access: Deny
-	clsSelfData                // AgentRelay data outside this task's worktree: any access Deny
-	clsSelfConfig              // app bundle, executor config inside worktrees: writes Deny
-	clsWorkspace               // owner's working directory: writes Deny
-	clsWorktree                // this task's worktree
-	clsCache                   // build and dependency caches
-	clsTemp                    // $TMPDIR
-	clsDev                     // /dev/null and friends
-	clsOutside                 // everything else
-	clsUnknown                 // cannot be resolved statically
+	clsCredential     class = iota // any access: Deny
+	clsSelfData                    // AgentRelay data outside this task's copy, inbox, object dir and cache: any access Deny
+	clsSelfConfig                  // app bundle, executor config inside the copy: writes Deny
+	clsInbox                       // this task's inbox: writes Deny
+	clsWorkspace                   // the task's own workspace: writes Deny
+	clsCopy                        // this task's copy
+	clsObjects                     // this task's git object directory
+	clsOtherWorkspace              // another added workspace: writes Ask
+	clsCache                       // AgentRelay's build and dependency cache
+	clsTemp                        // $TMPDIR
+	clsDev                         // /dev/null and friends
+	clsOutside                     // everything else
+	clsUnknown                     // cannot be resolved statically
 )
 
 type root struct {
@@ -43,11 +47,15 @@ type root struct {
 type roots struct {
 	credential []root
 	appData    root
-	worktrees  root // AppDataDir/worktrees
 	bundle     root
 	workspace  root
-	worktree   root
-	caches     []root
+	others     []root // other added workspaces
+	copy       root
+	inbox      root
+	objects    root
+	base       root
+	putbacks   root
+	cache      root
 	temp       root
 }
 
@@ -65,7 +73,7 @@ var credentialPaths = []struct{ rel, name string }{
 	{"Library/Application Support/kiro-cli", "credential:kiro"},
 }
 
-// executorConfig are the directories inside a worktree that, when written,
+// executorConfig are the directories inside the copy that, when written,
 // can replace the executor's own agent, hooks or sandbox settings.
 var executorConfig = []string{".kiro/agents", ".kiro/hooks", ".kiro/settings", ".codex"}
 
@@ -88,13 +96,17 @@ func newRoots(env Env) roots {
 		r.credential = append(r.credential, newRoot(c.name, filepath.Join(env.Home, c.rel)))
 	}
 	r.appData = newRoot("agentrelay:data", env.AppDataDir)
-	r.worktrees = newRoot("other-worktree", filepath.Join(env.AppDataDir, "worktrees"))
 	r.bundle = newRoot("agentrelay:app", env.AppBundle)
 	r.workspace = newRoot("workspace", env.Workspace)
-	r.worktree = newRoot("worktree", env.Worktree)
-	for _, c := range env.CacheDirs {
-		r.caches = append(r.caches, newRoot("cache", c))
+	for _, w := range env.OtherWorkspaces {
+		r.others = append(r.others, newRoot("other-workspace", w))
 	}
+	r.copy = newRoot("copy", env.Copy)
+	r.inbox = newRoot("inbox", env.Inbox)
+	r.objects = newRoot("objects", env.Objects)
+	r.base = newRoot("agentrelay:base", env.Base)
+	r.putbacks = newRoot("agentrelay:putbacks", env.PutBacks)
+	r.cache = newRoot("cache", env.CacheDir)
 	r.temp = newRoot("tmp", env.TempDir)
 	return r
 }
@@ -144,89 +156,69 @@ func (rs *roots) classify(p string) (class, string) {
 	if rs.isExecutorConfig(p) {
 		return clsSelfConfig, "agentrelay:executor-config"
 	}
-	// AgentRelay data, including other tasks' worktrees: the sandbox cannot
-	// read them either.
-	if rs.appData.contains(p) && !rs.worktree.contains(p) {
+	// The baseline and the put-back backups first, so that no nesting of the
+	// task's directories ever makes them reachable.
+	for _, r := range []root{rs.base, rs.putbacks} {
+		if r.contains(p) {
+			return clsSelfData, r.name
+		}
+	}
+	if rs.copy.contains(p) {
+		return clsCopy, rs.copy.name
+	}
+	if rs.inbox.contains(p) {
+		return clsInbox, rs.inbox.name
+	}
+	if rs.objects.contains(p) {
+		return clsObjects, rs.objects.name
+	}
+	if rs.cache.contains(p) {
+		return clsCache, rs.cache.name
+	}
+	// The rest of AgentRelay's data, including other tasks' copies, inboxes
+	// and object directories: the sandbox cannot read them either.
+	if rs.appData.contains(p) {
 		return clsSelfData, rs.appData.name
 	}
 	if rs.bundle.contains(p) {
 		return clsSelfConfig, rs.bundle.name
 	}
-	if rs.worktree.contains(p) {
-		return clsWorktree, "worktree"
-	}
 	if rs.workspace.contains(p) {
-		return clsWorkspace, "workspace"
+		return clsWorkspace, rs.workspace.name
+	}
+	for _, w := range rs.others {
+		if w.contains(p) {
+			return clsOtherWorkspace, w.name
+		}
 	}
 	for _, d := range devPaths {
 		if under(p, d) {
 			return clsDev, "dev"
 		}
 	}
-	for _, c := range rs.caches {
-		if c.contains(p) {
-			return clsCache, "cache"
-		}
-	}
 	if rs.temp.contains(p) {
-		return clsTemp, "tmp"
+		return clsTemp, rs.temp.name
 	}
 	return clsOutside, "outside"
 }
 
 func (rs *roots) isExecutorConfig(p string) bool {
-	check := func(base string) bool {
+	for _, f := range rs.copy.forms {
 		for _, d := range executorConfig {
-			if under(p, base+"/"+d) {
+			if under(p, f+"/"+d) {
 				return true
 			}
-		}
-		return false
-	}
-	for _, f := range rs.worktree.forms {
-		if check(f) {
-			return true
-		}
-	}
-	// Any task's worktree: AppDataDir/worktrees/<n>/<config dir>.
-	for _, f := range rs.worktrees.forms {
-		if !under(p, f) || len(p) <= len(f)+1 {
-			continue
-		}
-		rel := p[len(f)+1:]
-		n, _, _ := strings.Cut(rel, "/")
-		if check(f + "/" + n) {
-			return true
 		}
 	}
 	return false
 }
 
 // parentOfExecutorConfig reports whether p strictly contains the executor
-// config of this or any task's worktree (e.g. the worktree itself, its .kiro,
-// or the worktrees/ directory).
+// config of the copy (e.g. the copy itself or its .kiro).
 func (rs *roots) parentOfExecutorConfig(p string) bool {
-	strict := func(x string) bool { return under(x, p) && !strings.EqualFold(x, p) }
-	check := func(w string) bool {
+	for _, f := range rs.copy.forms {
 		for _, d := range executorConfig {
-			if strict(w + "/" + d) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, f := range rs.worktree.forms {
-		if check(f) {
-			return true
-		}
-	}
-	for _, f := range rs.worktrees.forms {
-		if under(f, p) {
-			return true
-		}
-		if under(p, f) {
-			n, _, _ := strings.Cut(p[len(f)+1:], "/")
-			if check(f + "/" + n) {
+			if x := f + "/" + d; under(x, p) && !strings.EqualFold(x, p) {
 				return true
 			}
 		}
@@ -252,7 +244,7 @@ func (rs *roots) ancestorClass(p string) (class, string, bool) {
 		return clsSelfConfig, rs.bundle.name, true
 	}
 	if rs.workspace.isAncestorOf(p) {
-		return clsWorkspace, "workspace", true
+		return clsWorkspace, rs.workspace.name, true
 	}
 	return 0, "", false
 }
@@ -264,7 +256,7 @@ func grade(c class, acc access) (Level, string) {
 		return Deny, RuleCredential
 	case clsSelfData:
 		return Deny, RuleAgentRelay
-	case clsSelfConfig:
+	case clsSelfConfig, clsInbox:
 		if acc.writes() {
 			return Deny, RuleAgentRelay
 		}
@@ -272,7 +264,7 @@ func grade(c class, acc access) (Level, string) {
 		if acc.writes() {
 			return Deny, RuleWorkspace
 		}
-	case clsOutside:
+	case clsOtherWorkspace, clsOutside:
 		switch acc {
 		case accWrite, accDelete, accGrant:
 			return Ask, RuleOutsideWrite

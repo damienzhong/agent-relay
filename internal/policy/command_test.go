@@ -144,7 +144,7 @@ func TestPaths(t *testing.T) {
 	// Env given with real paths, action with the /var alias: same answers.
 	realHome, _ := filepath.EvalSymlinks(f.home)
 	env := f.env
-	env.Home, env.Worktree, env.Workspace = realHome, realWT, filepath.Join(realHome, "project/app")
+	env.Home, env.Copy, env.Workspace = realHome, realWT, filepath.Join(realHome, "project/app")
 	env.AppDataDir = filepath.Join(realHome, "Library/Application Support/AgentRelay")
 	p, err := New(env)
 	if err != nil {
@@ -201,14 +201,35 @@ func TestEmptyAndUnknownKinds(t *testing.T) {
 
 func TestNewValidatesEnv(t *testing.T) {
 	f := newFixture(t)
-	bad := f.env
-	bad.Worktree = "relative/wt"
-	if _, err := New(bad); err == nil {
-		t.Error("relative worktree accepted")
+	plain := newPlainFixture(t)
+	for _, c := range []struct {
+		name string
+		env  Env
+		edit func(*Env)
+	}{
+		{"relative copy", f.env, func(e *Env) { e.Copy = "relative/wt" }},
+		{"empty copy", f.env, func(e *Env) { e.Copy = "" }},
+		{"empty default branch for git", f.env, func(e *Env) { e.DefaultBranch = "" }},
+		{"default branch with colon", f.env, func(e *Env) { e.DefaultBranch = "x:main" }},
+		{"unknown workspace kind", f.env, func(e *Env) { e.WorkspaceKind = "svn" }},
+		{"missing workspace kind", f.env, func(e *Env) { e.WorkspaceKind = "" }},
+		{"base for git", f.env, func(e *Env) { e.Base = plain.base }},
+		{"objects for plain", plain.env, func(e *Env) { e.Objects = f.objects }},
+		{"relative inbox", f.env, func(e *Env) { e.Inbox = "inbox/7" }},
+		{"relative other workspace", f.env, func(e *Env) { e.OtherWorkspaces = []string{"lib"} }},
+		{"empty other workspace", f.env, func(e *Env) { e.OtherWorkspaces = []string{""} }},
+	} {
+		env := c.env
+		env.OtherWorkspaces = append([]string(nil), env.OtherWorkspaces...)
+		c.edit(&env)
+		if _, err := New(env); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
 	}
-	bad = f.env
-	bad.DefaultBranch = ""
-	if _, err := New(bad); err == nil {
-		t.Error("empty default branch accepted")
+	if plain.env.DefaultBranch != "" {
+		t.Fatal("plain fixture should have no default branch")
+	}
+	if _, err := New(plain.env); err != nil {
+		t.Errorf("plain workspace without a default branch rejected: %v", err)
 	}
 }

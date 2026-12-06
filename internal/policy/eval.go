@@ -14,9 +14,9 @@ func (p *Policy) newEval(cwd string) *eval {
 	e := &eval{p: p}
 	switch {
 	case cwd == "":
-		e.cwd = p.env.Worktree
+		e.cwd = p.env.Copy
 	default:
-		if abs, ok := p.expand(cwd, p.env.Worktree); ok {
+		if abs, ok := p.expand(cwd, p.env.Copy); ok {
 			e.cwd = filepath.Clean(abs)
 		}
 	}

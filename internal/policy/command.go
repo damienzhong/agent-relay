@@ -38,6 +38,14 @@ func (e *eval) command(cmd string) {
 		e.hit(Ask, RuleUndecidable, "empty-command")
 		return
 	}
+	// The executor reports where the command runs; relative words such as
+	// "cat id_rsa" read from there, so the directory itself is a read.
+	if e.cwd != "" {
+		c, name := e.p.locate(e.cwd, "", accRead)
+		if l, rule := grade(c, accRead); l > Allow {
+			e.hit(l, rule, "cwd: "+name)
+		}
+	}
 	st := &shState{cwd: e.cwd}
 	e.script(cmd, st, 0)
 }

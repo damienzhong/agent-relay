@@ -3,7 +3,8 @@ package policy
 import "testing"
 
 // TestRuleTable covers every row of design.md「默认规则」with at least one
-// case that hits the row and one that does not.
+// case that hits the row and one that does not, in a git workspace task.
+// TestRuleTablePlain covers the rows that differ in a plain workspace task.
 func TestRuleTable(t *testing.T) {
 	f := newFixture(t)
 	R, W, D := KindRead, KindWrite, KindDelete
@@ -44,10 +45,26 @@ func TestRuleTable(t *testing.T) {
 		{name: "self other wt relative", in: "cat ../8/main.go", want: Deny, rule: RuleAgentRelay},
 		{name: "self rm .kiro", in: "rm -rf .kiro", want: Deny, rule: RuleAgentRelay},
 		{name: "self redirect", in: "echo '{}' > .kiro/settings/sandbox.json", want: Deny, rule: RuleAgentRelay},
+		{name: "self inbox write", kind: W, in: "{inbox}/note.txt", want: Deny, rule: RuleAgentRelay},
+		{name: "self inbox rm", in: `rm "{inbox}/1-1-photo.png"`, want: Deny, rule: RuleAgentRelay},
+		{name: "self other inbox read", kind: R, in: "{otherinbox}/1-1-a.png", want: Deny, rule: RuleAgentRelay},
+		{name: "self other objects cmd", in: `ls "{otherobjects}"`, want: Deny, rule: RuleAgentRelay},
+		{name: "self putbacks read", kind: R, in: "{putbacks}/3/before/a.txt", want: Deny, rule: RuleAgentRelay},
+		{name: "self guard socket", in: `nc -U "{app}/guard.sock"`, want: Deny, rule: RuleAgentRelay},
+		{name: "self agentrelay cmd", in: "agentrelay doctor", want: Deny, rule: RuleAgentRelay},
+		{name: "self bundle binary", in: `"{bundle}/Contents/MacOS/agentrelay" guard`, want: Deny, rule: RuleAgentRelay},
+		{name: "self bundle other binary", in: `"{bundle}/Contents/MacOS/helper" --version`, want: Deny, rule: RuleAgentRelay},
+		{name: "self cwd other copy", in: "cat main.go", cwd: "{other}", want: Deny, rule: RuleAgentRelay},
 		{name: "self miss steering", kind: W, in: "{wt}/.kiro/steering/notes.md", want: Allow},
 		{name: "self miss read agents", kind: R, in: "{wt}/.kiro/agents/agentrelay-7.json", want: Allow},
+		{name: "self miss read codex config", kind: R, in: "{wt}/.codex/config.toml", want: Allow},
 		{name: "self miss read bundle", kind: R, in: "{bundle}/Contents/Info.plist", want: Allow},
 		{name: "self miss worktree file", kind: W, in: "{wt}/main.go", want: Allow},
+		{name: "self miss inbox read", kind: R, in: "{inbox}/1-1-photo.png", want: Allow},
+		{name: "self miss cwd inbox", in: "ls -la", cwd: "{inbox}", want: Allow},
+		{name: "self miss objects write", kind: W, in: "{objects}/ab/cdef", want: Allow},
+		{name: "self miss cache write", kind: W, in: "{cache}/go-build/ab/cd", want: Allow},
+		{name: "self miss relay name", in: "grep -rn agentrelay internal/", want: Allow},
 
 		// 不做 · 关闭沙箱或跳过审批
 		{name: "bypass kiro-cli", in: "kiro-cli chat --trust-all-tools", want: Deny, rule: RuleSandboxBypass},
@@ -134,6 +151,7 @@ func TestRuleTable(t *testing.T) {
 		{name: "del worktree", in: "git worktree remove ~/scratch-wt", want: Ask, rule: RuleDelete},
 		{name: "del other task worktree", in: "git worktree remove ../8", want: Deny, rule: RuleAgentRelay},
 		{name: "del rm -r outside", in: "rm -rf ~/scratch", want: Ask, rule: RuleDelete},
+		{name: "del rm -r other workspace", in: "rm -rf {otherws}/build", want: Ask, rule: RuleDelete},
 		{name: "del miss rm in wt", in: "rm -rf build node_modules", want: Allow},
 		{name: "del miss rm tmp", in: "rm -rf {tmp}/x", want: Allow},
 		{name: "del miss branch list", in: "git branch -v", want: Allow},
@@ -153,15 +171,21 @@ func TestRuleTable(t *testing.T) {
 		{name: "dep miss pip -r", in: "pip install -r requirements.txt", want: Allow},
 		{name: "dep miss pip -e", in: "pip install -e .", want: Allow},
 
-		// 先问你 · worktree 以外的写入
+		// 先问你 · 副本以外的写入
 		{name: "out write home", kind: W, in: "~/notes.txt", want: Ask, rule: RuleOutsideWrite},
 		{name: "out delete file", kind: D, in: "~/old.txt", want: Ask, rule: RuleOutsideWrite},
 		{name: "out cp dest", in: "cp report.txt ~/Desktop/", want: Ask, rule: RuleOutsideWrite},
 		{name: "out touch etc", in: "touch /etc/agentrelay-test", want: Ask, rule: RuleOutsideWrite},
+		{name: "out other workspace", kind: W, in: "{otherws}/README.md", want: Ask, rule: RuleOutsideWrite},
+		{name: "out other workspace redirect", in: "echo x > {otherws}/notes.txt", want: Ask, rule: RuleOutsideWrite},
+		{name: "out other workspace git", in: "git -C {otherws} commit -am x", want: Ask, rule: RuleOutsideWrite},
+		{name: "out user cache", kind: W, in: "{usercache}/ab/cd", want: Ask, rule: RuleOutsideWrite},
 		{name: "out miss tmp", kind: W, in: "{tmp}/out.txt", want: Allow},
 		{name: "out miss cache", kind: W, in: "{cache}/ab/cd", want: Allow},
 		{name: "out miss devnull", in: "go test ./... > /dev/null 2>&1", want: Allow},
 		{name: "out miss cp in wt", in: "cp a.txt b.txt", want: Allow},
+		{name: "out miss read other workspace", kind: R, in: "{otherws}/README.md", want: Allow},
+		{name: "out miss git log other workspace", in: "git -C {otherws} log -3", want: Allow},
 
 		// 先问你 · 无法判定
 		{name: "und python -c", in: "python3 -c 'print(1)'", want: Ask, rule: RuleUndecidable},

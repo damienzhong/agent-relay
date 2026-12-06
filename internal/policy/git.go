@@ -9,7 +9,7 @@ import (
 type gitLoc int
 
 const (
-	locWorktree  gitLoc = iota // this task's worktree (or a worktree admin dir)
+	locCopy      gitLoc = iota // this task's copy or object dir (or a worktree admin dir)
 	locScratch                 // tmp or cache: some throwaway repository
 	locOther                   // any other directory
 	locUnknown                 // cannot be known statically
@@ -50,10 +50,16 @@ var gitMutating = set(`add commit checkout switch restore reset merge rebase che
 	filter-repo bisect notes submodule mergetool rerere lfs worktree branch tag remote config reflog
 	sparse-checkout symbolic-ref update-ref pack-refs prune-packed hook`)
 
+// isDefaultRef reports whether s names the default branch. Loose refs live
+// on a case-insensitive volume, so the comparison is too. A plain workspace
+// may have no default branch.
 func (e *eval) isDefaultRef(s string) bool {
 	d := e.p.env.DefaultBranch
+	if d == "" {
+		return false
+	}
 	s = strings.TrimPrefix(s, "+")
-	return s == d || s == "refs/heads/"+d || s == "heads/"+d
+	return strings.EqualFold(s, d) || strings.EqualFold(s, "refs/heads/"+d) || strings.EqualFold(s, "heads/"+d)
 }
 
 func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
@@ -76,7 +82,7 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	}
 	gx := cx
 	gx.st = &shState{cwd: dir}
-	ours := loc == locWorktree || loc == locWorkspace || loc == locUnknown
+	ours := loc == locCopy || loc == locWorkspace || loc == locUnknown
 	e.gitRules(sub, args, t, ours, gx)
 	if !gitMutating[sub] || gitQuery(sub, args) {
 		return
@@ -148,13 +154,15 @@ func (e *eval) dirLoc(d string) gitLoc {
 	}
 	c, _ := e.p.locate(d, "", accRead)
 	switch c {
-	case clsWorktree:
-		return locWorktree
+	case clsCopy, clsObjects:
+		return locCopy
 	case clsWorkspace:
-		// A worktree's admin dir lives in <workspace>/.git/worktrees/<n>.
-		for _, f := range e.p.roots.workspace.forms {
-			if under(d, f+"/.git/worktrees") && len(d) > len(f+"/.git/worktrees") {
-				return locWorktree
+		// A git task's worktree admin dir lives in <workspace>/.git/worktrees/<n>.
+		if e.p.env.WorkspaceKind == WorkspaceGit {
+			for _, f := range e.p.roots.workspace.forms {
+				if under(d, f+"/.git/worktrees") && len(d) > len(f+"/.git/worktrees") {
+					return locCopy
+				}
 			}
 		}
 		return locWorkspace
@@ -387,13 +395,13 @@ func (e *eval) gitPush(args []arg, t string, cx cmdCtx, ours bool) {
 		return
 	}
 	if remote != "." {
-		// Another repository on disk: only ours if it is the workspace or worktree.
+		// Another repository on disk: only ours if it is the workspace or the copy.
 		abs, ok := e.p.expand(strings.TrimPrefix(remote, "file://"), cx.st.cwd)
 		l := locUnknown
 		if ok {
 			l = e.dirLoc(filepath.Clean(abs))
 		}
-		ours = l == locWorktree || l == locWorkspace || l == locUnknown
+		ours = l == locCopy || l == locWorkspace || l == locUnknown
 	}
 	if p.has("--all", "--mirror", "--branches") && ours {
 		e.hit(Deny, RuleDefaultBranch, t)
