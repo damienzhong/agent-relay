@@ -1,0 +1,166 @@
+package executor
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Env is the part of an executor process's environment both executors
+// share (design「两个执行器共用的约定」). Request.KiroEnv and
+// Request.CodexEnv turn it into the whole environment: nothing is inherited
+// from the calling process, and fields left empty are left out. Paths must
+// be absolute.
+type Env struct {
+	Path   string // PATH recorded from the owner's login shell during setup
+	Home   string // the owner's home directory
+	User   string
+	TmpDir string // real path of the owner's temporary directory
+	Lang   string // empty means DefaultLang
+	// DataDir is AgentRelay's application data directory: GIT_CONFIG_GLOBAL
+	// is GitConfigPath(DataDir) and the cache variables point into
+	// CacheDir(DataDir).
+	DataDir string
+	// ObjectDir is the task's own git object directory objects/<n>,
+	// exported as GIT_OBJECT_DIRECTORY. Set it for git workspaces only.
+	ObjectDir string
+}
+
+// DefaultLang is LANG when none was recorded. launchd starts the backend
+// without one, and tools need UTF-8 for non-ASCII file names.
+const DefaultLang = "en_US.UTF-8"
+
+// cacheVars are the build and dependency cache variables and their
+// directories under CacheDir. All tasks share them; the owner's own caches
+// are never used, so code the AI changed there cannot reach the owner's
+// builds outside the sandbox.
+var cacheVars = []struct{ name, dir string }{
+	{"GOCACHE", "go-build"},
+	{"GOMODCACHE", "go-mod"},
+	{"npm_config_cache", "npm"},
+	{"PIP_CACHE_DIR", "pip"},
+	{"YARN_CACHE_FOLDER", "yarn"},
+	{"CARGO_HOME", "cargo"},
+}
+
+// CacheDir is the build and dependency cache directory in the application
+// data directory. The sandbox lets the AI write it.
+func CacheDir(dataDir string) string { return filepath.Join(dataDir, "cache") }
+
+// GitConfigPath is the file GIT_CONFIG_GLOBAL points to.
+func GitConfigPath(dataDir string) string { return filepath.Join(dataDir, "gitconfig") }
+
+// KiroEnv returns the whole environment of a kiro-cli process: the shared
+// variables, KIRO_HOME, and for the guard hook AGENTRELAY_TASK (task
+// number), AGENTRELAY_RUN (run ID) and AGENTRELAY_SOCKET (guardSocket, the
+// path of guard.sock).
+func (r Request) KiroEnv(kiroHome, guardSocket string) []string {
+	vars := r.Env.shared()
+	set(vars, "KIRO_HOME", kiroHome)
+	set(vars, "AGENTRELAY_TASK", number(r.Task))
+	set(vars, "AGENTRELAY_RUN", number(r.Run))
+	set(vars, "AGENTRELAY_SOCKET", guardSocket)
+	return list(vars)
+}
+
+// CodexEnv returns the whole environment of a codex app-server process: the
+// shared variables and CODEX_HOME. Codex has no hook, so it gets no
+// AGENTRELAY_* variables.
+func (r Request) CodexEnv(codexHome string) []string {
+	vars := r.Env.shared()
+	set(vars, "CODEX_HOME", codexHome)
+	return list(vars)
+}
+
+func (e Env) shared() map[string]string {
+	vars := map[string]string{}
+	set(vars, "PATH", e.Path)
+	set(vars, "HOME", e.Home)
+	set(vars, "USER", e.User)
+	set(vars, "TMPDIR", e.TmpDir)
+	lang := e.Lang
+	if lang == "" {
+		lang = DefaultLang
+	}
+	set(vars, "LANG", lang)
+	if e.DataDir != "" {
+		set(vars, "GIT_CONFIG_GLOBAL", GitConfigPath(e.DataDir))
+		for _, c := range cacheVars {
+			set(vars, c.name, filepath.Join(CacheDir(e.DataDir), c.dir))
+		}
+	}
+	set(vars, "GIT_OBJECT_DIRECTORY", e.ObjectDir)
+	return vars
+}
+
+func set(vars map[string]string, name, value string) {
+	if value != "" {
+		vars[name] = value
+	}
+}
+
+func number(n int64) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+func list(vars map[string]string) []string {
+	out := make([]string, 0, len(vars))
+	for name, value := range vars {
+		out = append(out, name+"="+value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// GitConfig is the content of the GIT_CONFIG_GLOBAL file for an owner whose
+// home directory is home. Setting GIT_CONFIG_GLOBAL makes git skip
+// ~/.gitconfig, so the file includes it first; the two settings after it
+// win over it and keep parallel tasks from starting automatic gc and
+// maintenance on the shared repository. GIT_CONFIG_COUNT is not used
+// because Codex drops variables whose names contain KEY from command
+// environments.
+func GitConfig(home string) string {
+	return "[include]\n" +
+		"\tpath = " + gitQuote(filepath.Join(home, ".gitconfig")) + "\n" +
+		"[gc]\n" +
+		"\tauto = 0\n" +
+		"[maintenance]\n" +
+		"\tauto = false\n"
+}
+
+// gitQuote writes s as a quoted git config value.
+func gitQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(s) + `"`
+}
+
+// WriteGitConfig writes GitConfig(home) to GitConfigPath(dataDir), readable
+// only by the owner, and returns the path. It replaces the file atomically,
+// so running git processes never see half a file.
+func WriteGitConfig(dataDir, home string) (string, error) {
+	path := GitConfigPath(dataDir)
+	f, err := os.CreateTemp(dataDir, ".gitconfig-*")
+	if err != nil {
+		return "", fmt.Errorf("executor: git config: %w", err)
+	}
+	_, err = f.WriteString(GitConfig(home))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o600)
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", fmt.Errorf("executor: git config: %w", err)
+	}
+	return path, nil
+}

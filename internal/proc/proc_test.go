@@ -13,8 +13,7 @@ import (
 // child's argv[0] is a per-test marker so the test can find it.
 func fixture(t *testing.T, tail string) (*exec.Cmd, string) {
 	t.Helper()
-	marker := "agentrelay-proc-" + strings.ReplaceAll(t.Name(), "/", "-")
-	t.Cleanup(func() { exec.Command("/usr/bin/pkill", "-9", "-f", marker).Run() })
+	marker := testMarker(t)
 	script := `/usr/bin/perl -e 'setpgrp(0,0); exec {"/bin/sleep"} "` + marker + `", "300"' &
 ` + tail
 	return exec.Command("/bin/sh", "-c", script), marker
@@ -26,16 +25,11 @@ func running(marker string) string {
 }
 
 // waitDetached waits until the detached child exists and the tracker has
-// had time to record it.
+// had time to record it. It looks for argv[0] only: the leader's script
+// also contains the marker.
 func waitDetached(t *testing.T, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for running(marker) == "" {
-		if time.Now().After(deadline) {
-			t.Fatal("detached child did not start")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	pidOf(t, marker)
 	time.Sleep(2 * scanInterval)
 }
 

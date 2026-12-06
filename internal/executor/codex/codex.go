@@ -106,8 +106,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.Command(bin, Args(bin, req.Worktree)...)
-	cmd.Dir = req.Worktree
+	cmd := exec.Command(bin, Args(bin, req.CopyPath)...)
+	cmd.Dir = req.CopyPath
 	cmd.Env = Env(e.CodexHome)
 	cmd.Stdin = strings.NewReader(preamble + req.Prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -155,19 +155,19 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 
 	switch {
 	case ctx.Err() != nil:
-		return executor.Result{Outcome: executor.Cancelled, Conclusion: st.last}, nil
+		return executor.Result{Outcome: executor.Cancelled, Reply: st.last}, nil
 	case runCtx.Err() != nil:
-		return executor.Result{Outcome: executor.Failed, Conclusion: "执行超时"}, nil
+		return executor.Result{Outcome: executor.Failed, Reply: "执行超时"}, nil
 	case st.completed && waitErr == nil:
-		return executor.Result{Outcome: executor.Succeeded, Conclusion: st.last}, nil
+		return executor.Result{Outcome: executor.Succeeded, Reply: st.last}, nil
 	case st.failure != "":
-		return executor.Result{Outcome: executor.Failed, Conclusion: st.failure}, nil
+		return executor.Result{Outcome: executor.Failed, Reply: st.failure}, nil
 	default:
 		msg := "Codex 异常退出"
 		if waitErr != nil {
 			msg += "：" + waitErr.Error()
 		}
-		return executor.Result{Outcome: executor.Failed, Conclusion: msg}, nil
+		return executor.Result{Outcome: executor.Failed, Reply: msg}, nil
 	}
 }
 

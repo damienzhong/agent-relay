@@ -1,9 +1,10 @@
 // Package executor defines the execution side of AgentRelay: an official
-// coding assistant CLI runs one round of a task in the task's git worktree.
-// Executors never handle IM events or cards. Every action an executor is
-// about to take is graded by Policy and, when it must be asked first,
-// decided through Approval: Codex reports actions in process through
-// Callbacks.Judge, Kiro through `agentrelay guard` over the local socket.
+// coding assistant CLI runs one run of a task in the task's copy. Executors
+// never handle IM events or cards. Every action an executor is about to
+// take is graded by Policy and, when it must be asked first, decided
+// through Approval; the answer reaches the executor as a Judgement from
+// Callbacks.Judge. Codex calls Judge in process for each approval request,
+// Kiro's `agentrelay guard` hook reaches it through guard.sock.
 package executor
 
 import (
@@ -19,19 +20,40 @@ import (
 // ID identifies an executor, for example "kiro" or "codex".
 type ID string
 
+// WorkspaceKind is the kind of the task's workspace (workspace.kind).
+type WorkspaceKind string
+
+const (
+	// WorkspaceGit: the copy is the git worktree worktrees/<n> on the
+	// task branch ar/<n>/<slug>.
+	WorkspaceGit WorkspaceKind = "git"
+	// WorkspacePlain: the copy is copies/<n>/files/.
+	WorkspacePlain WorkspaceKind = "plain"
+)
+
 // Request is one run of a task.
 type Request struct {
-	Task     int64  // task number (#n); names the Kiro agent, AGENTRELAY_TASK
-	Run      int64  // run ID; AGENTRELAY_RUN
-	Worktree string // the task's git worktree; the process runs here
+	Task int64 // task number (#n); names the Kiro agent, AGENTRELAY_TASK
+	Run  int64 // run ID; AGENTRELAY_RUN
+	// CopyPath is the task's copy and the executor process's working
+	// directory: worktrees/<n> for git, copies/<n>/files/ for plain.
+	CopyPath string
+	Kind     WorkspaceKind
+	// Inbox is the task's inbox directory inbox/<n>/. The AI may read it
+	// but never write it.
+	Inbox string
 	// SessionID is the executor session to resume (Kiro --resume-id, Codex
 	// thread/resume). Empty starts a new session.
 	SessionID string
 	// Prompt goes to stdin or the executor protocol, never into argv.
 	Prompt string
-	// Env is the base environment (PATH, HOME, USER, TMPDIR, LANG,
-	// GIT_CONFIG_GLOBAL). The executor adds its own variables.
-	Env []string
+	// Env is the base environment. The executor process gets KiroEnv or
+	// CodexEnv as its whole environment.
+	Env Env
+	// Model and Effort are Kiro's --model and --effort; empty leaves the
+	// flag out. Codex runs its default model.
+	Model  string
+	Effort string
 }
 
 // Step is a redacted progress step, for example "在跑 go test".
@@ -48,11 +70,31 @@ const (
 	Cancel  Verdict = "cancel" // the task is being stopped
 )
 
+// Judgement is the answer to an ActionRequest.
+type Judgement struct {
+	Verdict Verdict
+	// Message is what the model is told, empty when there is nothing to
+	// say. Kiro: the guard hook writes it to stderr when it blocks the
+	// tool (Decline, Cancel), for example "这一步不能做：…". Codex: with
+	// Decline, a non-empty Message goes into the current turn with
+	// turn/steer before the decline is sent, for example the result of a
+	// push AgentRelay made on the AI's behalf; when turn/steer fails it is
+	// returned in Result.Undelivered.
+	Message string
+	// Paused, only with Decline, means the action now waits for the owner
+	// and the round goes on in a new run once it is decided (Kiro): the
+	// hook blocks the tool, the model ends the turn and Run reports
+	// PausedForApproval. Codex never gets it: its Judge blocks until the
+	// owner decides.
+	Paused bool
+}
+
 // ActionRequest is an action the executor asks to take.
 type ActionRequest struct {
 	Action policy.Action
 	// Fingerprint is the SHA-256 of the tool name, the normalized tool input
-	// and the cwd. It identifies the action in the approval record.
+	// and the cwd. It only matches audit records and log lines to the
+	// action; it does not grant anything (the round grant does).
 	Fingerprint string
 	// RequestID and ItemID reference the executor's pending request, for
 	// example the Codex JSON-RPC id and itemId.
@@ -67,13 +109,28 @@ type Callbacks struct {
 	// a restart. A non-nil error (for example a lost claim) aborts the
 	// run: Run stops the process and returns that error.
 	Started func(pid int, startedAt time.Time) error
-	// Step reports progress.
+	// Step reports a progress step.
 	Step func(Step)
-	// Judge grades an action and returns the final verdict. For "ask
-	// first" it blocks until the owner decides, the approval expires
-	// (Decline) or the task is stopped (Cancel). It may be called
-	// concurrently, for example by Codex sub-agents.
-	Judge func(ctx context.Context, req ActionRequest) Verdict
+	// Output is called for every line the executor prints (Kiro
+	// stream-json) and every notification it sends (Codex app-server).
+	// The scheduler takes it as the round's last output time. It may be
+	// called often and from several goroutines, so it must be cheap.
+	Output func()
+	// Judge grades an action and returns the final verdict. It may be
+	// called concurrently, for example for Codex sub-agents.
+	//
+	// Codex calls it for every approval request. For "ask first" it
+	// blocks until the owner agrees (Accept), disagrees or the approval
+	// expires (Decline) or the task is stopped (Cancel). While another
+	// approval of the round is pending the scheduler holds the call and
+	// judges it again once that one is decided (the waiting queue in
+	// design). The scheduler stops the round's clocks while a call is
+	// held.
+	//
+	// For Kiro the guard.sock service calls it for each hook request of
+	// the run. "Ask first" returns at once: Decline, Paused and the message
+	// that asks the model to end the turn.
+	Judge func(ctx context.Context, req ActionRequest) Judgement
 }
 
 // OnStarted calls Started if set.
@@ -91,66 +148,123 @@ func (c Callbacks) OnStep(s Step) {
 	}
 }
 
-// OnJudge calls Judge if set. Without a judge every action is declined.
-func (c Callbacks) OnJudge(ctx context.Context, req ActionRequest) Verdict {
-	if c.Judge == nil {
-		return Decline
+// OnOutput calls Output if set.
+func (c Callbacks) OnOutput() {
+	if c.Output != nil {
+		c.Output()
 	}
-	return c.Judge(ctx, req)
 }
 
-// Outcome is the terminal state of a run.
+// OnJudge calls Judge if set. Without a judge every action is declined, and
+// so is one judged with a verdict other than Accept, Decline or Cancel.
+func (c Callbacks) OnJudge(ctx context.Context, req ActionRequest) Judgement {
+	if c.Judge == nil {
+		return Judgement{Verdict: Decline}
+	}
+	j := c.Judge(ctx, req)
+	switch j.Verdict {
+	case Accept, Decline, Cancel:
+	default:
+		j.Verdict = Decline
+	}
+	if j.Verdict != Decline {
+		j.Paused = false
+	}
+	return j
+}
+
+// Outcome is how a run ended. The values are the run states in design
+// 「任务、确认和卡片」, so the scheduler stores them as they are.
 type Outcome string
 
 const (
+	// Succeeded: the turn completed. The round is done.
 	Succeeded Outcome = "succeeded"
 	Failed    Outcome = "failed"
-	Cancelled Outcome = "cancelled" // ctx was cancelled: stop, time limit or shutdown
+	// Cancelled: ctx was cancelled for a stop, a time limit or shutdown.
+	// The time limits belong to the scheduler, which stores timed_out for
+	// the runs it cancelled for them.
+	Cancelled Outcome = "cancelled"
 	// Interrupted means the process could not be confirmed gone. The run
 	// must not be re-run.
 	Interrupted Outcome = "interrupted"
-	// PausedForApproval means the run ended because an action is waiting
-	// for the owner (Kiro: the guard hook stopped the turn). The round
-	// continues in a new run once the approval is decided.
+	// PausedForApproval: the run ended because an action waits for the
+	// owner (Kiro, after a Paused judgement). The round goes on in a new
+	// run once the approval is decided.
 	PausedForApproval Outcome = "paused_for_approval"
 )
 
-// TestResult is the last command of the run recognized as a test command.
+// OwnerReason says why the owner has to come back to the Mac. The values
+// are the line pause reasons of setup_profile.
+type OwnerReason string
+
+const (
+	// LoginExpired: kiro-cli whoami fails or runError has stage "auth";
+	// Codex account/read has no account or a turn fails with HTTP 401.
+	LoginExpired OwnerReason = "login_expired"
+	// VersionUnverified: the CLI version is not in the verified list.
+	VersionUnverified OwnerReason = "version_unverified"
+	// GuardSelfcheckFailed: the Kiro hook self-check did not pass.
+	GuardSelfcheckFailed OwnerReason = "guard_selfcheck_failed"
+	// ConfigCheckFailed: the agent or sandbox configuration differs from
+	// what AgentRelay wrote, the sandbox is not active, or Codex
+	// config/read or the thread/start sandbox does not match.
+	ConfigCheckFailed OwnerReason = "config_check_failed"
+	// DependencyMissing: the CLI is gone or not executable.
+	DependencyMissing OwnerReason = "dependency_missing"
+)
+
+// ExitUnknown is TestResult.ExitCode when the exit code of the command
+// line is not the test command's.
+const ExitUnknown = -1
+
+// TestResult is the last test command of a run, see RecognizeTest.
 type TestResult struct {
-	Command  string // redacted "program subcommand", for example "go test"
-	ExitCode int
-	// Passed and Failed are test case counts, both -1 when the output
-	// could not be parsed.
-	Passed, Failed int
+	Command  string // "program subcommand" from a fixed list, for example "go test"
+	ExitCode int    // the test command's exit code, or ExitUnknown
 }
 
 // Result is reported only after the executor process and all of its
 // descendants are gone.
 type Result struct {
 	Outcome Outcome
-	// Conclusion is the final assistant text. The caller redacts and
-	// truncates it before it reaches a card.
-	Conclusion string
 	// SessionID is the session to resume in the next run, set whenever the
 	// executor reported one.
 	SessionID string
-	Test      *TestResult // nil when no test command ran
-	ErrorCode string      // redacted error code, may be empty
-	// NeedsOwner means the owner has to fix something on the Mac first:
-	// login lost, CLI version not verified, config or sandbox check failed.
-	NeedsOwner bool
+	// Reply is the full final reply (Kiro runFinished.finalText, the last
+	// Codex agentMessage). The caller pages and screens it before it
+	// leaves the Mac.
+	Reply string
+	Test  *TestResult // nil when no test command ran
+	// ErrorCode is a stable, redacted code for what went wrong, empty when
+	// nothing did. Codes are defined next to the executor that reports
+	// them.
+	ErrorCode string
+	// NeedsOwner is set, with Outcome Failed, when the owner has to fix
+	// something on the Mac first.
+	NeedsOwner OwnerReason
+	// Credits are what this run cost (Kiro meteringUsage with unit
+	// credit); 0 for Codex.
+	Credits float64
+	// Undelivered are Judgement messages the model never got (Codex:
+	// turn/steer failed). The scheduler adds them to the task's next
+	// prompt.
+	Undelivered []string
 }
 
 // Executor is implemented by every coding assistant CLI adapter.
 type Executor interface {
 	ID() ID
-	// Run runs one executor process for req in req.Worktree. It returns
+	// Run runs one executor process for req in req.CopyPath, with
+	// req.KiroEnv or req.CodexEnv as its whole environment. It returns
 	// only after the process, its process group and every recorded
 	// descendant are gone (see internal/proc); when that cannot be
 	// confirmed the outcome is Interrupted. Cancelling ctx cancels through
-	// the executor protocol first, then stops the process; the outcome is
-	// Cancelled. Pre-start checks the owner must fix are reported as a
-	// Result with NeedsOwner. A non-nil error means no work was done.
+	// the executor protocol first (Codex turn/interrupt), then closes
+	// stdin and stops the process group; the outcome is Cancelled. Checks
+	// before the start that fail are reported as a Result: with NeedsOwner
+	// when the owner must fix something, otherwise Failed with an
+	// ErrorCode. A non-nil error means no work was done.
 	Run(ctx context.Context, req Request, cb Callbacks) (Result, error)
 }
 
