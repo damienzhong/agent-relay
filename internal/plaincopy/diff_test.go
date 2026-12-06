@@ -142,6 +142,15 @@ func TestDiffMatchesFoldedNames(t *testing.T) {
 	if entries := mustDiff(t, dir); !slices.Equal(entries, want) {
 		t.Errorf("Diff =\n%q\nwant\n%q", entries, want)
 	}
+	// Moving base/ forward works under the spelling Diff reported.
+	for _, e := range want {
+		if err := UpdateBase(dir, e.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entries := mustDiff(t, dir); len(entries) != 0 {
+		t.Errorf("Diff after UpdateBase = %q, want none", entries)
+	}
 }
 
 func TestPutBackable(t *testing.T) {
