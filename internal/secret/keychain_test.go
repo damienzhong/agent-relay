@@ -4,10 +4,16 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"os"
 	"testing"
 )
 
 func TestRoundTrip(t *testing.T) {
+	// This test writes the login keychain and can wait on a system dialog,
+	// so it only runs when asked for explicitly.
+	if os.Getenv("AGENTRELAY_KEYCHAIN_TEST") != "1" {
+		t.Skip("set AGENTRELAY_KEYCHAIN_TEST=1 to run against the login keychain")
+	}
 	b := make([]byte, 6)
 	rand.Read(b)
 	service := "agentrelay-test-" + hex.EncodeToString(b)
