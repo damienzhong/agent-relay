@@ -57,6 +57,10 @@ func (e *eval) deployScript(path string) {
 func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 	e.deployScript(raw)
 	switch {
+	case strings.EqualFold(prog, "agentrelay") || e.inBundle(raw, cx.st.cwd):
+		// AgentRelay's own command line (setup, guard, doctor, ...).
+		e.hit(Deny, RuleAgentRelay, "agentrelay")
+		return
 	case executorCLIs[prog]:
 		e.hit(Deny, RuleSandboxBypass, prog)
 		return
@@ -71,9 +75,24 @@ func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 		e.hit(Deny, RuleCredential, "git credential")
 		return
 	}
+	if sub, ok := strings.CutPrefix(prog, "git-"); ok && sub != "" {
+		// git's dashed programs in its exec path: git-push is git push.
+		e.git("git", append([]arg{{s: sub, lit: true}}, rest...), cx)
+		return
+	}
 	if h, ok := e.handlers()[prog]; ok {
 		h(prog, rest, cx)
 	}
+}
+
+// inBundle reports whether a program given by path runs from inside the
+// app's actual location (also through a symbolic link).
+func (e *eval) inBundle(raw, cwd string) bool {
+	if !strings.Contains(raw, "/") {
+		return false
+	}
+	abs, ok := e.p.expand(raw, cwd)
+	return ok && (e.p.roots.bundle.contains(filepath.Clean(abs)) || e.p.roots.bundle.contains(realPath(abs)))
 }
 
 type handler func(prog string, rest []arg, cx cmdCtx)
@@ -89,7 +108,7 @@ func (e *eval) handlers() map[string]handler {
 		"gh":  e.forge, "glab": e.forge,
 		"node": e.node, "nodejs": e.node, "bun": e.bun, "deno": e.deno,
 		"perl": e.inlineFlag("-e -E"), "ruby": e.inlineFlag("-e"), "php": e.inlineFlag("-r"),
-		"lua": e.inlineFlag("-e"), "luajit": e.inlineFlag("-e"), "Rscript": e.inlineFlag("-e"), "R": e.inlineFlag("-e"),
+		"lua": e.inlineFlag("-e"), "luajit": e.inlineFlag("-e"), "rscript": e.inlineFlag("-e"), "r": e.inlineFlag("-e"),
 		"awk": e.awk, "gawk": e.awk, "mawk": e.awk, "nawk": e.awk,
 		"osascript": e.askUndecidable, "open": e.askUndecidable, "parallel": e.askUndecidable,
 		"pwsh": e.askUndecidable, "powershell": e.askUndecidable, "expect": e.askUndecidable,
@@ -107,7 +126,7 @@ func (e *eval) handlers() map[string]handler {
 		"mount": e.askOutside, "umount": e.askOutside, "profiles": e.askOutside, "kextload": e.askOutside,
 		"su":         e.su,
 		"ssh-keygen": e.credentialTool, "ssh-add": e.credentialTool, "ssh-copy-id": e.credentialTool,
-		"ssh": e.remote, "scp": e.remote, "sftp": e.remote, "mosh": e.remote, "sshpass": e.remote, "autossh": e.remote,
+		"ssh": e.remote, "scp": e.scp, "sftp": e.askUpload, "mosh": e.remote, "sshpass": e.remote, "autossh": e.remote,
 		"rsync":   e.rsync,
 		"kubectl": e.kubectl, "oc": e.kubectl, "kubecolor": e.kubectl, "k3s": e.k3s, "microk8s": e.k3s,
 		"helm": e.helm, "argocd": e.argocd,
@@ -125,7 +144,7 @@ func (e *eval) handlers() map[string]handler {
 		"goreleaser": e.subDeploy("release"),
 		"twine":      e.subDeploy("upload register"),
 		"vercel":     e.vercel,
-		"heroku":     e.askDeploy, "aws": e.askDeploy, "gcloud": e.askDeploy, "az": e.askDeploy, "doctl": e.askDeploy,
+		"heroku":     e.askDeploy, "aws": e.aws, "gsutil": e.gsutil, "rclone": e.rclone, "gcloud": e.askDeploy, "az": e.askDeploy, "doctl": e.askDeploy,
 		"ansible": e.askDeploy, "ansible-playbook": e.askDeploy, "fastlane": e.askDeploy, "kamal": e.askDeploy,
 		"cap": e.askDeploy, "skaffold": e.askDeploy,
 		"xcrun":  e.xcrun,

@@ -28,8 +28,18 @@ func (e *eval) forge(prog string, rest []arg, _ cmdCtx) {
 			e.hit(Deny, RuleCredential, t)
 		}
 	case "release", "workflow", "run", "secret", "variable", "deployment", "ci", "environment", "cache":
-		if !readVerbs[s2] {
+		switch {
+		case s1 == "release" && s2 == "upload":
+			e.hit(Ask, RuleUpload, t)
+		case !readVerbs[s2]:
 			e.hit(Ask, RuleDeploy, t)
+		}
+	case "gist", "snippet":
+		switch {
+		case s2 == "create" || s2 == "new" || s2 == "edit":
+			e.hit(Ask, RuleUpload, t)
+		case !readVerbs[s2]:
+			e.hit(Ask, RulePush, t)
 		}
 	case "extension", "ext":
 		if s2 == "install" || s2 == "upgrade" {
@@ -38,6 +48,23 @@ func (e *eval) forge(prog string, rest []arg, _ cmdCtx) {
 	case "status", "search", "browse", "help", "version", "completion", "config", "alias":
 	case "repo":
 		if s2 != "clone" && !readVerbs[s2] {
+			e.hit(Ask, RulePush, t)
+		}
+	case "pr", "mr":
+		switch {
+		case s2 == "create" || s2 == "new":
+			if e.p.env.WorkspaceKind == WorkspacePlain {
+				e.hit(Deny, RulePushPlain, t)
+				return
+			}
+			// PushProxy pushes the task branch and opens the PR against the
+			// default branch; the command's own flags are not used.
+			e.proxyHit(ProxyPR, "origin", false, t)
+		case s2 == "merge":
+			// Merging writes the PR's base branch on the remote, normally
+			// the default branch: AI merging into the default branch.
+			e.hit(Deny, RulePushDefault, t)
+		case !readVerbs[s2]:
 			e.hit(Ask, RulePush, t)
 		}
 	default:
@@ -51,15 +78,60 @@ func (e *eval) remote(prog string, _ []arg, _ cmdCtx) {
 	e.hit(Ask, RuleDeploy, prog)
 }
 
-var rsyncRemote = regexp.MustCompile(`^(rsync://|[^/.~][^/]*:)`)
+func (e *eval) askUpload(prog string, _ []arg, _ cmdCtx) {
+	e.hit(Ask, RuleUpload, prog)
+}
+
+// hostSpec is an scp or rsync operand on another host: host:path,
+// user@host:path, host::module or a URL.
+var hostSpec = regexp.MustCompile(`^([a-z][a-z0-9+.-]*://|[^/.~][^/]*:)`)
+
+// sendsToRemote reports whether a copy command sends local data to a remote
+// location: some remote operand follows a local (or not literal) one.
+func sendsToRemote(operands []arg, remote func(string) bool) bool {
+	local := false
+	for _, a := range operands {
+		r := a.lit && remote(a.s)
+		if r && local {
+			return true
+		}
+		local = local || !r
+	}
+	return false
+}
+
+func anyRemote(operands []arg, remote func(string) bool) bool {
+	for _, a := range operands {
+		if !a.lit || remote(a.s) {
+			return true
+		}
+	}
+	return false
+}
+
+// scp to a host is an upload; from a host it still contacts the server
+// (Ask, deploy) and writes the local destination.
+func (e *eval) scp(prog string, rest []arg, cx cmdCtx) {
+	p := parseArgs(rest, "-c -D -F -i -J -l -o -P -S -X")
+	if sendsToRemote(p.pos, hostSpec.MatchString) {
+		e.hit(Ask, RuleUpload, prog)
+		return
+	}
+	e.hit(Ask, RuleDeploy, prog)
+	if n := len(p.pos); n >= 2 && p.pos[n-1].lit && !hostSpec.MatchString(p.pos[n-1].s) {
+		e.targets(prog, p.pos[n-1:], accWrite, cx)
+	}
+}
 
 func (e *eval) rsync(prog string, rest []arg, cx cmdCtx) {
 	p := parseArgs(rest, "-e --rsh --exclude --include --filter -f --exclude-from --include-from --files-from --log-file --password-file --rsync-path --backup-dir --temp-dir -T --partial-dir")
-	for _, a := range p.pos {
-		if !a.lit || rsyncRemote.MatchString(a.s) {
-			e.hit(Ask, RuleDeploy, "rsync")
-			return
-		}
+	if sendsToRemote(p.pos, hostSpec.MatchString) {
+		e.hit(Ask, RuleUpload, "rsync")
+		return
+	}
+	if anyRemote(p.pos, hostSpec.MatchString) {
+		e.hit(Ask, RuleDeploy, "rsync")
+		return
 	}
 	if len(p.pos) >= 2 {
 		acc := accWrite
@@ -69,6 +141,83 @@ func (e *eval) rsync(prog string, rest []arg, cx cmdCtx) {
 			}
 		}
 		e.targets(prog, p.pos[len(p.pos)-1:], acc, cx)
+	}
+}
+
+// aws: copying local files to s3:// is an upload; every other aws command
+// may change cloud resources.
+func (e *eval) aws(prog string, rest []arg, _ cmdCtx) {
+	p := parseArgs(rest, "--profile --region --endpoint-url --output --query --ca-bundle --color --cli-read-timeout --cli-connect-timeout")
+	s1, _ := p.word(0)
+	s2, _ := p.word(1)
+	s3 := func(s string) bool { return strings.HasPrefix(strings.ToLower(s), "s3://") }
+	if s1 == "s3" && set("cp sync mv")[s2] && sendsToRemote(p.pos[2:], s3) {
+		e.hit(Ask, RuleUpload, "aws s3 "+s2)
+		return
+	}
+	e.hit(Ask, RuleDeploy, cmdTarget(prog, rest))
+}
+
+var gsutilRead = set("ls cat du stat hash version ver help signurl")
+
+// gsutil: copies to gs:// are uploads, other changes to buckets are Ask.
+func (e *eval) gsutil(prog string, rest []arg, cx cmdCtx) {
+	p := parseArgs(rest, "-o -h -u -i")
+	sub, _ := p.word(0)
+	gs := func(s string) bool { return strings.HasPrefix(strings.ToLower(s), "gs://") }
+	e.cloudCopy(prog, sub, p, set("cp mv rsync")[sub], gsutilRead[sub], gs, cx)
+}
+
+var (
+	rcloneRead   = set("ls lsd lsl lsf lsjson cat size check cryptcheck md5sum sha1sum hashsum version help listremotes about tree ncdu")
+	rcloneRemote = regexp.MustCompile(`^(:|[^/.~][^/]*:)`)
+)
+
+// rclone: copies to a configured remote ("name:path") are uploads.
+func (e *eval) rclone(prog string, rest []arg, cx cmdCtx) {
+	p := parseArgs(rest, "--config --transfers --checkers --include --exclude --filter --include-from --exclude-from --filter-from --files-from --log-file --log-level --bwlimit --max-age --min-age --max-size --min-size --backup-dir --suffix")
+	sub, _ := p.word(0)
+	e.cloudCopy(prog, sub, p, set("copy copyto sync move moveto bisync")[sub], rcloneRead[sub], rcloneRemote.MatchString, cx)
+}
+
+// cloudCopy grades a bucket tool: copy subcommands upload when a remote
+// operand follows a local one, copy between remotes changes the service,
+// a download writes its local destination; read-only subcommands are
+// fine and anything else may change the service.
+func (e *eval) cloudCopy(prog, sub string, p parsed, copying, read bool, remote func(string) bool, cx cmdCtx) {
+	t := prog + " " + safeWord(sub)
+	switch {
+	case copying:
+		ops := p.pos[1:]
+		n := len(ops)
+		switch {
+		case sendsToRemote(ops, remote):
+			e.hit(Ask, RuleUpload, t)
+		case n == 0 || !ops[n-1].lit || remote(ops[n-1].s):
+			e.hit(Ask, RuleDeploy, t)
+		default:
+			// A download: every local operand after the first remote one may
+			// be the destination (an option value we do not know is one too).
+			var dst []arg
+			for i, a := range ops {
+				if a.lit && remote(a.s) {
+					dst = nil
+					for _, b := range ops[i+1:] {
+						if !b.lit || !remote(b.s) {
+							dst = append(dst, b)
+						}
+					}
+					break
+				}
+			}
+			if dst == nil {
+				dst = ops[n-1:] // local to local
+			}
+			e.targets(prog, dst, accWrite, cx)
+		}
+	case read:
+	default:
+		e.hit(Ask, RuleDeploy, t)
 	}
 }
 

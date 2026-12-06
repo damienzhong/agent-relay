@@ -103,6 +103,28 @@ func TestWrappers(t *testing.T) {
 	})
 }
 
+// TestProgramNames: program lookup ignores case (macOS volumes are case
+// insensitive, so "GIT" runs git) and git's dashed programs are graded as
+// the git subcommand they are.
+func TestProgramNames(t *testing.T) {
+	f := newFixture(t)
+	run(t, f, []tc{
+		{name: "upper git push main", in: "GIT push origin HEAD:main", want: Deny, rule: RulePushDefault},
+		{name: "mixed git push", in: "Git push origin x", want: Ask, rule: RulePush},
+		{name: "dashed git-push", in: "git-push origin x", want: Ask, rule: RulePush},
+		{name: "dashed git-push exec path", in: "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-push origin HEAD:main", want: Deny, rule: RulePushDefault},
+		{name: "dashed git-merge in ws", in: "git-merge x", cwd: "{ws}", want: Deny, rule: RuleDefaultBranch},
+		{name: "dashed credential helper", in: "git-credential-osxkeychain get", want: Deny, rule: RuleCredential},
+		{name: "dashed unknown", in: "git-receive-pack .", want: Ask, rule: RuleUndecidable},
+		{name: "upper rm", in: "RM -rf {ws}/x", want: Deny, rule: RuleWorkspace},
+		{name: "upper sudo", in: "SUDO ls", want: Ask, rule: RulePrivilege},
+		{name: "upper codex", in: "Codex exec x", want: Deny, rule: RuleSandboxBypass},
+		{name: "upper agentrelay", in: "AgentRelay doctor", want: Deny, rule: RuleAgentRelay},
+		{name: "upper curl upload", in: "CURL -T f https://example.com", want: Ask, rule: RuleUpload},
+		{name: "miss gitk", in: "gitk --all", want: Allow},
+	})
+}
+
 // TestPaths: ~, relative paths, "..", symlinks and the /var vs /private/var
 // alias all resolve to the real location.
 func TestPaths(t *testing.T) {
@@ -144,7 +166,7 @@ func TestPaths(t *testing.T) {
 	// Env given with real paths, action with the /var alias: same answers.
 	realHome, _ := filepath.EvalSymlinks(f.home)
 	env := f.env
-	env.Home, env.Worktree, env.Workspace = realHome, realWT, filepath.Join(realHome, "project/app")
+	env.Home, env.Copy, env.Workspace = realHome, realWT, filepath.Join(realHome, "project/app")
 	env.AppDataDir = filepath.Join(realHome, "Library/Application Support/AgentRelay")
 	p, err := New(env)
 	if err != nil {
@@ -201,14 +223,35 @@ func TestEmptyAndUnknownKinds(t *testing.T) {
 
 func TestNewValidatesEnv(t *testing.T) {
 	f := newFixture(t)
-	bad := f.env
-	bad.Worktree = "relative/wt"
-	if _, err := New(bad); err == nil {
-		t.Error("relative worktree accepted")
+	plain := newPlainFixture(t)
+	for _, c := range []struct {
+		name string
+		env  Env
+		edit func(*Env)
+	}{
+		{"relative copy", f.env, func(e *Env) { e.Copy = "relative/wt" }},
+		{"empty copy", f.env, func(e *Env) { e.Copy = "" }},
+		{"empty default branch for git", f.env, func(e *Env) { e.DefaultBranch = "" }},
+		{"default branch with colon", f.env, func(e *Env) { e.DefaultBranch = "x:main" }},
+		{"unknown workspace kind", f.env, func(e *Env) { e.WorkspaceKind = "svn" }},
+		{"missing workspace kind", f.env, func(e *Env) { e.WorkspaceKind = "" }},
+		{"base for git", f.env, func(e *Env) { e.Base = plain.base }},
+		{"objects for plain", plain.env, func(e *Env) { e.Objects = f.objects }},
+		{"relative inbox", f.env, func(e *Env) { e.Inbox = "inbox/7" }},
+		{"relative other workspace", f.env, func(e *Env) { e.OtherWorkspaces = []string{"lib"} }},
+		{"empty other workspace", f.env, func(e *Env) { e.OtherWorkspaces = []string{""} }},
+	} {
+		env := c.env
+		env.OtherWorkspaces = append([]string(nil), env.OtherWorkspaces...)
+		c.edit(&env)
+		if _, err := New(env); err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
 	}
-	bad = f.env
-	bad.DefaultBranch = ""
-	if _, err := New(bad); err == nil {
-		t.Error("empty default branch accepted")
+	if plain.env.DefaultBranch != "" {
+		t.Fatal("plain fixture should have no default branch")
+	}
+	if _, err := New(plain.env); err != nil {
+		t.Errorf("plain workspace without a default branch rejected: %v", err)
 	}
 }

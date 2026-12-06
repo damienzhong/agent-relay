@@ -9,60 +9,61 @@ type eval struct {
 	best Decision
 	any  bool
 
-	// frames hold the default level of each simple command being graded
-	// (innermost last), so a local rule can be compared with it.
-	frames   []Level
-	loosened []violation
-}
-
-// violation is a local rule whose level is below the default level of the
-// unit (simple command or path access) it matched.
-type violation struct {
-	rule       string
-	def, local Level
+	proxy         *Decision // the push or PR an Ask result is performed as
+	proxyExplicit bool      // proxy.Remote was written in the command
 }
 
 func (p *Policy) newEval(cwd string) *eval {
 	e := &eval{p: p}
 	switch {
 	case cwd == "":
-		e.cwd = p.env.Worktree
+		e.cwd = p.env.Copy
 	default:
-		if abs, ok := p.expand(cwd, p.env.Worktree); ok {
+		if abs, ok := p.expand(cwd, p.env.Copy); ok {
 			e.cwd = filepath.Clean(abs)
 		}
 	}
 	return e
 }
 
-// hit records one default-rule finding; the first finding at the highest
-// level wins.
+// hit records one finding; the first finding at the highest level wins.
 func (e *eval) hit(l Level, rule, target string) {
-	for i := range e.frames {
-		e.frames[i] = max(e.frames[i], l)
-	}
-	e.record(l, rule, target)
-}
-
-func (e *eval) record(l Level, rule, target string) {
 	if !e.any || l > e.best.Level {
 		e.best = Decision{Level: l, Rule: rule, Target: target}
 		e.any = true
 	}
 }
 
-// localHit applies a matching local rule to a unit whose default level is
-// def. The stricter level wins; a lower one is remembered as loosening.
-func (e *eval) localHit(r localRule, def Level, target string) {
-	if r.Level < def {
-		e.loosened = append(e.loosened, violation{rule: r.ID, def: def, local: r.Level})
+// proxyHit records a push or PR that PushProxy performs once approved.
+// explicit is false for the implicit "origin" (no remote in the command, or
+// gh pr create): a remote written in a git push of the same command wins.
+// A PR includes the push, so push and PR in one command make a PR.
+func (e *eval) proxyHit(kind ProxyKind, remote string, explicit bool, target string) {
+	switch {
+	case e.proxy == nil:
+		e.proxy = &Decision{Level: Ask, Rule: RulePush, Target: target, Proxy: true, ProxyKind: kind, Remote: remote}
+		e.proxyExplicit = explicit
+	default:
+		if kind == ProxyPR && e.proxy.ProxyKind != ProxyPR {
+			e.proxy.ProxyKind, e.proxy.Target = ProxyPR, target
+		}
+		if explicit && !e.proxyExplicit {
+			e.proxy.Remote, e.proxyExplicit = remote, true
+		}
 	}
-	e.record(r.Level, r.ID, target)
+	e.hit(Ask, RulePush, target)
 }
 
+// result is the strictest hit. When that is Ask and the command contains a
+// proxied push or PR, the decision is the proxied action even if another
+// Ask rule matched first: the executor's command never runs then, so none
+// of its other parts run either.
 func (e *eval) result() Decision {
 	if !e.any {
 		return Decision{Level: Allow, Rule: RuleDefault}
+	}
+	if e.best.Level == Ask && e.proxy != nil {
+		return *e.proxy
 	}
 	return e.best
 }
@@ -81,40 +82,6 @@ func (e *eval) pathAt(path, cwd string, acc access, prog string) {
 		target = prog + ": " + name
 	}
 	e.hit(l, rule, target)
-	e.localPath(path, cwd, acc, l, target)
-}
-
-func (e *eval) localPath(path, cwd string, acc access, def Level, target string) {
-	if len(e.p.local) == 0 {
-		return
-	}
-	abs, ok := e.p.expand(path, cwd)
-	if !ok {
-		return
-	}
-	forms := []string{filepath.Clean(abs), realPath(abs)}
-	for _, r := range e.p.local {
-		if r.matchPath(forms, acc) {
-			e.localHit(r, def, target)
-		}
-	}
-}
-
-// localProgram applies program rules to one simple command; progs are the
-// wrappers (sudo, env, ...) and the real program, def its default level.
-func (e *eval) localProgram(progs []string, positional []string, def Level, target string) {
-	for _, r := range e.p.local {
-		for i, prog := range progs {
-			pos := positional
-			if i < len(progs)-1 {
-				pos = nil // wrappers only match rules without args
-			}
-			if r.matchProgram(prog, pos) {
-				e.localHit(r, def, target)
-				break
-			}
-		}
-	}
 }
 
 // argPath checks a command argument that merely looks like a path. Only the
@@ -122,11 +89,8 @@ func (e *eval) localProgram(progs []string, positional []string, def Level, targ
 // "命令参数落在凭据位置".
 func (e *eval) argPath(path, cwd, prog string) {
 	c, name := e.p.locate(path, cwd, accRead)
-	def := Allow
 	if c == clsCredential || c == clsSelfData {
 		l, rule := grade(c, accRead)
 		e.hit(l, rule, prog+": "+name)
-		def = l
 	}
-	e.localPath(path, cwd, accRead, def, prog+": "+name)
 }

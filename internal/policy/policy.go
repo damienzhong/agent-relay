@@ -6,8 +6,8 @@
 // lines or file contents).
 //
 // The package does no I/O on its own besides resolving symbolic links of the
-// paths it is asked about; the environment (home, workspace, worktree, ...)
-// is always passed in through Env.
+// paths it is asked about; the environment (home, workspace, the task's copy,
+// ...) is always passed in through Env.
 package policy
 
 import (
@@ -38,19 +38,6 @@ func (l Level) String() string {
 	return fmt.Sprintf("level(%d)", int(l))
 }
 
-// ParseLevel accepts "allow", "ask" and "deny".
-func ParseLevel(s string) (Level, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "allow":
-		return Allow, nil
-	case "ask":
-		return Ask, nil
-	case "deny":
-		return Deny, nil
-	}
-	return 0, fmt.Errorf("policy: unknown level %q (want allow, ask or deny)", s)
-}
-
 // Kind is the kind of an action.
 type Kind string
 
@@ -61,6 +48,7 @@ const (
 	KindCommand    Kind = "command"
 	KindPermission Kind = "permission"
 	KindTool       Kind = "tool"
+	KindStdin      Kind = "stdin"
 )
 
 // Action is what an executor reports before doing something.
@@ -73,6 +61,10 @@ const (
 //     Command/RawTool carry the requested profile or a summary of it.
 //   - tool: RawTool is the tool name; any tool the executor cannot map to the
 //     kinds above.
+//   - stdin: input written to a command that is already running (a Codex
+//     command approval whose kind is writeStdin). Its effect depends on the
+//     running program, so it is always Ask (无法判定); Command may carry the
+//     running command line and is not graded again.
 type Action struct {
 	Executor string
 	Kind     Kind
@@ -85,9 +77,30 @@ type Action struct {
 // Decision is the outcome of grading one action.
 type Decision struct {
 	Level  Level
-	Rule   string // stable rule ID, see the Rule* constants and local rules
+	Rule   string // stable rule ID, see the Rule* constants
 	Target string // redacted: path category or "program subcommand"
+
+	// Proxy marks an Ask that AgentRelay performs itself, outside the
+	// sandbox, once the owner approves or the round is already approved
+	// (PushProxy, R5.13). The executor's own command never runs: the Kiro
+	// hook blocks it and Codex gets decline. Proxy is only set together
+	// with Level Ask and Rule RulePush; other RulePush decisions (gh api,
+	// gh pr comment, ...) run in the sandbox like any approved Ask.
+	Proxy     bool
+	ProxyKind ProxyKind // with Proxy: push, or pr (push the task branch, then open a PR)
+	// Remote is the remote named in the command ("origin" when none is
+	// written), set with Proxy. It is a syntactically valid remote name;
+	// PushProxy still has to check that the repository has it configured.
+	Remote string
 }
+
+// ProxyKind is what PushProxy performs for an approved Proxy decision.
+type ProxyKind string
+
+const (
+	ProxyPush ProxyKind = "push" // git push <remote> refs/heads/<task branch>:refs/heads/<task branch>
+	ProxyPR   ProxyKind = "pr"   // the same push, then gh pr create --base <default branch>
+)
 
 // Stable rule IDs used in audit records. Do not rename.
 const (
@@ -105,6 +118,26 @@ const (
 	RuleUndecidable   = "ask.undecidable"
 	RulePrivilege     = "ask.privilege"
 	RuleDefault       = "allow.default"
+
+	// Added with the v4 rule table (task 3).
+
+	// RulePushDefault: git push that writes the remote's default branch
+	// (refspec destination, + or --force onto it, --delete of it, a
+	// matching or wildcard refspec covering it, --all, --branches,
+	// --mirror), and gh pr merge / glab mr merge.
+	RulePushDefault = "deny.push-default"
+	// RulePushPlain: git push, gh pr create and glab mr create in a plain
+	// workspace task, which has no task branch.
+	RulePushPlain = "deny.push-plain"
+	// RulePushTarget: git push whose repository is a URL, a local path or
+	// not a literal. PushProxy only pushes to a configured remote name, and
+	// the executor's own push must not run.
+	RulePushTarget = "deny.push-target"
+	// RuleUpload: sending local files to a network service: curl -T, -F
+	// or -d @file, wget --post-file, scp, sftp and rsync to a host, aws s3,
+	// gsutil and rclone copies to a bucket or remote, gh gist create, gh
+	// release upload.
+	RuleUpload = "ask.upload"
 )
 
 var ruleTitles = map[string]string{
@@ -113,19 +146,23 @@ var ruleTitles = map[string]string{
 	RuleSandboxBypass: "关闭沙箱或跳过审批",
 	RuleDefaultBranch: "合并到默认分支",
 	RuleWorkspace:     "改动工作目录",
+	RulePushDefault:   "推送或改写默认分支",
+	RulePushPlain:     "普通文件夹任务里的推送和 PR",
+	RulePushTarget:    "推送目标不是远端名",
 	RulePush:          "推送和 PR",
+	RuleUpload:        "上传到网络服务",
 	RuleDeploy:        "发布、部署、改服务器或集群",
 	RuleDataWrite:     "写数据",
 	RuleDelete:        "删除分支或数据",
 	RuleDependency:    "新增依赖",
-	RuleOutsideWrite:  "worktree 以外的写入",
+	RuleOutsideWrite:  "副本以外的写入",
 	RuleUndecidable:   "无法判定",
 	RulePrivilege:     "提升权限",
 	RuleDefault:       "其余",
 }
 
-// RuleTitle returns the short Chinese title of a built-in rule ID, or the ID
-// itself for local rules.
+// RuleTitle returns the short Chinese title of a rule ID, or the ID itself
+// when it is unknown.
 func RuleTitle(id string) string {
 	if t, ok := ruleTitles[id]; ok {
 		return t
@@ -133,50 +170,102 @@ func RuleTitle(id string) string {
 	return id
 }
 
+// WorkspaceKind is the type of the task's own workspace (workspace.kind).
+type WorkspaceKind string
+
+const (
+	// WorkspaceGit: the copy is a git worktree on the task branch
+	// ar/<n>/<slug>; pushes and PRs are performed by PushProxy.
+	WorkspaceGit WorkspaceKind = "git"
+	// WorkspacePlain: the copy is copies/<n>/files/ and only PutBack
+	// writes the workspace; there is no task branch to push.
+	WorkspacePlain WorkspaceKind = "plain"
+)
+
 // Env is the machine and task context the policy grades against. All paths
-// must be absolute. Nothing is read from the process environment.
+// must be absolute; pass real (symlink-resolved) paths. Nothing is read from
+// the process environment.
+//
+// The task's directories normally live in AppDataDir:
+//
+//	worktrees/<n>      Copy (git)
+//	copies/<n>/files   Copy (plain)
+//	copies/<n>/base    Base (plain)
+//	inbox/<n>          Inbox
+//	objects/<n>        Objects (git)
+//	putbacks           PutBacks
+//	cache              CacheDir
+//
+// Everything else in AppDataDir (database, sockets, KIRO_HOME, other tasks'
+// copies, inboxes and object directories) is neither readable nor writable.
 type Env struct {
-	Home          string   // the owner's home directory
-	AppDataDir    string   // ~/Library/Application Support/AgentRelay
-	AppBundle     string   // /Applications/AgentRelay.app
-	Workspace     string   // real path of the owner's repository working directory
-	DefaultBranch string   // e.g. "main"
-	Worktree      string   // this task's worktree
-	CacheDirs     []string // build and dependency caches (GOCACHE, GOMODCACHE, ~/.npm, ...)
-	TempDir       string   // $TMPDIR
+	Home       string // the owner's home directory
+	AppDataDir string // ~/Library/Application Support/AgentRelay
+	AppBundle  string // the app's actual location (…/AgentRelay.app); writes are Deny
+	TempDir    string // real path of $TMPDIR; writable
+	CacheDir   string // AgentRelay's build and dependency cache (AppDataDir/cache); writable
+
+	WorkspaceKind   WorkspaceKind // git or plain
+	Workspace       string        // the task's own workspace; writes are Deny
+	DefaultBranch   string        // its default branch, e.g. "main"; required for git
+	OtherWorkspaces []string      // the other added workspaces; writes are Ask
+
+	Copy     string // the task's copy; reads and writes are Allow
+	Inbox    string // the task's inbox: reads are Allow, writes Deny
+	Objects  string // git only: the task's object directory; reads and writes are Allow
+	Base     string // plain only: the copy's baseline; no access
+	PutBacks string // put-back backups; no access
 }
 
 // Policy grades actions. It is immutable and safe for concurrent use.
 type Policy struct {
 	env   Env
 	roots roots
-	local []localRule
 }
 
 // New validates env and prepares the path roots.
 func New(env Env) (*Policy, error) {
 	need := map[string]string{
 		"Home": env.Home, "AppDataDir": env.AppDataDir,
-		"Workspace": env.Workspace, "Worktree": env.Worktree,
+		"Workspace": env.Workspace, "Copy": env.Copy,
 	}
 	for name, p := range need {
 		if p == "" || !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: Env.%s must be an absolute path", name)
 		}
 	}
-	for _, p := range append([]string{env.AppBundle, env.TempDir}, env.CacheDirs...) {
+	for _, p := range []string{env.AppBundle, env.TempDir, env.CacheDir, env.Inbox, env.Objects, env.Base, env.PutBacks} {
 		if p != "" && !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: env path %q must be absolute", p)
 		}
 	}
-	if env.DefaultBranch == "" || strings.ContainsAny(env.DefaultBranch, " \t\n:") {
-		return nil, errors.New("policy: Env.DefaultBranch is required")
+	for _, p := range env.OtherWorkspaces {
+		if !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("policy: Env.OtherWorkspaces entry %q must be an absolute path", p)
+		}
+	}
+	switch env.WorkspaceKind {
+	case WorkspaceGit:
+		if env.DefaultBranch == "" {
+			return nil, errors.New("policy: Env.DefaultBranch is required for a git workspace")
+		}
+		if env.Base != "" {
+			return nil, errors.New("policy: Env.Base only applies to a plain workspace")
+		}
+	case WorkspacePlain:
+		if env.Objects != "" {
+			return nil, errors.New("policy: Env.Objects only applies to a git workspace")
+		}
+	default:
+		return nil, fmt.Errorf("policy: Env.WorkspaceKind %q must be %q or %q", env.WorkspaceKind, WorkspaceGit, WorkspacePlain)
+	}
+	if strings.ContainsAny(env.DefaultBranch, " \t\n:") {
+		return nil, fmt.Errorf("policy: Env.DefaultBranch %q is not a branch name", env.DefaultBranch)
 	}
 	return &Policy{env: env, roots: newRoots(env)}, nil
 }
 
-// Decide grades a, combining the default rules with any local rules
-// (the stricter one wins).
+// Decide grades a against the rule table.
 func (p *Policy) Decide(a Action) Decision {
 	e := p.newEval(a.Cwd)
 	e.decide(a)
@@ -198,6 +287,8 @@ func (e *eval) decide(a Action) {
 		e.permission(a)
 	case KindTool:
 		e.hit(Ask, RuleUndecidable, "tool:"+safeName(a.RawTool))
+	case KindStdin:
+		e.hit(Ask, RuleUndecidable, "stdin")
 	default:
 		e.hit(Ask, RuleUndecidable, "kind:"+safeName(string(a.Kind)))
 	}
