@@ -24,7 +24,7 @@
 | `internal/policy` 推送 | `git push` 到远端一律「先问你」，只拦推到本地仓库默认分支 | 推送和开 PR 的「先问你」标为代为执行，`Decision` 带解析出的远端名；推到远端默认分支、`--force` 或 `+` 改写默认分支、`--delete` 默认分支、`--mirror` 判为「不做」；`plain` 工作区任务里的 `git push`、`gh pr create`、`glab mr create` 判为「不做」 | 3 |
 | `internal/policy` 环境 | `Env` 只有一个 `Workspace` 和 `Worktree`，`CacheDirs` 含用户自己的缓存 | 改为任务副本（`git` 或 `plain`）、任务自己的工作区和类型、其他已添加的工作区（写入按「副本以外的写入」）、本任务收件目录（只读）、`plain` 的 `base/` 和放回备份（读写都不做）、AgentRelay 的 `cache/`；副本内 `.codex/` 写入判为「不做」；Codex `writeStdin` 判为「无法判定」；规则标题「worktree 以外的写入」改为「副本以外的写入」 | 3 |
 | `internal/worktree` 的 git 调用 | `git -C <worktree>`，经 worktree 的 `.git` 找仓库，`rev-parse --git-path index` 取 index | 按 design「AgentRelay 自己的 git 调用」：一律设 `GIT_DIR=<仓库>/.git`（取自数据库）、`GIT_WORK_TREE`、`-c core.fsmonitor=false -c core.hooksPath=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`；index 直接取 `<仓库>/.git/worktrees/<编号>/index` 的副本；`worktree add` 因此不再触发 `post-checkout`（`tasks-2-4.md` 的待定项） | 4 |
-| `internal/worktree` 其余 | 统计、重建、按轮次结束时间清理 | 新增轮次正常结束时的自动提交；清理改为按 `task.last_activity_at`、跳过撤回期内的副本、一并删除收件目录、`worktree prune` 带加固；分支名格式按任务 1 的 P13 结论确定 | 4 |
+| `internal/worktree` 其余 | 统计、重建、按轮次结束时间清理 | 新增轮次正常结束时的自动提交；清理改为按 `task.last_activity_at`、跳过撤回期内的副本、一并删除收件目录和对象目录、`worktree prune` 带加固；分支名改为 `ar/<编号>/<简述>`，取不到简述时为 `ar/<编号>/task`（任务 1 的 P13） | 4 |
 | `internal/secret` | 调用 `/usr/bin/security` | 改为 AgentRelay 进程经 Security.framework 读写，不用 cgo，条目访问控制只信任 AgentRelay 的可执行文件（方式按任务 1 的 P19、P20）；`Set`、`Get`、`Delete` 签名不变，旧路径照常编译，旧路径用 `security` 写过的条目需要重新写入一次 | 14 |
 | `internal/executor` | `Request.Worktree`；`ActionRequest.Fingerprint` 用于放行；`Result` 没有 credits | `Worktree` 改为副本路径，加工作区类型和收件目录；`Callbacks` 加每行输出的回调（更新 `last_output_at`）；`Judge` 阻塞期间由调度器暂停计时；`Result` 加 credits 和代为执行的结果；指纹只用于审计和日志对照，不再用于放行；更新 `executortest` | 7 |
 | `internal/proc` | `Group`、`Tracker`、`StartTime` | 加「某个 PID 是否在受管进程树或已记录的脱离子孙里」的查询，供 `control.sock` 的 `LOCAL_PEERPID` 判定 | 7 |
@@ -51,6 +51,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 逐项实测下表，每项记实际命令或操作、结果和结论。结论与 design 写法不同、或结果不成立时，按「不成立或测不了时」一列改 design（「回改 design」的项先停下与主人确认做法），并在表中标出改了哪一节。需要测试租户、企业权限或另一个 macOS 账号的项（C、D、E 组）拿不到条件时记为阻塞，相应任务先按「不成立或测不了时」一列实现，条件具备后补测。
   - 本机即可完成的 A、B、F 组先做，它们决定任务 4、5、8、9、10、18 的写法。
   - 验证：`verification/task-1-v4.md` 覆盖下表每一项（实测结论、阻塞或已改的 design 位置），没有遗漏的编号。
+  - 进展（2026-12-07，无人值守）：A、B 组和 F 组的 P34–P37 已实测，C 组只测了 P22 和 P21 的管理员部分；C 组其余、D、E 组和 F 组的 IDE 部分（P38–P40）阻塞。已按上表的结论修改 design 和 requirements R5.2（分支名改为 `ar/<编号>/<简述>`），记录在 `verification/task-1-v4.md`。另有 5 项新发现待主人定，见记录的「需要主人定」，定下之前本任务不勾选。
   - _Requirements: R1.1, R2, R5.2, R5.13, R5.14, R6.2, R6.5, R9_
 
   **A 执行器**（`kiro-cli 3.8.2`、`codex-cli 0.174.0`）
@@ -132,7 +133,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   | P43 | Kiro 本地命令沙箱下 4 个任务并行（各自不同的可写范围）时，边界互不串 | 9 | 回改 design |
 
 - [ ] 2. 数据模型和状态转换改到新规格
-  - 不依赖其他任务；分支名格式等任务 1 的 P13。改已有代码：「现有代码的去留」中 `0001_init.sql` 和 `internal/task` 的各行。
+  - 不依赖其他任务；分支名按 `ar/<编号>/<简述>`（任务 1 的 P13）。改已有代码：「现有代码的去留」中 `0001_init.sql` 和 `internal/task` 的各行。
   - 在 `internal/task` 实现 design「任务、确认和卡片」的状态转换，全部走条件更新：新任务、接着做和排队、`/new` 标记、`/ws` 切换当前工作区、领取、本轮放行、确认请求的创建和决定、停止、计时、重启恢复、接单开关和线路暂停的检查、`proxy_action` 的状态。
   - 守护测试（design「数据模型」表中只涉及表和条件更新的各行）：两次领取只成功一次；运行中并发 3 条接着做按序排队、逐个执行；`/new` 后并发两条只开一个新任务；两个私聊各自 `/ws` 互不影响；确认并发决定只生效一次、继续运行只有一个；一轮最多一个待确认请求；本轮放行只在本轮有效；10 个新任务同时 `running`；编号和分支名并发唯一；重复入站事件不新建、不重复决定；停止时排队轮次一并取消；计时（有输出 5 小时不超时、31 分钟无输出超时、Codex 等确认 40 分钟不计、6 小时 1 分超时）；重启重放且只重放一次、旧确认失效；`proxy_action` 重启记 `unknown`；放回决定的条件更新和部分唯一索引；工作区移除后拒绝放回和接着做；接单暂停时 `refused` 在恢复后重投仍不建任务；`ide_notice` 去重；`audit_event` 拒绝 `UPDATE`。
   - 验证：`go test ./internal/store/... ./internal/task/...`，并发测试加 `-race -count=20`。
@@ -145,7 +146,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - _Requirements: R5.13, R6.1_
 
 - [ ] 4. `git` 副本：加固、自动提交和清理
-  - 依赖任务 1（P13、P14）、2。改已有代码：「现有代码的去留」中 `internal/worktree` 的两行。P14 结论为「不校验」时，在这里实现每个任务单独的对象目录和轮次结束时的校验并入。
+  - 依赖任务 1（P13、P14）、2。改已有代码：「现有代码的去留」中 `internal/worktree` 的两行。按任务 1 的 P14 实现每个任务单独的对象目录（`GIT_OBJECT_DIRECTORY` 加 `info/alternates`）和每次运行结束时的 `git fsck` 校验并入。
   - 守护测试：伪造 worktree 的 `.git` 指向配置了 `core.fsmonitor` 的仓库后，统计、自动提交、清理都不执行它；正常结束的轮次自动提交、worktree 变干净，停止的轮次不提交、改动仍在；停止后分支和改动保留、本地 bare 远端 refs 不变；只删干净且超过 7 天的副本，6 天前放回过的不删，被删副本的收件目录一并删除；分支被删后重建返回明确错误；用户工作目录的文件、当前分支和未提交改动在全部操作前后不变；用户仓库的 `post-checkout` 钩子不被执行。
   - 验证：`go test -race ./internal/worktree/...`，仓库建在 `t.TempDir()`。
   - _Requirements: R2.4, R5.2, R6.2_
@@ -183,7 +184,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
 
 - [ ] 10. 代为推送和开 PR
   - 依赖任务 1（P16、P17）、2、3、4。新建 `internal/pushproxy`，按 design「代为推送和开 PR」：只推 `refs/heads/<任务分支>:refs/heads/<任务分支>`、远端必须是已配置的、带 git 加固、超时 120 秒、远端拒绝时如实返回；`gh` 已登录且远端是 GitHub 时开 PR，否则给出网页链接（其他平台按 P17）；`proxy_action` 的状态和审计 `proxy_executed`。
-  - 守护测试：临时仓库加本地 bare 远端，`git push origin HEAD:other` 同意后远端只多出 `ar/<编号>-*`，`main` 和 `other` 不变；伪造的 `core.fsmonitor` 和用户的 `pre-push` 钩子都不执行；没有 `gh` 时返回网页链接；推送进行中重启后不重复推送（与任务 2 的 `unknown` 测试配合）。
+  - 守护测试：临时仓库加本地 bare 远端，`git push origin HEAD:other` 同意后远端只多出 `ar/<编号>/*`，`main` 和 `other` 不变；伪造的 `core.fsmonitor` 和用户的 `pre-push` 钩子都不执行；没有 `gh` 时返回网页链接；推送进行中重启后不重复推送（与任务 2 的 `unknown` 测试配合）。
   - 验证：`go test -race ./internal/pushproxy/...`。
   - _Requirements: R5.13_
 
