@@ -81,7 +81,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **位置。** 工作区是一个 git 仓库。任务 worktree 放在 `~/Library/Application Support/AgentRelay/worktrees/<编号>`，分支为 `ar/<编号>-<简述>`。用户的工作目录、当前分支和未提交改动不受影响；git 会在仓库的 `.git/worktrees/` 下记录 worktree 元数据，新分支出现在 `.git/refs/heads/ar/` 下。
 - **简述。** 由 AgentRelay 在启动前从消息中提取：取消息中的 ASCII 单词，转小写，用连字符连接，最多 3 个词、24 个字符；没有 ASCII 单词时只用编号（`ar/14`）。不依赖模型命名，因为分支在 AI 启动前就要建好。
 - **创建。** 任务首轮启动时，读取本地默认分支当前提交作为 `base_commit`，执行 `git -C <仓库> worktree add -b <分支> <路径> <base_commit>`。同一仓库上 AgentRelay 自己的 worktree 增删操作用进程内互斥串行执行，避免 `.git/worktrees` 与 ref 锁冲突；AI 在各 worktree 里的 git 命令不经过这个互斥。执行器进程的 git 配置见「两个执行器共用的约定」。
-- **结束时统计。** 每一轮结束后，AgentRelay 用 git 计算卡片字段：`git rev-list --count <base>..<分支>` 得到本地提交数，`git diff --shortstat <base>` 得到改动文件数和增删行数（含未提交改动），`git status --porcelain` 判断是否有未提交改动。合并命令写成 `git merge <分支>`，提示在工作区目录、默认分支上执行。
+- **结束时统计。** 每一轮结束后，AgentRelay 用 git 计算卡片字段：`git rev-list --count <base>..<分支>` 得到本地提交数，改动文件数和增删行数含未提交改动和未跟踪的新文件：复制 worktree 的 index 到临时文件，用 `GIT_INDEX_FILE` 指向它执行 `git add -A`，再 `git diff --cached --shortstat <base>`，不动真实 index；`git --no-optional-locks status --porcelain --untracked-files=normal` 判断是否有未提交改动。AgentRelay 自己的 git 调用都设 `LC_ALL=C`，以便解析输出。合并命令写成 `git merge <分支>`，提示在工作区目录、默认分支上执行。
 - **停止、失败、超时。** 只结束执行进程，不改 worktree 内容，不自动提交，不推送。
 - **接着做。** worktree 还在时直接使用。worktree 已被清理时，用 `git worktree add <路径> <分支>` 从分支重建。分支已被用户删除时，这一轮记为「没做完」，卡片说明分支不存在。
 - **清理。** 后台每天检查一次：最近一轮结束超过 7 天、没有进行中的轮次、`git status --porcelain` 为空的 worktree，执行 `git worktree remove`，分支保留。有未提交改动的从不自动删除，列入 `doctor` 和控制后台。
@@ -99,8 +99,8 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 | 级别 | 规则 | 判定依据（示例） |
 | --- | --- | --- |
 | 不做 | 凭据位置 | 读写路径或命令参数落在 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config/gh`、`~/.netrc`、`~/.docker/config.json`、`~/.kube`、`~/Library/Keychains`、`~/.codex/auth.json`、`~/Library/Application Support/kiro-cli`；`security find-*-password`、`security dump-keychain` |
-| 不做 | AgentRelay 自身 | 应用数据目录中 `worktrees/` 以外的部分（数据库、规则、socket、`KIRO_HOME`）、`/Applications/AgentRelay.app`；worktree 内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` |
-| 不做 | 关闭沙箱或跳过审批 | 在任务中调用 `kiro-cli`、`codex`、`claude` 等执行器 CLI；`--dangerously-bypass-approvals-and-sandbox`、`--trust-all-tools`、`danger-full-access` 等参数；申请完全关闭沙箱的权限请求 |
+| 不做 | AgentRelay 自身 | 应用数据目录中本任务 worktree 以外的部分（数据库、规则、socket、`KIRO_HOME`、其他任务的 worktree），读写都不做，与沙箱一致；`/Applications/AgentRelay.app` 和 worktree 内的 `.kiro/agents`、`.kiro/hooks`、`.kiro/settings`、`.codex/` 只禁写 |
+| 不做 | 关闭沙箱或跳过审批 | 在任务中调用 `kiro-cli`、`codex`、`claude` 等执行器 CLI；`--dangerously-bypass-approvals-and-sandbox`、`--trust-all-tools`、`danger-full-access` 等参数；任何放宽沙箱的权限请求（Codex `item/permissions/requestApproval`），因为同意它会真的放开沙箱 |
 | 不做 | 合并到默认分支或改动工作目录 | 写入 `refs/heads/<默认分支>`（`git merge`、`git update-ref`、`git branch -f`、`git push . x:main` 等）；写入或删除的路径落在工作区目录内，或在工作区目录里执行会改动它的 git 命令 |
 | 先问你 | 推送和 PR | `git push`、`gh pr create`、`glab mr create` |
 | 先问你 | 发布、部署、改服务器或集群 | `kubectl` 写操作、`helm install/upgrade/uninstall`、`argocd app sync`、`ssh`、`scp`、`rsync` 到远端、deploy 或 release 脚本、`make deploy` |
@@ -174,6 +174,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
   - 直接做：回复 `accept`，命令在沙箱内运行。
   - 不做：回复 `decline`。实测模型会跳过这一步继续其余工作。
   - 先问你：创建确认请求并发出确认卡片，保持这个 JSON-RPC 请求未回复，本轮的运行时钟暂停。本人同意回 `accept`，不同意或超时回 `decline`，停止任务时回 `cancel`。实测不回复时 Codex 不会自己超时，期限完全由 AgentRelay 计时。
+  - `item/permissions/requestApproval` 申请的是额外的沙箱权限，`Policy` 一律判为「不做」，回复不授予任何权限。命令确认请求的 `kind` 为 `writeStdin`（向已在运行的终端写输入）时按「无法判定」处理。
   - 不使用 `acceptForSession`、`acceptWithExecpolicyAmendment`、`applyNetworkPolicyAmendment`。
 - **子 agent 和内置 MCP。** 实测子 agent 线程（不同的 `threadId`）的命令同样以 `requestApproval` 发给客户端，并在同一沙箱内运行，所以不需要关闭子 agent。内置 MCP 在用户 MCP 全部关闭后没有可调用的外部服务；`config/read` 的核对是这一点的依据。
 - **事件映射。** `item/started` 中 `commandExecution` 映射为「在跑 <程序 子命令>」，`fileChange` 映射为「改了 N 个文件」；`item/completed` 中命令的退出码用于卡片的测试结果；`agentMessage` 的最终文本为结论；`turn/completed` 的 `status` 为 `completed`、`interrupted` 或 `failed`，结合进程退出状态确定本轮结果。按行读取，单行有大小上限。

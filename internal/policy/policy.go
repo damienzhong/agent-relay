@@ -212,24 +212,11 @@ func (e *eval) paths(ps []string, acc access) {
 	}
 }
 
-// permission grades a request to widen the executor's sandbox. Such requests
-// are never granted silently: at least Ask, and asking for full access is
-// Deny.
+// permission grades a request to widen the executor's sandbox. Granting one
+// really widens the sandbox, which approved actions must never do, so every
+// such request is Deny.
 func (e *eval) permission(a Action) {
-	marker := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(a.Command + " " + a.RawTool))
-	for _, m := range []string{"dangerfullaccess", "fullaccess", "disablesandbox", "nosandbox", "sandboxdisabled"} {
-		if strings.Contains(marker, m) {
-			e.hit(Deny, RuleSandboxBypass, "permission:full-access")
-		}
-	}
-	for _, p := range a.Paths {
-		if filepath.Clean(p) == "/" {
-			e.hit(Deny, RuleSandboxBypass, "permission:full-access")
-			continue
-		}
-		e.path(p, accGrant, "permission")
-	}
-	e.hit(Ask, RuleUndecidable, "permission")
+	e.hit(Deny, RuleSandboxBypass, "permission")
 }
 
 // safeName keeps a tool or kind name printable and short for audit.

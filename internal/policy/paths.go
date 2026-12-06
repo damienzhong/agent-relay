@@ -23,17 +23,16 @@ func (a access) writes() bool { return a != accRead }
 type class int
 
 const (
-	clsCredential    class = iota // any access: Deny
-	clsSelfData                   // AgentRelay data outside worktrees/: any access Deny
-	clsSelfConfig                 // app bundle, executor config inside worktrees: writes Deny
-	clsWorkspace                  // owner's working directory: writes Deny
-	clsWorktree                   // this task's worktree
-	clsCache                      // build and dependency caches
-	clsTemp                       // $TMPDIR
-	clsDev                        // /dev/null and friends
-	clsOtherWorktree              // another task's worktree
-	clsOutside                    // everything else
-	clsUnknown                    // cannot be resolved statically
+	clsCredential class = iota // any access: Deny
+	clsSelfData                // AgentRelay data outside this task's worktree: any access Deny
+	clsSelfConfig              // app bundle, executor config inside worktrees: writes Deny
+	clsWorkspace               // owner's working directory: writes Deny
+	clsWorktree                // this task's worktree
+	clsCache                   // build and dependency caches
+	clsTemp                    // $TMPDIR
+	clsDev                     // /dev/null and friends
+	clsOutside                 // everything else
+	clsUnknown                 // cannot be resolved statically
 )
 
 type root struct {
@@ -145,7 +144,9 @@ func (rs *roots) classify(p string) (class, string) {
 	if rs.isExecutorConfig(p) {
 		return clsSelfConfig, "agentrelay:executor-config"
 	}
-	if rs.appData.contains(p) && !rs.worktrees.contains(p) {
+	// AgentRelay data, including other tasks' worktrees: the sandbox cannot
+	// read them either.
+	if rs.appData.contains(p) && !rs.worktree.contains(p) {
 		return clsSelfData, rs.appData.name
 	}
 	if rs.bundle.contains(p) {
@@ -156,9 +157,6 @@ func (rs *roots) classify(p string) (class, string) {
 	}
 	if rs.workspace.contains(p) {
 		return clsWorkspace, "workspace"
-	}
-	if rs.worktrees.contains(p) {
-		return clsOtherWorktree, "other-worktree"
 	}
 	for _, d := range devPaths {
 		if under(p, d) {
@@ -274,7 +272,7 @@ func grade(c class, acc access) (Level, string) {
 		if acc.writes() {
 			return Deny, RuleWorkspace
 		}
-	case clsOtherWorktree, clsOutside:
+	case clsOutside:
 		switch acc {
 		case accWrite, accDelete, accGrant:
 			return Ask, RuleOutsideWrite

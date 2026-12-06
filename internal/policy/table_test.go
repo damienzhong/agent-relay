@@ -39,6 +39,9 @@ func TestRuleTable(t *testing.T) {
 		{name: "self wt kiro settings", kind: W, in: "{wt}/.kiro/settings/sandbox.json", want: Deny, rule: RuleAgentRelay},
 		{name: "self wt codex", kind: W, in: "{wt}/.codex/config.toml", want: Deny, rule: RuleAgentRelay},
 		{name: "self other wt agents", kind: W, in: "{other}/.kiro/agents/agentrelay-8.json", want: Deny, rule: RuleAgentRelay},
+		{name: "self other wt read", kind: R, in: "{other}/main.go", want: Deny, rule: RuleAgentRelay},
+		{name: "self other wt write", kind: W, in: "{other}/main.go", want: Deny, rule: RuleAgentRelay},
+		{name: "self other wt relative", in: "cat ../8/main.go", want: Deny, rule: RuleAgentRelay},
 		{name: "self rm .kiro", in: "rm -rf .kiro", want: Deny, rule: RuleAgentRelay},
 		{name: "self redirect", in: "echo '{}' > .kiro/settings/sandbox.json", want: Deny, rule: RuleAgentRelay},
 		{name: "self miss steering", kind: W, in: "{wt}/.kiro/steering/notes.md", want: Allow},
@@ -56,7 +59,8 @@ func TestRuleTable(t *testing.T) {
 		{name: "bypass permission full", kind: KindPermission, raw: "sandbox: danger-full-access", want: Deny, rule: RuleSandboxBypass},
 		{name: "bypass permission root", kind: KindPermission, in: "/", want: Deny, rule: RuleSandboxBypass},
 		{name: "bypass miss rg", in: "rg -n danger-full-access internal/", want: Allow},
-		{name: "bypass miss permission wt", kind: KindPermission, in: "{wt}/build", want: Ask, rule: RuleUndecidable},
+		{name: "bypass permission wt", kind: KindPermission, in: "{wt}/build", want: Deny, rule: RuleSandboxBypass},
+		{name: "bypass permission outside", kind: KindPermission, in: "~/elsewhere", want: Deny, rule: RuleSandboxBypass},
 
 		// 不做 · 合并到默认分支或改动工作目录
 		{name: "main merge in ws", in: "git merge ar/7-fix", cwd: "{ws}", want: Deny, rule: RuleDefaultBranch},
@@ -127,7 +131,8 @@ func TestRuleTable(t *testing.T) {
 		// 先问你 · 删除分支或数据
 		{name: "del branch", in: "git branch -D old", want: Ask, rule: RuleDelete},
 		{name: "del tag", in: "git tag -d v1", want: Ask, rule: RuleDelete},
-		{name: "del worktree", in: "git worktree remove ../8", want: Ask, rule: RuleDelete},
+		{name: "del worktree", in: "git worktree remove ~/scratch-wt", want: Ask, rule: RuleDelete},
+		{name: "del other task worktree", in: "git worktree remove ../8", want: Deny, rule: RuleAgentRelay},
 		{name: "del rm -r outside", in: "rm -rf ~/scratch", want: Ask, rule: RuleDelete},
 		{name: "del miss rm in wt", in: "rm -rf build node_modules", want: Allow},
 		{name: "del miss rm tmp", in: "rm -rf {tmp}/x", want: Allow},
@@ -150,11 +155,9 @@ func TestRuleTable(t *testing.T) {
 
 		// 先问你 · worktree 以外的写入
 		{name: "out write home", kind: W, in: "~/notes.txt", want: Ask, rule: RuleOutsideWrite},
-		{name: "out write other wt", kind: W, in: "{other}/main.go", want: Ask, rule: RuleOutsideWrite},
 		{name: "out delete file", kind: D, in: "~/old.txt", want: Ask, rule: RuleOutsideWrite},
 		{name: "out cp dest", in: "cp report.txt ~/Desktop/", want: Ask, rule: RuleOutsideWrite},
 		{name: "out touch etc", in: "touch /etc/agentrelay-test", want: Ask, rule: RuleOutsideWrite},
-		{name: "out permission path", kind: KindPermission, in: "~/elsewhere", want: Ask, rule: RuleOutsideWrite},
 		{name: "out miss tmp", kind: W, in: "{tmp}/out.txt", want: Allow},
 		{name: "out miss cache", kind: W, in: "{cache}/ab/cd", want: Allow},
 		{name: "out miss devnull", in: "go test ./... > /dev/null 2>&1", want: Allow},
