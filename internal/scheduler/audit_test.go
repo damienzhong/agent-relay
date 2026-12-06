@@ -4,9 +4,12 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
@@ -38,7 +41,9 @@ func randomMarker(t *testing.T) string {
 // written as 其他程序 (design「审计」).
 func TestAuditHasNoMarker(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
+	files := f.withFiles()
 	m := randomMarker(t)
+	files.content["key-"+m] = []byte("synthetic pd")
 	codex := f.exec[task.Codex]
 	codex.then(
 		aiCommit(m+".txt", m+"\n", ask(
@@ -50,7 +55,15 @@ func TestAuditHasNoMarker(t *testing.T) {
 			command("git push origin HEAD:"+m),
 		)),
 		ask(command("npm install "+m)),
-		writeFile(m+".md", m+"\n", done(m+" 写好了")),
+		// The reply sends one file and names one that is refused.
+		func(l *live) executor.Result {
+			p := filepath.Join(l.req.CopyPath, m+".md")
+			if err := os.WriteFile(p, []byte(m+"\n"), 0o644); err != nil {
+				panic(err)
+			}
+			return executor.Result{Outcome: executor.Succeeded,
+				Reply: m + " 写好了\n【文件】" + p + "\n【文件】" + filepath.Join(l.req.CopyPath, m+"-missing.md")}
+		},
 		hold(nil),
 	)
 	ev := f.text(chatA, m+" 修一下登录，"+m)
@@ -124,7 +137,7 @@ func TestAuditHasNoMarker(t *testing.T) {
 	}
 	for _, want := range []string{task.AuditTaskCreated, task.AuditFollowUp, AuditActionJudged, task.AuditApprovalRequested,
 		task.AuditApprovalDecided, task.AuditProxyExecuted, task.AuditTaskStopped, task.AuditPutBackRequested,
-		task.AuditPutBackDone, task.AuditUndoDone} {
+		task.AuditPutBackDone, task.AuditUndoDone, task.AuditFileReceived, task.AuditFileSent} {
 		if !types[want] {
 			t.Errorf("no %s row: the flow did not cover it", want)
 		}
@@ -134,6 +147,13 @@ func TestAuditHasNoMarker(t *testing.T) {
 	}
 	if scripts != 2 {
 		t.Errorf("%d action_judged rows for the script (run and bypass); want 2 written as %s", scripts, otherProgram)
+	}
+	// The attachment rows themselves keep the names (they are not audit).
+	if got := f.str(`SELECT group_concat(direction || ':' || state, ',') FROM (SELECT direction, state FROM attachment ORDER BY id)`); got != "in:saved,out:sent,out:refused" {
+		t.Errorf("attachments %s", got)
+	}
+	if sent := files.sends(); len(sent) != 1 || !strings.HasPrefix(sent[0].Name, m) {
+		t.Errorf("sent %+v", sent)
 	}
 }
 

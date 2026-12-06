@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
 	"agentrelay/internal/putback"
@@ -111,6 +112,10 @@ type TaskCard struct {
 	Proxies []task.ProxyRecord // pushes and PRs AgentRelay made in the round
 	Skipped []string           // ask-first actions the owner declined or let expire
 	PutBack string             // plain: task.put_back_state after the round; offered shows 放回我的文件夹 / 先不放
+	// NotSent are the files the reply named that were not sent, listed as
+	// 「没有发送：<文件名>：<原因>」 (attachments.ReasonText); the sent ones went
+	// out as replies under this card. Reply no longer has their lines.
+	NotSent []attachments.Refusal
 	// Not done and needs owner.
 	Reason    string // task.Reason* for not done, a task.Pause* code for needs owner
 	ErrorCode string // the executor's or the scheduler's error code, "" when none
@@ -234,6 +239,8 @@ const (
 	ReplyNoChoice          ReplyKind = "no_choice"          // Number: no conflict card waits for a choice
 	ReplySessions          ReplyKind = "sessions"           // Text: /list, /use and IDE replies, rendered by Sessions (task 18)
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
+	ReplyFilesNotReceived  ReplyKind = "files_not_received" // Number, Files: the owner's files not received and why (attachments.ReasonText)
+	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
 )
 
 // Refusal reasons (Reply.Reason) of put-back and undo replies.
@@ -272,6 +279,7 @@ type Reply struct {
 	Source          task.Source
 	PutBack         *putback.Outcome
 	Text            string
+	Files           []attachments.Refusal
 }
 
 func (TaskCard) intent()     {}

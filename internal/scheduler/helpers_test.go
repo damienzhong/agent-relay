@@ -306,6 +306,7 @@ type fixture struct {
 	reaped atomic.Int64
 	seq    atomic.Int64
 	chans  map[int64]im.ID
+	att    Attachments // nil unless withFiles
 }
 
 // The two bindings and their lines.
@@ -394,7 +395,8 @@ func (f *fixture) newScheduler() *Scheduler {
 		f.t.Fatal(err)
 	}
 	s, err := New(Config{Store: f.store, Executors: f.reg, Notifier: f.rec, PushProxy: &pushproxy.Proxy{Store: f.store}, PutBack: pb,
-		AppData: f.app, Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
+		Attachments: f.att,
+		AppData:     f.app, Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
 		Reap: func(int, time.Time) error { f.reaped.Add(1); return nil }})
 	if err != nil {
 		f.t.Fatal(err)

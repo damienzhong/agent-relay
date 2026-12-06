@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
 	"agentrelay/internal/pushproxy"
@@ -54,22 +55,24 @@ type Sessions interface {
 	FromNotice(ctx context.Context, chat Chat, session, dedupKey string) (taskID int64, reply string, err error)
 }
 
-// AttachmentJob is a round's files to fetch into the task's inbox.
-type AttachmentJob struct {
-	Chat    Chat
-	TaskID  int64
-	Number  int64
-	RoundID int64
-	Refs    []im.Attachment
-	Inbox   string // inbox/<n>/, read-only for the AI
-}
-
-// Attachments fetches the owner's files of a round into the task's inbox
-// just before the round's first run starts (task 13).
+// Attachments receives the owner's files and sends the files the AI's
+// final reply names (*attachments.Service, design「附件」).
 type Attachments interface {
-	// Receive saves job.Refs into job.Inbox and returns the absolute paths
-	// saved. Files it refuses are left out; it records them itself.
-	Receive(ctx context.Context, job AttachmentJob) ([]string, error)
+	// Stage downloads a message's files before the message is routed (its
+	// task may not have a number yet) and returns the manifest stored on
+	// the round, with the files it could not take.
+	Stage(ctx context.Context, job attachments.StageJob) attachments.Staged
+	// Discard drops what Stage kept for a message that made no round.
+	Discard(manifest string)
+	// Receive moves a round's staged files into the task's inbox just
+	// before the round's first run starts, records them and returns their
+	// paths; again for a replay, it returns the same files.
+	Receive(ctx context.Context, job attachments.ReceiveJob) (attachments.Received, error)
+	// Send checks and sends the files a done round's reply names, under
+	// the task card, and returns the reply without those lines.
+	Send(ctx context.Context, job attachments.SendJob) (attachments.SendResult, error)
+	// CleanupStaging removes staged files whose round never started.
+	CleanupStaging(now time.Time) (int, error)
 }
 
 // Config wires a Scheduler. Store, Executors, Notifier and AppData are
@@ -81,7 +84,7 @@ type Config struct {
 	PushProxy   PushProxy   // nil: approved pushes are reported as not performed
 	PutBack     PutBack     // nil: put-backs are recorded but not written
 	Sessions    Sessions    // nil until task 18: /list, /use answer ReplyUnavailable
-	Attachments Attachments // nil until task 13: the AI is told of no files
+	Attachments Attachments // nil: files are neither received nor sent, the reply goes out as it is
 
 	// AppData is the application data directory (its real path). Copies,
 	// objects, inboxes and put-back backups live under it.
@@ -124,8 +127,10 @@ type Scheduler struct {
 	rounds      map[int64]*roundMem // what cards show, by round ID
 	waiters     map[int64]chan struct{}
 	tasks       map[int64]*sync.Mutex // finishing a run versus stop and timeout
+	copies      map[int64]*sync.Mutex // preparing a task's copy versus the daily cleanup removing it
 	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
 	undelivered map[int64][]string    // messages Codex never got, by task ID
+	kept        []KeptCopy            // what the last daily cleanup kept, for doctor
 	gitConfig   sync.Once
 }
 
@@ -150,7 +155,8 @@ func New(cfg Config) (*Scheduler, error) {
 	return &Scheduler{
 		cfg: cfg, store: cfg.Store, now: cfg.Now, ctx: ctx, cancel: cancel, poll: 2 * time.Second,
 		runs: map[int64]*runState{}, rounds: map[int64]*roundMem{}, waiters: map[int64]chan struct{}{},
-		tasks: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{}, undelivered: map[int64][]string{},
+		tasks: map[int64]*sync.Mutex{}, copies: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{},
+		undelivered: map[int64][]string{},
 	}, nil
 }
 
@@ -222,17 +228,25 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	s.startPending(ctx)
 }
 
-// Daily deletes audit rows older than 90 days and put-back backups past
-// their undo window.
+// Daily deletes audit rows older than 90 days, removes the copies (and
+// their inboxes) idle for 7 days that may go (KeptCopies lists the others),
+// put-back backups past their undo window, and staged files whose round
+// never started.
 func (s *Scheduler) Daily(ctx context.Context) {
 	if n, err := s.store.PurgeAudit(ctx); err != nil {
 		s.logf("scheduler: purge audit: %v", err)
 	} else if n > 0 {
 		s.logf("scheduler: purged %d audit rows", n)
 	}
+	s.cleanCopies(ctx)
 	if s.cfg.PutBack != nil {
 		if _, err := s.cfg.PutBack.Cleanup(ctx); err != nil {
 			s.logf("scheduler: put-back cleanup: %v", err)
+		}
+	}
+	if s.cfg.Attachments != nil {
+		if _, err := s.cfg.Attachments.CleanupStaging(s.now()); err != nil {
+			s.logf("scheduler: staging cleanup: %v", err)
 		}
 	}
 }
@@ -288,6 +302,21 @@ func (s *Scheduler) lockTask(id int64) func() {
 	if m == nil {
 		m = &sync.Mutex{}
 		s.tasks[id] = m
+	}
+	s.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// lockCopy serialises preparing a task's copy for a run with the daily
+// cleanup removing it: a round accepted after the cleanup looked at the
+// task waits, then finds the copy cleaned and rebuilds it.
+func (s *Scheduler) lockCopy(id int64) func() {
+	s.mu.Lock()
+	m := s.copies[id]
+	if m == nil {
+		m = &sync.Mutex{}
+		s.copies[id] = m
 	}
 	s.mu.Unlock()
 	m.Lock()
