@@ -132,9 +132,10 @@ const (
 
 // Check reports why ev must not reach the scheduler for binding b, or ""
 // when it is the bound owner's event in the bound private chat. Messages
-// and button callbacks must come from the owner's private chat with the
-// bot; menu events carry no chat, so only the app, tenant and operator are
-// checked, and a chat ID, when present, must still be the bound one.
+// must be direct-chat messages in the bound chat; button callbacks must
+// come from the bound chat and not from a group (they may not carry a chat
+// type); menu events carry no chat, so only the app, tenant and operator
+// are checked, and a chat ID, when present, must still be the bound one.
 func Check(b Binding, ev Event) string {
 	switch {
 	case b.ID == 0 || b.OwnerID == "" || b.ChatID == "" || b.AppID == "":
@@ -152,9 +153,17 @@ func Check(b Binding, ev Event) string {
 	}
 	switch ev.Kind {
 	case EventMessage:
+		if ev.ChatType != ChatDirect {
+			return DropGroup
+		}
 	case EventCallback:
 		if ev.Callback == nil || ev.Callback.Object == "" {
 			return DropMalformed
+		}
+		// A callback may not say the chat type (Lark gives open_chat_id);
+		// the bound chat is the private one.
+		if ev.ChatType == ChatGroup {
+			return DropGroup
 		}
 	case EventMenu:
 		if ev.MenuKey == "" {
@@ -166,9 +175,6 @@ func Check(b Binding, ev Event) string {
 		return ""
 	default:
 		return DropMalformed
-	}
-	if ev.ChatType != ChatDirect {
-		return DropGroup
 	}
 	if ev.ChatID != b.ChatID {
 		return DropChat
