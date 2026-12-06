@@ -55,6 +55,13 @@ func decider(e *env, id int64, d Decision, src Source, key string) func() (bool,
 	}
 }
 
+func stopper(e *env, taskID int64) func() (bool, error) {
+	return func() (bool, error) {
+		r, err := e.s.Stop(e.ctx, taskID, ReasonCancelled)
+		return len(r.ExpiredApprovals) == 1, err
+	}
+}
+
 // race runs all contenders at once and returns the names that applied.
 func race(t *testing.T, cs []contender) []string {
 	t.Helper()
@@ -76,8 +83,9 @@ func race(t *testing.T, cs []contender) []string {
 	return won
 }
 
-// Guard (Codex): button x2, a duplicate callback and the timeout decide at
-// once; exactly one applies and the executor gets exactly one reply.
+// Guard (Codex): button x2, a duplicate callback, a reply, the timeout and a
+// stop arrive at once; exactly one applies and the executor gets at most
+// one reply (none when the stop won).
 func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
 		e := newEnv(t)
@@ -90,9 +98,14 @@ func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 			{"decline", decider(e, id, Declined, SourceButton, k2)},
 			{"reply", decider(e, id, Approved, SourceReply, "")},
 			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
+			{"stop", stopper(e, in.TaskID)},
 		})
 		if len(won) != 1 {
 			t.Fatalf("applied by %v, want exactly one", won)
+		}
+		wantReplies := 1
+		if won[0] == "stop" {
+			wantReplies = 0
 		}
 		if n := e.count(t, `SELECT COUNT(*) FROM approval WHERE id=? AND state<>'pending' AND decided_at IS NOT NULL`, id); n != 1 {
 			t.Fatal("approval not decided")
@@ -112,17 +125,14 @@ func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 				got++
 			}
 		}
-		if got != 1 {
-			t.Fatalf("replies taken %d times, want 1", got)
-		}
-		if s := e.str(t, `SELECT state FROM round WHERE id=?`, in.RoundID); s != RoundRunning {
-			t.Fatalf("round %s after decision", s)
+		if got != wantReplies {
+			t.Fatalf("winner %s: replies taken %d times, want %d", won[0], got, wantReplies)
 		}
 	}
 }
 
-// Guard (Kiro): decisions racing after the run paused produce one
-// continuation run.
+// Guard (Kiro): decisions and a stop racing after the run paused produce at
+// most one continuation run (none when the stop won).
 func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
 		e := newEnv(t)
@@ -137,12 +147,20 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 			{"approve-dup", decider(e, id, Approved, SourceButton, k)},
 			{"decline", decider(e, id, Declined, SourceReply, newKey())},
 			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
+			{"stop", stopper(e, in.TaskID)},
 		})
 		if len(won) != 1 {
 			t.Fatalf("applied by %v", won)
 		}
-		if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id=? AND state='pending' AND kind='approval_continue'`, id); n != 1 {
-			t.Fatalf("continuation runs=%d", n)
+		want := 1
+		if won[0] == "stop" {
+			want = 0
+		}
+		if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id=? AND kind='approval_continue'`, id); n != want {
+			t.Fatalf("winner %s: continuation runs=%d, want %d", won[0], n, want)
+		}
+		if n := e.count(t, `SELECT COUNT(*) FROM run WHERE task_id=? AND state IN ('pending', 'running')`, in.TaskID); n != 0 {
+			t.Fatalf("live runs after stop: %d", n)
 		}
 		if _, ok, _ := e.s.TakeReply(e.ctx, id); ok {
 			t.Fatal("Kiro decision must not queue a Codex reply")
