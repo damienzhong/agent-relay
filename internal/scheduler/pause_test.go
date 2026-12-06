@@ -100,7 +100,7 @@ func (f *fixture) idleRuns(t task.TaskInfo) {
 		f.s.mu.Lock()
 		defer f.s.mu.Unlock()
 		for _, rs := range f.s.runs {
-			if rs.info.Task.ID != t.ID {
+			if rs.taskID() != t.ID {
 				return false
 			}
 		}

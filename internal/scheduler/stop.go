@@ -89,10 +89,16 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 		taskID = target
 	}
 	unlock := h.s.lockTask(taskID)
+	executing := h.s.taskRuns(taskID) // also runs not claimed yet, e.g. a Kiro continuation still pushing
 	res, err := h.s.store.Stop(ctx, task.StopInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, TaskID: taskID})
 	unlock()
 	if res.Duplicate {
 		return nil
+	}
+	if err == nil {
+		for _, id := range executing {
+			h.s.cancelRun(id)
+		}
 	}
 	switch {
 	case errors.Is(err, task.ErrNotFound):

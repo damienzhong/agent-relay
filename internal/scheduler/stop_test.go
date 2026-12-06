@@ -1,11 +1,14 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"agentrelay/internal/im"
+	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
 )
 
@@ -71,6 +74,48 @@ func TestStopTargets(t *testing.T) {
 	}
 	if got := f.roundState(other.LatestRoundID); got != task.RoundRunning {
 		t.Errorf("other chat's round = %s", got)
+	}
+}
+
+// blockingProxy is a PushProxy that holds the push until its context ends.
+type blockingProxy struct{ pushing chan context.Context }
+
+func (b blockingProxy) Run(ctx context.Context, _ pushproxy.Request) (pushproxy.Result, error) {
+	b.pushing <- ctx
+	<-ctx.Done()
+	return pushproxy.Result{Code: pushproxy.CodeTimeout, Message: "推送被中止"}, nil
+}
+
+// TestStopCancelsAContinuationStillPushing: after the owner approves a
+// Kiro push, the continuation run pushes before it starts; a stop then
+// cancels the push and the continuation never starts.
+func TestStopCancelsAContinuationStillPushing(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	pushing := make(chan context.Context, 1)
+	f.s.cfg.PushProxy = blockingProxy{pushing: pushing}
+	f.exec[task.Kiro].then(ask(command("git push origin HEAD:other")))
+	f.send(f.text(chatA, "push it"))
+	l := f.started(task.Kiro)
+	round := f.lastRound(chatA)
+	a := f.pendingApproval(f.taskOf(round).ID)
+	f.settled(combo{"lark", task.Kiro}, l)
+	f.approve(chatA, a, true)
+	var pushCtx context.Context
+	select {
+	case pushCtx = <-pushing:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the continuation did not push")
+	}
+	f.send(f.text(chatA, "停止"))
+	select {
+	case <-pushCtx.Done():
+	case <-time.After(20 * time.Second):
+		t.Fatal("the stop did not cancel the push")
+	}
+	f.waitRound(round, task.RoundNotDone+"/"+task.ReasonCancelled)
+	f.idle()
+	if n := len(f.exec[task.Kiro].starts); n != 0 {
+		t.Errorf("the continuation started after the stop (%d runs)", n)
 	}
 }
 

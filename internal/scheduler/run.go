@@ -31,6 +31,7 @@ type runState struct {
 	policy *policy.Policy
 
 	mu      sync.Mutex
+	task    int64 // info.Task.ID once loaded, for taskRuns
 	claimed bool
 	blocked int // Codex judge calls held on an approval
 	lastOut time.Time
@@ -69,6 +70,25 @@ func (s *Scheduler) startRun(id int64) {
 	}()
 }
 
+// taskRuns lists the runs of task id this instance is executing.
+func (s *Scheduler) taskRuns(id int64) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []int64
+	for runID, rs := range s.runs {
+		if rs.taskID() == id {
+			out = append(out, runID)
+		}
+	}
+	return out
+}
+
+func (r *runState) taskID() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.task
+}
+
 // cancelRun cancels a run this instance executes; its executor stops the
 // process and finish records it (cancelled or timed_out, from the round).
 func (s *Scheduler) cancelRun(id int64) {
@@ -91,6 +111,9 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		return
 	}
 	rs.info = info
+	rs.mu.Lock()
+	rs.task = info.Task.ID
+	rs.mu.Unlock()
 	if rs.chat, err = s.chat(db, info.Task.BindingID); err != nil {
 		s.logf("%v", err)
 		return
@@ -130,6 +153,12 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
 			Lang: s.cfg.Lang, DataDir: s.cfg.AppData, ObjectDir: p.objectDir},
 		Model: info.Model, Effort: info.Effort,
+	}
+	if ctx.Err() != nil { // stopped while preparing (a stop already ended the run) or shutting down
+		if !s.isClosed() {
+			s.failPending(db, rs, ErrStartFailed)
+		}
+		return
 	}
 	res, runErr := ex.Run(ctx, req, s.callbacks(rs))
 	if s.isClosed() {

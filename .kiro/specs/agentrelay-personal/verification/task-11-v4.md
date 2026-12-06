@@ -44,11 +44,12 @@
 14. **续接失败**：只认 `codexapp.CodeResume`（Kiro 没有对应的错误码，见「对规格的影响」5），对任何带会话的运行生效（不只重放）：运行记 `failed/resume_failed`，同一轮插入新运行、清掉会话，卡片注明 `resume_lost`。
 15. **只在内存里的东西**：卡片上的最近 4 步、等你确认的摘要、卡片注记、Codex 没收到的消息（下一轮 prompt 开头加上）、Kiro 推送的计划（确认后继续时由 PushProxy 执行）。重启时丢掉；重启使确认请求失效，所以推送计划不会跨重启。
 16. **重启恢复**：`Recover` 对还是 `running` 的运行，PID 的启动时间与记录一致时向进程组发 SIGTERM、5 秒后 SIGKILL；PID 已被别的进程复用时不动。已脱离进程组的子孙进程在重启后无从得知，没有处理。
-17. **`Close` 等于崩溃**：取消所有运行、等执行器回收进程，但不记录结果，下次 `Recover` 记为中断并重放一次。`agentrelay stop` 要不要先按 R5.7 停掉任务由任务 14 决定。
-18. **按钮回调的核对**：`im.Check` 要求回调来自绑定的私聊 ID，会话类型为空也接受（Lark 回调只给 `open_chat_id`），是群聊时丢弃；消息必须是单聊。
-19. **放回按钮和回复**：只有按钮带轮次（只认最新一轮的卡片）；长按回复「放回」不带轮次，任务的任何卡片都可以；撤回带引用卡片的轮次（判断「之后又放回过」）。
-20. **附件**：入站的附件引用以 JSON 存在 `round.attachments`；轮次第一次运行启动前交给 `Attachments.Receive` 下载到收件目录，返回的路径加进 prompt（「主人发来了文件：<路径>（只读）」）。只有附件的消息 prompt 为「主人发来了附件，请查看并说明内容」。因为下载在启动前、任务编号已有，不需要新任务的临时目录。
-21. **`.codex/` 检查**（`CheckCodexDir`，给 codexapp）：git 用 `worktree.Stats` 相对 `base_commit` 的改动清单，plain 用 `plaincopy.Diff`，有 `.codex` 开头（不分大小写）的条目就报错。
+17. **停止也取消还没领取的运行**：停止前记下这个任务正在执行的运行（包括还在准备副本、Kiro 继续运行还在代为推送的），停止生效后一并取消；运行在启动执行器前发现已取消就不再启动。超时只取消它自己那一轮的运行，因为排队的下一轮会接着开始。
+18. **`Close` 等于崩溃**：取消所有运行、等执行器回收进程，但不记录结果，下次 `Recover` 记为中断并重放一次。`agentrelay stop` 要不要先按 R5.7 停掉任务由任务 14 决定。
+19. **按钮回调的核对**：`im.Check` 要求回调来自绑定的私聊 ID，会话类型为空也接受（Lark 回调只给 `open_chat_id`），是群聊时丢弃；消息必须是单聊。
+20. **放回按钮和回复**：只有按钮带轮次（只认最新一轮的卡片）；长按回复「放回」不带轮次，任务的任何卡片都可以；撤回带引用卡片的轮次（判断「之后又放回过」）。
+21. **附件**：入站的附件引用以 JSON 存在 `round.attachments`；轮次第一次运行启动前交给 `Attachments.Receive` 下载到收件目录，返回的路径加进 prompt（「主人发来了文件：<路径>（只读）」）。只有附件的消息 prompt 为「主人发来了附件，请查看并说明内容」。因为下载在启动前、任务编号已有，不需要新任务的临时目录。
+22. **`.codex/` 检查**（`CheckCodexDir`，给 codexapp）：git 用 `worktree.Stats` 相对 `base_commit` 的改动清单，plain 用 `plaincopy.Diff`，有 `.codex` 开头（不分大小写）的条目就报错。
 
 ## 守护测试对应的测试函数
 
@@ -66,7 +67,7 @@
 | 代为推送接到 pushproxy（本地 bare 远端，同意后远端只多出 `ar/<编号>/*`） | `scheduler.TestProxyPushOnlyTaskBranch/kiro`、`/codex`（推到 `main` 直接拒、不发确认卡片；`main`、`other` 不变） |
 | R6.3：群聊、其他账号、其他应用或组织、未绑定会话、他人点击确认按钮 | `im.TestCheckOnlyOwnersPrivateChat`、`im.TestGateCountsDropsAndSetsBinding` |
 
-本任务另加的测试：`scheduler.TestTimeLimitsEndRoundByStopPath`（30 分钟无输出、有输出跑到 6 小时 2 分都记 `timed_out`，排队轮次随后执行）、`TestResumeFailureStartsFreshSession`、`TestRemovedWorkspaceRefusals`、`TestReapLeftoverChecksStartTime`（真实的 `/bin/sleep` 子进程：启动时间不符不动，相符时结束）、`TestDailyPurgesOldAudit`、`TestUnjudgedAuditsExecutorAuto`、`TestCheckCodexDir`；`task.TestFailPendingEndsRoundAndPromotes`、`TestRetryFreshKeepsRoundWithOneLiveRun`、`TestRegisterCardLinksOnceAndResolvesQuotes`、`TestStopTargetCurrentThenLatest`、`TestClaimEventOnce`。
+本任务另加的测试：`scheduler.TestStopCancelsAContinuationStillPushing`（Kiro 同意推送后，继续运行在启动前代为推送；这时停止会取消推送，继续运行不再启动）、`TestTimeLimitsEndRoundByStopPath`（30 分钟无输出、有输出跑到 6 小时 2 分都记 `timed_out`，排队轮次随后执行）、`TestResumeFailureStartsFreshSession`、`TestRemovedWorkspaceRefusals`、`TestReapLeftoverChecksStartTime`（真实的 `/bin/sleep` 子进程：启动时间不符不动，相符时结束）、`TestDailyPurgesOldAudit`、`TestUnjudgedAuditsExecutorAuto`、`TestCheckCodexDir`；`task.TestFailPendingEndsRoundAndPromotes`、`TestRetryFreshKeepsRoundWithOneLiveRun`、`TestRegisterCardLinksOnceAndResolvesQuotes`、`TestStopTargetCurrentThenLatest`、`TestClaimEventOnce`。
 
 ## 四种组合的流程测试清单
 
