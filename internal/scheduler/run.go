@@ -233,22 +233,21 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	if msgs := s.takeUndelivered(info.Task.ID); len(msgs) > 0 {
 		prompt = strings.Join(msgs, "\n") + "\n\n" + prompt
 	}
-	if info.Attachments == "" || s.cfg.Attachments == nil {
-		return prompt, nil
-	}
-	rec, err := s.cfg.Attachments.Receive(db, attachments.ReceiveJob{Channel: rs.chat.Channel, TaskID: info.Task.ID,
-		Number: info.Task.Number, RoundID: info.RoundID, Inbox: rs.copy.inbox, Manifest: info.Attachments})
-	if err != nil {
-		s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
-	}
-	for _, f := range rec.Files {
-		prompt += "\n主人发来了文件：" + f.Path + "（只读）"
-		if f.Kind == im.AttachmentImage {
-			images = append(images, f.Path)
+	if info.Attachments != "" && s.cfg.Attachments != nil {
+		rec, err := s.cfg.Attachments.Receive(db, attachments.ReceiveJob{Channel: rs.chat.Channel, TaskID: info.Task.ID,
+			Number: info.Task.Number, RoundID: info.RoundID, Inbox: rs.copy.inbox, Manifest: info.Attachments})
+		if err != nil {
+			s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
 		}
-	}
-	for _, r := range rec.Refused {
-		prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
+		for _, f := range rec.Files {
+			prompt += "\n主人发来了文件：" + f.Path + "（只读）"
+			if f.Kind == im.AttachmentImage {
+				images = append(images, f.Path)
+			}
+		}
+		for _, r := range rec.Refused {
+			prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
+		}
 	}
 	if sp, ok := s.cfg.Sessions.(SessionPrompts); ok {
 		var notes []string

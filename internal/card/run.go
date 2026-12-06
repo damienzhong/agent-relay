@@ -37,19 +37,24 @@ func (n *Notifier) Run(ctx context.Context) error {
 		now := n.clock.Now()
 		n.pump(ctx, now)
 		next := n.nextWake(now)
-		n.mu.Lock()
-		if len(n.queue) > 0 {
-			n.mu.Unlock()
-			continue
-		}
-		n.idle, n.next = true, next
-		n.mu.Unlock()
+		// Arm the timer before reporting idle: a clock that moves after
+		// idle is visible must not push the deadline past next.
 		var timer Timer
 		var fire <-chan time.Time
 		if !next.IsZero() {
 			timer = n.clock.NewTimer(next.Sub(now))
 			fire = timer.C()
 		}
+		n.mu.Lock()
+		if len(n.queue) > 0 {
+			n.mu.Unlock()
+			if timer != nil {
+				timer.Stop()
+			}
+			continue
+		}
+		n.idle, n.next = true, next
+		n.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			if timer != nil {
