@@ -3,18 +3,30 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"embed"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"sort"
 
 	_ "modernc.org/sqlite"
 )
 
+//go:embed migrations/*.sql
+var migrationFS embed.FS
+
 // Open opens or creates the database at path with WAL, foreign keys and a
-// busy timeout enabled on every connection.
+// busy timeout enabled on every connection, then applies pending migrations.
+//
+// Write transactions start with BEGIN IMMEDIATE (_txlock=immediate): a
+// deferred transaction that reads and then writes fails with "database is
+// locked" when another writer got in between, and busy_timeout cannot retry
+// that upgrade. Taking the write lock at BEGIN lets busy_timeout queue writers.
 func Open(path string) (*sql.DB, error) {
 	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() +
-		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
@@ -23,5 +35,53 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: open: %w", err)
 	}
+	if err := Migrate(context.Background(), db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// Migrate applies the embedded migrations newer than PRAGMA user_version,
+// each in its own transaction together with the version bump. Running it
+// again is a no-op.
+func Migrate(ctx context.Context, db *sql.DB) error {
+	names, err := fs.Glob(migrationFS, "migrations/*.sql")
+	if err != nil {
+		return fmt.Errorf("store: migrate: %w", err)
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		version := i + 1
+		body, err := migrationFS.ReadFile(name)
+		if err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
+		}
+		if err := applyMigration(ctx, db, version, string(body)); err != nil {
+			return fmt.Errorf("store: migrate %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, db *sql.DB, version int, body string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return err
+	}
+	if current >= version {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
