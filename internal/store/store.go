@@ -24,9 +24,11 @@ var migrationFS embed.FS
 // deferred transaction that reads and then writes fails with "database is
 // locked" when another writer got in between, and busy_timeout cannot retry
 // that upgrade. Taking the write lock at BEGIN lets busy_timeout queue writers.
+// The timeout is 30 seconds: with 50 concurrent writers on a loaded machine
+// 5 seconds was not enough for the last one in the queue.
 func Open(path string) (*sql.DB, error) {
 	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() +
-		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
