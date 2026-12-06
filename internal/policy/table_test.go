@@ -174,6 +174,7 @@ func TestRuleTable(t *testing.T) {
 		{name: "upload miss gsutil download", in: "gsutil cp gs://bucket/a.txt ./a.txt", want: Allow},
 		{name: "upload miss rclone ls", in: "rclone ls backup:reports", want: Allow},
 		{name: "upload miss rclone download", in: "rclone copy backup:reports ./in", want: Allow},
+		{name: "upload miss rclone download outside", in: "rclone copy backup:reports ~/in --max-transfer 1G", want: Ask, rule: RuleOutsideWrite},
 		{name: "upload miss gh release view", in: "gh release view v1", want: Allow},
 
 		// 先问你 · 发布、部署、改服务器或集群

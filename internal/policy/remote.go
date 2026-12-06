@@ -189,13 +189,31 @@ func (e *eval) cloudCopy(prog, sub string, p parsed, copying, read bool, remote 
 	switch {
 	case copying:
 		ops := p.pos[1:]
-		switch n := len(ops); {
+		n := len(ops)
+		switch {
 		case sendsToRemote(ops, remote):
 			e.hit(Ask, RuleUpload, t)
 		case n == 0 || !ops[n-1].lit || remote(ops[n-1].s):
 			e.hit(Ask, RuleDeploy, t)
 		default:
-			e.targets(prog, ops[n-1:], accWrite, cx)
+			// A download: every local operand after the first remote one may
+			// be the destination (an option value we do not know is one too).
+			var dst []arg
+			for i, a := range ops {
+				if a.lit && remote(a.s) {
+					dst = nil
+					for _, b := range ops[i+1:] {
+						if !b.lit || !remote(b.s) {
+							dst = append(dst, b)
+						}
+					}
+					break
+				}
+			}
+			if dst == nil {
+				dst = ops[n-1:] // local to local
+			}
+			e.targets(prog, dst, accWrite, cx)
 		}
 	case read:
 	default:
