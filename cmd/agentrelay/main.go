@@ -87,6 +87,13 @@ func main() {
 	case "guard":
 		// Kiro's PreToolUse hook; kiro-cli takes exit code 2 as a block.
 		os.Exit(guard.Main(os.Stdin, os.Stderr, os.Getenv))
+	case "serve", "setup", "start", "stop", "status", "doctor", "ide-notify":
+		if os.Args[1] == "serve" {
+			// Before any goroutine or file: everything the background
+			// creates is the current user's alone.
+			syscall.Umask(0o077)
+		}
+		os.Exit(newCLI().run(os.Args[1], os.Args[2:]))
 	case "version":
 		fmt.Println("agentrelay", version)
 	case "dingtalk-setup":
@@ -106,6 +113,15 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `用法：
+  agentrelay setup [--no-open]
+                              打开引导页（--no-open 只打印地址）；后台没在运行时先启动它
+  agentrelay start            启动后台（需要先双击 AgentRelay.app 注册登录项）
+  agentrelay stop             停止后台：先停接单，再结束运行中的任务
+  agentrelay status           后台、线路和任务的状态
+  agentrelay doctor           检查后台、数据库、登录项、应用位置和文件权限
+  agentrelay serve [--foreground]
+                              后台主程序，由 launchd 启动；--foreground 用于开发
+                              以上命令都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
   agentrelay dingtalk-setup   录入钉钉应用凭据（存钥匙串）和工作区目录
   agentrelay codex-login [--private]
                               运行官方 codex login。默认登录本机 ~/.codex；

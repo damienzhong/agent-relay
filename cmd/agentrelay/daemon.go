@@ -1,0 +1,382 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"agentrelay/internal/app"
+	"agentrelay/internal/control"
+	"agentrelay/internal/launchd"
+)
+
+// cli runs the background subcommands (serve, setup, start, stop, status,
+// doctor, ide-notify). Everything they reach outside the process is a field,
+// so tests can replace it.
+type cli struct {
+	stdout, stderr io.Writer
+	stdin          io.Reader
+	getenv         func(string) string
+	launchctl      launchd.Runner
+	uid            int
+	// open opens a URL in the default browser.
+	open func(url string) error
+	// executable is this program's path.
+	executable func() (string, error)
+	serve      func(ctx context.Context, opts app.Options) error
+	// signals is the context serve runs under: cancelled on SIGTERM and
+	// SIGINT.
+	signals func() (context.Context, context.CancelFunc)
+	// startWait bounds the wait for the background to be ready; stopWait
+	// the wait for it to be gone.
+	startWait, stopWait time.Duration
+}
+
+func newCLI() *cli {
+	return &cli{
+		stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, getenv: os.Getenv,
+		launchctl: launchd.Exec, uid: os.Getuid(),
+		open:       func(url string) error { return exec.Command("/usr/bin/open", url).Run() },
+		executable: os.Executable,
+		serve:      app.Run,
+		signals: func() (context.Context, context.CancelFunc) {
+			return signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		},
+		startWait: 30 * time.Second,
+		stopWait:  app.DefaultStopTimeout + 15*time.Second,
+	}
+}
+
+// background is the subcommand table; main dispatches these names here.
+var background = map[string]func(c *cli, args []string) int{
+	"serve":      (*cli).cmdServe,
+	"setup":      (*cli).cmdSetup,
+	"start":      (*cli).cmdStart,
+	"stop":       (*cli).cmdStop,
+	"status":     (*cli).cmdStatus,
+	"doctor":     (*cli).cmdDoctor,
+	"ide-notify": (*cli).cmdIDENotify,
+}
+
+func (c *cli) run(name string, args []string) int { return background[name](c, args) }
+
+func (c *cli) printf(format string, args ...any) { fmt.Fprintf(c.stdout, format, args...) }
+func (c *cli) errorf(format string, args ...any) { fmt.Fprintf(c.stderr, format, args...) }
+
+// flags parses --data-dir and the subcommand's own flags; it returns the
+// data directory, or false after printing why not.
+func (c *cli) flags(name string, args []string, define func(fs *flag.FlagSet)) (string, bool) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(c.stderr)
+	dataDir := fs.String("data-dir", "", "应用数据目录（开发和测试用；也可以设 "+app.EnvDataDir+"）")
+	if define != nil {
+		define(fs)
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", false
+	}
+	if fs.NArg() > 0 {
+		c.errorf("多余的参数：%s\n", strings.Join(fs.Args(), " "))
+		return "", false
+	}
+	dir, err := app.DataDir(*dataDir, c.getenv)
+	if err != nil {
+		c.errorf("错误：%v\n", err)
+		return "", false
+	}
+	return dir, true
+}
+
+func (c *cli) call(dir string, req control.Request) (control.Reply, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return control.Call(ctx, app.ControlSocket(dir), req)
+}
+
+// cmdServe is the background itself, as launchd starts it.
+func (c *cli) cmdServe(args []string) int {
+	var foreground bool
+	dir, ok := c.flags("serve", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&foreground, "foreground", false, "日志写到 stderr，不写日志文件（开发和测试用，不经 launchd）")
+	})
+	if !ok {
+		return 2
+	}
+	logger := log.New(c.stderr, "", log.LstdFlags)
+	if !foreground {
+		f, err := openLog(app.LogPath(dir))
+		if err != nil {
+			c.errorf("错误：打不开日志文件：%v\n", err)
+			return 1
+		}
+		defer f.Close()
+		logger = log.New(f, "", log.LstdFlags)
+	}
+	ctx, stop := c.signals()
+	defer stop()
+	err := c.serve(ctx, app.Options{DataDir: dir, Version: version, Log: logger})
+	var already *app.AlreadyRunningError
+	switch {
+	case errors.As(err, &already):
+		if already.PID > 0 {
+			c.errorf("已有后台实例在运行（pid %d），这次不启动。\n", already.PID)
+		} else {
+			c.errorf("已有后台实例在运行，这次不启动。\n")
+		}
+		return 1
+	case err != nil:
+		logger.Printf("serve: %v", err)
+		c.errorf("后台出错退出：%v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func openLog(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// waitReady polls ping until the background is running.
+func (c *cli) waitReady(dir string) (control.Reply, error) {
+	deadline := time.Now().Add(c.startWait)
+	for {
+		r, err := c.call(dir, control.Request{Op: control.OpPing})
+		if err == nil && r.State == control.StateRunning {
+			return r, nil
+		}
+		if err != nil && !errors.Is(err, control.ErrNotRunning) {
+			return r, err
+		}
+		if time.Now().After(deadline) {
+			return r, fmt.Errorf("后台没有在 %s 内就绪", c.startWait)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// ensureRunning starts the background through launchd unless it answers.
+// It prints what it did and reports whether the background now runs.
+func (c *cli) ensureRunning(dir string) bool {
+	r, err := c.call(dir, control.Request{Op: control.OpPing})
+	switch {
+	case err == nil:
+		if r.State == control.StateRunning {
+			c.printf("后台已在运行（pid %d）。\n", r.PID)
+			return true
+		}
+		if r, err = c.waitReady(dir); err == nil {
+			c.printf("后台已在运行（pid %d）。\n", r.PID)
+			return true
+		}
+		c.errorf("%v。运行 agentrelay doctor 查看原因。\n", err)
+		return false
+	case !errors.Is(err, control.ErrNotRunning):
+		c.errorf("连不上后台：%v\n", err)
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	loaded, err := launchd.Loaded(ctx, c.launchctl, c.uid)
+	if err != nil {
+		c.errorf("查不到登录项：%v\n", err)
+		return false
+	}
+	if !loaded {
+		c.errorf("后台还没有注册为登录项，或在「系统设置 → 通用 → 登录项」里被关掉了。\n" +
+			"双击 AgentRelay.app 完成注册；如果是被关掉的，在那里重新打开 AgentRelay。\n")
+		return false
+	}
+	if err := launchd.Kickstart(ctx, c.launchctl, c.uid); err != nil {
+		c.errorf("启动后台失败：%v\n", err)
+		return false
+	}
+	if r, err = c.waitReady(dir); err != nil {
+		c.errorf("%v。运行 agentrelay doctor 查看原因。\n", err)
+		return false
+	}
+	c.printf("后台已启动（pid %d）。\n", r.PID)
+	return true
+}
+
+func (c *cli) cmdStart(args []string) int {
+	dir, ok := c.flags("start", args, nil)
+	if !ok {
+		return 2
+	}
+	if !c.ensureRunning(dir) {
+		return 1
+	}
+	return 0
+}
+
+func (c *cli) cmdStop(args []string) int {
+	dir, ok := c.flags("stop", args, nil)
+	if !ok {
+		return 2
+	}
+	r, err := c.call(dir, control.Request{Op: control.OpStop})
+	switch {
+	case errors.Is(err, control.ErrNotRunning):
+		c.printf("后台没有在运行。\n")
+		return 0
+	case err != nil:
+		c.errorf("停止失败：%v\n", err)
+		return 1
+	}
+	c.printf("正在停止后台（pid %d），先结束运行中的任务……\n", r.PID)
+	deadline := time.Now().Add(c.stopWait)
+	for {
+		_, err := c.call(dir, control.Request{Op: control.OpPing})
+		// The process is gone too, unless it is this one (tests).
+		if errors.Is(err, control.ErrNotRunning) && (r.PID == os.Getpid() || syscall.Kill(r.PID, 0) != nil) {
+			c.printf("后台已停止。\n")
+			return 0
+		}
+		if time.Now().After(deadline) {
+			c.errorf("后台在 %s 内没有停下。运行 agentrelay doctor 查看原因。\n", c.stopWait)
+			return 1
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (c *cli) cmdSetup(args []string) int {
+	var noOpen bool
+	dir, ok := c.flags("setup", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&noOpen, "no-open", false, "只打印引导页地址，不打开浏览器")
+	})
+	if !ok {
+		return 2
+	}
+	if !c.ensureRunning(dir) {
+		return 1
+	}
+	r, err := c.call(dir, control.Request{Op: control.OpTicket})
+	if err != nil {
+		c.errorf("拿不到引导页地址：%v\n", err)
+		return 1
+	}
+	c.printf("引导页：%s\n", r.URL)
+	if noOpen {
+		return 0
+	}
+	if err := c.open(r.URL); err != nil {
+		c.errorf("没能打开浏览器，请把上面的地址复制到浏览器里打开。\n")
+	}
+	return 0
+}
+
+// cmdIDENotify is the Kiro IDE hook: it hands its stdin to the background
+// and exits 0 whatever happens, so the IDE is never held up or shown an
+// error.
+func (c *cli) cmdIDENotify(args []string) int {
+	dir, ok := c.flags("ide-notify", args, nil)
+	if !ok {
+		return 0
+	}
+	data, _ := io.ReadAll(io.LimitReader(c.stdin, control.MaxEvent+1))
+	truncated := len(data) > control.MaxEvent
+	if truncated {
+		data = data[:control.MaxEvent]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := control.Call(ctx, app.ControlSocket(dir), control.Request{Op: control.OpIDENotify, Event: data, Truncated: truncated}); err != nil {
+		c.errorf("agentrelay ide-notify：%v\n", err)
+	}
+	return 0
+}
+
+var stateNames = map[string]string{
+	control.StateStarting: "正在启动",
+	control.StateRunning:  "正在运行",
+	control.StateStopping: "正在停止",
+}
+
+var channelNames = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
+var executorNames = map[string]string{"kiro": "Kiro", "codex": "Codex"}
+var lineStates = map[string]string{
+	"active": "可以接单", "paused": "已暂停", "draft": "配置中", "waiting_for_owner": "等你确认绑定", "verifying": "验通中",
+}
+var pauseReasons = map[string]string{
+	"login_expired": "执行器登录过期", "version_unverified": "执行器版本未经验证",
+	"guard_selfcheck_failed": "钩子自检没通过", "config_check_failed": "配置检查没通过", "dependency_missing": "依赖缺失",
+}
+var taskStates = map[string]string{"running": "正在做", "waiting_approval": "等你确认", "queued": "排队中"}
+
+func name(m map[string]string, k string) string {
+	if v, ok := m[k]; ok {
+		return v
+	}
+	return k
+}
+
+func (c *cli) cmdStatus(args []string) int {
+	dir, ok := c.flags("status", args, nil)
+	if !ok {
+		return 2
+	}
+	r, err := c.call(dir, control.Request{Op: control.OpStatus})
+	switch {
+	case errors.Is(err, control.ErrNotRunning):
+		c.printf("后台没有运行。运行 agentrelay start，或双击 AgentRelay.app。\n")
+		return 3
+	case err != nil:
+		c.errorf("读不到后台状态：%v\n", err)
+		return 1
+	}
+	st := r.Status
+	c.printf("后台：%s（pid %d，版本 %s，已运行 %s）\n", name(stateNames, st.State), st.PID, st.Version, time.Since(st.StartedAt).Round(time.Second))
+	c.printf("数据目录：%s\n", st.DataDir)
+	c.printf("程序：%s\n", st.Executable)
+	if len(st.Lines) == 0 {
+		c.printf("线路：还没有配置。双击 AgentRelay.app，或运行 agentrelay setup 开始配置。\n")
+	} else {
+		c.printf("线路：\n")
+		for _, l := range st.Lines {
+			line := fmt.Sprintf("  %s → %s：%s", name(channelNames, l.Channel), name(executorNames, l.Executor), name(lineStates, l.State))
+			if l.PauseReason != "" {
+				line += "（" + name(pauseReasons, l.PauseReason) + "）"
+			}
+			if l.Connection != "" {
+				line += "，连接 " + l.Connection
+			}
+			if l.Login != "" {
+				line += "，登录 " + l.Login
+			}
+			c.printf("%s\n", line)
+		}
+	}
+	if len(st.Tasks) == 0 {
+		c.printf("任务：没有正在做、等你确认或排队的任务。\n")
+	} else {
+		c.printf("任务：\n")
+		for _, t := range st.Tasks {
+			line := fmt.Sprintf("  #%d %s · %s · %s", t.Number, name(channelNames, t.Channel), t.Workspace, name(taskStates, t.State))
+			if !t.Since.IsZero() {
+				line += fmt.Sprintf("（%s）", time.Since(t.Since).Round(time.Second))
+			}
+			if t.Queued > 0 {
+				line += fmt.Sprintf("，后面还有 %d 条排队", t.Queued)
+			}
+			c.printf("%s\n", line)
+		}
+	}
+	for _, n := range st.Notes {
+		c.printf("注意：%s\n", n)
+	}
+	return 0
+}
