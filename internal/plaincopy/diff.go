@@ -311,7 +311,7 @@ func sameContent(f, b *os.File, name string, sf, sb *unix.Stat_t, k Kind) (bool,
 		return tf == tb, nil
 	}
 	// FIFOs and sockets have no content; devices differ by number.
-	return sf.Rdev == sb.Rdev, nil
+	return sf.Mode&unix.S_IFMT == sb.Mode&unix.S_IFMT && sf.Rdev == sb.Rdev, nil
 }
 
 // hashAt returns the SHA-256 of the regular file name in dir.

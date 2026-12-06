@@ -1,6 +1,7 @@
 package plaincopy
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,7 @@ func TestDiffListsChanges(t *testing.T) {
 	write(t, ws+"/became-dir", "file\n")
 	write(t, ws+"/became-file/inner.txt", "inner\n")
 	mkfifo(t, ws+"/pipe-kept")
+	mkfifo(t, ws+"/pipe-to-socket")
 	agePaths(t, ws)
 	outside := filepath.Join(tempDir(t), "outside")
 	write(t, outside+"/secret.txt", "s3cret")
@@ -71,6 +73,14 @@ func TestDiffListsChanges(t *testing.T) {
 	write(t, f+"/became-file", "x\n")
 	mkdir(t, f+"/new-empty-dir")
 	rmPath(t, f+"/empty")
+	rmPath(t, f+"/pipe-to-socket")
+	t.Chdir(f) // a socket path relative to the copy stays under the 104-byte limit
+	l, err := net.Listen("unix", "pipe-to-socket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close()
 
 	want := []Entry{
 		{"a.txt", Modified, Regular, Regular},
@@ -84,6 +94,7 @@ func TestDiffListsChanges(t *testing.T) {
 		{"new-pipe", Added, Other, None},
 		{"new/sub/n.txt", Added, Regular, None},
 		{"old/e.txt", Deleted, None, Regular},
+		{"pipe-to-socket", Modified, Other, Other},
 		{"same-size.txt", Modified, Regular, Regular},
 	}
 	if got := mustDiff(t, dir); !slices.Equal(got, want) {
