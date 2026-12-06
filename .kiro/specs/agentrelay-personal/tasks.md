@@ -132,14 +132,14 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   | P42 | Kiro 钩子的 `timeout: 150` 是否被接受、是否按 150 秒生效（上一版实测用的是 10） | 9 | 回改 design：代为推送改为钩子先拦截、推送结果放进确认后的继续 prompt |
   | P43 | Kiro 本地命令沙箱下 4 个任务并行（各自不同的可写范围）时，边界互不串 | 9 | 回改 design |
 
-- [ ] 2. 数据模型和状态转换改到新规格
+- [x] 2. 数据模型和状态转换改到新规格
   - 不依赖其他任务；分支名按 `ar/<编号>/<简述>`（任务 1 的 P13）。改已有代码：「现有代码的去留」中 `0001_init.sql` 和 `internal/task` 的各行。
   - 在 `internal/task` 实现 design「任务、确认和卡片」的状态转换，全部走条件更新：新任务、接着做和排队、`/new` 标记、`/ws` 切换当前工作区、领取、本轮放行、确认请求的创建和决定、停止、计时、重启恢复、接单开关和线路暂停的检查、`proxy_action` 的状态。
   - 守护测试（design「数据模型」表中只涉及表和条件更新的各行）：两次领取只成功一次；运行中并发 3 条接着做按序排队、逐个执行；`/new` 后并发两条只开一个新任务；两个私聊各自 `/ws` 互不影响；确认并发决定只生效一次、继续运行只有一个；一轮最多一个待确认请求；本轮放行只在本轮有效；10 个新任务同时 `running`；编号和分支名并发唯一；重复入站事件不新建、不重复决定；停止时排队轮次一并取消；计时（有输出 5 小时不超时、31 分钟无输出超时、Codex 等确认 40 分钟不计、6 小时 1 分超时）；重启重放且只重放一次、旧确认失效；`proxy_action` 重启记 `unknown`；放回决定的条件更新和部分唯一索引；工作区移除后拒绝放回和接着做；接单暂停时 `refused` 在恢复后重投仍不建任务；`ide_notice` 去重；`audit_event` 拒绝 `UPDATE`。
   - 验证：`go test ./internal/store/... ./internal/task/...`，并发测试加 `-race -count=20`。
   - _Requirements: R4.3, R5.1, R5.3, R5.5, R5.6, R5.7, R5.11, R7.1, R7.2, R10.1_
 
-- [ ] 3. 动作分级改到新规格
+- [x] 3. 动作分级改到新规格
   - 不依赖其他任务。改已有代码：「现有代码的去留」中 `internal/policy` 的各行（删除本机规则和整句拒绝，补代为执行、默认分支推送、`plain` 推送、多工作区、收件目录、`base/`、`.codex/`、`writeStdin`）。
   - 守护测试：规则表逐行至少一个命中和一个不命中的用例（含新增和改动的行）；`git push origin HEAD:main`、`--force`、`--delete main`、`--mirror` 为「不做」，`git push origin HEAD:other` 为「先问你」且标为代为执行、带远端名；`plain` 任务的 `git push`、`gh pr create` 为「不做」；写任务自己的工作区为「不做」，写另一个已添加的工作区为「先问你」；写收件目录、读写 `base/` 和放回备份为「不做」；原有的复合命令、内联脚本和旧桥接场景用例全部保留通过。
   - 验证：`go test ./internal/policy/...`；`go mod tidy` 后 `go.mod` 不含 `github.com/BurntSushi/toml`。
@@ -151,7 +151,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test -race ./internal/worktree/...`，仓库建在 `t.TempDir()`。
   - _Requirements: R2.4, R5.2, R6.2_
 
-- [ ] 5. 普通文件夹副本和改动清单
+- [x] 5. 普通文件夹副本和改动清单
   - 依赖任务 1（P22、P23）、2。新建 `internal/plaincopy`：用 `clonefile` 复制 `files/` 和 `base/`（不支持时退回普通复制并返回说明）、复制前检查剩余空间、跳过 IDE 完成推送的钩子文件、符号链接原样复制；按 lstat 比较 `files/` 和 `base/` 得到新建、修改、删除清单；接着做时副本已清理就从工作区当前状态重建；按 `task.last_activity_at` 的 7 天清理只删没有未放回改动的副本。按 P22 的实测定文件数和大小上限，写回 design。
   - 守护测试：完整跑一个改文件、删文件、接着做、停止的任务且不放回，工作区目录树和内容与开始时一致、没有出现 `.git`；有未放回改动的副本不被清理；对一个选了「按普通文件夹处理」的 git 仓库建副本，仓库里没有新的 worktree 记录和 `ar/*` 分支。
   - 验证：`go test -race ./internal/plaincopy/...`。
@@ -163,7 +163,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test -race ./internal/putback/...`。
   - _Requirements: R5.10, R7.2_
 
-- [ ] 7. 执行器接口和进程回收改到新规格
+- [x] 7. 执行器接口和进程回收改到新规格
   - 不依赖其他任务。改已有代码：「现有代码的去留」中 `internal/executor` 和 `internal/proc` 两行。旧路径（`internal/relay`、`internal/executor/codex`）只做编译适配。实现两个执行器共用的进程环境（记录的 `PATH`、`GIT_CONFIG_GLOBAL` 文件、`cache/` 缓存变量、`AGENTRELAY_*`），以及测试命令的识别（`go test`、`npm test`、`pytest`、`make test` 等，取最后一条的退出码）。
   - 守护测试：环境里只有 design「环境」列出的变量；`proc` 能判定已脱离进程组的孙进程属于受管进程树、无关进程不属于；原有回收测试保留，关闭回收逻辑时失败。
   - 验证：`go test -race ./internal/executor/... ./internal/proc/...`；`go test ./...` 证明旧路径仍可编译运行。
