@@ -40,7 +40,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 后台采用当前用户的 launchd 服务，一台机器上的这个用户只运行一个实例。`start` 和 `stop` 幂等，`status` 显示后台、各线路的 IM 连接与 CLI 认证、正在运行和等待确认的任务，`doctor` 输出脱敏原因和对应恢复步骤。关闭引导页不停止后台。后台从头到尾只有 launchd 拉起的这一个实例：第一次双击时，GUI 进程先用 `SMAppService` 注册包内的 LaunchAgent，等后台报告就绪后再打开引导页（R1.2、R4.2）。注册会触发系统的「后台项目」提示，引导页按 R1.5 提前展示；用户在「系统设置 → 通用 → 登录项」里关掉时，后台无法运行，引导页说明影响并给出打开的位置。
 
-后台开两个 Unix socket，都在应用数据目录下，权限限制为当前用户：`control.sock` 给 GUI 进程和 CLI 用（申请票据、`start`、`stop`、`status`，以及 IDE 完成推送的钩子调用的 `agentrelay ide-notify`，见「接手 IDE 会话和 IDE 完成推送」），`guard.sock` 只接受 `agentrelay guard` 的判定请求。`control.sock` 用 `LOCAL_PEERPID` 取对端进程，沿父进程链能找到受管执行器、或者在 `internal/proc` 记录的子孙进程里（包括已脱离进程组的孙进程）时拒绝，所以 AI 拿不到引导页票据，也停不了后台。Kiro IDE 不是受管执行器，它的钩子进程能连上。实测两个执行器的沙箱都不拦 Unix 套接字连接，AI 能连上这两个 socket，对端校验是唯一的防线；`guard.sock` 的对端校验待定（`verification/task-1-v4.md`「需要主人定」2）。IM 使用出站长连接，网页引导使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
+后台开两个 Unix socket，都在应用数据目录下，权限限制为当前用户：`control.sock` 给 GUI 进程和 CLI 用（申请票据、`start`、`stop`、`status`，以及 IDE 完成推送的钩子调用的 `agentrelay ide-notify`，见「接手 IDE 会话和 IDE 完成推送」），`guard.sock` 只接受 `agentrelay guard` 的判定请求。`control.sock` 用 `LOCAL_PEERPID` 取对端进程，沿父进程链能找到受管执行器、或者在 `internal/proc` 记录的子孙进程里（包括已脱离进程组的孙进程）时拒绝，所以 AI 拿不到引导页票据，也停不了后台。Kiro IDE 不是受管执行器，它的钩子进程能连上。实测两个执行器的沙箱都不拦 Unix 套接字连接，AI 能连上这两个 socket，对端校验是唯一的防线；`guard.sock` 同样按 `LOCAL_PEERPID` 校验对端：对端可执行文件是应用实际位置的 `agentrelay`；对端不在沙箱里（用 `sandbox_check` 判断，`sandbox-exec` 会 exec 成被包住的命令，所以不能只看进程名）；对端的父进程链上能找到请求里 `AGENTRELAY_RUN` 那次运行登记的 kiro-cli 进程（PID 加进程启动时间）。任一项不满足时按拦截回复，并记一条脱敏日志。IM 使用出站长连接，网页引导使用本机回环监听。`stop` 先停止接单，再按 R5.7 的路径取消并回收所有运行中的执行进程，等待超过截止时限时主动终止该次运行，收不到正常退出结果时标记中断。
 
 **EDR 放行说明**随包提供（R8.4），内容为：签名主体和 Team ID、安装路径 `/Applications/AgentRelay.app`（没有管理员权限时为 `~/Applications/AgentRelay.app`）、launchd 服务名、会启动的子进程（`kiro-cli`、`codex`、系统的 `git`、`gh`，以及 AI 在任务副本中运行的项目命令）、出站连接目标（Lark 或钉钉的长连接与 API、执行器各自的模型服务、代为推送时 git 仓库的远端和 GitHub）、本机读取位置（`~/.kiro/steering`、`~/.kiro/skills`、`~/.kiro/sessions`、`~/.codex` 的会话记录）和本机写入位置（应用数据目录、任务副本、git 工作区的 `.git`；放回时由 AgentRelay 写工作区；开启 IDE 完成推送时写钩子文件）、本机引导服务的监听地址、一键安装会访问的下载地址，以及应用会触发的系统授权（管理员授权、文件夹访问、通知、后台项目）。
 
@@ -199,7 +199,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **版本。** 只接受已验证的 kiro-cli 版本，首期为 `3.8.2`。每轮启动前用解析过符号链接的真实路径读取版本；不在列表中时这一轮不启动，线路进入暂停（原因 `version_unverified`，卡片为「需要你回到电脑前」）。AgentRelay 运行 kiro-cli 时在专属 `KIRO_HOME/settings/cli.json` 设 `app.disableAutoupdates: true`，只影响专属 `KIRO_HOME`；用户自己使用时把它更新到新版本，同样停止接单，直到新版本通过契约测试加入列表。
 - **启动。** 每一轮在任务副本中运行：
   `kiro-cli chat --no-interactive --agent agentrelay-<编号> --trust-all-tools --output-format stream-json --wrap never [--model <模型>] [--effort <effort>] [--resume-id <会话>]`
-  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`，钩子和专属 agent 不需要它。实测无交互运行不论加不加，都会加载副本里的 `.kiro/` 配置：steering、agent、钩子和 MCP 配置，其中钩子和 MCP 服务器在沙箱外执行，`includeMcpJson: false` 挡不住副本里的 MCP 配置（`verification/task-1-v4.md` P6）。对策待主人定（同一记录「需要主人定」1）。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。旧桥接用用户自己的 `~/.kiro` 并加 `--trust-workspace`，所以 steering、skills 和 MCP 都生效；AgentRelay 用专属 `KIRO_HOME`，steering 和 skills 靠下面的同步生效，MCP 关闭。
+  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`，钩子和专属 agent 不需要它。实测无交互运行不论加不加，都会加载副本里的 `.kiro/` 配置：steering、agent、钩子和 MCP 配置，其中钩子和 MCP 服务器在沙箱外执行，`includeMcpJson: false` 挡不住副本里的 MCP 配置（`verification/task-1-v4.md` P6）。所以每轮启动前检查副本里的 `.kiro/hooks/` 和 `.kiro/settings/`：有任何文件（不论是工作区原有的还是后来出现的）就不启动这一轮，记为「没做完」，卡片说明「这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex」，并在 `doctor` 报告。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。旧桥接用用户自己的 `~/.kiro` 并加 `--trust-workspace`，所以 steering、skills 和 MCP 都生效；AgentRelay 用专属 `KIRO_HOME`，steering 和 skills 靠下面的同步生效，MCP 关闭。
 - **effort。** 引导页设了 effort 时加 `--effort`。可选值取 `kiro-cli chat --help` 列出的 `low`、`medium`、`high`、`xhigh`、`max`，`--list-models` 不列 effort。实测 3.8.2 上模型不接受所设的 effort 时，运行照常完成，stderr 出现 `[warn] failed to set effort '<值>': … (offers: <可选值>)`。验证时看到这一行，引导页说明所选模型支持哪些值，并不再传这个参数（R2.3）。
 - **专属 agent 配置** `KIRO_HOME/agents/agentrelay-<编号>.json`：
   - `tools` 只开放 `read`、`write`、`shell`；`includeMcpJson: false`，不开子 agent、powers 和网页工具。
@@ -304,7 +304,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 ### 状态
 
-轮次状态：`queued → accepted → running ⇄ waiting_approval → done | not_done | needs_owner`，`not_done` 细分原因 `failed`、`timed_out`、`cancelled`、`interrupted`。排队的轮次被停止时直接 `queued → not_done(cancelled)`。重启时进行中的轮次可以回到 `queued` 一次（见「重启恢复」）。
+轮次状态：`queued → accepted → running ⇄ waiting_approval → done | not_done | needs_owner`，`not_done` 细分原因 `failed`、`timed_out`、`cancelled`、`interrupted`、`invalid_config`（重启时 `pending` 运行的绑定或执行器配置已失效）。排队的轮次被停止时直接 `queued → not_done(cancelled)`。重启时进行中的轮次可以回到 `queued` 一次（见「重启恢复」）。
 
 运行状态：`pending → running → succeeded | failed | timed_out | cancelled | interrupted | paused_for_approval`（最后一种只出现在 Kiro）。
 
@@ -353,7 +353,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 和旧桥接一样，重启后自动接着做；这里加了「同一轮最多重放一次」。重启先核对受管进程身份（PID 加进程启动时间），清理确认已不属于本实例的残留执行进程，再处理持久状态：
 
-- `pending` 运行：轮次的绑定和执行器配置仍有效时启动一次；无效时轮次记为 `not_done`。
+- `pending` 运行：轮次的绑定和执行器配置仍有效时启动一次；无效时运行记为 `cancelled`，轮次记为 `not_done(invalid_config)`，卡片说明「线路配置变了，这条没有做，可以长按回复再发一次」。
 - `running` 运行：记为 `interrupted`。所属轮次（`running` 或 `waiting_approval`，包括 Kiro 停在 `paused_for_approval` 的）在 `round.replay_count = 0` 时回到 `queued`，`replay_count` 置为 1，清掉本轮放行；它的 ID 比这个任务其他排队的轮次小，所以排在最前，随即被提升并启动。重放的 prompt 为原 prompt（轮次没结束，`round.prompt` 还在）前加一句「上次执行被重启打断了，先看已经做到哪，再接着做完。」，用原会话续接：Kiro 用 `--resume-id`，Codex 用 `thread/resume`；续接失败时在同一份副本上开新会话，卡片注明「原会话无法恢复，已在同一份副本上重新开始」。`replay_count` 已为 1 的轮次记为 `not_done(interrupted)`，卡片提示「可以长按回复接着做」。
 - `pending` 确认请求：置为 `expired(restart)`，确认卡片改为「已失效」，之后的点击和回复只返回这个状态。AI 在重放中需要时会重新申请。
 - `queued` 和 `accepted` 的轮次保留，按顺序执行。
@@ -373,7 +373,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
   2. Kiro：把这个会话的目录复制进专属 `KIRO_HOME` 的会话目录。原会话不动，所以不涉及 IDE 的会话租约，IDE 里也看不到手机上的后续对话。会话目录为 `sessions/<cwd 真实路径 SHA-256 的前 16 位>/<会话 ID>/`，复制到专属 `KIRO_HOME` 的 `sessions/<副本路径的哈希>/<会话 ID>/`，会话 ID 不变（P35）。
   3. 建一个新任务（来源 `session_import`，工作区为第 1 步匹配到的那个），设为当前任务，回复「已接手「<标题>」，#n。发消息接着做。」。接着做的第一轮在该工作区的副本里用 `--resume-id <复制后的会话>` 运行，prompt 前加一句「你现在在副本 <路径> 里工作，不要改原来的目录」。原会话里出现的工作区绝对路径，AI 照着写会被 `Policy`（「不做」）和沙箱挡住。
   4. 实测复制来的会话在副本目录里用 `--resume-id` 续接成功（用 kiro-cli 建的会话测试，IDE 建的会话待实测）。续接失败时开新会话，prompt 前附上原会话最后 3 轮里用户和助手的文字（不含工具输出，有长度上限），卡片注明「原会话没法直接续上，已把最近几轮的内容带过去」。
-  5. Codex：直接 `thread/resume` 原线程会把手机上的对话写进用户自己的线程，所以同样先复制。用 `thread/fork` 带副本的 `cwd` 复制线程，原线程不变（P37）；分叉存在时用户删不掉原线程，分叉的清理待定（`verification/task-1-v4.md`「需要主人定」3）。`thread/fork` 失败时按第 4 步退回新会话。
+  5. Codex：直接 `thread/resume` 原线程会把手机上的对话写进用户自己的线程，所以同样先复制。用 `thread/fork` 带副本的 `cwd` 复制线程，原线程不变（P37）；分叉存在时用户删不掉原线程（P37），所以副本清理时用 `thread/delete` 删掉 AgentRelay 的分叉，引导页的详细信息说明这一点。`thread/fork` 失败时按第 4 步退回新会话。
   6. 每次接手写一条 `session_import` 和审计 `session_imported`。暂停接单时按 R10.1 回复。
 - **IDE 完成推送（R9.3）。** 可选，默认关，在引导页开启，只对 Kiro IDE 有效。
   - **钩子放在哪。** kiro.dev 文档写明全局钩子目录 `~/.kiro/hooks/` 用于 CLI V3（[Kiro Hooks](https://kiro.dev/docs/hooks/)），没有写 IDE 是否加载它，待实测。旧桥接起初用全局钩子 `~/.kiro/hooks/lark-notify.json`，因为一个窗口多个根会触发多次，后来改成每个工作区一份并按「会话 + 回复内容」去重。IDE 会加载全局钩子时，开启后写一份 `~/.kiro/hooks/agentrelay-ide-done.json`；它也会在用户自己的 kiro-cli V3 会话里触发，`ide-notify` 按会话记录判断是不是 IDE 会话，判断方式待实测。AgentRelay 自己的 kiro-cli 用专属 `KIRO_HOME`，不加载这份钩子。IDE 不加载全局钩子时，给每个已添加的工作区写一份 `<工作区>/.kiro/hooks/agentrelay-ide-done.json`：开启前引导页列出要写的每个文件夹和文件，本人确认后才写；`git` 仓库同时在 `.git/info/exclude` 加一行，不进提交，`git` 副本基于提交创建，所以没有这个文件；`plain` 副本复制时跳过它。之后添加的工作区，引导页同样先问再写。

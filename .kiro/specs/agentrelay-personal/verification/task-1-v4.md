@@ -45,6 +45,8 @@
 
 ## 需要主人定
 
+主人 2026-12-07 的决定：5 项都按下面的建议做（1 选 A），已写进 design 和 requirements R6.2。
+
 1. **Kiro 会加载副本里的钩子和 MCP 配置，并在沙箱外执行。** 在 `--no-interactive` 下，不加 `--trust-workspace`，副本里的 `.kiro/hooks/*.json` 照样加载，钩子在沙箱外运行（写出了沙箱写不到的标记文件）；副本里的 `.kiro/settings/mcp.json` 在 agent 设了 `includeMcpJson: false` 时照样启动 MCP 服务器；`sandbox.json` 加 `mcpSandboxing: true` 也没有把它限制在 agent 的写入规则里。官方文档也写明无交互运行不受工作区信任限制。AI 在沙箱里写不了 `.kiro/**`，但这两类文件可以来自用户仓库或文件夹本身，也可以经 AgentRelay 在沙箱外的操作出现（例如 AI 用 git 底层命令把文件提交进任务分支，之后 AgentRelay 从分支重建副本时写出来）。可选做法：
    - A（建议）：每轮启动前检查副本里的 `.kiro/hooks/` 和 `.kiro/settings/`，有任何文件就不启动这一轮，卡片说明原因，并在 `doctor` 报告；本来就带这些文件的仓库改用 Codex。
    - B：只拒绝与任务基线不一致的这两类文件（与 Codex `.codex/` 的规则相同），用户仓库里原有的钩子和 MCP 照常在沙箱外执行，与 R2.7「MCP 在手机任务里关闭」不符。

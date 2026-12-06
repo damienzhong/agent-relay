@@ -16,7 +16,7 @@
 | `internal/task` 接着做 | `FollowUp` 在任务运行时拒绝（`TestFollowUpWhileRunningIsRefused`） | 运行时插入 `queued` 轮次，按到达顺序排队；轮次进入任何终态时，同一事务把最早的 `queued` 轮次提升为 `accepted` 并插入运行，线路暂停时不提升 | 2 |
 | `internal/task` 放行 | `ConsumeGrant` 按动作指纹放行一次（`TestGrantUsedOnce`） | 改为本轮放行：同意时写 `round.grant_approval_id`，这一轮之后的「先问你」都按它放行，下一轮和重放的轮次失效；删除按指纹的放行 | 2 |
 | `internal/task` 计时 | `elapsed_ms` 加 `clock_started_at`，`RunLimit` 为 30 分钟总时长 | 改为 `active_ms` 加 `last_output_at`：连续 30 分钟没有输出或总时长超过 6 小时记为 `timed_out`，等确认不计；`RoundsOverLimit` 按两个条件返回 | 2 |
-| `internal/task` 重启恢复 | `Recover` 把 `running` 记中断、确认置为 `expired(restart)`，进行中的轮次记 `not_done(interrupted)` | 进行中的轮次在 `replay_count = 0` 时回到 `queued`、排在同任务其他排队轮次之前、清掉本轮放行、prompt 加重启提示；已重放过的记 `not_done(interrupted)`；`running` 的 `proxy_action` 记 `unknown`；`pending` 运行的配置失效时记 `not_done`（原因值未定，见文末「未定事项」） | 2 |
+| `internal/task` 重启恢复 | `Recover` 把 `running` 记中断、确认置为 `expired(restart)`，进行中的轮次记 `not_done(interrupted)` | 进行中的轮次在 `replay_count = 0` 时回到 `queued`、排在同任务其他排队轮次之前、清掉本轮放行、prompt 加重启提示；已重放过的记 `not_done(interrupted)`；`running` 的 `proxy_action` 记 `unknown`；`pending` 运行的配置失效时运行记 `cancelled`、轮次记 `not_done(invalid_config)` | 2 |
 | `internal/task` 停止 | `Stop` 处理 `pending`、`running` 运行和待确认请求 | 补上把这个任务的 `queued` 轮次置为 `not_done(cancelled)`，结果里返回取消的排队条数 | 2 |
 | `internal/task` 新任务 | `NewTask` 只有分支，没有工作区和私聊状态 | 写 `workspace_id` 和来源；`git` 工作区才生成分支；把新任务设为 `chat_state` 的当前任务；「下一条开新任务」标记用条件更新消费。`task.BranchName` 与 `worktree.BranchName` 重复，只保留 `worktree` 里的一份 | 2 |
 | `internal/policy` 本机规则 | `rules.go`（`WithLocalRules`、`LoosenError`）、`rules_test.go`，依赖 `github.com/BurntSushi/toml` | 本机自定义拦截规则已从规格删除：删除这些文件，`go mod tidy` 去掉 toml 依赖 | 3 |
@@ -46,12 +46,12 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
 
 ## 任务
 
-- [ ] 1. 实测 design 中全部「待实测」项
+- [x] 1. 实测 design 中全部「待实测」项
   - 不依赖其他任务。只写探针和验证记录，不写产品代码。探针、临时仓库、临时应用和日志放在工作区外，结束后删除；测试内容全部为合成数据，真实凭据位置只看退出码，不读内容。
   - 逐项实测下表，每项记实际命令或操作、结果和结论。结论与 design 写法不同、或结果不成立时，按「不成立或测不了时」一列改 design（「回改 design」的项先停下与主人确认做法），并在表中标出改了哪一节。需要测试租户、企业权限或另一个 macOS 账号的项（C、D、E 组）拿不到条件时记为阻塞，相应任务先按「不成立或测不了时」一列实现，条件具备后补测。
   - 本机即可完成的 A、B、F 组先做，它们决定任务 4、5、8、9、10、18 的写法。
   - 验证：`verification/task-1-v4.md` 覆盖下表每一项（实测结论、阻塞或已改的 design 位置），没有遗漏的编号。
-  - 进展（2026-12-07，无人值守）：A、B 组和 F 组的 P34–P37 已实测，C 组只测了 P22 和 P21 的管理员部分；C 组其余、D、E 组和 F 组的 IDE 部分（P38–P40）阻塞。已按上表的结论修改 design 和 requirements R5.2（分支名改为 `ar/<编号>/<简述>`），记录在 `verification/task-1-v4.md`。另有 5 项新发现待主人定，见记录的「需要主人定」，定下之前本任务不勾选。
+  - 进展（2026-12-07，无人值守）：A、B 组和 F 组的 P34–P37 已实测，C 组只测了 P22 和 P21 的管理员部分；C 组其余、D、E 组和 F 组的 IDE 部分（P38–P40）阻塞。已按上表的结论修改 design 和 requirements R5.2（分支名改为 `ar/<编号>/<简述>`），记录在 `verification/task-1-v4.md`。记录里「需要主人定」的 5 项，主人在 2026-12-07 按建议定下，已写进 design 和 requirements R6.2。阻塞的项在条件具备后补测，结果补进同一份记录。
   - _Requirements: R1.1, R2, R5.2, R5.13, R5.14, R6.2, R6.5, R9_
 
   **A 执行器**（`kiro-cli 3.8.2`、`codex-cli 0.174.0`）
@@ -176,7 +176,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - _Requirements: R2.5, R2.7, R5.4, R5.5, R6.2, R6.6_
 
 - [ ] 9. Kiro 执行器、`agentrelay guard` 和登录同步
-  - 依赖任务 1（P1、P3–P8、P13、P18、P41–P43）、3、7。在 `internal/executor/kiro` 实现 design「Kiro 执行器」：版本门禁、按任务生成专属 agent 配置（含收件目录和 `.kiro/**` 的 deny 规则、按应用实际位置加引号的钩子命令）和 `sandbox.json`、每轮启动前的检查（配置哈希、副本内同名 agent、钩子自检）、`sandboxStatus` 必须为 active、steering 和 skills 的单向同步（按 P5、P7）、启动参数（`--model`、`--effort` 按 P3、P4）、prompt 走 stdin、stream-json 解析（进度、最终回复、credits、错误类型）、`--resume-id` 续接、确认后的继续 prompt 三种写法。实现 `agentrelay guard` 和后台的 `guard.sock` 判定服务（直接做、不做、先问你的三种情况、本轮已放行、代为推送最长 130 秒、出错按拦截）。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码）。
+  - 依赖任务 1（P1、P3–P8、P13、P18、P41–P43）、3、7。在 `internal/executor/kiro` 实现 design「Kiro 执行器」：版本门禁、按任务生成专属 agent 配置（含收件目录和 `.kiro/**` 的 deny 规则、按应用实际位置加引号的钩子命令）和 `sandbox.json`、每轮启动前的检查（`kiro-cli whoami`、配置哈希、副本内同名 agent、副本里 `.kiro/hooks/` 或 `.kiro/settings/` 有文件时不启动、钩子自检）、`sandboxStatus` 必须为 active、steering 和 skills 的单向同步（按 P5、P7）、启动参数（`--model`、`--effort` 按 P3、P4）、prompt 走 stdin、stream-json 解析（进度、最终回复、credits、错误类型）、`--resume-id` 续接、确认后的继续 prompt 三种写法。实现 `agentrelay guard` 和后台的 `guard.sock` 判定服务（对端校验：应用实际位置的 `agentrelay`、不在沙箱里、父进程链上有这次运行的 kiro-cli；直接做、不做、先问你的三种情况、本轮已放行、代为推送最长 130 秒、出错按拦截）。实现 IDE 登录同步（独立实现，参考旧桥接 `sync_auth.py` 的规则，不复制代码）。
   - 先对真实 Kiro 录制脱敏的 stream-json 和钩子输入夹具。
   - 守护测试：副本内有 `agentrelay*` agent 时拒绝启动；沙箱未激活时取消；钩子自检的四个条件任一不满足时不启动、线路进入 `paused(guard_selfcheck_failed)`；guard 覆盖直接做、不做、先问你（无待确认、已有待确认、本轮已放行）、代为推送、socket 不通；登录同步覆盖 IDE 未登录、IDE 未变而库中不同时不覆盖、写前备份和写后核对、输出不含令牌。
   - 验证：`go test ./internal/executor/kiro/... ./cmd/...`；用真实 Kiro 在合成 git 仓库和合成普通文件夹上各跑一次「改文件、跑测试、触发一次先问你、同意后继续且本轮另一个先问你直接做」，记录到 `verification/task-9-v4.md`。
@@ -229,7 +229,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - _Requirements: R3.1, R3.2, R3.3, R4.1, R5, R7_
 
 - [ ] 18. 接手 IDE 会话和 IDE 完成推送
-  - 依赖任务 1（P34–P40）、9、11、14、15。新建 `internal/idesessions`，按 design「接手 IDE 会话和 IDE 完成推送」：`/list` 按私聊所选执行器列出会话（Codex 按 P34）、`/use` 复制会话后建任务并续接（按 P35–P37 和退路）、IDE 完成推送的钩子文件（位置按 P38、P39，写之前在引导页列出并确认，`git` 仓库写 `.git/info/exclude`）、`agentrelay ide-notify`（按 P40）、去重和发送、引用这条消息回复等同 `/use`、关闭时只删 AgentRelay 写过的内容。
+  - 依赖任务 1（P34–P40）、9、11、14、15。新建 `internal/idesessions`，按 design「接手 IDE 会话和 IDE 完成推送」：`/list` 按私聊所选执行器列出会话（Codex 按 P34）、`/use` 复制会话后建任务并续接（按 P35–P37 和退路）、IDE 完成推送的钩子文件（位置按 P38、P39，写之前在引导页列出并确认，`git` 仓库写 `.git/info/exclude`）、`agentrelay ide-notify`（按 P40）、去重和发送、引用这条消息回复等同 `/use`、关闭时只删 AgentRelay 写过的内容、副本清理时用 `thread/delete` 删掉 Codex 的分叉。
   - 守护测试：用合成会话目录 `/use` 并接着做两轮，原会话目录逐字节不变；会话的工作目录不是已添加工作区时不建任务；同一事件并发投递 3 次只发一条，回复内容变化后再发一条；关闭推送后工作区里没有 AgentRelay 的钩子文件，`.git/info/exclude` 里其他内容不变。
   - 验证：`go test ./internal/idesessions/...`；实测在本机 Kiro IDE 上用合成项目跑一次 `/list`、`/use` 和一次完成推送，记录到 `verification/task-18-v4.md`。
   - _Requirements: R9_
@@ -250,6 +250,6 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：在干净的 Apple Silicon Mac 上从下载 ZIP 开始，按 R8.2 逐个组合提交真机证据；在装有 EDR 的公司电脑上记录 R8.4 的结果；按 R8.3 记录总耗时和外部审批等待时间。再次运行 `go test ./...` 和 macOS arm64 构建检查。结果记录到 `verification/release-v4.md`。
   - _Requirements: R1, R8_
 
-## 未定事项
+## 已定事项
 
-- 重启时 `pending` 运行的绑定或执行器配置已失效，design 要求轮次记为 `not_done`，原因值（`failed`、`timed_out`、`cancelled`、`interrupted` 之外是否新增）还没定。任务 2 的 `Recover` 实现到这一步前要先定下来，写进 design「状态」和「重启恢复」。
+- 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
