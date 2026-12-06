@@ -1,0 +1,33 @@
+# Go build output
+/agentrelay
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test and profiling output
+*.test
+*.out
+*.prof
+coverage.*
+
+# Go workspace (local only)
+go.work
+go.work.sum
+
+# Local runtime data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# Editor and OS
+*.code-workspace
+.idea/
+.vscode/
+*.swp
+.DS_Store
