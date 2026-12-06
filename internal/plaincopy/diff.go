@@ -57,10 +57,18 @@ func Diff(dir string) ([]Entry, error) {
 
 var errFound = errors.New("change found")
 
-// Dirty reports whether the copy at dir has changes not yet put back, that
-// is whether Diff would list anything. It stops at the first change.
+// Dirty reports whether the copy at dir has changes not yet put back: an
+// entry Diff would list that PutBackable accepts. Differences put-back never
+// writes (symbolic links, special files, anything under .git and the other
+// protected paths) do not count, so they do not keep a copy from being
+// cleaned up. It stops at the first such change.
 func Dirty(dir string) (bool, error) {
-	err := diff(dir, func(Entry) error { return errFound })
+	err := diff(dir, func(e Entry) error {
+		if PutBackable(e) {
+			return errFound
+		}
+		return nil
+	})
 	if errors.Is(err, errFound) {
 		return true, nil
 	}
@@ -68,22 +76,43 @@ func Dirty(dir string) (bool, error) {
 }
 
 // PutBackable reports whether put-back may write e into the workspace: e is
-// a regular file, or absent, on both sides, and no component of its path is
-// .git. The .git test ignores case and the code points HFS+ ignores in
-// names, because the workspace volume may treat such a name as .git.
+// a regular file, or absent, on both sides, and its path is not protected.
+// A path is protected when a component is .git or .codex, or a component
+// .kiro is followed by hooks, settings or agents: git, Kiro and Codex run
+// what those directories hold, outside the agent's sandbox. Components are
+// compared ignoring case and the code points HFS+ ignores in names, because
+// the workspace volume may treat such a name as the protected one.
 func PutBackable(e Entry) bool {
-	for _, seg := range strings.Split(e.Path, "/") {
-		if isDotGit(seg) {
-			return false
-		}
+	if protected(e.Path) {
+		return false
 	}
 	plain := func(k Kind) bool { return k == Regular || k == None }
 	return plain(e.Kind) && plain(e.BaseKind) && (e.Kind == Regular || e.BaseKind == Regular)
 }
 
-func isDotGit(name string) bool {
+func protected(path string) bool {
+	segs := strings.Split(path, "/")
+	for i, seg := range segs {
+		switch {
+		case sameName(seg, ".git"), sameName(seg, ".codex"):
+			return true
+		case sameName(seg, ".kiro") && i+1 < len(segs):
+			next := segs[i+1]
+			if sameName(next, "hooks") || sameName(next, "settings") || sameName(next, "agents") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isDotGit(name string) bool { return sameName(name, ".git") }
+
+// sameName reports whether name is want, ignoring case and the code points
+// HFS+ ignores.
+func sameName(name, want string) bool {
 	if !strings.ContainsFunc(name, hfsIgnorable) {
-		return strings.EqualFold(name, ".git")
+		return strings.EqualFold(name, want)
 	}
 	var b strings.Builder
 	for _, r := range name {
@@ -91,7 +120,7 @@ func isDotGit(name string) bool {
 			b.WriteRune(r)
 		}
 	}
-	return strings.EqualFold(b.String(), ".git")
+	return strings.EqualFold(b.String(), want)
 }
 
 // hfsIgnorable reports the zero-width and direction code points HFS+

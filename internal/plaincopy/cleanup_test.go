@@ -53,6 +53,48 @@ func TestCleanupRemovesOnlyCleanCopies(t *testing.T) {
 	sameTree(t, "workspace", snapshot(t, ws, true), before)
 }
 
+// Differences put-back never writes do not keep a copy: a symbolic link, a
+// FIFO, a change inside .git and Kiro and Codex configuration go with it.
+func TestCleanupIgnoresDifferencesNotPutBack(t *testing.T) {
+	ws := newWorkspace(t)
+	write(t, ws+"/.git/index", "index v1")
+	agePaths(t, ws)
+	root := tempDir(t)
+	c := newCandidate(t, ws, root, 1, cleanupNow.Add(-8*day))
+	f := FilesDir(c.Dir)
+	symlink(t, "a.txt", f+"/new-link")
+	mkfifo(t, f+"/new-pipe")
+	write(t, f+"/.git/index", "index v2, refreshed by git status")
+	write(t, f+"/.kiro/hooks/x.json", "{}")
+	write(t, f+"/.codex/config.toml", "x = 1")
+	if entries := mustDiff(t, c.Dir); len(entries) != 5 {
+		t.Fatalf("Diff = %v, want the 5 differences", entries)
+	}
+	if dirty, err := Dirty(c.Dir); err != nil || dirty {
+		t.Fatalf("Dirty = %v, %v; want false", dirty, err)
+	}
+
+	res, err := Cleanup([]Candidate{c}, cleanupNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Removed, []Candidate{c}) || exists(c.Dir) || exists(c.Inbox) {
+		t.Errorf("Removed = %v, copy exists = %v; want the copy and its inbox removed", res.Removed, exists(c.Dir))
+	}
+
+	// One regular file not put back is enough to keep the next copy.
+	kept := newCandidate(t, ws, root, 2, cleanupNow.Add(-8*day))
+	symlink(t, "a.txt", FilesDir(kept.Dir)+"/new-link")
+	write(t, FilesDir(kept.Dir)+"/docs/c.md", "changed\n")
+	res, err = Cleanup([]Candidate{kept}, cleanupNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Kept{{kept, KeepChanges}}; !slices.Equal(res.Kept, want) {
+		t.Errorf("Kept = %v, want %v", res.Kept, want)
+	}
+}
+
 func TestCleanupKeepsRecentBusyAndUndoableCopies(t *testing.T) {
 	ws := newWorkspace(t)
 	root := tempDir(t)
