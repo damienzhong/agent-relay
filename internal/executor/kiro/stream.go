@@ -64,6 +64,7 @@ type runError struct {
 	SessionID string `json:"sessionId"`
 	Stage     string `json:"stage"`
 	ErrorType string `json:"errorType"`
+	Message   string `json:"message"`
 }
 
 type metadata struct {

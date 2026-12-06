@@ -21,6 +21,9 @@ const (
 	ErrConnectionReset = "connection_reset"    // runError ServerConnectionResetError
 	ErrKiro            = "kiro_error"          // any other runError
 	ErrNoResult        = "no_result"           // kiro-cli ended without runFinished or with a failed status
+	// ErrResumeFailed: --resume-id names a session kiro-cli cannot load;
+	// the scheduler starts a new session on the same copy.
+	ErrResumeFailed = "resume_failed"
 )
 
 var reasons = map[string]string{
@@ -39,6 +42,7 @@ var reasons = map[string]string{
 	ErrConnectionReset:   "和 Kiro 服务的连接断了，可以再发一次",
 	ErrKiro:              "Kiro 运行出错",
 	ErrNoResult:          "Kiro 没有给出结果就结束了",
+	ErrResumeFailed:      "原会话无法恢复",
 }
 
 // Reason is the everyday text for an ErrorCode, "" for unknown codes.

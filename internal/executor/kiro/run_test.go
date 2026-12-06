@@ -151,6 +151,42 @@ func TestRunErrors(t *testing.T) {
 	}
 }
 
+// --resume-id of a session kiro-cli cannot load (recorded from the real
+// kiro-cli 3.8.2 by TestRealKiroResumeMissing) is ErrResumeFailed, so the
+// scheduler starts a new session on the same copy. The same runError
+// without a session to resume, or the message alone without the session's
+// ID and the stderr line, stays kiro_error.
+func TestRunResumeFailed(t *testing.T) {
+	const missing = "sess_00000000-0000-4000-8000-000000000009"
+	stderr := readFixture(t, "stderr-resume-missing.txt")
+	cases := []struct {
+		name    string
+		session string
+		stderr  []string
+		want    string
+	}{
+		{"recorded", missing, []string{stderr}, ErrResumeFailed},
+		{"message names the session", missing, nil, ErrResumeFailed},
+		{"stderr only", "sess_00000000-0000-4000-8000-00000000000a", []string{stderr}, ErrResumeFailed},
+		{"no session to resume", "", []string{stderr}, ErrKiro},
+		{"another init error", "sess_00000000-0000-4000-8000-00000000000a", nil, ErrKiro},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, executor.WorkspacePlain)
+			e.script(fakeScript{Stream: "stream-resume-missing.jsonl", Stderr: c.stderr, Exit: 1})
+			e.req.SessionID = c.session
+			r := e.run().Result
+			if r.Outcome != executor.Failed || r.ErrorCode != c.want || r.NeedsOwner != "" {
+				t.Fatalf("result %+v; want failed %s", r, c.want)
+			}
+			if Reason(r.ErrorCode) == "" {
+				t.Fatalf("no reason text for %s", r.ErrorCode)
+			}
+		})
+	}
+}
+
 func readFixture(t *testing.T, name string) string {
 	t.Helper()
 	b, err := readTestdata(name)

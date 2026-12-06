@@ -9,6 +9,7 @@ import (
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -264,9 +265,10 @@ func (s *Scheduler) failPending(ctx context.Context, rs *runState, code string) 
 
 // resumeFailed reports whether an executor error code means the session
 // to resume is gone (design「重启恢复」: start a new session on the same
-// copy instead).
+// copy instead): Codex thread/resume failed, or kiro-cli could not load
+// the --resume-id session.
 func resumeFailed(code string) bool {
-	return code == codexapp.CodeResume
+	return code == codexapp.CodeResume || code == kiro.ErrResumeFailed
 }
 
 // finish records how the run ended. Under the task lock, so that a stop or
