@@ -48,6 +48,7 @@ const (
 	KindCommand    Kind = "command"
 	KindPermission Kind = "permission"
 	KindTool       Kind = "tool"
+	KindStdin      Kind = "stdin"
 )
 
 // Action is what an executor reports before doing something.
@@ -60,6 +61,10 @@ const (
 //     Command/RawTool carry the requested profile or a summary of it.
 //   - tool: RawTool is the tool name; any tool the executor cannot map to the
 //     kinds above.
+//   - stdin: input written to a command that is already running (a Codex
+//     command approval whose kind is writeStdin). Its effect depends on the
+//     running program, so it is always Ask (无法判定); Command may carry the
+//     running command line and is not graded again.
 type Action struct {
 	Executor string
 	Kind     Kind
@@ -128,6 +133,11 @@ const (
 	// not a literal. PushProxy only pushes to a configured remote name, and
 	// the executor's own push must not run.
 	RulePushTarget = "deny.push-target"
+	// RuleUpload: sending local files to a network service: curl -T, -F
+	// or -d @file, wget --post-file, scp, sftp and rsync to a host, aws s3,
+	// gsutil and rclone copies to a bucket or remote, gh gist create, gh
+	// release upload.
+	RuleUpload = "ask.upload"
 )
 
 var ruleTitles = map[string]string{
@@ -140,6 +150,7 @@ var ruleTitles = map[string]string{
 	RulePushPlain:     "普通文件夹任务里的推送和 PR",
 	RulePushTarget:    "推送目标不是远端名",
 	RulePush:          "推送和 PR",
+	RuleUpload:        "上传到网络服务",
 	RuleDeploy:        "发布、部署、改服务器或集群",
 	RuleDataWrite:     "写数据",
 	RuleDelete:        "删除分支或数据",
@@ -276,6 +287,8 @@ func (e *eval) decide(a Action) {
 		e.permission(a)
 	case KindTool:
 		e.hit(Ask, RuleUndecidable, "tool:"+safeName(a.RawTool))
+	case KindStdin:
+		e.hit(Ask, RuleUndecidable, "stdin")
 	default:
 		e.hit(Ask, RuleUndecidable, "kind:"+safeName(string(a.Kind)))
 	}

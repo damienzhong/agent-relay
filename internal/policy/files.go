@@ -97,15 +97,31 @@ func (e *eval) sed(prog string, rest []arg, cx cmdCtx) {
 }
 
 func (e *eval) curl(prog string, rest []arg, cx cmdCtx) {
-	p := parseArgs(rest, "-o --output -K --config -d --data --data-binary --data-raw --data-urlencode -F --form -T --upload-file -H --header -X --request -u --user -A -e -b -c --cookie --cookie-jar -w --write-out --output-dir")
+	p := parseArgs(rest, "-o --output -K --config -d --data --data-binary --data-raw --data-ascii --data-urlencode --json -F --form --form-string -T --upload-file -H --header -X --request -u --user -A -e -b -c --cookie --cookie-jar -w --write-out --output-dir")
 	e.targets(prog, p.val("-o", "--output", "-c", "--cookie-jar", "--output-dir"), accWrite, cx)
 	if p.short('O') || p.has("--remote-name", "--remote-name-all") {
 		e.targets(prog, []arg{{s: ".", lit: true}}, accWrite, cx)
 	}
+	// Uploads: -T and -F always; data options when the value reads a file
+	// ("@file", for --data-urlencode also "name@file") or is not a literal.
+	upload := len(p.val("-T", "--upload-file", "-F", "--form")) > 0
+	for _, v := range p.val("-d", "--data", "--data-binary", "--data-ascii", "--json") {
+		upload = upload || !v.lit || strings.HasPrefix(v.s, "@")
+	}
+	for _, v := range p.val("--data-urlencode") {
+		_, _, content := strings.Cut(v.s, "=")
+		upload = upload || !v.lit || (!content && strings.Contains(v.s, "@"))
+	}
+	if upload {
+		e.hit(Ask, RuleUpload, "curl upload")
+	}
 }
 
 func (e *eval) wget(prog string, rest []arg, cx cmdCtx) {
-	p := parseArgs(rest, "-O --output-document -P --directory-prefix -o --output-file -a --append-output")
+	p := parseArgs(rest, "-O --output-document -P --directory-prefix -o --output-file -a --append-output --post-file --body-file --post-data --body-data --method")
+	if len(p.val("--post-file", "--body-file")) > 0 {
+		e.hit(Ask, RuleUpload, "wget upload")
+	}
 	out := p.val("-O", "--output-document", "-P", "--directory-prefix", "-o", "--output-file", "-a", "--append-output")
 	if len(out) == 0 {
 		out = []arg{{s: ".", lit: true}}

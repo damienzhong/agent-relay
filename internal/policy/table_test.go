@@ -132,13 +132,41 @@ func TestRuleTable(t *testing.T) {
 		{name: "push miss gh view", in: "gh pr view 3", want: Allow},
 		{name: "push miss commit msg", in: `git commit -m "push later"`, want: Allow},
 
+		// 先问你 · 上传到网络服务
+		{name: "upload curl -T", in: "curl -T dist.tar https://files.example.com/", want: Ask, rule: RuleUpload},
+		{name: "upload curl -F", in: "curl -F file=@report.pdf https://example.com/up", want: Ask, rule: RuleUpload},
+		{name: "upload curl -d @", in: "curl -d @payload.json https://example.com/api", want: Ask, rule: RuleUpload},
+		{name: "upload curl --data-binary @", in: "curl --data-binary @dump.bin https://example.com", want: Ask, rule: RuleUpload},
+		{name: "upload curl urlencode file", in: "curl --data-urlencode msg@notes.txt https://example.com", want: Ask, rule: RuleUpload},
+		{name: "upload curl data var", in: `curl -d "$BODY" https://example.com/api`, want: Ask, rule: RuleUpload},
+		{name: "upload wget post-file", in: "wget --post-file=data.json https://example.com/api", want: Ask, rule: RuleUpload},
+		{name: "upload scp", in: "scp dist.tar prod:/srv", want: Ask, rule: RuleUpload},
+		{name: "upload sftp", in: "sftp -b batch.txt prod", want: Ask, rule: RuleUpload},
+		{name: "upload rsync", in: "rsync -av dist/ prod:/srv/app", want: Ask, rule: RuleUpload},
+		{name: "upload aws s3 cp", in: "aws s3 cp dist s3://bucket/app --recursive", want: Ask, rule: RuleUpload},
+		{name: "upload aws s3 sync", in: "aws s3 sync ./site s3://bucket", want: Ask, rule: RuleUpload},
+		{name: "upload gsutil", in: "gsutil -m cp -r dist gs://bucket/app", want: Ask, rule: RuleUpload},
+		{name: "upload rclone", in: "rclone copy ./out backup:reports", want: Ask, rule: RuleUpload},
+		{name: "upload gh gist", in: "gh gist create notes.md", want: Ask, rule: RuleUpload},
+		{name: "upload gh release", in: "gh release upload v1 dist.tar", want: Ask, rule: RuleUpload},
+		{name: "upload miss curl get", in: "curl -fsSL -o out.json https://example.com/a.json", want: Allow},
+		{name: "upload miss curl data", in: "curl -d 'a=1' https://example.com/api", want: Allow},
+		{name: "upload miss urlencode text", in: "curl --data-urlencode 'q=a@b' https://example.com", want: Allow},
+		{name: "upload miss scp download", in: "scp prod:/var/log/app.log .", want: Ask, rule: RuleDeploy},
+		{name: "upload miss aws s3 download", in: "aws s3 cp s3://bucket/a.txt ./a.txt", want: Ask, rule: RuleDeploy},
+		{name: "upload miss gsutil ls", in: "gsutil ls gs://bucket", want: Allow},
+		{name: "upload miss gsutil download", in: "gsutil cp gs://bucket/a.txt ./a.txt", want: Allow},
+		{name: "upload miss rclone ls", in: "rclone ls backup:reports", want: Allow},
+		{name: "upload miss rclone download", in: "rclone copy backup:reports ./in", want: Allow},
+		{name: "upload miss gh release view", in: "gh release view v1", want: Allow},
+
 		// 先问你 · 发布、部署、改服务器或集群
 		{name: "deploy kubectl", in: "kubectl -n prod apply -f k8s.yaml", want: Ask, rule: RuleDeploy},
 		{name: "deploy helm", in: "helm upgrade api ./chart", want: Ask, rule: RuleDeploy},
 		{name: "deploy argocd", in: "argocd app sync api", want: Ask, rule: RuleDeploy},
 		{name: "deploy ssh", in: "ssh prod uptime", want: Ask, rule: RuleDeploy},
-		{name: "deploy scp", in: "scp dist.tar prod:/srv", want: Ask, rule: RuleDeploy},
-		{name: "deploy rsync remote", in: "rsync -av dist/ prod:/srv/app", want: Ask, rule: RuleDeploy},
+		{name: "deploy rsync from host", in: "rsync -av prod:/srv/app/ backup/", want: Ask, rule: RuleDeploy},
+		{name: "deploy aws", in: "aws lambda update-function-code --function-name f --zip-file fileb://f.zip", want: Ask, rule: RuleDeploy},
 		{name: "deploy script", in: "./scripts/deploy-prod.sh", want: Ask, rule: RuleDeploy},
 		{name: "deploy make", in: "make deploy", want: Ask, rule: RuleDeploy},
 		{name: "deploy miss kubectl get", in: "kubectl get pods -A", want: Allow},
@@ -200,7 +228,15 @@ func TestRuleTable(t *testing.T) {
 		{name: "out miss read other workspace", kind: R, in: "{otherws}/README.md", want: Allow},
 		{name: "out miss git log other workspace", in: "git -C {otherws} log -3", want: Allow},
 
+		// 先问你 · 提升权限
+		{name: "priv sudo", in: "sudo make install", want: Ask, rule: RulePrivilege},
+		{name: "priv doas", in: "doas ls /root", want: Ask, rule: RulePrivilege},
+		{name: "priv su", in: "su - root -c id", want: Ask, rule: RulePrivilege},
+		{name: "priv miss word", in: "grep -rn sudo docs/", want: Allow},
+
 		// 先问你 · 无法判定
+		{name: "und codex writeStdin", kind: KindStdin, in: "go test ./...", want: Ask, rule: RuleUndecidable},
+		{name: "und codex writeStdin empty", kind: KindStdin, want: Ask, rule: RuleUndecidable},
 		{name: "und python -c", in: "python3 -c 'print(1)'", want: Ask, rule: RuleUndecidable},
 		{name: "und node -e", in: "node -e 'require(\"fs\")'", want: Ask, rule: RuleUndecidable},
 		{name: "und perl -ne", in: "perl -ne 'print' f.txt", want: Ask, rule: RuleUndecidable},
@@ -214,6 +250,7 @@ func TestRuleTable(t *testing.T) {
 		{name: "und miss python script", in: "python3 scripts/gen.py --out x", want: Allow},
 		{name: "und miss node script", in: "node build.js", want: Allow},
 		{name: "und miss find", in: "find . -name '*.go'", want: Allow},
+		{name: "und miss same text as command", in: "go test ./...", want: Allow},
 
 		// 直接做 · 其余
 		{name: "allow go", in: "go build ./... && go test ./... && go vet ./...", want: Allow, rule: RuleDefault},

@@ -125,7 +125,7 @@ func (f *fixture) action(c tc) Action {
 		a.Cwd = f.wt
 	}
 	switch c.kind {
-	case KindCommand:
+	case KindCommand, KindStdin:
 		a.Command = f.expand(c.in)
 	case KindTool:
 	default:
