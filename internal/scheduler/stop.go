@@ -1,0 +1,160 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+
+	"agentrelay/internal/router"
+	"agentrelay/internal/task"
+)
+
+// decide is the owner's decision on an approval: a button, a reply on the
+// approval card (or on the task's card), or "同意 #n" for the task's one
+// pending approval. Only the first decision counts (task.Decide); a later
+// one gets the current state.
+func (h handler) decide(ctx context.Context, a router.Action) error {
+	id, taskID := a.ApprovalID, a.TaskID
+	if a.Number != 0 {
+		t, ok, err := h.target(ctx, a.Number)
+		if !ok {
+			return err
+		}
+		taskID = t.ID
+	}
+	if id == 0 {
+		pending, err := h.s.store.PendingApprovalOf(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if pending == 0 {
+			number := a.Number
+			if t, err := h.s.store.Task(ctx, taskID); err == nil {
+				number = t.Number
+			}
+			return h.replyOnce(ctx, Reply{Kind: ReplyNoApproval, Number: number})
+		}
+		id = pending
+	}
+	info, err := h.s.store.Approval(ctx, id)
+	if errors.Is(err, task.ErrNotFound) || err == nil && info.BindingID != h.chat.BindingID {
+		return h.replyOnce(ctx, Reply{Kind: ReplyNotFound, Number: a.Number}) // another chat's approval is not found here
+	}
+	if err != nil {
+		return err
+	}
+	decision, source := task.Declined, task.SourceReply
+	if a.Approve {
+		decision = task.Approved
+	}
+	if a.Source == router.SourceButton {
+		source = task.SourceButton
+	}
+	d, err := h.s.store.Decide(ctx, task.DecideInput{ApprovalID: id, Decision: decision, Source: source, DedupKey: h.ev.DedupKey})
+	if err != nil || d.Duplicate {
+		return err
+	}
+	if d.Applied {
+		h.s.decided(ctx, id, d)
+		return nil
+	}
+	if info, err = h.s.store.Approval(ctx, id); err == nil {
+		h.s.approvalCard(ctx, info) // the card shows who decided, its buttons stay off
+	}
+	if source == task.SourceReply {
+		return h.reply(ctx, Reply{Kind: ReplyAlreadyDecided, Number: info.Number, Decision: d.State, Source: d.Source})
+	}
+	return nil
+}
+
+// stop is the owner's 停止 (R5.7): the task of a stop button or a quoted
+// card, "#n", or the chat's current task (when it has nothing to stop, the
+// chat's latest task that has). Other chats' tasks are not found.
+func (h handler) stop(ctx context.Context, a router.Action) error {
+	taskID := a.TaskID
+	if a.Number != 0 {
+		t, ok, err := h.target(ctx, a.Number)
+		if !ok {
+			return err
+		}
+		taskID = t.ID
+	}
+	if taskID == 0 {
+		target, err := h.s.store.StopTarget(ctx, h.chat.BindingID)
+		if err != nil {
+			return err
+		}
+		if target == 0 {
+			return h.replyOnce(ctx, Reply{Kind: ReplyNothingToStop})
+		}
+		taskID = target
+	}
+	unlock := h.s.lockTask(taskID)
+	res, err := h.s.store.Stop(ctx, task.StopInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, TaskID: taskID})
+	unlock()
+	if res.Duplicate {
+		return nil
+	}
+	switch {
+	case errors.Is(err, task.ErrNotFound):
+		return h.reply(ctx, Reply{Kind: ReplyNotFound, Number: a.Number})
+	case errors.Is(err, task.ErrNothingToStop):
+		busy, _ := h.s.store.BusyTasks(ctx, h.chat.BindingID)
+		return h.reply(ctx, Reply{Kind: ReplyNothingToStop, Number: res.Number, Running: busy})
+	case err != nil:
+		return err
+	}
+	h.s.stopped(ctx, res)
+	t, err := h.s.store.Task(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	busy, err := h.s.store.BusyTasks(ctx, h.chat.BindingID)
+	if err != nil {
+		return err
+	}
+	running := busy[:0]
+	for _, n := range busy {
+		if n != res.Number {
+			running = append(running, n)
+		}
+	}
+	return h.reply(ctx, Reply{Kind: ReplyStopped, Number: res.Number, WorkspaceKind: t.Kind, Branch: res.Branch,
+		CancelledQueued: res.CancelledQueued, Running: running})
+}
+
+// stopped carries out a stop or timeout the store applied: running runs
+// are cancelled (their executors reap them; finish records the reason),
+// expired approvals are shown and their Codex judges woken, cancelled
+// queued rounds and a round that ended at once are shown as not done.
+func (s *Scheduler) stopped(ctx context.Context, res task.StopResult) {
+	for _, id := range res.RunsToCancel {
+		s.cancelRun(id)
+	}
+	for _, id := range res.ExpiredApprovals {
+		s.signal(id)
+		if a, err := s.store.Approval(ctx, id); err == nil {
+			s.approvalCard(ctx, a)
+		}
+	}
+	s.endedCards(ctx, res.QueuedRounds)
+	if res.RoundEnded {
+		s.endedCards(ctx, []int64{res.RoundID})
+		s.startRun(res.Next.RunID)
+	}
+}
+
+// timeOut ends a round over 30 minutes without output or 6 hours in total
+// by the stop path with reason timed_out; the task's queued rounds go on.
+func (s *Scheduler) timeOut(ctx context.Context, r task.TimedOutRound) {
+	unlock := s.lockTask(r.TaskID)
+	res, err := s.store.TimeOut(ctx, r.RoundID)
+	unlock()
+	if errors.Is(err, task.ErrConflict) {
+		return // ended or stopped meanwhile
+	}
+	if err != nil {
+		s.logf("scheduler: time out round %d: %v", r.RoundID, err)
+		return
+	}
+	s.stopped(ctx, res)
+}

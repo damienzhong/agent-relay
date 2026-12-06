@@ -84,6 +84,27 @@ func (s *Store) Task(ctx context.Context, id int64) (TaskInfo, error) {
 	return scanTask(s.db.QueryRowContext(ctx, taskInfoQuery+`WHERE t.id=?`, id))
 }
 
+// TaskIDByNumber returns the ID of task #number whatever its chat, for
+// the executors' hooks (the repository of a task); chat-facing lookups use
+// TaskByNumber.
+func (s *Store) TaskIDByNumber(ctx context.Context, number int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM task WHERE number=?`, number).Scan(&id)
+	return id, notFound(err)
+}
+
+// CardBefore returns the task card of the task's latest round before
+// roundID, 0 when there is none.
+func (s *Store) CardBefore(ctx context.Context, taskID, roundID int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT card_id FROM round WHERE task_id=? AND id<? AND card_id IS NOT NULL
+		ORDER BY id DESC LIMIT 1`, taskID, roundID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 // TaskByNumber returns task #number of the binding's chat; tasks of other
 // chats are ErrNotFound, as everywhere else.
 func (s *Store) TaskByNumber(ctx context.Context, bindingID, number int64) (TaskInfo, error) {

@@ -1,0 +1,339 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/guard"
+	"agentrelay/internal/policy"
+	"agentrelay/internal/pushproxy"
+	"agentrelay/internal/task"
+)
+
+// Audit event and its decisions written by the judge (design「审计」);
+// approval_requested and approval_decided are written by internal/task.
+const (
+	AuditActionJudged = "action_judged"
+
+	JudgedAllowed       = "auto_allowed"   // 自动放行: Policy says 直接做
+	JudgedDenied        = "denied"         // 拒绝: Policy says 不做
+	JudgedRoundApproved = "round_approved" // 本轮已同意: 先问你 under the round grant
+	JudgedBlocked       = "blocked"        // Kiro: 先问你 while another approval of the round is pending
+	JudgedExecutorAuto  = "executor_auto"  // Codex ran it without an approval request (decision source)
+
+	sourcePolicy = "policy"
+	sourceGrant  = "round_grant"
+)
+
+// proxyPlan is what an approved push or PR needs: the Policy decision and
+// the AI's command (only its literal PR title and body are used).
+type proxyPlan struct {
+	decision policy.Decision
+	command  string
+}
+
+// describe is an approval's action text, redacted: the rule title and the
+// target (path category or program and subcommand).
+func describe(d policy.Decision) string {
+	if d.Target == "" {
+		return policy.RuleTitle(d.Rule)
+	}
+	return policy.RuleTitle(d.Rule) + "（" + d.Target + "）"
+}
+
+// judge is the run's Callbacks.Judge, for both executors; for Kiro the
+// guard.sock service calls it (design「确认请求」).
+//
+//   - 直接做: accept. 不做: decline with the reason; the round grant never
+//     changes this.
+//   - 先问你 under the round grant: accept, or, for a push or PR, let
+//     PushProxy do it and decline with its result.
+//   - 先问你 while another approval of the round is pending: Kiro is
+//     blocked and told to end the round; Codex waits for that decision and
+//     is judged again.
+//   - 先问你 otherwise: an approval request and its card. Kiro is blocked
+//     and told to explain and end the round (Paused); Codex waits for the
+//     decision, its clocks stopped.
+func (s *Scheduler) judge(ctx context.Context, rs *runState, req executor.ActionRequest) executor.Judgement {
+	if rs.policy == nil {
+		return executor.Judgement{Verdict: executor.Decline}
+	}
+	db := context.WithoutCancel(ctx)
+	d := rs.policy.Decide(req.Action)
+	switch d.Level {
+	case policy.Allow:
+		s.auditJudged(db, rs, d, JudgedAllowed, sourcePolicy)
+		return executor.Judgement{Verdict: executor.Accept}
+	case policy.Deny:
+		s.auditJudged(db, rs, d, JudgedDenied, sourcePolicy)
+		return executor.Judgement{Verdict: executor.Decline, Message: guard.DenyMessage(policy.RuleTitle(d.Rule))}
+	}
+	codex := rs.info.Task.Executor == task.Codex
+	summary := describe(d)
+	plan := proxyPlan{decision: d, command: req.Action.Command}
+	for {
+		r, err := s.store.RequestApproval(db, task.ApprovalInput{RunID: rs.id, RuleID: d.Rule, Summary: summary, Proxied: d.Proxy,
+			ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID})
+		if err != nil {
+			if !errors.Is(err, task.ErrConflict) {
+				s.logf("scheduler: approval for run %d: %v", rs.id, err)
+			}
+			return executor.Judgement{Verdict: executor.Cancel} // the run is ending or being stopped
+		}
+		switch {
+		case r.Granted:
+			s.auditJudged(db, rs, d, JudgedRoundApproved, sourceGrant)
+			if d.Proxy {
+				guard.ExtendDeadline(ctx)
+				return executor.Judgement{Verdict: executor.Decline, Message: s.runProxy(ctx, rs, r.ApprovalID, plan)}
+			}
+			return executor.Judgement{Verdict: executor.Accept}
+		case r.Busy:
+			if !codex {
+				s.auditJudged(db, rs, d, JudgedBlocked, sourcePolicy)
+				return executor.Judgement{Verdict: executor.Decline, Paused: true, Message: guard.PendingMessage}
+			}
+			if !s.wait(ctx, rs, r.ApprovalID) {
+				return executor.Judgement{Verdict: executor.Cancel}
+			}
+			continue
+		}
+		if d.Proxy {
+			s.mu.Lock()
+			s.plans[r.ApprovalID] = plan
+			s.mu.Unlock()
+		}
+		s.approvalCreated(db, rs, r, d, summary)
+		if !codex {
+			return executor.Judgement{Verdict: executor.Decline, Paused: true, Message: guard.AskMessage(summary)}
+		}
+		if !s.wait(ctx, rs, r.ApprovalID) {
+			return executor.Judgement{Verdict: executor.Cancel}
+		}
+		if _, _, err := s.store.TakeReply(db, r.ApprovalID); err != nil {
+			s.logf("scheduler: reply of approval %d: %v", r.ApprovalID, err)
+		}
+		a, err := s.store.Approval(db, r.ApprovalID)
+		switch {
+		case err != nil:
+			return executor.Judgement{Verdict: executor.Cancel}
+		case a.State == task.Approved && d.Proxy:
+			return executor.Judgement{Verdict: executor.Decline, Message: s.runProxy(ctx, rs, r.ApprovalID, plan)}
+		case a.State == task.Approved:
+			return executor.Judgement{Verdict: executor.Accept}
+		case a.State == task.Declined || a.Source == task.SourceTimeout:
+			return executor.Judgement{Verdict: executor.Decline, Message: kiro.DeclinedPrompt(summary)}
+		}
+		return executor.Judgement{Verdict: executor.Cancel} // expired by a stop or restart
+	}
+}
+
+// wait holds a Codex judge until the approval is decided; false when the
+// run's context ends first. The round's clocks stop while any judge of
+// the run is held (task.EnterApprovalWait).
+func (s *Scheduler) wait(ctx context.Context, rs *runState, approvalID int64) bool {
+	s.hold(rs, +1)
+	defer s.hold(rs, -1)
+	db := context.WithoutCancel(ctx)
+	for {
+		ch := s.waiter(approvalID)
+		a, err := s.store.Approval(db, approvalID)
+		if err == nil && a.State != "pending" {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ch:
+		case <-time.After(s.poll):
+		}
+	}
+}
+
+func (s *Scheduler) hold(rs *runState, delta int) {
+	rs.mu.Lock()
+	before := rs.blocked
+	rs.blocked += delta
+	after := rs.blocked
+	rs.mu.Unlock()
+	var err error
+	switch {
+	case before == 0 && after > 0:
+		err = s.store.EnterApprovalWait(context.Background(), rs.id)
+	case before > 0 && after == 0:
+		err = s.store.LeaveApprovalWait(context.Background(), rs.id)
+	}
+	if err != nil && !errors.Is(err, task.ErrConflict) {
+		s.logf("scheduler: approval wait of run %d: %v", rs.id, err)
+	}
+}
+
+func (s *Scheduler) waiter(approvalID int64) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.waiters[approvalID]
+	if ch == nil {
+		ch = make(chan struct{})
+		s.waiters[approvalID] = ch
+	}
+	return ch
+}
+
+// signal wakes the judges waiting for approvalID.
+func (s *Scheduler) signal(approvalID int64) {
+	s.mu.Lock()
+	ch := s.waiters[approvalID]
+	delete(s.waiters, approvalID)
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+// approvalCreated registers and announces a new approval request: the
+// approval card (a new message) and 等你确认 on the task card.
+func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Requested, d policy.Decision, summary string) {
+	t := rs.info.Task
+	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardApproval, TaskID: t.ID, ApprovalID: r.ApprovalID,
+		Channel: string(rs.chat.Channel), ChatID: rs.chat.ChatID})
+	if err != nil {
+		s.logf("scheduler: approval card %d: %v", r.ApprovalID, err)
+	}
+	var push *PushPlan
+	if d.Proxy {
+		remote := d.Remote
+		if remote == "" {
+			remote = "origin"
+		}
+		push = &PushPlan{Remote: remote, Branch: t.Branch, PR: d.ProxyKind == policy.ProxyPR, Base: rs.info.Workspace.DefaultBranch}
+	}
+	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
+		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt})
+	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
+	s.runningCard(ctx, rs)
+}
+
+// decided follows an applied decision (button, reply, timeout): it wakes a
+// waiting Codex judge, updates the approval card and the task card, and
+// starts the Kiro continuation when the decision inserted one.
+func (s *Scheduler) decided(ctx context.Context, approvalID int64, d task.Decided) {
+	s.signal(approvalID)
+	a, err := s.store.Approval(ctx, approvalID)
+	if err != nil {
+		s.logf("scheduler: approval %d: %v", approvalID, err)
+		return
+	}
+	s.approvalCard(ctx, a)
+	s.editRound(a.RoundID, func(m *roundMem) { m.waiting = "" })
+	s.mu.Lock()
+	rs := s.runs[a.RunID]
+	s.mu.Unlock()
+	if rs != nil && rs.isClaimed() {
+		s.runningCard(ctx, rs)
+	}
+	s.startRun(d.ContinueRunID)
+}
+
+func (s *Scheduler) approvalCard(ctx context.Context, a task.ApprovalInfo) {
+	t, err := s.store.Task(ctx, a.TaskID)
+	if err != nil {
+		return
+	}
+	chat, err := s.chat(ctx, t.BindingID)
+	if err != nil {
+		return
+	}
+	s.notify(ctx, ApprovalCard{Chat: chat, CardID: a.CardID, ApprovalID: a.ID, TaskID: a.TaskID, Number: a.Number,
+		State: a.State, Source: a.Source, DecidedAt: a.DecidedAt, Summary: a.Summary, RuleID: a.RuleID, ExpiresAt: a.ExpiresAt})
+}
+
+// continuePrompt is the prompt of a Kiro continuation (design「确认后的继
+// 续」): approved, approved and pushed by PushProxy, or not approved.
+func (s *Scheduler) continuePrompt(ctx context.Context, rs *runState) string {
+	a, err := s.store.Approval(context.WithoutCancel(ctx), rs.info.ApprovalID)
+	if err != nil {
+		s.logf("scheduler: approval of run %d: %v", rs.id, err)
+		return kiro.DeclinedPrompt("")
+	}
+	if a.State != task.Approved {
+		return kiro.DeclinedPrompt(a.Summary)
+	}
+	if !a.Proxied {
+		return kiro.ApprovedPrompt(a.Summary)
+	}
+	s.mu.Lock()
+	plan, ok := s.plans[a.ID]
+	s.mu.Unlock()
+	result := "没有推送：AgentRelay 找不到这次推送的内容"
+	if ok {
+		msg, done := s.proxy(ctx, rs, a.ID, plan)
+		if result = msg; !done {
+			result = "没有推送：" + msg
+		}
+	}
+	return kiro.ApprovedProxyPrompt(a.Summary, result)
+}
+
+// runProxy is the judgement message of a push or PR AgentRelay performs
+// for the AI (whose own command never runs).
+func (s *Scheduler) runProxy(ctx context.Context, rs *runState, approvalID int64, plan proxyPlan) string {
+	msg, done := s.proxy(ctx, rs, approvalID, plan)
+	if !done {
+		return "这一步没有执行：" + msg + "。不要换写法绕过，继续其余工作，并在结果里说明。"
+	}
+	return guard.ProxyMessage(msg)
+}
+
+// proxy runs the approved push or PR through PushProxy. done is true when
+// it ran, msg then being its redacted result (success or failure);
+// otherwise msg says why nothing ran.
+func (s *Scheduler) proxy(ctx context.Context, rs *runState, approvalID int64, plan proxyPlan) (msg string, done bool) {
+	if s.cfg.PushProxy == nil || rs.copy.git == nil {
+		return "AgentRelay 的代为推送没有启用", false
+	}
+	conclusion := s.editRound(rs.info.RoundID, func(*roundMem) {}).reply
+	res, err := s.cfg.PushProxy.Run(ctx, pushproxy.Request{
+		ApprovalID: approvalID, Kind: plan.decision.ProxyKind, Remote: plan.decision.Remote, Copy: *rs.copy.git,
+		DefaultBranch: rs.info.Workspace.DefaultBranch, Command: plan.command, Conclusion: conclusion,
+		PATH: rs.info.Workspace.LoginPath,
+	})
+	switch {
+	case errors.Is(err, pushproxy.ErrNotGranted):
+		return "这一轮的同意已经失效，需要时重新申请", false
+	case err != nil && res.Message == "":
+		s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err)
+		return "AgentRelay 出错了", false
+	case err != nil:
+		s.logf("scheduler: push of #%d recorded late: %v", rs.info.Task.Number, err)
+	}
+	return res.Message, true
+}
+
+// auditJudged appends action_judged for an action that did not create an
+// approval request (approval_requested covers those).
+func (s *Scheduler) auditJudged(ctx context.Context, rs *runState, d policy.Decision, decision, source string) {
+	t := rs.info.Task
+	err := s.store.AppendAudit(ctx, task.AuditEvent{Type: AuditActionJudged, Channel: t.Channel, BindingID: t.BindingID,
+		TaskNumber: t.Number, RoundID: rs.info.RoundID, RunID: rs.id, Level: d.Level.String(), RuleID: d.Rule,
+		Target: d.Target, Decision: decision, DecisionSource: source})
+	if err != nil {
+		s.logf("scheduler: audit of run %d: %v", rs.id, err)
+	}
+}
+
+// Unjudged is codexapp.Executor.Unjudged: an action Codex ran without an
+// approval request is graded after the fact and audited with decision
+// source executor_auto. It does not block the protocol reader.
+func (s *Scheduler) Unjudged(req executor.Request, a executor.ActionRequest) {
+	s.mu.Lock()
+	rs := s.runs[req.Run]
+	s.mu.Unlock()
+	if rs == nil || rs.policy == nil {
+		return
+	}
+	d := rs.policy.Decide(a.Action)
+	go s.auditJudged(context.Background(), rs, d, d.Level.String(), JudgedExecutorAuto)
+}
