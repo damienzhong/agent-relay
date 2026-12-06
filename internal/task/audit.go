@@ -30,6 +30,8 @@ const (
 	AuditLineResumed       = "line_resumed"
 	AuditIntakePaused      = "intake_paused"
 	AuditIntakeResumed     = "intake_resumed"
+	AuditFileReceived      = "file_received" // RecordAttachment, direction in
+	AuditFileSent          = "file_sent"     // RecordAttachment, direction out
 )
 
 // AuditEvent is one append-only audit row. Target must already be a
