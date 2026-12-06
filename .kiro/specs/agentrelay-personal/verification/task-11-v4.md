@@ -89,13 +89,13 @@
 
 ## 命令和结果
 
-| 命令 | 结果 |
+| 命令（在 `9c9ef6f` 上） | 结果 |
 | --- | --- |
 | `gofmt -l internal cmd` | 无输出 |
 | `go vet ./...` | 通过 |
-| `go test -count=1 ./...` | 全部通过（`internal/secret` 的钥匙串测试按开关跳过，未改它） |
-| `go test -race -count=1 -timeout 20m ./...` | 全部通过；`internal/scheduler` 38 秒，`codexapp` 159 秒，`kiro` 114 秒 |
-| `go test -race -count=3 ./internal/scheduler/... ./internal/router/... ./internal/im/... ./internal/task/...` | 通过（scheduler 89 秒），连续 3 次无失败 |
+| `go test -count=1 ./...` | 全部通过，`internal/scheduler` 22.6 秒（`internal/secret` 的钥匙串测试按开关跳过，未改它） |
+| `go test -race -count=1 -timeout 20m ./...` | 全部通过；`internal/scheduler` 29.8 秒，`codexapp` 154.7 秒，`kiro` 113.6 秒 |
+| `go test -race -count=1 ./internal/scheduler/... ./internal/router/... ./internal/im/... ./internal/task/...` | 通过（另在 `bf57c96` 上用 `-count=3` 连跑 3 次，无失败） |
 | `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...` | 通过 |
 
 旧的钉钉 → Codex 链路（`cmd/agentrelay` 旧子命令、`internal/relay`、`internal/executor/codex`、`internal/snapshot`）没有改动，上面的全仓测试里照常通过。机器上同时有别的 agent 在跑测试（负载 6–7），没有出现超时。
@@ -209,3 +209,19 @@ type Sessions interface {
 - 重启后只结束残留执行器的进程组，已脱离进程组的子孙进程（上一实例的 `proc.Tracker` 只在内存里）无从得知。
 - 验通按钮、IDE 推送卡片的登记和渲染、续页、附件下载、`/list`、`/use` 的实现都留给任务 12、13、16、17、18；这里只有路由和接口。
 - 没有真机联调（任务 16、17、20）。
+
+## 提交
+
+| 提交 | 内容 |
+| --- | --- |
+| `3e1f110` | `internal/task`：只读查询、卡片登记、`ClaimEvent`、`SetCopy`、`SetSession`、`FailPending`、`RetryFresh`、`StopResult` 的两个字段，及其测试 |
+| `70db4d1` | `internal/im` 统一入站事件、核对和丢弃计数、出站接口；`internal/router`；删除 `internal/core` |
+| `df3ed30` | `internal/scheduler` 本体和第一批守护测试 |
+| `25bff6b` | 四种组合的流程测试、审计标记测试 |
+| `5385e19` | 需要回到电脑前时先暂停线路再结束轮次（反证 1 的修正）；计时、续接失败、移除工作区、残留进程、审计清理、`executor_auto`、`.codex/` 检查的测试 |
+| `bf57c96` | 按钮回调的会话类型可以为空 |
+| `7c06a3c` | 本记录初稿 |
+| `9c9ef6f` | 停止也取消还没领取的运行（继续运行还在代为推送时），运行在启动前发现已取消就不启动 |
+| 本记录所在的提交 | 命令结果和提交表 |
+
+仓库没有远端，没有推送；按要求没有合并。临时文件（测试日志、反证用的源码副本）在 `/tmp/ar-t11`，结束前已删除。
