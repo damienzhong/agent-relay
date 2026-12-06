@@ -1,0 +1,260 @@
+package kiro
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// AgentName is the dedicated agent of task n, agentrelay-<n>.
+func AgentName(task int64) string { return "agentrelay-" + strconv.FormatInt(task, 10) }
+
+// AgentFile is the agent configuration of task n in kiroHome. It stays
+// after the task ends and is removed with the copy.
+func AgentFile(kiroHome string, task int64) string {
+	return filepath.Join(kiroHome, "agents", AgentName(task)+".json")
+}
+
+// SandboxFile and CLIFile are the settings files in kiroHome.
+func SandboxFile(kiroHome string) string { return filepath.Join(kiroHome, "settings", "sandbox.json") }
+func CLIFile(kiroHome string) string     { return filepath.Join(kiroHome, "settings", "cli.json") }
+
+// HookTimeout is the hook timeout in the agent configuration, in seconds:
+// room for a push AgentRelay performs on an approved round (up to 120 s);
+// ordinary verdicts come within 5 s.
+const HookTimeout = 150
+
+// credentialPaths are the credential locations under the home directory,
+// the same list as Policy's 凭据位置 (TestCredentialsMatchPolicy).
+var credentialPaths = []string{
+	".ssh", ".aws", ".gnupg", ".config/gh", ".netrc", ".git-credentials",
+	".docker/config.json", ".kube", "Library/Keychains", ".codex/auth.json",
+	"Library/Application Support/kiro-cli",
+}
+
+// scope is the task's directories the configuration is written for. All
+// paths are absolute and resolved.
+type scope struct {
+	task    int64
+	home    string
+	appData string
+	copy    string
+	inbox   string
+	objects string // git only
+	gitDir  string // git only: the repository's .git, from the database
+	tmp     string
+	cache   string
+	gitconf string
+	// hookCommand is the hook command, HookCommand of the app's agentrelay
+	// at its actual location.
+	hookCommand string
+}
+
+type rule struct {
+	Capability string   `json:"capability"`
+	Match      []string `json:"match"`
+	Exclude    []string `json:"exclude,omitempty"`
+	Effect     string   `json:"effect"`
+}
+
+type hookAction struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+}
+
+type hook struct {
+	Name    string     `json:"name"`
+	Trigger string     `json:"trigger"`
+	Matcher string     `json:"matcher"`
+	Action  hookAction `json:"action"`
+	Timeout int        `json:"timeout"`
+}
+
+type agentConfig struct {
+	Name           string         `json:"name"`
+	Description    string         `json:"description"`
+	Tools          []string       `json:"tools"`
+	IncludeMCPJSON bool           `json:"includeMcpJson"`
+	IncludePowers  bool           `json:"includePowers"`
+	MCPServers     map[string]any `json:"mcpServers"`
+	Hooks          []hook         `json:"hooks"`
+	Permissions    struct {
+		Rules []rule `json:"rules"`
+	} `json:"permissions"`
+}
+
+// shellQuote quotes s for a POSIX shell: kiro-cli runs hook commands with
+// /bin/sh -c, and the app path may have spaces.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// HookCommand is the hook command for the agentrelay executable exe.
+func HookCommand(exe string) string { return shellQuote(exe) + " guard" }
+
+// tree is a directory and everything below it: Kiro patterns without
+// wildcards match children, and the explicit /** form does too.
+func tree(p string) []string { return []string{p, p + "/**"} }
+
+func trees(ps ...string) []string {
+	var out []string
+	for _, p := range ps {
+		if p != "" {
+			out = append(out, tree(p)...)
+		}
+	}
+	return out
+}
+
+// globChars are Kiro pattern syntax; a path with them cannot be written as
+// a literal pattern.
+const globChars = `*?[]{}\`
+
+// rules are permissions.rules (design「Kiro 执行器」): they bind the
+// built-in file tools and the sandboxed shell commands alike.
+func (s scope) rules() ([]rule, error) {
+	for _, p := range []string{s.home, s.appData, s.copy, s.inbox, s.objects, s.gitDir, s.tmp, s.cache, s.gitconf} {
+		if strings.ContainsAny(p, globChars) {
+			return nil, errors.New(ErrPathUnsupported)
+		}
+	}
+	var creds []string
+	for _, c := range credentialPaths {
+		creds = append(creds, tree(filepath.Join(s.home, c))...)
+	}
+	// Readable inside the application data directory: this task's copy,
+	// inbox and objects, the shared cache, and the GIT_CONFIG_GLOBAL file
+	// git reads in every command.
+	readable := append(trees(s.copy, s.inbox, s.objects, s.cache), s.gitconf)
+	// Writable at all: the copy, this task's git parts, $TMPDIR, the cache.
+	writable := trees(s.copy, s.objects, s.tmp, s.cache)
+	if s.gitDir != "" {
+		n := strconv.FormatInt(s.task, 10)
+		writable = append(writable, trees(
+			filepath.Join(s.gitDir, "refs", "heads", "ar", n),
+			filepath.Join(s.gitDir, "logs", "refs", "heads", "ar", n),
+			filepath.Join(s.gitDir, "worktrees", n),
+		)...)
+	}
+	return []rule{
+		{Capability: "fs_read", Match: creds, Effect: "deny"},
+		{Capability: "fs_write", Match: creds, Effect: "deny"},
+		{Capability: "fs_read", Match: tree(s.appData), Exclude: readable, Effect: "deny"},
+		{Capability: "fs_write", Match: tree(s.appData), Exclude: trees(s.copy, s.objects, s.cache), Effect: "deny"},
+		{Capability: "fs_write", Match: tree(s.inbox), Effect: "deny"},
+		{Capability: "fs_write", Match: []string{"/**"}, Exclude: writable, Effect: "deny"},
+		{Capability: "fs_write", Match: tree(filepath.Join(s.copy, ".kiro")), Effect: "deny"},
+	}, nil
+}
+
+// agentJSON is the dedicated agent configuration of the task.
+func (s scope) agentJSON() ([]byte, error) {
+	rules, err := s.rules()
+	if err != nil {
+		return nil, err
+	}
+	a := agentConfig{
+		Name:        AgentName(s.task),
+		Description: "AgentRelay task #" + strconv.FormatInt(s.task, 10),
+		Tools:       []string{"read", "write", "shell"},
+		MCPServers:  map[string]any{},
+		Hooks: []hook{{
+			Name: "agentrelay-guard", Trigger: "PreToolUse", Matcher: "*",
+			Action:  hookAction{Type: "command", Command: s.hookCommand},
+			Timeout: HookTimeout,
+		}},
+	}
+	a.Permissions.Rules = rules
+	return marshal(a)
+}
+
+var (
+	sandboxJSON = mustMarshal(map[string]any{"enabled": true, "networkAccess": "DEFAULT_ALLOWED", "fsMode": "allow"})
+	cliJSON     = mustMarshal(map[string]any{"app.disableAutoupdates": true})
+)
+
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func mustMarshal(v any) []byte {
+	b, err := marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// written is a file AgentRelay wrote and the SHA-256 of its content.
+type written struct {
+	path string
+	sum  [32]byte
+}
+
+// writeFile replaces path atomically with content, readable only by the
+// owner, and returns its hash.
+func writeFile(path string, content []byte) (written, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return written{}, err
+	}
+	f, err := os.CreateTemp(dir, ".agentrelay-*")
+	if err != nil {
+		return written{}, err
+	}
+	_, err = f.Write(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o600)
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return written{}, err
+	}
+	return written{path: path, sum: sha256.Sum256(content)}, nil
+}
+
+// check reports whether the file still has the content AgentRelay wrote.
+func (w written) check() error {
+	b, err := os.ReadFile(w.path)
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256(b) != w.sum {
+		return fmt.Errorf("kiro: %s changed after it was written", filepath.Base(w.path))
+	}
+	return nil
+}
+
+// hookCommandOf reads the hook command back from an agent configuration,
+// so the self-check runs exactly what kiro-cli will run.
+func hookCommandOf(agent []byte) (string, error) {
+	var a agentConfig
+	if err := json.Unmarshal(agent, &a); err != nil {
+		return "", err
+	}
+	for _, h := range a.Hooks {
+		if h.Trigger == "PreToolUse" && h.Action.Type == "command" && h.Action.Command != "" {
+			return h.Action.Command, nil
+		}
+	}
+	return "", errors.New("kiro: agent configuration has no PreToolUse command hook")
+}
