@@ -210,7 +210,7 @@ func TestHardenedEnv(t *testing.T) {
 		"GIT_DIR=/elsewhere", "GIT_EXEC_PATH=/x", "GIT_CONFIG_PARAMETERS='core.fsmonitor'='/x/fsm'",
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/x",
 	}
-	got := hardenedEnv(base, "/repo/.git", []string{"GIT_WORK_TREE=/wt"})
+	got := hardenedEnv(base, "/repo/.git", false, []string{"GIT_WORK_TREE=/wt"})
 	want := []string{
 		"HOME=/h", "PATH=/bin", "LANG=zh_CN.UTF-8",
 		"GIT_DIR=/repo/.git", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C",
@@ -218,6 +218,11 @@ func TestHardenedEnv(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("env =\n%q\nwant\n%q", got, want)
+	}
+	push := Repo{Dir: "/repo"}.Command(context.Background(), true, nil, "push", "origin")
+	if slices.Contains(push.Env, "GIT_CONFIG_NOSYSTEM=1") || !slices.Contains(push.Env, "GIT_TERMINAL_PROMPT=0") ||
+		!reflect.DeepEqual(push.Args[1:], []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "push", "origin"}) {
+		t.Errorf("push command = %q %q", push.Args, push.Env)
 	}
 }
 

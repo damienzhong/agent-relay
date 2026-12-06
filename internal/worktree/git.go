@@ -35,7 +35,8 @@ var hardenedArgs = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=
 
 // hardenedEnv returns base without inherited GIT_* variables, SSH_ASKPASS
 // and LC_ALL, followed by the fixed hardening, GIT_DIR and extra.
-func hardenedEnv(base []string, gitDir string, extra []string) []string {
+// GIT_CONFIG_NOSYSTEM=1 is left out only when systemConfig is set.
+func hardenedEnv(base []string, gitDir string, systemConfig bool, extra []string) []string {
 	env := make([]string, 0, len(base)+5+len(extra))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
@@ -44,13 +45,35 @@ func hardenedEnv(base []string, gitDir string, extra []string) []string {
 		}
 		env = append(env, kv)
 	}
+	env = append(env, "GIT_DIR="+gitDir)
+	if !systemConfig {
+		env = append(env, "GIT_CONFIG_NOSYSTEM=1")
+	}
 	env = append(env,
-		"GIT_DIR="+gitDir,
-		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0",
 		"LC_ALL=C", // parseable output
 	)
 	return append(env, extra...)
+}
+
+// Command returns a git command for the repository hardened like every call
+// in this package: GIT_DIR=<Dir>/.git, -c core.fsmonitor=false
+// -c core.hooksPath=/dev/null, GIT_TERMINAL_PROMPT=0, LC_ALL=C, inherited
+// GIT_* variables and SSH_ASKPASS removed, run from Dir. System config is
+// ignored (GIT_CONFIG_NOSYSTEM=1) unless systemConfig is set, which only
+// pushing needs (the osxkeychain credential helper is configured there).
+// env is appended last, e.g. GIT_OBJECT_DIRECTORY or GIT_INDEX_FILE; the
+// command sets no GIT_INDEX_FILE itself, so a command that uses an index
+// must name one. Bound it with ctx.
+func (r Repo) Command(ctx context.Context, systemConfig bool, env []string, args ...string) *exec.Cmd {
+	git := r.Git
+	if git == "" {
+		git = DefaultGit
+	}
+	cmd := exec.CommandContext(ctx, git, append(append([]string(nil), hardenedArgs...), args...)...)
+	cmd.Dir = r.Dir
+	cmd.Env = hardenedEnv(os.Environ(), r.gitDir(), systemConfig, env)
+	return cmd
 }
 
 // run runs a hardened git command in dir and returns trimmed stdout. The
@@ -59,13 +82,8 @@ func hardenedEnv(base []string, gitDir string, extra []string) []string {
 func (r Repo) run(ctx context.Context, timeout time.Duration, dir string, extra []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	git := r.Git
-	if git == "" {
-		git = DefaultGit
-	}
-	cmd := exec.CommandContext(ctx, git, append(append([]string(nil), hardenedArgs...), args...)...)
+	cmd := r.Command(ctx, false, extra, args...)
 	cmd.Dir = dir
-	cmd.Env = hardenedEnv(os.Environ(), r.gitDir(), extra)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
