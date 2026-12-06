@@ -31,8 +31,6 @@ type cmdCtx struct {
 	depth int
 	stdin *string           // literal here-document or here-string, if any
 	env   map[string]string // literal assignments in front of the command
-
-	wrappers []string // wrapper programs stripped in front (sudo, env, ...)
 }
 
 func (e *eval) command(cmd string) {
@@ -278,18 +276,7 @@ func isDigits(s string) bool {
 // argv grades one simple command: strips wrappers, checks every argument
 // that looks like a path, then applies the program's rules.
 func (e *eval) argv(args []arg, cx cmdCtx) {
-	e.frames = append(e.frames, Allow)
-	var progs, positional []string
-	target := ""
-	defer func() {
-		def := e.frames[len(e.frames)-1]
-		e.frames = e.frames[:len(e.frames)-1]
-		if len(e.p.local) > 0 && len(progs) > 0 {
-			e.localProgram(progs, positional, def, target)
-		}
-	}()
 	args = e.stripWrappers(args, &cx)
-	progs = cx.wrappers
 	if len(args) == 0 {
 		return
 	}
@@ -300,9 +287,7 @@ func (e *eval) argv(args []arg, cx cmdCtx) {
 	}
 	prog := filepath.Base(args[0].s)
 	rest := args[1:]
-	target = cmdTarget(prog, rest)
-	progs = append(progs, prog)
-	positional = positionalWords(prog, rest)
+	target := cmdTarget(prog, rest)
 	e.hit(Allow, RuleDefault, target)
 	e.argPaths(prog, rest, cx)
 	e.bypassArgs(prog, rest)
@@ -416,29 +401,8 @@ func (e *eval) stripWrappers(args []arg, cx *cmdCtx) []arg {
 		default:
 			return args
 		}
-		cx.wrappers = append(cx.wrappers, name)
 	}
 	return args
-}
-
-// positionalWords are the leading literal positional arguments, used to
-// match local rules ("git push" -> [push ...] after global options).
-func positionalWords(prog string, rest []arg) []string {
-	var out []string
-	if prog == "git" {
-		_, sub, r := gitSplit(rest)
-		if sub == "" {
-			return nil
-		}
-		out, rest = []string{sub}, r
-	}
-	for _, a := range parseArgs(rest, "").pos {
-		if !a.lit {
-			break
-		}
-		out = append(out, a.s)
-	}
-	return out
 }
 
 func splitString(rest []arg, i int) *arg {

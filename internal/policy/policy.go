@@ -38,19 +38,6 @@ func (l Level) String() string {
 	return fmt.Sprintf("level(%d)", int(l))
 }
 
-// ParseLevel accepts "allow", "ask" and "deny".
-func ParseLevel(s string) (Level, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "allow":
-		return Allow, nil
-	case "ask":
-		return Ask, nil
-	case "deny":
-		return Deny, nil
-	}
-	return 0, fmt.Errorf("policy: unknown level %q (want allow, ask or deny)", s)
-}
-
 // Kind is the kind of an action.
 type Kind string
 
@@ -85,7 +72,7 @@ type Action struct {
 // Decision is the outcome of grading one action.
 type Decision struct {
 	Level  Level
-	Rule   string // stable rule ID, see the Rule* constants and local rules
+	Rule   string // stable rule ID, see the Rule* constants
 	Target string // redacted: path category or "program subcommand"
 }
 
@@ -124,8 +111,8 @@ var ruleTitles = map[string]string{
 	RuleDefault:       "其余",
 }
 
-// RuleTitle returns the short Chinese title of a built-in rule ID, or the ID
-// itself for local rules.
+// RuleTitle returns the short Chinese title of a rule ID, or the ID itself
+// when it is unknown.
 func RuleTitle(id string) string {
 	if t, ok := ruleTitles[id]; ok {
 		return t
@@ -150,7 +137,6 @@ type Env struct {
 type Policy struct {
 	env   Env
 	roots roots
-	local []localRule
 }
 
 // New validates env and prepares the path roots.
@@ -175,8 +161,7 @@ func New(env Env) (*Policy, error) {
 	return &Policy{env: env, roots: newRoots(env)}, nil
 }
 
-// Decide grades a, combining the default rules with any local rules
-// (the stricter one wins).
+// Decide grades a against the rule table.
 func (p *Policy) Decide(a Action) Decision {
 	e := p.newEval(a.Cwd)
 	e.decide(a)
