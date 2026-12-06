@@ -34,19 +34,19 @@ main 上已有钉钉 → Codex 的只读最小链路（`verification/probe-dingt
   - 结果（2026-12-06）：两个执行器都可启用，均有 Seatbelt 沙箱；发现 worktree 同名 agent 覆盖、app-server 进程 cwd 可写、`sandboxPolicy` 覆盖权限配置、`mcp_servers={}` 无效等问题，已按记录回改 requirements R6.2 和 design。
   - _Requirements: R2.5, R6.2, R6.6_
 
-- [ ] 2. 建立数据模型和状态转换
+- [x] 2. 建立数据模型和状态转换
   - 不依赖其他任务。在 `internal/store` 加版本化迁移，建立 `design.md`「数据模型」中的全部表。在新建的 `internal/task` 中实现任务、轮次、运行、确认请求的状态转换函数，全部转换走条件更新。
   - 守护测试（与对应表结构同一提交）：两次领取只成功一次；运行中的任务不能插入第二个轮次；确认请求并发决定只生效一次且只产生一个继续运行；放行凭证只用一次；编号和分支名并发唯一；重复入站事件不新建任务、不重复决定；运行时长不计等确认的时间；重启时 `running` 记为中断、待确认请求失效、`pending` 只启动一次。
   - 验证：`go test ./internal/store/... ./internal/task/...`，并发测试加 `-race -count=20`。
   - _Requirements: R5.1, R5.3, R5.5, R7.1, R7.2_
 
-- [ ] 3. 实现动作分级和本机规则
+- [x] 3. 实现动作分级和本机规则
   - 不依赖其他任务。新建 `internal/policy`，引入 `mvdan.cc/sh/v3/syntax` 解析命令，实现 `design.md`「动作分级与拦截」的规则表、最高级别合并、内联脚本和解析失败按「先问你」、整句拒绝的关键词规则，以及 `rules.toml` 只能加严的加载比对。
   - 守护测试：规则表逐行至少一个命中和一个不命中的用例；复合命令、管道、子 shell、`bash -c` 嵌套取最高级别；`python -c` 等按「先问你」；放宽规则使整个文件被拒绝、加严规则生效。
   - 验证：`go test ./internal/policy/...`；把旧桥接 `pretool_guard.py` 中列出的拦截场景改写成合成用例，全部得到不低于旧桥接的级别（只参考场景，不复制代码）。
   - _Requirements: R5.4, R6.1_
 
-- [ ] 4. 实现 worktree 管理
+- [x] 4. 实现 worktree 管理
   - 不依赖其他任务。新建 `internal/worktree`：读取默认分支提交、按规则生成分支简述、`worktree add`、轮次结束统计（本地提交数、改动文件数和增删行数、是否有未提交改动）、从分支重建、7 天清理，同一仓库的增删操作串行。
   - 守护测试：停止后分支和未提交改动都在，本地 bare 远端的 refs 不变；有未提交改动的 worktree 不被清理，分支始终保留；分支被删后重建返回明确错误；用户工作目录的文件、当前分支和未提交改动在全部操作前后不变。
   - 验证：`go test ./internal/worktree/...`，测试仓库建在 `t.TempDir()`。
