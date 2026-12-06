@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"agentrelay/internal/executor"
 	"agentrelay/internal/putback"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -35,6 +37,38 @@ func TestHelpHasSceneMAndNewCommands(t *testing.T) {
 		"· 发出后没出卡片：Mac 没开或没联网", "/new", "/ws", "/status", "/list", "/use", "/pause", "/resume"} {
 		if !strings.Contains(got, line) {
 			t.Errorf("help has no %q:\n%s", line, got)
+		}
+	}
+}
+
+// The test result line: passed, failed with the exit code, or 看不出 when
+// the command line's exit code is not the test command's.
+func TestTestResultLine(t *testing.T) {
+	for exit, want := range map[int]string{0: "go test 通过", 1: "go test 没通过（退出码 1）", executor.ExitUnknown: "go test：看不出结果"} {
+		if got := testLine(&testView{Command: "go test", ExitCode: exit}); got != want {
+			t.Errorf("exit %d: %q, want %q", exit, got, want)
+		}
+	}
+}
+
+// A decided approval card says who decided when, or why it lapsed, and
+// its button is off.
+func TestApprovalDecisions(t *testing.T) {
+	p := pen{d: larkDialect, loc: time.UTC}
+	at := time.Date(2026, 12, 7, 16, 5, 0, 0, time.UTC).UnixMilli()
+	for _, c := range []struct {
+		state, source, title, body string
+	}{
+		{"approved", "button", "已同意 · 16:05", "你在 16:05 同意了。"},
+		{"declined", "reply", "没同意 · 16:05", "你在 16:05 没同意，这一步不做。"},
+		{"expired", "timeout", "超时，按不同意处理", "30 分钟内没回，按不同意处理，这一步不做。"},
+		{"expired", "stop", "已失效", "任务停下了，这个确认已失效。"},
+		{"expired", "restart", "已失效", "后台重启过，这个确认已失效。AI 需要时会重新问你。"},
+	} {
+		got := p.approval(&approvalView{ApprovalID: 1, Number: 15, State: c.state, Source: c.source, DecidedAtMs: at,
+			Summary: "新增依赖（npm install）", RuleID: "ask.dependency"})
+		if got.Title != c.title || !strings.Contains(got.Body, c.body) || len(got.Buttons) != 1 || !got.Buttons[0].Disabled {
+			t.Errorf("%s/%s: %q %q %+v", c.state, c.source, got.Title, got.Body, got.Buttons)
 		}
 	}
 }
