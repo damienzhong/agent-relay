@@ -33,7 +33,7 @@ func fakeCodex(t *testing.T, version, body string) string {
 
 func run(t *testing.T, e *Executor, ctx context.Context) executor.Result {
 	t.Helper()
-	res, err := e.Run(ctx, executor.Request{Task: 1, Worktree: t.TempDir(), Prompt: "read"}, executor.Callbacks{})
+	res, err := e.Run(ctx, executor.Request{Task: 1, CopyPath: t.TempDir(), Prompt: "read"}, executor.Callbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"答案"}}'
 echo '{"type":"turn.completed","usage":{}}'
 `)
 	res := run(t, &Executor{Bin: bin, CodexHome: t.TempDir()}, context.Background())
-	if res.Outcome != executor.Succeeded || res.Conclusion != "答案" {
+	if res.Outcome != executor.Succeeded || res.Reply != "答案" {
 		t.Fatalf("result = %+v", res)
 	}
 }
@@ -61,7 +61,7 @@ echo '{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthoriz
 exit 1
 `)
 	res := run(t, &Executor{Bin: bin, CodexHome: t.TempDir()}, context.Background())
-	if res.Outcome != executor.Failed || !strings.Contains(res.Conclusion, "未登录") {
+	if res.Outcome != executor.Failed || !strings.Contains(res.Reply, "未登录") {
 		t.Fatalf("result = %+v", res)
 	}
 }
@@ -69,7 +69,7 @@ exit 1
 func TestRunRejectsUnverifiedVersion(t *testing.T) {
 	bin := fakeCodex(t, "0.149.0", "exit 0\n")
 	_, err := (&Executor{Bin: bin, CodexHome: t.TempDir()}).Run(context.Background(),
-		executor.Request{Worktree: t.TempDir()}, executor.Callbacks{})
+		executor.Request{CopyPath: t.TempDir()}, executor.Callbacks{})
 	if err == nil || !strings.Contains(err.Error(), "0.149.0") {
 		t.Fatalf("err = %v", err)
 	}

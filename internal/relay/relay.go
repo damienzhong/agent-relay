@@ -174,7 +174,7 @@ func (r *Relay) runJob(ctx context.Context, j job) {
 	if st.Truncated {
 		note = "\n\n（项目较大，快照只包含部分文件。）"
 	}
-	res, err := r.Exec.Run(jctx, executor.Request{Worktree: view, Prompt: j.text}, executor.Callbacks{})
+	res, err := r.Exec.Run(jctx, executor.Request{CopyPath: view, Prompt: j.text}, executor.Callbacks{})
 	dur := time.Since(start).Round(time.Second)
 	if err != nil {
 		r.Log.Printf("任务 %s 无法执行：%v", j.id, err)
@@ -191,7 +191,7 @@ func (r *Relay) runJob(ctx context.Context, j job) {
 	default:
 		head = fmt.Sprintf("任务 %s 失败（%s）", j.id, dur)
 	}
-	body := Redact(res.Conclusion)
+	body := Redact(res.Reply)
 	if body == "" {
 		body = "（没有输出）"
 	}

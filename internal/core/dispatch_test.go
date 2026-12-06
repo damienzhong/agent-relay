@@ -74,7 +74,7 @@ func TestEveryChannelReachesEveryExecutor(t *testing.T) {
 					}
 				}
 				got := f.execs[ex].Requests()[0]
-				if got.Prompt != "read README" || got.Worktree != "/view" {
+				if got.Prompt != "read README" || got.CopyPath != "/view" {
 					t.Errorf("request = %+v", got)
 				}
 				for id, c := range f.chans {

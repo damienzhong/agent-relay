@@ -24,7 +24,7 @@ type fakeExec struct {
 
 func (f *fakeExec) ID() executor.ID { return "fake" }
 func (f *fakeExec) Run(ctx context.Context, req executor.Request, _ executor.Callbacks) (executor.Result, error) {
-	entries, _ := os.ReadDir(req.Worktree)
+	entries, _ := os.ReadDir(req.CopyPath)
 	f.mu.Lock()
 	for _, e := range entries {
 		f.files = append(f.files, e.Name())
@@ -37,7 +37,7 @@ func (f *fakeExec) Run(ctx context.Context, req executor.Request, _ executor.Cal
 		<-ctx.Done()
 		return executor.Result{Outcome: executor.Cancelled}, nil
 	}
-	return executor.Result{Outcome: executor.Succeeded, Conclusion: "ok token=abcdef123456"}, nil
+	return executor.Result{Outcome: executor.Succeeded, Reply: "ok token=abcdef123456"}, nil
 }
 
 type replies struct {
