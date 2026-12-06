@@ -100,11 +100,22 @@ func newStream() *stream {
 // abort says why the run must be stopped at once, "" when it may go on.
 type abort string
 
-// line parses one line. step is called with each new progress step.
+// line parses one line. step is called with each new progress step,
+// outside the lock.
 func (s *stream) line(b []byte, step func(string)) abort {
+	a, t := s.parse(b)
+	if t != "" && step != nil {
+		step(t)
+	}
+	return a
+}
+
+// parse parses one line and returns the abort reason and the progress
+// step it carries, if any.
+func (s *stream) parse(b []byte) (abort, string) {
 	var e event
 	if json.Unmarshal(b, &e) != nil {
-		return ""
+		return "", ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,7 +125,7 @@ func (s *stream) line(b []byte, step func(string)) abort {
 		json.Unmarshal(e.Data, &d)
 		s.engine = d.Engine
 		if d.Engine != "v3" {
-			return ErrEngine
+			return ErrEngine, ""
 		}
 	case "sandboxStatus":
 		var d sandboxStatus
@@ -125,12 +136,12 @@ func (s *stream) line(b []byte, step func(string)) abort {
 		s.sandboxN++
 		if d.Status != "active" || d.Backend != "seatbelt" {
 			s.sandboxBad = true
-			return ErrSandboxInactive
+			return ErrSandboxInactive, ""
 		}
 	case "sessionUpdate":
 		var d sessionUpdate
 		if json.Unmarshal(e.Data, &d) != nil {
-			return ""
+			return "", ""
 		}
 		s.noteSession(d.SessionID)
 		u := d.Update
@@ -140,12 +151,10 @@ func (s *stream) line(b []byte, step func(string)) abort {
 			if u.ToolKind == "execute" && u.RawInput.Command != "" {
 				s.commands[u.ToolCallID] = u.RawInput.Command
 			}
-			if t := stepText(u.Title); t != "" && step != nil {
-				step(t)
-			}
+			return "", stepText(u.Title)
 		case "tool_call_update":
 			if u.RawOutput.ExitCode == nil || (u.Status != "completed" && u.Status != "failed") {
-				return ""
+				return "", ""
 			}
 			cmd := u.RawInput.Command
 			if cmd == "" {
@@ -185,7 +194,7 @@ func (s *stream) line(b []byte, step func(string)) abort {
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func (s *stream) noteSession(id string) {
