@@ -150,6 +150,7 @@ type Env struct {
 type Policy struct {
 	env   Env
 	roots roots
+	local []localRule
 }
 
 // New validates env and prepares the path roots.
@@ -178,6 +179,11 @@ func New(env Env) (*Policy, error) {
 // (the stricter one wins).
 func (p *Policy) Decide(a Action) Decision {
 	e := p.newEval(a.Cwd)
+	e.decide(a)
+	return e.result()
+}
+
+func (e *eval) decide(a Action) {
 	switch a.Kind {
 	case KindRead:
 		e.paths(a.Paths, accRead)
@@ -195,7 +201,6 @@ func (p *Policy) Decide(a Action) Decision {
 	default:
 		e.hit(Ask, RuleUndecidable, "kind:"+safeName(string(a.Kind)))
 	}
-	return e.result()
 }
 
 func (e *eval) paths(ps []string, acc access) {
