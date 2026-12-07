@@ -48,6 +48,8 @@ func (s *Scheduler) KeptCopies() []KeptCopy {
 // object directory) unless a round is in progress or queued, a put-back
 // can still be undone, or it has changes (git: uncommitted; plain: not put
 // back). Removed copies are marked cleaned; the next round rebuilds them.
+// A Sessions that is a CopyCleaner hears of each removed copy (task 18
+// deletes the Codex fork of an imported thread).
 func (s *Scheduler) cleanCopies(ctx context.Context) {
 	now := s.now()
 	cands, err := s.store.CopyCandidates(ctx, now.Add(-worktree.RetentionPeriod))
@@ -112,6 +114,11 @@ func (s *Scheduler) cleanCopy(ctx context.Context, taskID int64, now time.Time) 
 	if removed {
 		if err := s.store.MarkCopyCleaned(ctx, taskID); err != nil {
 			s.logf("scheduler: copy of #%d removed, not recorded: %v", c.Number, err)
+		}
+		if cc, ok := s.cfg.Sessions.(CopyCleaner); ok {
+			if err := cc.CopyCleaned(ctx, taskID); err != nil {
+				s.logf("scheduler: after the copy of #%d: %v", c.Number, err)
+			}
 		}
 		return nil
 	}

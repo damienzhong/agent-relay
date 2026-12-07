@@ -52,7 +52,7 @@ func (s *Scheduler) startRun(id int64) {
 		return
 	}
 	s.mu.Lock()
-	if s.closed || s.runs[id] != nil {
+	if s.closed || s.stopping || s.runs[id] != nil {
 		s.mu.Unlock()
 		return
 	}
