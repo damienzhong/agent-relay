@@ -165,6 +165,8 @@ func TestGUIRoundTrip(t *testing.T) {
 		raw, err := q.Submit(context.Background(), control.GUIPickFolder, control.PickFolderParams{Prompt: "选择工作文件夹"})
 		done <- res{raw, err}
 	}()
+	// Poll only after Submit has run: with no poller yet, it launches the GUI.
+	waitFor(t, "the GUI launch", func() bool { return launches.Load() == 1 })
 	r, err := call(t, s.Path(), control.Request{Op: control.OpGUINext, WaitMS: 10000})
 	if err != nil || r.Request == nil || r.Request.Kind != control.GUIPickFolder {
 		t.Fatalf("gui-next = %+v, %v", r, err)
