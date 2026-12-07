@@ -65,7 +65,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     }
     h += `<div class="card"><div class="ct"><span>通知发到哪个私聊</span></div><div class="fld"><select data-c="req" data-req="${req({ action: "settings" })}" data-arg="notify_chat">${(c.lines || []).map((l) => `<option value="${l.binding}" ${l.binding === c.notify_chat ? "selected" : ""}>${esc(l.channel_name)}（${esc(l.executor_name)}）</option>`).join("")}</select><small>IDE 完成推送、恢复在线、依赖缺失和每日状态都发到这里。</small></div></div>`;
     const feat = (key, label, desc) => `<label class="switch"><input type="checkbox" data-c="req" data-req="${req({ action: "settings" })}" data-arg="${key}" data-on="1" data-off="0" ${c.features[key] ? "checked" : ""}> <span><b>${esc(label)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
-    const ideDesc = "电脑上 Kiro IDE 或 Codex 做完一段回复时，推送到手机。";
+    const ideDesc = "电脑上 Kiro IDE 里的会话做完一轮时，推送到手机（只支持 Kiro IDE）。";
     const hooks = c.hooks || [];
     const hookList = (fs) => `<ul class="small">${fs.map((f) => `<li>${esc(f.workspace)}：<code>${esc(f.file)}</code>${f.exclude ? `；<code>${esc(f.exclude)}</code> 里加一行，不进提交` : ""}${f.state === "conflict" ? "（已经有同名的文件，不会动它，这个文件夹收不到推送）" : f.state === "ours" ? "（已写入）" : ""}</li>`).join("")}</ul>`;
     const confirm = { action: "settings", args: { ide_push: "1", confirm_hooks: "1" } };

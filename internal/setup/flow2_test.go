@@ -346,3 +346,22 @@ func TestTrialWaitTextFollowsTheLinks(t *testing.T) {
 		}
 	}
 }
+
+// The configured view describes IDE 完成推送 as R9.3 has it: Kiro IDE only
+// (the walkthrough read 「Kiro IDE 或 Codex」; Codex's push is not in the
+// first version).
+func TestIDEPushTextSaysKiroOnly(t *testing.T) {
+	b, err := webFS.ReadFile("web/cfg.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "const ideDesc")
+	if i < 0 {
+		t.Fatal("no ideDesc in cfg.js")
+	}
+	line, _, _ := strings.Cut(s[i:], "\n")
+	if strings.Contains(line, "Codex") || !strings.Contains(line, "Kiro IDE") {
+		t.Fatalf("IDE 完成推送 text: %s", line)
+	}
+}
