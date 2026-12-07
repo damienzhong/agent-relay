@@ -28,6 +28,6 @@
 
 ## 没做、要真机或主人在场的
 
-- **模板本身**：`assets/dingtalk/agentrelay-card.json` 由 `scripts/gen-dingtalk-template.py` 从官方示例 helloworld 的导出改出（标准卡片：标题、彩色状态标签、正文、分隔线、小字、一个按钮组里 6 个按钮，按 `btn<n>_state` 显示其一，回传参数 `slot`）。没在卡片平台导入过：导入是否接受、`widgetInfo` 沿用 helloworld 的旧编译结果是否会在保存时重新生成、`tag_color` 绑变量是否生效、按钮组里按钮的显示条件是否生效，都要主人导入后看预览确认。导入不成时按 `agentrelay-card.md` 手工搭，再导出覆盖。
+- **模板本身**：`assets/dingtalk/agentrelay-card.json` 由 `scripts/gen-dingtalk-template.py` 从官方示例「审批模板」（普通消息卡片，`im`、`NORMAL`）改出：第一行加粗标题和彩色状态标签，正文 markdown，分隔线，灰色小字，一排 6 个按钮（按 `btn<n>_state` 显示其一，回传参数 `slot`）。第一版从 helloworld（标准卡片）改出，主人导入后标题和标签不显示（卡片头没带过来），编辑器顶部出现 AI 卡片的「处理中 / 输出中 / 完成」，所以换了底子，标题不再放卡片头。新版还没导入过：`tag_color` 绑变量、按钮的显示条件、`widgetInfo` 沿用审批模板的旧编译结果是否在保存时重新生成，要看预览模式确认。导入不成时按 `agentrelay-card.md` 手工搭，再导出覆盖。
 - **真机项**：互动卡片实例写权限的名称和是否要审批；`createAndDeliver` 对同一 `outTrackId` 重发的行为（创建结果不确定时会先按实例接口更新对账，再用同一 `outTrackId` 重发）；回调帧的 `messageId` 在平台重投时是否不变（去重键用它）；回调里 `userId` 是不是 staffId（`userIdType` 1）；模板 markdown 组件的长度上限（暂按普通版的 2000 字分页）；锁屏通知和更新是否提醒。
 - 引导页「已配置」视图里改模板 ID：现在要回到向导的「卡片按钮」一步。
