@@ -107,8 +107,18 @@ func (s *Service) viewInstall(ctx context.Context, ex string) StepView {
 	name, ver := displayName(ex), verifiedVersion(ex)
 	v.Heading = "安装 " + name
 	v.Why = "AgentRelay 通过 " + name + " 让 AI 干活。已经装过的话这一步会自动跳过。"
+	_, offered := s.installSource(ex)
+	if !offered {
+		// No 「一键安装」 button: the texts must not send the owner to it.
+		v.How = []string{"点「我自己装」，在新标签页打开官方的安装说明，按说明装好", "装好后回到这里，点「我已装好，重新检测」",
+			"装在别的地方的话，点「选择可执行文件…」指给我"}
+	}
 	if v.Result != nil {
-		r := withFixes(*v.Result, ex)
+		r := *v.Result
+		if !offered {
+			r = selfInstallFixes(r, name, ver)
+		}
+		r = withFixes(r, ex)
 		v.Result = &r
 	}
 	d, ok := s.lastDetection(ex)
@@ -116,7 +126,6 @@ func (s *Service) viewInstall(ctx context.Context, ex string) StepView {
 		_ = s.Check(stepInstall)
 		v.Running = true
 	}
-	_, offered := s.installSource(ex)
 	v.Actions = nil
 	if offered {
 		v.Actions = append(v.Actions, Action{ID: "install", Label: "一键安装", Kind: "pri"})
@@ -132,6 +141,25 @@ func (s *Service) viewInstall(ctx context.Context, ex string) StepView {
 		}
 	}
 	return finish(v)
+}
+
+// selfInstallFixes are the install step's reasons and fixes when 「一键安装」
+// is not offered: the catalog's texts send the owner to that button.
+func selfInstallFixes(r Result, name, ver string) Result {
+	texts := map[string]Fix{
+		"not_found": {Title: "没找到 " + name, Text: "点「我自己装」，按官方说明装好后点「重新检测」。装在别的地方的话，点「选择可执行文件…」指给我。"},
+		"version_unverified": {Title: "你装的版本没经过验证",
+			Text: "AgentRelay 只用经过验证的版本：" + name + " " + ver + "。按官方说明装这个版本，装好后点「重新检测」；装在别的地方的话，点「选择可执行文件…」指给我。"},
+		"version_unreadable": {Title: "读不出版本", Text: "这个文件好像不是 AI 助手的命令行程序。点「选择可执行文件…」换一个，或者点「我自己装」。"},
+	}
+	out := r
+	out.Items = append([]Item(nil), r.Items...)
+	for i := range out.Items {
+		if f, ok := texts[out.Items[i].Code]; ok && out.Items[i].Status == Fail {
+			out.Items[i].Fix = &f
+		}
+	}
+	return out
 }
 
 func detectLabels(ex string) [][2]string {

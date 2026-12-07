@@ -96,7 +96,8 @@ func TestLoginRunsOnPseudoTerminal(t *testing.T) {
 	}
 	f.wait()
 	s := f.step(stepLogin)
-	if !s.Done || !s.Result.Passed() || !strings.Contains(s.Result.Note, "tester@example.invalid") {
+	// The note says how it is logged in, not the CLI's own line.
+	if !s.Done || !s.Result.Passed() || s.Result.Note != "已登录" {
 		t.Fatalf("after login: done=%v %+v", s.Done, s.Result)
 	}
 }
@@ -297,5 +298,31 @@ func TestLoginNoteIsAnAccountKind(t *testing.T) {
 		if strings.Contains(string(b), raw) {
 			t.Fatalf("the page state carries the CLI's output %q", raw)
 		}
+	}
+}
+
+// Without a download source 「一键安装」 is not offered, and nothing on the
+// install step sends the owner to it (the walkthrough found the how-to and
+// the fixes pointing at the missing button).
+func TestInstallTextsWithoutOneClick(t *testing.T) {
+	f := newFixture(t)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "9.9.9"))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "check", Step: stepInstall})
+	s := f.step(stepInstall)
+	b, _ := json.Marshal(s)
+	if s.Result == nil || s.Result.Passed() || strings.Contains(string(b), "一键安装") {
+		t.Fatalf("install step without a source: %s", b)
+	}
+	var fix *Fix
+	for _, it := range s.Result.Items {
+		if it.Status == Fail {
+			fix = it.Fix
+		}
+	}
+	if fix == nil || !strings.Contains(fix.Text, "3.8.2") || !strings.Contains(fix.Text, "选择可执行文件") {
+		t.Fatalf("the fix should name the verified version and the other way: %+v", fix)
 	}
 }

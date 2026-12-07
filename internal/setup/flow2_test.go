@@ -310,3 +310,21 @@ func TestConfiguredFolderFailureSaysWhy(t *testing.T) {
 		t.Fatalf("the failure should say why and what to do: %+v", v.Configured.Folder.Result.Items)
 	}
 }
+
+// Texts the walkthrough found wrong: the move step promised a later move
+// the page does not offer; 「完成」 said a new message starts new work
+// (messages continue the current task, /new starts one).
+func TestTextsKeepTheirPromises(t *testing.T) {
+	f := newFixture(t, func(f *fixture) { f.gui.app.InApplications = false })
+	f.do(ActionRequest{Action: "act", Step: stepMove, Value: "skipmove"})
+	if s := f.step(stepMove); s.Skipped == "" || strings.Contains(s.Skipped, "还可以移") {
+		t.Fatalf("skipped move: %q", s.Skipped)
+	}
+	if strings.Contains(reasons["move_failed"].Text, "已配置") {
+		t.Fatalf("move_failed promises the configured view: %q", reasons["move_failed"].Text)
+	}
+	how := strings.Join(builtin[stepDone].How, "\n")
+	if !strings.Contains(how, "/new") || strings.Contains(how, "干新的活：直接发一句话") {
+		t.Fatalf("完成 how-to: %s", how)
+	}
+}
