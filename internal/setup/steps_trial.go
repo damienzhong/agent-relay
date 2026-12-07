@@ -58,8 +58,33 @@ func (s *Service) viewTest(ctx context.Context, f Flow) StepView {
 		v.Result = nil
 	}
 	seen := v.Result != nil && v.Result.Passed()
+	if w := trialWait(v.Result); w != "" {
+		v.Wait = w
+	}
 	v.Data = map[string]any{"challenge": t.challenge, "ask_seen": seen, "not_seen": t.notSeen}
 	return finish(v)
+}
+
+// trialWait is the wait text for the link the trial still waits for once
+// the message arrived (the page kept saying 「等你从手机发消息…」 while it
+// waited for the owner to tap 「收到了」 on the card).
+func trialWait(r *Result) string {
+	if r == nil {
+		return ""
+	}
+	for _, it := range r.Items {
+		if it.Status != Waiting {
+			continue
+		}
+		switch it.ID {
+		case "card_sent", "card_updated":
+			return "收到你的消息了，正在给手机发卡片…"
+		case "button":
+			return "看手机：在卡片上点「收到了」…"
+		}
+		return ""
+	}
+	return ""
 }
 
 // checkTest is the provider's verification status for the draft; the line

@@ -328,3 +328,21 @@ func TestTextsKeepTheirPromises(t *testing.T) {
 		t.Fatalf("完成 how-to: %s", how)
 	}
 }
+
+// 「试一下」 says what it still waits for once the message arrived (the
+// walkthrough saw 「等你从手机发消息…」 while the card waited for 收到了).
+func TestTrialWaitTextFollowsTheLinks(t *testing.T) {
+	f := newFixture(t)
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	f.step(stepTest) // the page shows the challenge
+	for n, want := range map[int]string{0: "等你从手机发消息", 1: "正在给手机发卡片", 3: "在卡片上点「收到了」"} {
+		f.ch.phoneVerify(n)
+		f.do(ActionRequest{Action: "check", Step: stepTest})
+		if s := f.step(stepTest); !strings.Contains(s.Wait, want) {
+			t.Fatalf("after %d links the page says %q, want %q", n, s.Wait, want)
+		}
+	}
+}
