@@ -107,6 +107,48 @@ func TestProxyPushOnlyTaskBranch(t *testing.T) {
 			if last.State != CardDone || len(last.Proxies) != 1 || last.Git == nil || last.Git.Branch != tk.Branch {
 				t.Errorf("done card %+v\n%s", last, f.rec.dump())
 			}
+			for _, n := range last.Notes {
+				if n == NotePushBehind {
+					t.Errorf("the push carried the commit, the card says it did not: %v", last.Notes)
+				}
+			}
+		})
+	}
+}
+
+// A push AgentRelay made before the AI committed leaves the commit only on
+// the local branch; the done card says so instead of only 已代为推送 (the
+// walkthrough: the AI's "git commit && git push" was held for the push,
+// the push went out without the commit, the AI committed afterwards).
+func TestDoneCardSaysCommitsAfterThePush(t *testing.T) {
+	for _, ex := range []task.Executor{task.Kiro, task.Codex} {
+		t.Run(string(ex), func(t *testing.T) {
+			f := newFixture(t, "lark", ex)
+			late := aiCommit("late.txt", "late\n", done("做完了"))
+			if ex == task.Kiro {
+				f.exec[ex].then(ask(command("git push origin HEAD")), late)
+			} else {
+				f.exec[ex].then(func(l *live) executor.Result {
+					if r := ask(command("git push origin HEAD"))(l); r.Outcome != executor.Succeeded {
+						return r
+					}
+					return late(l)
+				})
+			}
+			f.send(f.text(chatA, "push then commit"))
+			f.started(ex)
+			round := f.lastRound(chatA)
+			tk := f.taskOf(round)
+			f.approve(chatA, f.pendingApproval(tk.ID), true)
+			f.waitRound(round, task.RoundDone)
+			last := f.endCard(round)
+			behind := false
+			for _, n := range last.Notes {
+				behind = behind || n == NotePushBehind
+			}
+			if len(last.Proxies) != 1 || last.Git == nil || last.Git.Commits != 1 || !behind {
+				t.Fatalf("done card %+v", last)
+			}
 		})
 	}
 }

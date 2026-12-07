@@ -56,6 +56,7 @@ const (
 	NoteCopyNotCloned = "copy_not_cloned" // the copy is a regular copy (another volume, or no clonefile)
 	NoteCommitFailed  = "commit_failed"   // git: the round's changes could not be committed to the task branch
 	NotePushUnknown   = "push_unknown"    // 推送结果不明，回到电脑看一下
+	NotePushBehind    = "push_behind"     // the branch has commits the push AgentRelay made did not carry
 	NoteRequeued      = "requeued"        // the background process restarted; the round runs again once
 	NoteReplyAgain    = "reply_again"     // 可以长按回复接着做 / 再发一次
 	// NoteSessionSummary is set by Sessions (task 18) on the first round of

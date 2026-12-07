@@ -431,3 +431,32 @@ func TestConcurrentCreate(t *testing.T) {
 		}
 	}
 }
+
+// Unpushed counts the commits made after the branch was pushed: the
+// walkthrough's push went out before the AI's commit, and the card said
+// 已代为推送 with the commit only on the local branch.
+func TestUnpushed(t *testing.T) {
+	repo := newRepo(t)
+	remote := filepath.Join(tempDir(t), "remote.git")
+	if err := exec.Command("git", "init", "-q", "--bare", remote).Run(); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "remote", "add", "origin", remote)
+	c := newCopy(t, repo, tempDir(t), 1)
+	ctx := context.Background()
+	if n, err := c.Unpushed(ctx, "origin"); err != nil || n != 0 {
+		t.Fatalf("never pushed: %d %v", n, err)
+	}
+	run(t, repo, "push", "-q", "origin", "refs/heads/"+c.Branch+":refs/heads/"+c.Branch)
+	if n, err := c.Unpushed(ctx, "origin"); err != nil || n != 0 {
+		t.Fatalf("just pushed: %d %v", n, err)
+	}
+	writeFile(t, filepath.Join(c.Path, "a.txt"), "2\n")
+	ai(t, c, "commit", "-q", "-am", "after the push")
+	if n, err := c.Unpushed(ctx, "origin"); err != nil || n != 1 {
+		t.Fatalf("one commit after the push: %d %v", n, err)
+	}
+	if n, err := c.Unpushed(ctx, "x..y"); err != nil || n != 0 {
+		t.Fatalf("odd remote name: %d %v", n, err)
+	}
+}

@@ -102,6 +102,9 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 			m.notes = addNote(m.notes, NotePushUnknown)
 		}
 	}
+	if git != nil && s.pushedBehind(ctx, t, r.Proxies) {
+		m.notes = addNote(m.notes, NotePushBehind)
+	}
 	spent := elapsed(r, s.now())
 	reply := e.reply
 	var notSent []attachments.Refusal
@@ -187,4 +190,36 @@ func firstLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// pushedBehind reports whether the task branch has commits that a push
+// AgentRelay made in the round did not carry: the AI committed after the
+// push, or the command that committed was the one held for the push (the
+// walkthrough's card said 已代为推送 while the remote branch had none of
+// the round's commits).
+func (s *Scheduler) pushedBehind(ctx context.Context, t task.TaskInfo, proxies []task.ProxyRecord) bool {
+	var pushed []task.ProxyRecord
+	for _, p := range proxies {
+		if p.State == task.ProxySucceeded && p.Branch == t.Branch {
+			pushed = append(pushed, p)
+		}
+	}
+	if len(pushed) == 0 {
+		return false
+	}
+	w, err := s.store.Workspace(ctx, t.WorkspaceID)
+	if err != nil || w.Kind != task.KindGit {
+		return false
+	}
+	for _, p := range pushed {
+		n, err := s.gitCopy(t, w).Unpushed(ctx, p.Remote)
+		if err != nil {
+			s.logf("scheduler: unpushed commits of #%d: %v", t.Number, err)
+			continue
+		}
+		if n > 0 {
+			return true
+		}
+	}
+	return false
 }
