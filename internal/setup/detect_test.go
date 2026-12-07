@@ -352,3 +352,20 @@ func TestAIStepsCheckTheChosenExecutor(t *testing.T) {
 		t.Fatalf("Codex's install step shows Kiro's result: %s", b)
 	}
 }
+
+// A check that ends after the owner chose another executor does not land
+// on the other executor's step (the walkthrough found Kiro's login result
+// on Codex's step after switching while Kiro's check still ran).
+func TestSlowCheckDoesNotLandOnTheOtherExecutor(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view() // starts Kiro's login check, which takes a second
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("Codex is not logged in, the login step shows %+v", s.Result)
+	}
+}

@@ -109,6 +109,25 @@ func (s *Service) record(key string, r Result) error {
 	})
 }
 
+// recordFor records an install or login result only while the flow is
+// still on the executor it was checked for: a check that ends after the
+// owner chose another executor would show its result on the other's step.
+func (s *Service) recordFor(key, executor string, r Result) error {
+	return s.state.update(func(p *persisted) {
+		if p.Flow.Executor != executor {
+			return
+		}
+		if p.Records == nil {
+			p.Records = map[string]Result{}
+		}
+		p.Records[key] = r
+	})
+}
+
+// executorStep reports the steps whose results belong to the flow's
+// executor.
+func executorStep(key string) bool { return key == stepInstall || key == stepLogin }
+
 func (s *Service) lastResult(key string) (Result, bool) {
 	var r Result
 	var ok bool

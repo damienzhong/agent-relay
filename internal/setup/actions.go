@@ -58,11 +58,16 @@ func (s *Service) Check(key string) error {
 	if !ok {
 		return ErrWorkspace{"这一步没有检查"}
 	}
+	ex := s.flow().Executor
 	s.goCheck(key, func(ctx context.Context) {
 		prev, had := s.lastResult(key)
 		r := fn(ctx)
 		r.At = s.nowMs()
-		if err := s.record(key, r); err != nil {
+		record := s.record
+		if executorStep(key) {
+			record = func(key string, r Result) error { return s.recordFor(key, ex, r) }
+		}
+		if err := record(key, r); err != nil {
 			s.logf("record %s: %v", key, err)
 		}
 		if had && prev.Waiting() && !r.same(prev) {
@@ -149,12 +154,13 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 	case stepInstall:
 		switch a.Value {
 		case "install":
+			ex := s.flow().Executor
 			s.goCheck(stepInstall, func(ctx context.Context) {
 				s.installing.Store(true)
 				defer s.installing.Store(false)
 				r := s.install(ctx)
 				r.At = s.nowMs()
-				_ = s.record(stepInstall, r)
+				_ = s.recordFor(stepInstall, ex, r)
 			})
 			return nil
 		case "pick":
@@ -225,7 +231,7 @@ func (s *Service) pickExecutable(ctx context.Context) error {
 		})
 		r := s.checkInstall(ctx)
 		r.At = s.nowMs()
-		_ = s.record(stepInstall, r)
+		_ = s.recordFor(stepInstall, ex, r)
 	})
 	return nil
 }
