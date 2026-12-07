@@ -131,10 +131,9 @@ func TestStopCancelsCurrent(t *testing.T) {
 	rep.next(t)
 	<-ex.started
 	r.Handle(msg(base, "3", "停止"), rep.fn())
-	if s := rep.next(t); !strings.Contains(s, "正在停止") {
-		t.Fatalf("stop reply = %q", s)
-	}
-	if s := rep.next(t); !strings.Contains(s, "已停止") {
-		t.Fatalf("final reply = %q", s)
+	// The ack and the final result race; both must arrive.
+	got := rep.next(t) + "\n" + rep.next(t)
+	if !strings.Contains(got, "正在停止") || !strings.Contains(got, "已停止") {
+		t.Fatalf("replies = %q", got)
 	}
 }
