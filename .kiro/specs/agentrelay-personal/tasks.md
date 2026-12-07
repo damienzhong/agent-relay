@@ -253,8 +253,21 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
 - [ ] 22. 钉钉卡片按钮（高级版卡片，普通版兜底）
   - 依赖任务 12、16。按 design「钉钉企业应用机器人」的「卡片」：`binding.card_template_id` 和 `dingtalk_card` 表（迁移 0002）；有模板 ID 的线路用 `createAndDeliver` 和 `PUT /v1.0/card/instances` 发送和更新，`cardParamMap` 按模板约定；Stream 连接订阅 `/v1.0/card/instances/callback`，按 `slot` 和卡片现状还原按钮的 `Callback`，核对操作人、组织和私聊后交给调度器，响应带回更新后的卡片；卡片渲染按私聊决定钉钉卡片带不带按钮（`im.ButtonCards`）；模板或权限错误时本次运行内退回普通版，当场重发并把按钮换成长按回复的提示；普通版卡片的排版按 kiro-bridge 的 Lark 卡片收紧（标题带状态符号、提示不加粗、页脚只留编号、执行器、用时）；引导页「卡片按钮」一步（模板 ID 的格式检查、「先不用按钮」）和带按钮的验通；随包的模板搭建说明。
   - 守护测试：按钮回调的他人点击、其他组织、重复投递、置灰按钮、不存在的 `slot` 都不生效；同一张卡片带按钮发出后，更新仍走高级版接口，退回普通版之后的卡片更新走普通版接口；模板错误后同一张卡片只按普通版重发一次。
-  - 验证：`go test ./...`；真机（需要钉钉企业开发者权限和手机）：导入模板，验通点「收到了」，确认卡片的同意和不同意、放回和先不放、停止、冲突选择各点一次，他人点击无效；删掉模板 ID 后退回普通版。记录到 `verification/task-22-v4.md`。
-  - _Requirements: R3.4, R4.1, R5.5, R5.7, R5.8, R5.10_
+  - 验证：`go test ./...`；真机（需要钉钉企业开发者权限和手机）：导入模板，验通点「收到了」，确认卡片的同意和不同意、停止各点一次，他人点击无效；删掉模板 ID 后退回普通版。记录到 `verification/task-22-v4.md`。
+  - _Requirements: R3.4, R4.1, R5.5, R5.7, R5.8_
+- [ ] 23. 去掉副本：任务直接在工作区里做
+  - 依据 2026-12-08 的规格改动（requirements R2.4、R5.2、R5.8、R5.10 取消、R5.13、R6.1、R6.2，design「工作区」）。任务 4、5、6 的副本、放回和撤回被这一项取代；它们的勾选和验证记录保留为历史。
+  - 依赖任务 20。按层做，每层单独提交、单独跑 `go test ./...`：
+    1. 执行器和调度器：`internal/scheduler` 的 `prepare` 改为直接给工作区真实路径，删掉副本创建、恢复、统计、自动提交和 7 天副本清理；清理改为只删 7 天没有新轮次的任务的收件目录、专属 agent 配置和 Codex 分叉线程。Kiro 的钩子和配置检查、Codex 的 `cwd` 和权限配置改按工作区，删掉 `CheckCodexDir` 的基线比对，`.kiro/hooks/agentrelay-ide-done.json` 不挡 Kiro 启动。
+    2. 判定和沙箱：`internal/policy` 按 design「动作分级与拦截」改规则表和可写范围（工作区可写，`.kiro/`、`.codex/`、`.git/config`、`.git/hooks/` 拒写；新增「丢弃改动、改写历史、切换分支」为「先问你」；删掉「改动工作区」的「不做」）；Kiro 权限规则和 Codex 权限配置同步。
+    3. 代为推送：`internal/pushproxy` 改推同意时检出的当前分支，默认分支和 detached HEAD 为「不做」，去掉对象目录并入。
+    4. 文件清单：执行器把放行的文件改动（Codex `fileChange`，Kiro 放行的 `fs_write`、`str_replace`）交给调度器，记在 `round` 上，卡片从这里取；删掉从副本计算的统计。
+    5. IM 和卡片：`internal/card`、`internal/router` 删掉放回、先不放、撤回、冲突卡片和合并命令，「做完了」卡片按 design「卡片」改；指令词只剩「同意」「不同意」「停止」。
+    6. 引导页和工作区：`internal/setup` 删掉「按普通文件夹处理」、大小上限和按工作区类型分开的真实运行验证，加上直接改动的说明；`doctor` 不再列副本。
+    7. 删除 `internal/worktree`、`internal/plaincopy`、`internal/putback` 和只为它们存在的代码；数据库里的旧列保留不用，不写迁移。
+  - 守护测试：design「数据模型」表中新增和改写的各行（同一工作区并发、文件清单、收件目录清理、`.kiro/` 等四处拒写、丢弃改动的 git 操作、代推当前分支、git 调用加固、停止后改动留在工作区、移除工作区后不能接着做）。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；用开发包在一个合成 git 仓库上，两个执行器各跑一次同一工作区上 2 个并发任务和一次代为推送，记录到 `verification/task-23-v4.md`。
+  - _Requirements: R2.4, R5.2, R5.8, R5.13, R5.14, R6.1, R6.2, R7.2, R9.2_
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
