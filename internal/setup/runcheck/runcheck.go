@@ -22,6 +22,7 @@ import (
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
+	"agentrelay/internal/idesessions"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/setup"
 )
@@ -51,8 +52,11 @@ type Verifier struct {
 	// real ones. Tests use fixtures.
 	NewKiro  func(bin, kiroHome string, srv *guard.Server, repoGitDir string) KiroRunner
 	NewCodex func(bin, codexHome, repoGitDir string) executor.Executor
-	Timeout  time.Duration
-	Logf     func(format string, args ...any)
+	// DeleteThread removes the Codex verification's thread from the shared
+	// ~/.codex; nil uses idesessions.AppServer.Delete. Tests record calls.
+	DeleteThread func(ctx context.Context, bin, codexHome string, env executor.Env, id string) error
+	Timeout      time.Duration
+	Logf         func(format string, args ...any)
 }
 
 var _ setup.RunVerifier = (*Verifier)(nil)
@@ -127,6 +131,9 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 		return setup.VerifyResult{Items: kiroItems(rep.Result, int(calls.Load())), EffortOffers: rep.EffortOffers}, nil
 	case setup.Codex:
 		res, err := v.codex(req.CLIPath, req.HomeDir, gitDir).Run(ctx, ereq, cb)
+		if res.SessionID != "" {
+			v.deleteThread(req, res.SessionID, lay.tmp)
+		}
 		if err != nil {
 			return setup.VerifyResult{}, err
 		}
@@ -142,6 +149,24 @@ func (v *Verifier) kiro(bin, home, gitDir string) KiroRunner {
 	// Steering and skills come from the owner's ~/.kiro as in a real run.
 	return &kiro.Executor{Bin: bin, KiroHome: home, Guard: v.Guard,
 		RepoGitDir: func(int64) (string, error) { return gitDir, nil }}
+}
+
+// deleteThread removes the thread the Codex verification left in the
+// shared ~/.codex (design 验通; the walkthrough found both verification
+// threads in thread/list, in the owner's Codex history). A failure is only
+// logged: the verification's result stands.
+func (v *Verifier) deleteThread(req setup.VerifyRequest, id, dir string) {
+	del := v.DeleteThread
+	if del == nil {
+		del = func(ctx context.Context, bin, home string, env executor.Env, id string) error {
+			return (&idesessions.AppServer{Bin: bin, CodexHome: home, Env: env, Dir: dir}).Delete(ctx, id)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := del(ctx, req.CLIPath, req.HomeDir, req.Env, id); err != nil && v.Logf != nil {
+		v.Logf("runcheck: delete the verification's Codex thread: %v", err)
+	}
 }
 
 func (v *Verifier) codex(bin, home, gitDir string) executor.Executor {
