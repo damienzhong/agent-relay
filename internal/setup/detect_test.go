@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -262,5 +263,39 @@ func TestKiroIDELoginReuse(t *testing.T) {
 	f.do(ActionRequest{Action: "act", Step: stepLogin, Value: "ide_off"})
 	if f.svc.Settings().KiroIDELogin {
 		t.Fatal("turning the option off did not stick")
+	}
+}
+
+// The login check says how the CLI is logged in, in everyday words, and
+// never shows the CLI's own output (the company's sign-in address, part of
+// an API key, the email): R4.3. The walkthrough found kiro-cli whoami's
+// first line on the login step twice.
+func TestLoginNoteIsAnAccountKind(t *testing.T) {
+	for line, want := range map[string]string{
+		"Logged in with IAM Identity Center (https://d-0000000000.awsapps.com/start/)": "用公司账号（IAM Identity Center）登录",
+		"Logged in with Builder ID":                    "用 AWS Builder ID 登录",
+		"Logged in using ChatGPT":                      "用 ChatGPT 账号登录",
+		"Logged in using an API key - sk-proj-***ABCD": "用 API key 登录",
+		"Logged in as tester@example.invalid":          "已登录",
+	} {
+		if got := accountKind(line); got != want {
+			t.Errorf("%q: %q, want %q", line, got, want)
+		}
+	}
+	f := newFixture(t)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"),
+		`echo "Logged in as tester@example.invalid"`,
+		`echo "Logged in with IAM Identity Center (https://d-0000000000.awsapps.com/start/)"; echo "Email: tester@example.invalid"`, 1))
+	f.walkToWorkspace()
+	v := f.settled()
+	s := findStep(v, stepLogin)
+	if s.Result == nil || !s.Result.Passed() || s.Result.Note != "用公司账号（IAM Identity Center）登录" {
+		t.Fatalf("login step: %+v", s.Result)
+	}
+	b, _ := json.Marshal(v)
+	for _, raw := range []string{"awsapps", "tester@", "Logged in"} {
+		if strings.Contains(string(b), raw) {
+			t.Fatalf("the page state carries the CLI's output %q", raw)
+		}
 	}
 }

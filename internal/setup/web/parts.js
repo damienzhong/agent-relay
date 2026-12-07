@@ -49,7 +49,6 @@
         ? `<div class="chk soft"><div class="ct"><span>正在用 Kiro IDE 的登录</span></div><div class="small">每次开工前，AgentRelay 把 Kiro IDE 的登录同步给 kiro-cli（先备份，不覆盖更新的登录，不输出令牌）。</div><div class="btnrow"><button class="b" data-a="act:ide_off">改用浏览器登录</button></div></div>`
         : `<div class="chk soft"><div class="ct"><span>或者，直接用 Kiro IDE 的登录</span></div><div class="small">这台 Mac 上有 Kiro IDE 的登录。用它的话，不用再登录一次。</div><div class="btnrow"><button class="b" data-a="act:use_ide">用 Kiro IDE 的登录</button></div></div>`;
     }
-    if (d.account) h += `<div class="small muted">${esc(d.account)}</div>`;
     return h;
   }
 

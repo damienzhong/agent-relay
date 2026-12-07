@@ -201,9 +201,6 @@ func (s *Service) viewLogin(ctx context.Context, ex string, p *profile) StepView
 		_ = s.Check(stepLogin)
 		v.Running = true
 	}
-	if v.Result != nil {
-		data["account"] = v.Result.Note
-	}
 	v.Done = p.Login == "passed"
 	return finish(v)
 }
