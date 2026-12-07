@@ -350,6 +350,9 @@ func (c *cli) cmdStatus(args []string) int {
 	c.printf("后台：%s（pid %d，版本 %s，已运行 %s）\n", name(stateNames, st.State), st.PID, st.Version, time.Since(st.StartedAt).Round(time.Second))
 	c.printf("数据目录：%s\n", st.DataDir)
 	c.printf("程序：%s\n", st.Executable)
+	if st.DevChat != "" {
+		c.printf("模拟渠道：%s（serve --dev，真实的 Lark 和钉钉没有连接）\n", st.DevChat)
+	}
 	if len(st.Lines) == 0 {
 		c.printf("线路：还没有配置。双击 AgentRelay.app，或运行 agentrelay setup 开始配置。\n")
 	} else {
