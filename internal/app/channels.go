@@ -57,22 +57,14 @@ type Channel struct {
 // page offers them. With --dev the simulated channel takes the place of
 // the real ones in both styles (the data model only knows "lark" and
 // "dingtalk", and one ID has one adapter).
-//
-// Adding DingTalk (task 16, written in another worktree): after its merge,
-// add the line
-//
-//	dingtalkFactory{},
-//
-// below larkFactory{}, with a dingtalkFactory in channel_dingtalk.go built
-// like larkFactory: New makes the internal/im/dingtalk adapter (Secrets
-// env.Secrets, Latest and Retry from env.Cards, Logf) and its setup
-// provider, and returns them with Secrets, Connection, Dropped and Close.
+
 func channelList(dev *devchat.Server) []ChannelFactory {
 	if dev != nil {
 		return []ChannelFactory{devFactory{dev, devchat.Lark}, devFactory{dev, devchat.DingTalk}}
 	}
 	return []ChannelFactory{
 		larkFactory{},
+		dingtalkFactory{},
 	}
 }
 
