@@ -16,6 +16,7 @@ import (
 	"agentrelay/internal/app"
 	"agentrelay/internal/control"
 	"agentrelay/internal/launchd"
+	"agentrelay/internal/redact"
 )
 
 // finding is one line of doctor's report.
@@ -28,21 +29,31 @@ type finding struct {
 
 var marks = map[string]string{"ok": "✓", "warn": "!", "fail": "✗"}
 
-// cmdDoctor runs the basic checks: background, database, login item, app
-// location, socket permissions. Later tasks add the lines, executors and
-// dependencies.
+// cmdDoctor checks the background, the database, the lines with their
+// pause reasons, the executors (path, version, login), the workspaces, the
+// copies the daily cleanup kept, the simulated channel, the login item,
+// the app's location and the socket permissions. Every line is screened
+// for credentials before it is printed.
 func (c *cli) cmdDoctor(args []string) int {
 	dir, ok := c.flags("doctor", args, nil)
 	if !ok {
 		return 2
 	}
 	running, fs := c.checkBackground(dir)
-	fs = append(fs, checkDatabase(dir), c.checkLoginItem(), c.checkLocation(), checkPermissions(dir, running))
+	var st *control.Status
+	if running {
+		if r, err := c.call(dir, control.Request{Op: control.OpStatus}); err == nil {
+			st = r.Status
+		}
+	}
+	fs = append(fs, checkDatabase(dir))
+	fs = append(fs, c.checkSetup(dir, st)...)
+	fs = append(fs, c.checkLoginItem(), c.checkLocation(), checkPermissions(dir, running))
 	failed := false
 	for _, f := range fs {
-		c.printf("%s %s：%s\n", marks[f.level], f.name, f.text)
+		c.printf("%s %s：%s\n", marks[f.level], redact.Screen(f.name), redact.Screen(f.text))
 		if f.fix != "" {
-			c.printf("    怎么办：%s\n", f.fix)
+			c.printf("    怎么办：%s\n", redact.Screen(f.fix))
 		}
 		failed = failed || f.level == "fail"
 	}
