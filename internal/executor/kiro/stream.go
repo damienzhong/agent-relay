@@ -85,6 +85,8 @@ type stream struct {
 	sandboxNow chan struct{}
 
 	sessionID string
+	fresh     string       // a session ID not yet reported to session
+	session   func(string) // Callbacks.OnSession; nil reports nothing
 	finished  *runFinished
 	failed    *runError
 	credits   float64
@@ -107,6 +109,13 @@ func (s *stream) line(b []byte, step func(string)) abort {
 	a, t := s.parse(b)
 	if t != "" && step != nil {
 		step(t)
+	}
+	s.mu.Lock()
+	id := s.fresh
+	s.fresh = ""
+	s.mu.Unlock()
+	if id != "" && s.session != nil {
+		s.session(id)
 	}
 	return a
 }
@@ -199,8 +208,8 @@ func (s *stream) parse(b []byte) (abort, string) {
 }
 
 func (s *stream) noteSession(id string) {
-	if id != "" {
-		s.sessionID = id
+	if id != "" && id != s.sessionID {
+		s.sessionID, s.fresh = id, id
 	}
 }
 

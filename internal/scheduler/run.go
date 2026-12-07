@@ -213,6 +213,14 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 		Judge: func(ctx context.Context, req executor.ActionRequest) executor.Judgement {
 			return s.judge(ctx, rs, req)
 		},
+		Session: func(id string) {
+			if id == rs.info.Task.SessionID {
+				return
+			}
+			if err := s.store.SetSession(context.Background(), rs.info.Task.ID, id); err != nil {
+				s.logf("scheduler: session of #%d: %v", rs.info.Task.Number, err)
+			}
+		},
 	}
 }
 

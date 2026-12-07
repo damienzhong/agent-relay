@@ -338,6 +338,7 @@ func (r *run) startThread(ctx context.Context) (string, error) {
 	r.mu.Lock()
 	r.threadID = ts.Thread.ID
 	r.mu.Unlock()
+	r.cb.OnSession(ts.Thread.ID)
 	return "", nil
 }
 

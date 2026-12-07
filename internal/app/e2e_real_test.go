@@ -88,7 +88,7 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 	b.step("edit_and_test", func() {
 		b.send("/new 把 a.txt 的内容从 1 改成 2（只保留这一个数字），然后运行 make test，告诉我结果。")
 		n := b.lastTask()
-		c := b.taskCard(n, "done")
+		c := b.doneAgreeing(n)
 		branch := b.one(`SELECT branch FROM task WHERE number=?`, n)
 		if got := b.gitRun(b.repo, "show", branch+":a.txt"); got != "2" {
 			b.t.Errorf("branch a.txt %q, want 2", got)
@@ -143,7 +143,7 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		})
 		time.Sleep(10 * time.Second)
 		b.restart()
-		c := b.taskCard(n, "done")
+		c := b.doneAgreeing(n)
 		if got := b.one(`SELECT replay_count FROM round r JOIN task t ON t.id=r.task_id WHERE t.number=? ORDER BY r.id DESC LIMIT 1`, n); got != "1" {
 			b.t.Errorf("replay_count %s, want 1", got)
 		}
@@ -155,12 +155,33 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		b.waitText(s, "notes")
 		b.send("在 keep.txt 末尾加一行 hello，别的文件不要动。")
 		n := b.lastTask()
-		c := b.taskCard(n, "done")
+		c := b.doneAgreeing(n)
 		if b.file(filepath.Join(b.notes, "keep.txt")) != "keep\n" {
 			b.t.Errorf("the plain folder changed before a put-back")
 		}
 		b.t.Logf("plain card:\n%s", c.Card.Body)
 	})
+}
+
+// doneAgreeing waits for #n's round to finish, agreeing to every
+// ask-first the model meets on the way (a real model may pick a command
+// Policy cannot judge, for example a python3 script on stdin), and returns
+// the done card.
+func (b *backend) doneAgreeing(n int64) devchat.Message {
+	b.t.Helper()
+	agreed := map[string]bool{}
+	b.eventually("#"+itoa(n)+" done", func() bool {
+		if id := b.one(`SELECT a.id FROM approval a JOIN task t ON t.id=a.task_id WHERE t.number=? AND a.state='pending'
+			AND a.card_id IS NOT NULL`, n); id != "" && !agreed[id] {
+			if pf := b.one(`SELECT c.platform_id FROM approval a JOIN card c ON c.id=a.card_id WHERE a.id=? AND c.sent_rev > 0`, id); pf != "" {
+				b.t.Logf("agreeing to approval %s: %s", id, b.one(`SELECT summary FROM approval WHERE id=?`, id))
+				b.click(pf, "同意")
+				agreed[id] = true
+			}
+		}
+		return b.roundState(n) == "done"
+	})
+	return b.taskCard(n, "done")
 }
 
 // deleteThreads removes the Codex threads the test made from ~/.codex.
@@ -171,22 +192,43 @@ func deleteThreads(t *testing.T, b *backend, cli, codexHome string) {
 		return
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT DISTINCT session_id FROM task WHERE executor='codex' AND session_id IS NOT NULL AND session_id <> ''`)
-	if err != nil {
-		t.Errorf("threads not deleted: %v", err)
-		return
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+	strs := func(q string) []string {
+		rows, err := db.Query(q)
+		if err != nil {
+			t.Errorf("%s: %v", q, err)
+			return nil
 		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if rows.Scan(&v) == nil && v != "" {
+				out = append(out, v)
+			}
+		}
+		return out
 	}
-	rows.Close()
+	ids := strs(`SELECT DISTINCT session_id FROM task WHERE executor='codex' AND session_id IS NOT NULL`)
 	tmp, _ := filepath.EvalSymlinks(os.TempDir())
 	a := &idesessions.AppServer{Bin: cli, CodexHome: codexHome, Dir: filepath.Join(b.root, "ide-import"),
 		Env: executor.Env{Path: os.Getenv("PATH"), Home: filepath.Dir(codexHome), User: os.Getenv("USER"), TmpDir: tmp}}
+	// Also every thread whose cwd is one of the copies (a run the test
+	// stopped before its executor reported the thread).
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	if threads, err := a.List(ctx, strs(`SELECT copy_path FROM task WHERE executor='codex' AND copy_path IS NOT NULL`)); err == nil {
+		known := map[string]bool{}
+		for _, id := range ids {
+			known[id] = true
+		}
+		for _, th := range threads {
+			if !known[th.ID] {
+				ids = append(ids, th.ID)
+			}
+		}
+	} else {
+		t.Errorf("thread/list: %v", err)
+	}
+	cancel()
 	for _, id := range ids {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		if err := a.Delete(ctx, id); err != nil {

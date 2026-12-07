@@ -143,6 +143,19 @@ type Callbacks struct {
 	// the run. "Ask first" returns at once: Decline, Paused and the message
 	// that asks the model to end the turn.
 	Judge func(ctx context.Context, req ActionRequest) Judgement
+	// Session is called as soon as the executor knows the session the run
+	// works in (Codex: thread/start or thread/resume answered; Kiro: the
+	// first stream-json event naming it), so that a restart can resume it
+	// although the process never finished (design「重启恢复」: 用原会话续接),
+	// and a Codex thread is never left without AgentRelay knowing it.
+	Session func(id string)
+}
+
+// OnSession calls Session if set and id is not empty.
+func (c Callbacks) OnSession(id string) {
+	if c.Session != nil && id != "" {
+		c.Session(id)
+	}
 }
 
 // OnStarted calls Started if set.

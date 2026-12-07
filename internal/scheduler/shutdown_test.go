@@ -114,6 +114,41 @@ func TestShutdownInterruptsAndTheNextStartReplays(t *testing.T) {
 	}
 }
 
+// TestSessionKnownBeforeTheRunEnds: an executor reports its session as
+// soon as it has one; a round the background's stop interrupted is replayed
+// on that session (Kiro --resume-id, Codex thread/resume), although its
+// run never finished.
+func TestSessionKnownBeforeTheRunEnds(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	codex := f.exec[task.Codex]
+	codex.then(func(l *live) executor.Result {
+		l.cb.OnSession("thread-early")
+		l.cb.OnOutput()
+		<-l.ctx.Done()
+		return executor.Result{Outcome: executor.Cancelled}
+	})
+	f.send(f.text(chatA, "/new 第一轮就被打断"))
+	f.started(task.Codex)
+	round := f.lastRound(chatA)
+	f.eventually("the session recorded", func() bool {
+		return f.str(`SELECT COALESCE(session_id, '') FROM task WHERE id=?`, f.taskOf(round).ID) == "thread-early"
+	})
+	f.s.StopIntake()
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	if err := f.s.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.s = f.newScheduler()
+	if _, err := f.s.Recover(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l := f.started(task.Codex); l.req.SessionID != "thread-early" {
+		t.Errorf("replay resumes session %q, want thread-early", l.req.SessionID)
+	}
+	f.waitRound(round, task.RoundDone)
+}
+
 // TestShutdownDeadline: when the executor does not give its process up
 // before the deadline, Shutdown returns the context's error and leaves the
 // run running, so the next start reaps it by PID and replays the round.
