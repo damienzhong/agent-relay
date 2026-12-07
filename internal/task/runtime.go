@@ -76,6 +76,35 @@ func (s *Store) FailPending(ctx context.Context, runID int64, errorCode string) 
 	return out, err
 }
 
+// InterruptRun records a running run whose process the background reaped
+// while stopping (design「macOS 分发及启动」: 后台停止不是本人的「停止」) as
+// interrupted and leaves its round as it is: the next Recover finds the
+// round without a live run and replays it once (R7.2), the same way as
+// after a crash. The round's clock stops at the last output. It reports
+// whether the run was still running.
+func (s *Store) InterruptRun(ctx context.Context, runID int64) (bool, error) {
+	var changed bool
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		now := s.nowMs()
+		var roundID int64
+		err := tx.QueryRowContext(ctx, `SELECT round_id FROM run WHERE id=? AND state='running'`, runID).Scan(&roundID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE run SET state='interrupted', ended_at=? WHERE id=? AND state='running'`, now, runID)
+		if err := affectedOne(res, err); err != nil {
+			return err
+		}
+		changed = true
+		_, err = tx.ExecContext(ctx, `UPDATE round SET last_output_at=NULL WHERE id=?`, roundID)
+		return err
+	})
+	return changed, err
+}
+
 // RetryFresh is the fallback when a run could not resume its session (the
 // executor reported that the session is gone): the run ends failed with
 // errorCode, the task forgets the session and the round gets a new pending

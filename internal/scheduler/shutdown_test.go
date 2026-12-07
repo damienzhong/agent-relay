@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/executor"
 	"agentrelay/internal/task"
 )
 
@@ -54,6 +55,90 @@ func TestStopIntakeKeepsArrivalsForTheNextStart(t *testing.T) {
 	f.waitRound(running, task.RoundDone)
 	if got := f.count(`SELECT replay_count FROM round WHERE id=?`, running); got != 1 {
 		t.Errorf("replay_count %d, want 1", got)
+	}
+}
+
+// TestShutdownInterruptsAndTheNextStartReplays: the background's stop
+// cancels a running round, waits for its process, records the run
+// interrupted (not the owner's stop: the round is not ended) and shows
+// 后台停止了 on its card without the stop button; the next start replays
+// the round once and it finishes. A pending run nobody started stays
+// pending and starts at the next start too.
+func TestShutdownInterruptsAndTheNextStartReplays(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	codex := f.exec[task.Codex]
+	codex.then(hold(make(chan struct{})))
+	f.send(f.text(chatA, "/new 跑一个长任务"))
+	f.started(task.Codex)
+	running := f.lastRound(chatA)
+	f.waitRound(running, task.RoundRunning)
+	f.s.StopIntake()
+	f.send(f.text(chatA, "/new 停接单之后到的消息"))
+	late := f.lastRound(chatA)
+
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	if err := f.s.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if got := f.str(`SELECT state FROM run WHERE round_id=?`, running); got != "interrupted" {
+		t.Errorf("run of the running round %s, want interrupted", got)
+	}
+	if got := f.roundState(running); got != task.RoundRunning {
+		t.Errorf("round %s after Shutdown, want running (replayed at the next start)", got)
+	}
+	if got := f.str(`SELECT state FROM run WHERE round_id=?`, late); got != "pending" {
+		t.Errorf("run of the late round %s, want pending", got)
+	}
+	cards := f.rec.taskCards(running)
+	last := cards[len(cards)-1]
+	if last.State != CardRunning || last.Stop || len(last.Notes) == 0 || last.Notes[len(last.Notes)-1] != NoteRequeued {
+		t.Errorf("last card after Shutdown %+v, want running with note %s and no stop button", last, NoteRequeued)
+	}
+
+	f.s = f.newScheduler()
+	rec, err := f.s.Recover(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Requeued != 1 || rec.Reaped != 0 {
+		t.Errorf("recovery %+v, want 1 requeued and nothing to reap", rec)
+	}
+	for i := 0; i < 2; i++ {
+		f.started(task.Codex)
+	}
+	f.waitRound(running, task.RoundDone)
+	f.waitRound(late, task.RoundDone)
+	if got := f.count(`SELECT replay_count FROM round WHERE id=?`, running); got != 1 {
+		t.Errorf("replay_count %d, want 1", got)
+	}
+}
+
+// TestShutdownDeadline: when the executor does not give its process up
+// before the deadline, Shutdown returns the context's error and leaves the
+// run running, so the next start reaps it by PID and replays the round.
+func TestShutdownDeadline(t *testing.T) {
+	f := newFixture(t, "dingtalk", task.Kiro)
+	kiro := f.exec[task.Kiro]
+	stuck := make(chan struct{})
+	defer close(stuck)
+	kiro.then(func(l *live) executor.Result {
+		l.cb.OnOutput()
+		<-stuck // ignores cancellation, like a process that will not die
+		return executor.Result{Outcome: executor.Cancelled}
+	})
+	f.send(f.text(chatA, "/new 不肯停的任务"))
+	f.started(task.Kiro)
+	round := f.lastRound(chatA)
+	f.waitRound(round, task.RoundRunning)
+	f.s.StopIntake()
+	ctx, cancel := context.WithTimeout(f.ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := f.s.Shutdown(ctx); err == nil {
+		t.Fatal("Shutdown returned nil past its deadline")
+	}
+	if got := f.str(`SELECT state FROM run WHERE round_id=?`, round); got != "running" {
+		t.Errorf("run %s after a missed deadline, want running", got)
 	}
 }
 
