@@ -196,6 +196,7 @@ func (s *Service) setFlow(fn func(f *Flow)) error {
 			// the steps check again for this one.
 			delete(p.Records, stepInstall)
 			delete(p.Records, stepLogin)
+			delete(p.Records, stepRunCheck)
 		}
 	})
 }

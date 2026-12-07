@@ -365,3 +365,31 @@ func TestIDEPushTextSaysKiroOnly(t *testing.T) {
 		t.Fatalf("IDE 完成推送 text: %s", line)
 	}
 }
+
+// 试跑一次 for another executor does not show the previous one's pass (the
+// walkthrough's Codex step showed Kiro's items with ✓ 可以干活了, both
+// kinds 还没试跑, no 试跑一次 button and 继续 disabled).
+func TestRunCheckOfAnotherExecutorStartsOver(t *testing.T) {
+	f := newFixture(t)
+	f.login(Codex, true)
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	if s := f.step(stepRunCheck); !s.Done {
+		t.Fatalf("Kiro's run check: %+v", s.Result)
+	}
+	passed := *f.step(stepRunCheck).Result
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+		t.Fatalf("Codex has not run, the step shows done=%v %+v", s.Done, s.Result)
+	}
+	// A pass recorded before this fix (or for kinds since added) is not
+	// shown either.
+	if err := f.svc.record(stepRunCheck, passed); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+		t.Fatalf("a stale pass is shown: done=%v %+v", s.Done, s.Result)
+	}
+}
