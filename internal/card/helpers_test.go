@@ -130,7 +130,7 @@ func (f *fakeOut) SendText(_ context.Context, m im.TextMessage) (im.MessageRef, 
 	f.seq++
 	ref := im.MessageRef{Channel: f.ch, ID: fmt.Sprintf("%s-text-%d", f.ch, f.seq)}
 	f.mu.Unlock()
-	if err := f.record(call{op: "send_text", chatID: m.ChatID, replyTo: m.ReplyTo, text: m.Text, ref: ref}); err != nil {
+	if err := f.record(call{op: "send_text", chatID: m.ChatID, replyTo: m.ReplyTo, key: m.Key, text: m.Text, ref: ref}); err != nil {
 		return im.MessageRef{}, err
 	}
 	return ref, nil

@@ -319,10 +319,12 @@ func (n *Notifier) queueText(chat scheduler.Chat, replyTo, text string) {
 		lim = limit{runes: dingtalk.MaxCardRunes}
 	}
 	pages, _ := paginate(text, lim, lim)
+	keys := make([]string, len(pages))
 	for i := range pages {
 		pages[i] = n.screen(pages[i])
+		keys[i] = newKey()
 	}
-	n.texts = append(n.texts, &textJob{channel: chat.Channel, chatID: chat.ChatID, replyTo: replyTo, pages: pages,
+	n.texts = append(n.texts, &textJob{channel: chat.Channel, chatID: chat.ChatID, replyTo: replyTo, pages: pages, keys: keys,
 		first: n.clock.Now()})
 }
 
