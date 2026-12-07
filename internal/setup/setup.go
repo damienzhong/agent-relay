@@ -61,6 +61,9 @@ type Config struct {
 	Verifier RunVerifier
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
+	// Hooks writes the IDE completion push's hook files; nil turns the
+	// push on and off without files (tests).
+	Hooks HookFiles
 
 	// Locations are the official install locations per executor; nil uses
 	// DefaultLocations(Home).

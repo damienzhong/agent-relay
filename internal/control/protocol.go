@@ -116,8 +116,25 @@ type Status struct {
 	Executable string    `json:"executable"`
 	Lines      []Line    `json:"lines"`
 	Tasks      []Task    `json:"tasks"`
+	// Kept are the copies the last daily cleanup kept although they were
+	// idle for 7 days (doctor: 未清理的副本).
+	Kept []Kept `json:"kept,omitempty"`
+	// DevChat is the local simulated channel's address when the
+	// background runs with --dev, empty otherwise.
+	DevChat string `json:"dev_chat,omitempty"`
 	// Notes are redacted problems met while taking the snapshot.
 	Notes []string `json:"notes,omitempty"`
+}
+
+// Kept is a copy idle for 7 days that the daily cleanup did not remove.
+type Kept struct {
+	Number       int64     `json:"number"`
+	Kind         string    `json:"kind"` // git or plain
+	LastActivity time.Time `json:"last_activity"`
+	// Reason: busy (a round in progress or queued), undo_window (a
+	// put-back can still be undone), changes (git: uncommitted; plain: not
+	// put back), error.
+	Reason string `json:"reason"`
 }
 
 // Line is one configured line: a bound private chat and its executor.

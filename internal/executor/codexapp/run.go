@@ -308,6 +308,7 @@ func (r *run) startThread(ctx context.Context) (string, error) {
 	method := "thread/start"
 	params := map[string]any{
 		"cwd": r.l.copy, "approvalPolicy": "untrusted", "approvalsReviewer": "user",
+		"developerInstructions": executor.FileReturnInstructions,
 	}
 	if resume {
 		method = "thread/resume"
@@ -337,6 +338,7 @@ func (r *run) startThread(ctx context.Context) (string, error) {
 	r.mu.Lock()
 	r.threadID = ts.Thread.ID
 	r.mu.Unlock()
+	r.cb.OnSession(ts.Thread.ID)
 	return "", nil
 }
 

@@ -151,3 +151,32 @@ func (l ideLogin) Present() bool {
 }
 
 func (l ideLogin) Sync(ctx context.Context) (kiroauth.Result, error) { return l.s.Sync(ctx) }
+
+// HookFiles writes and removes the hook files of the IDE completion push
+// (R9.3; idesessions.Hooks, task 18): Plan lists them before 开启, Write
+// after the owner confirmed the list (also for a workspace added while the
+// push is on), Remove on 关闭 and when a workspace is removed.
+type HookFiles interface {
+	Plan(ctx context.Context, ids ...int64) ([]HookFile, error)
+	Write(ctx context.Context, ids ...int64) ([]HookFile, error)
+	Remove(ctx context.Context, ids ...int64) error
+}
+
+// HookFile is one workspace's hook file.
+type HookFile struct {
+	WorkspaceID int64  `json:"workspace_id"`
+	Workspace   string `json:"workspace"`         // its name
+	File        string `json:"file"`              // <folder>/.kiro/hooks/agentrelay-ide-done.json
+	Exclude     string `json:"exclude,omitempty"` // git: <folder>/.git/info/exclude gets one line
+	// State: new (would be written), ours (AgentRelay's file is there),
+	// conflict (another file has the name; it is left alone and the folder
+	// gets no push).
+	State string `json:"state"`
+}
+
+// Hook file states.
+const (
+	HookNew      = "new"
+	HookOurs     = "ours"
+	HookConflict = "conflict"
+)

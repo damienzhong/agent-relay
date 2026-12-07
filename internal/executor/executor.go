@@ -20,6 +20,13 @@ import (
 // ID identifies an executor, for example "kiro" or "codex".
 type ID string
 
+// FileReturnInstructions tells the model how to send the owner an image or
+// a file (design「附件」): both executors put it in what the model reads
+// before every turn, Kiro in the agent configuration's prompt and Codex in
+// the thread's developerInstructions. internal/attachments takes those
+// lines out of the final reply, checks the paths and sends the files.
+const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是副本或收件目录里的文件"
+
 // WorkspaceKind is the kind of the task's workspace (workspace.kind).
 type WorkspaceKind string
 
@@ -136,6 +143,19 @@ type Callbacks struct {
 	// the run. "Ask first" returns at once: Decline, Paused and the message
 	// that asks the model to end the turn.
 	Judge func(ctx context.Context, req ActionRequest) Judgement
+	// Session is called as soon as the executor knows the session the run
+	// works in (Codex: thread/start or thread/resume answered; Kiro: the
+	// first stream-json event naming it), so that a restart can resume it
+	// although the process never finished (design「重启恢复」: 用原会话续接),
+	// and a Codex thread is never left without AgentRelay knowing it.
+	Session func(id string)
+}
+
+// OnSession calls Session if set and id is not empty.
+func (c Callbacks) OnSession(id string) {
+	if c.Session != nil && id != "" {
+		c.Session(id)
+	}
 }
 
 // OnStarted calls Started if set.

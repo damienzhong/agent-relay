@@ -75,6 +75,27 @@ func (n *Notifier) Run(ctx context.Context) error {
 	}
 }
 
+// Drain waits until Run has applied every intent and no delivery is in
+// flight or waiting for the clock, or until ctx ends: the background's stop
+// calls it after the scheduler's Shutdown and before the channels close,
+// so the last card updates (后台停止了) still go out. What is left is resumed
+// by the next Run.
+func (n *Notifier) Drain(ctx context.Context) error {
+	for {
+		n.mu.Lock()
+		quiet := n.idle && len(n.queue) == 0 && n.inflight == 0 && n.next.IsZero()
+		n.mu.Unlock()
+		if quiet {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // settled reports whether Run has nothing to do before the clock moves or
 // a new intent arrives: tests wait for it.
 func (n *Notifier) settled() bool {

@@ -45,6 +45,21 @@ func (s *Store) SetSession(ctx context.Context, taskID int64, sessionID string) 
 // stop reason when a stop was requested. The task's next queued round is
 // promoted in the same transaction. ErrConflict when the run is not pending.
 func (s *Store) FailPending(ctx context.Context, runID int64, errorCode string) (Finished, error) {
+	return s.endPending(ctx, runID, errorCode, RoundNotDone)
+}
+
+// OwnerPending ends a pending run whose executor found, in its checks
+// before starting a process, something the owner has to fix on the Mac
+// (login expired, CLI version not verified, hook self-check or config
+// check failed, dependency missing): the run is failed with errorCode and
+// its round ends needs_owner, or with the stop reason when a stop was
+// requested. Pause the line first: the next queued round is promoted only
+// on an active line. ErrConflict when the run is not pending.
+func (s *Store) OwnerPending(ctx context.Context, runID int64, errorCode string) (Finished, error) {
+	return s.endPending(ctx, runID, errorCode, RoundNeedsOwner)
+}
+
+func (s *Store) endPending(ctx context.Context, runID int64, errorCode, roundState string) (Finished, error) {
 	var out Finished
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		now := s.nowMs()
@@ -66,14 +81,46 @@ func (s *Store) FailPending(ctx context.Context, runID int64, errorCode string) 
 		if err := touch(ctx, tx, taskID, now); err != nil {
 			return err
 		}
-		out.RoundState, out.RoundReason = RoundNotDone, ReasonFailed
+		out.RoundState = roundState
+		if roundState == RoundNotDone {
+			out.RoundReason = ReasonFailed
+		}
 		if stopReason.Valid {
-			out.RoundReason = stopReason.String
+			out.RoundState, out.RoundReason = RoundNotDone, stopReason.String
 		}
 		out.Next, err = endRound(ctx, tx, out.RoundID, out.RoundState, out.RoundReason, now)
 		return err
 	})
 	return out, err
+}
+
+// InterruptRun records a running run whose process the background reaped
+// while stopping (design「macOS 分发及启动」: 后台停止不是本人的「停止」) as
+// interrupted and leaves its round as it is: the next Recover finds the
+// round without a live run and replays it once (R7.2), the same way as
+// after a crash. The round's clock stops at the last output. It reports
+// whether the run was still running.
+func (s *Store) InterruptRun(ctx context.Context, runID int64) (bool, error) {
+	var changed bool
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		now := s.nowMs()
+		var roundID int64
+		err := tx.QueryRowContext(ctx, `SELECT round_id FROM run WHERE id=? AND state='running'`, runID).Scan(&roundID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE run SET state='interrupted', ended_at=? WHERE id=? AND state='running'`, now, runID)
+		if err := affectedOne(res, err); err != nil {
+			return err
+		}
+		changed = true
+		_, err = tx.ExecContext(ctx, `UPDATE round SET last_output_at=NULL WHERE id=?`, roundID)
+		return err
+	})
+	return changed, err
 }
 
 // RetryFresh is the fallback when a run could not resume its session (the

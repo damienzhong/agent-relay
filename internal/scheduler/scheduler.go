@@ -65,6 +65,13 @@ type SessionPrompts interface {
 	Prompt(ctx context.Context, info task.RunInfo, copyPath, prompt string) (string, []string)
 }
 
+// CopyCleaner is implemented by a Sessions that keeps something per task
+// copy outside it (task 18: the Codex fork of an imported thread). The
+// daily cleanup calls CopyCleaned after it removed a task's copy.
+type CopyCleaner interface {
+	CopyCleaned(ctx context.Context, taskID int64) error
+}
+
 // Attachments receives the owner's files and sends the files the AI's
 // final reply names (*attachments.Service, design「附件」).
 type Attachments interface {
@@ -133,6 +140,7 @@ type Scheduler struct {
 
 	mu          sync.Mutex
 	closed      bool
+	stopping    bool                // StopIntake: nothing starts, what arrives stays pending
 	runs        map[int64]*runState // runs being executed, by run ID
 	rounds      map[int64]*roundMem // what cards show, by round ID
 	waiters     map[int64]chan struct{}
@@ -180,6 +188,18 @@ func (s *Scheduler) Close() {
 	s.mu.Unlock()
 	s.cancel()
 	s.wg.Wait()
+}
+
+// StopIntake is the first step of stopping the background (design「macOS
+// 分发及启动」: stop 先停止接单): from now on no run starts. Handle still
+// records what arrives, so a new round's run stays pending, and so do a
+// Kiro continuation and a promoted queued round; the next start's Recover
+// starts them. Runs already executing go on until Close. It returns at
+// once.
+func (s *Scheduler) StopIntake() {
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
 }
 
 func (s *Scheduler) isClosed() bool {

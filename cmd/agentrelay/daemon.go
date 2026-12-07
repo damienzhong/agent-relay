@@ -105,11 +105,18 @@ func (c *cli) call(dir string, req control.Request) (control.Reply, error) {
 
 // cmdServe is the background itself, as launchd starts it.
 func (c *cli) cmdServe(args []string) int {
-	var foreground bool
+	var foreground, dev bool
+	var devAddr string
 	dir, ok := c.flags("serve", args, func(fs *flag.FlagSet) {
 		fs.BoolVar(&foreground, "foreground", false, "日志写到 stderr，不写日志文件（开发和测试用，不经 launchd）")
+		fs.BoolVar(&dev, "dev", false, "用本机模拟渠道（devchat）代替真实渠道，并由它代答选文件夹等窗口请求；只能和 --foreground 一起用")
+		fs.StringVar(&devAddr, "dev-addr", "", "模拟渠道的监听地址，默认 127.0.0.1 上系统分配的端口")
 	})
 	if !ok {
+		return 2
+	}
+	if (dev || devAddr != "") && !foreground {
+		c.errorf("--dev 只能和 --foreground 一起用：模拟渠道只给开发和走查用，不随 launchd 启动。\n")
 		return 2
 	}
 	logger := log.New(c.stderr, "", log.LstdFlags)
@@ -124,7 +131,8 @@ func (c *cli) cmdServe(args []string) int {
 	}
 	ctx, stop := c.signals()
 	defer stop()
-	err := c.serve(ctx, app.Options{DataDir: dir, Version: version, Log: logger})
+	build := app.Assembly{Dev: dev, DevAddr: devAddr}
+	err := c.serve(ctx, app.Options{DataDir: dir, Version: version, Log: logger, Build: build.Build})
 	var already *app.AlreadyRunningError
 	switch {
 	case errors.As(err, &already):
@@ -342,6 +350,9 @@ func (c *cli) cmdStatus(args []string) int {
 	c.printf("后台：%s（pid %d，版本 %s，已运行 %s）\n", name(stateNames, st.State), st.PID, st.Version, time.Since(st.StartedAt).Round(time.Second))
 	c.printf("数据目录：%s\n", st.DataDir)
 	c.printf("程序：%s\n", st.Executable)
+	if st.DevChat != "" {
+		c.printf("模拟渠道：%s（serve --dev，真实的 Lark 和钉钉没有连接）\n", st.DevChat)
+	}
 	if len(st.Lines) == 0 {
 		c.printf("线路：还没有配置。双击 AgentRelay.app，或运行 agentrelay setup 开始配置。\n")
 	} else {

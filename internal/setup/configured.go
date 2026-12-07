@@ -10,18 +10,21 @@ import (
 // Configured is the 「已配置」 view (design: 工作区列表、接单开关、Kiro 的
 // 模型和 effort、通知私聊、三项可选功能).
 type Configured struct {
-	Lines      []LineView    `json:"lines"`
-	Workspaces []Workspace   `json:"workspaces"`
-	Folder     *FolderInfo   `json:"folder,omitempty"` // a picked folder waiting for 「添加」
-	Picking    bool          `json:"picking"`
-	Intake     string        `json:"intake"` // open or paused
-	Kiro       *ModelView    `json:"kiro,omitempty"`
-	NotifyChat int64         `json:"notify_chat"`
-	Features   Features      `json:"features"`
-	Missing    []MissingKind `json:"missing,omitempty"`
-	Channels   []ChannelOpt  `json:"add_channels,omitempty"`
-	Executors  []readiness   `json:"executors"`
-	Busy       bool          `json:"-"`
+	Lines      []LineView  `json:"lines"`
+	Workspaces []Workspace `json:"workspaces"`
+	Folder     *FolderInfo `json:"folder,omitempty"` // a picked folder waiting for 「添加」
+	Picking    bool        `json:"picking"`
+	Intake     string      `json:"intake"` // open or paused
+	Kiro       *ModelView  `json:"kiro,omitempty"`
+	NotifyChat int64       `json:"notify_chat"`
+	Features   Features    `json:"features"`
+	// Hooks are the IDE completion push's hook files, one per workspace:
+	// listed before 开启, and while it is on for workspaces still to write.
+	Hooks     []HookFile    `json:"hooks,omitempty"`
+	Missing   []MissingKind `json:"missing,omitempty"`
+	Channels  []ChannelOpt  `json:"add_channels,omitempty"`
+	Executors []readiness   `json:"executors"`
+	Busy      bool          `json:"-"`
 }
 
 // LineView is a line in the configured view.
@@ -169,6 +172,12 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 	st := s.Settings()
 	c.NotifyChat = st.NotifyBinding
 	c.Features = Features{IDEPush: st.IDEPush, DailyStatus: st.DailyStatus, LarkMenu: st.LarkMenu}
+	if s.cfg.Hooks != nil {
+		if c.Hooks, err = s.cfg.Hooks.Plan(ctx); err != nil {
+			s.logf("hook files: %v", err)
+			c.Hooks = nil
+		}
+	}
 	for _, id := range s.order {
 		if l, _ := s.effectiveFor(ctx, id); l == nil {
 			c.Channels = append(c.Channels, ChannelOpt{ID: id, Name: channelName(id)})
