@@ -20,10 +20,12 @@ package devchat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -77,6 +79,10 @@ type Config struct {
 	// system picks. Only loopback addresses are accepted.
 	Addr string
 	Now  func() time.Time
+	// StateFile keeps the simulated chats across restarts of the
+	// background (a platform keeps its messages): loaded by New, written
+	// by Close. Empty keeps them in memory only.
+	StateFile string
 	// Logf gets what devchat does: message IDs, kinds and the GUI
 	// requests it answers, never texts or file contents.
 	Logf func(format string, args ...any)
@@ -139,7 +145,77 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.gui = newGUI(s)
 	s.http = &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	if err := s.load(); err != nil {
+		ln.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// saved is the state file.
+type saved struct {
+	Seq      int64             `json:"seq"`
+	Messages []savedMessage    `json:"messages"`
+	Files    map[string][]byte `json:"files"`
+}
+
+type savedMessage struct {
+	Message
+	Key   string    `json:"key,omitempty"`
+	Event *im.Event `json:"event,omitempty"`
+}
+
+func (s *Server) load() error {
+	if s.cfg.StateFile == "" {
+		return nil
+	}
+	data, err := os.ReadFile(s.cfg.StateFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("devchat: state: %w", err)
+	}
+	var st saved
+	if err := json.Unmarshal(data, &st); err != nil {
+		return fmt.Errorf("devchat: state: %w", err)
+	}
+	s.seq = st.Seq
+	for _, sm := range st.Messages {
+		m := sm.Message
+		m.key, m.ev = sm.Key, sm.Event
+		s.messages = append(s.messages, &m)
+		s.byID[m.ID] = &m
+		if m.key != "" {
+			s.byKey[string(m.Channel)+"/"+m.key] = &m
+		}
+	}
+	for k, v := range st.Files {
+		s.files[k] = v
+	}
+	return nil
+}
+
+func (s *Server) save() {
+	if s.cfg.StateFile == "" {
+		return
+	}
+	s.mu.Lock()
+	st := saved{Seq: s.seq, Files: s.files}
+	for _, m := range s.messages {
+		st.Messages = append(st.Messages, savedMessage{Message: *m, Key: m.key, Event: m.ev})
+	}
+	data, err := json.Marshal(st)
+	s.mu.Unlock()
+	if err == nil {
+		tmp := s.cfg.StateFile + ".tmp"
+		if err = os.WriteFile(tmp, data, 0o600); err == nil {
+			err = os.Rename(tmp, s.cfg.StateFile)
+		}
+	}
+	if err != nil {
+		s.logf("devchat: state not saved: %v", err)
+	}
 }
 
 // SetCards gives the Server the card renderer once it is built.
@@ -189,6 +265,7 @@ func (s *Server) Close() {
 		defer cancel()
 		_ = s.http.Shutdown(ctx)
 		_ = s.ln.Close()
+		s.save()
 	})
 }
 

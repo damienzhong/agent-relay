@@ -171,7 +171,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 
 	if a.Dev {
-		if sys.Dev, err = devchat.New(devchat.Config{DB: d.DB, Cards: sys.Notifier, Addr: a.DevAddr, Logf: logf}); err != nil {
+		if sys.Dev, err = devchat.New(devchat.Config{DB: d.DB, Cards: sys.Notifier, Addr: a.DevAddr,
+			StateFile: filepath.Join(appData, "devchat.json"), Logf: logf}); err != nil {
 			return nil, err
 		}
 		sys.closers = append(sys.closers, sys.Dev.Close)
