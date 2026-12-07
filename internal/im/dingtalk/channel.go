@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/open-dingtalk/dingtalk-stream-sdk-go/logger"
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/utils"
 
 	"agentrelay/internal/im"
@@ -97,15 +96,13 @@ type sentCard struct {
 	at  time.Time
 }
 
-// New returns a Channel. The SDK's logger is replaced by one that drops
-// everything: its debug lines carry raw frames (with sessionWebhook) and
-// the endpoint request (with the Client Secret). This package logs states
-// and codes itself.
+// New returns a Channel. The SDK's process-wide logger is replaced, once,
+// by one that drops every line (sdklog.go).
 func New(cfg Config) (*Channel, error) {
 	if cfg.DB == nil {
 		return nil, errors.New("dingtalk: DB is required")
 	}
-	logger.SetLogger(quietLogger{})
+	quietSDK()
 	c := &Channel{cfg: cfg, base: cfg.BaseURL, oapi: cfg.OAPIURL, hc: cfg.HTTPClient, now: cfg.Now,
 		hooks: map[int]Hook{}, conns: map[string]*conn{}, held: map[string]string{}, secrets: map[string]string{},
 		clients: map[string]*apiClient{}, sent: map[string]sentCard{}, kick: make(chan struct{}, 1)}

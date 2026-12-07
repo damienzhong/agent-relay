@@ -95,9 +95,10 @@ type fixture struct {
 	log   *logs
 	ch    *Channel
 
-	mu         sync.Mutex
-	events     []im.Event
-	reconnects int
+	mu          sync.Mutex
+	events      []im.Event
+	reconnects  int
+	onReconnect func()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -119,7 +120,11 @@ func newFixture(t *testing.T) *fixture {
 		Reconnected: func() {
 			f.mu.Lock()
 			f.reconnects++
+			h := f.onReconnect
 			f.mu.Unlock()
+			if h != nil {
+				h()
+			}
 		}})
 	if err != nil {
 		t.Fatal(err)

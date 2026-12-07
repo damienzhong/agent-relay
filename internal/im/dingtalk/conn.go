@@ -85,6 +85,7 @@ type conn struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	kick   chan struct{} // the platform asked to reconnect
+	turn   chan struct{} // one frame at a time until its acknowledgement is written (sdklog.go)
 	tm     timing
 
 	mu      sync.Mutex
@@ -104,8 +105,8 @@ type timing struct {
 func (c *Channel) startConn(app, secret string) *conn {
 	ctx, cancel := context.WithCancel(c.ctx)
 	cn := &conn{ch: c, app: app, secret: secret, ctx: ctx, cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1),
-		status: ConnStatus{State: StateConnecting, Since: c.now()},
-		tm:     timing{retryFirst, retryMax, startTimeout, idleCheck, idleNoPing, idleMin, closeGrace}}
+		turn: make(chan struct{}, 1), status: ConnStatus{State: StateConnecting, Since: c.now()},
+		tm: timing{retryFirst, retryMax, startTimeout, idleCheck, idleNoPing, idleMin, closeGrace}}
 	go cn.run()
 	return cn
 }
@@ -155,7 +156,7 @@ func (cn *conn) run() {
 	var cur *client.StreamClient
 	defer func() {
 		if cur != nil {
-			cur.Close()
+			cn.closeClient(cur)
 		}
 	}()
 	wait := cn.tm.retryFirst
@@ -167,14 +168,14 @@ func (cn *conn) run() {
 		cancel()
 		if cn.ctx.Err() != nil {
 			if err == nil {
-				next.Close()
+				cn.closeClient(next)
 			}
 			cn.set(StateNone, "")
 			return
 		}
 		if err != nil {
 			if old := cur; old != nil {
-				time.AfterFunc(cn.tm.grace, old.Close) // the previous connection is gone or going
+				time.AfterFunc(cn.tm.grace, func() { cn.closeClient(old) }) // the previous connection is gone or going
 				cur = nil
 			}
 			code := startCode(err)
@@ -197,7 +198,7 @@ func (cn *conn) run() {
 			continue
 		}
 		if old := cur; old != nil {
-			time.AfterFunc(cn.tm.grace, old.Close)
+			time.AfterFunc(cn.tm.grace, func() { cn.closeClient(old) })
 		}
 		cur, wait = next, cn.tm.retryFirst
 		cn.fresh()
@@ -279,6 +280,7 @@ func (cn *conn) silent() bool {
 
 // onPing answers the platform's health check with its opaque data.
 func (cn *conn) onPing(_ context.Context, df *payload.DataFrame) (*payload.DataFrameResponse, error) {
+	cn.take(df.GetMessageId())
 	cn.frame(true)
 	pong := payload.NewDataFrameAckPong(df.GetMessageId())
 	pong.Data = df.Data
@@ -287,7 +289,8 @@ func (cn *conn) onPing(_ context.Context, df *payload.DataFrame) (*payload.DataF
 
 // onDisconnect: the platform rebalances and closes this connection about
 // 10 seconds later; the next one is made now, before this one is closed.
-func (cn *conn) onDisconnect(context.Context, *payload.DataFrame) (*payload.DataFrameResponse, error) {
+func (cn *conn) onDisconnect(_ context.Context, df *payload.DataFrame) (*payload.DataFrameResponse, error) {
+	cn.take(df.GetMessageId())
 	cn.frame(false)
 	select {
 	case cn.kick <- struct{}{}:
@@ -302,6 +305,7 @@ const botAck = `{"response":null}`
 
 // onMessage takes a bot message (topic /v1.0/im/bot/messages/get).
 func (cn *conn) onMessage(ctx context.Context, df *payload.DataFrame) (*payload.DataFrameResponse, error) {
+	cn.take(df.GetMessageId())
 	cn.frame(false)
 	if err := cn.ch.deliver(ctx, ParseMessage(cn.app, []byte(df.Data))); err != nil {
 		return nil, err
