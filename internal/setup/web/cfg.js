@@ -40,7 +40,12 @@
 <input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
 ${w.detected === "git" ? btn(w.treat_as_plain ? "按 git 仓库处理" : "按普通文件夹处理", { action: "workspace", args: { op: "plain", id: String(w.id), plain: w.treat_as_plain ? "0" : "1" } }) : ""}
 ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>`).join("");
-    if (c.folder) h += W.folderCard(c.folder, "cfg");
+    if (c.folder) {
+      h += W.folderCard(c.folder, "cfg");
+      const failed = ((c.folder.result || {}).items || []).some((i) => i.status === "fail");
+      if (failed) h += itemsHTML(c.folder.result);
+      if (failed || c.folder.duplicate) h += `<div class="row"><button class="b" data-a="cfgpick">换一个</button><button class="b link" data-a="cfgcancel">取消</button></div>`;
+    }
     return h + `<div class="small muted">移除只是不再接这个文件夹的任务，已有的副本和分支都保留；它的任务不能再放回或接着做。</div></div>`;
   }
 

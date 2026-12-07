@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -275,5 +276,37 @@ func TestFailedRealRunKeepsStepOpen(t *testing.T) {
 	}
 	if blk := findStep(v, stepTest).Block; blk == "" {
 		t.Fatal("「试一下」 must wait for a passed real run")
+	}
+}
+
+// A folder that does not pass, picked in the configured view, comes with
+// the reason and what to do, as on 「选文件夹」 (the walkthrough found the
+// card without a reason and without a button to cancel it).
+func TestConfiguredFolderFailureSaysWhy(t *testing.T) {
+	f := newFixture(t)
+	f.walkToWorkspace()
+	f.finishWizard()
+	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	locked := filepath.Join(f.root, "locked")
+	mustDir(t, locked)
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	f.gui.set(func(g *fakeGUI) { g.folder = locked })
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
+	v := f.settled()
+	if v.Mode != "configured" || v.Configured.Folder == nil {
+		t.Fatalf("no pending folder: %+v", v.Configured)
+	}
+	var failed *Item
+	for i, it := range v.Configured.Folder.Result.Items {
+		if it.Status == Fail {
+			failed = &v.Configured.Folder.Result.Items[i]
+			break
+		}
+	}
+	if failed == nil || failed.Code != "folder_not_writable" || failed.Fix == nil || failed.Fix.Text == "" {
+		t.Fatalf("the failure should say why and what to do: %+v", v.Configured.Folder.Result.Items)
 	}
 }

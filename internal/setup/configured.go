@@ -165,7 +165,11 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 		return nil, err
 	}
 	s.mu.Lock()
-	c.Folder = s.folder
+	if s.folder != nil {
+		f := *s.folder
+		f.Result = withFixes(f.Result, "") // the reason and what to do, as on 「选文件夹」
+		c.Folder = &f
+	}
 	s.mu.Unlock()
 	c.Picking = s.isRunning(stepPick)
 	c.Busy = c.Busy || c.Picking
