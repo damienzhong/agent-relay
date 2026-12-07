@@ -305,6 +305,9 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 			return
 		}
 		res = executor.Result{Outcome: executor.Failed, ErrorCode: ErrStartFailed}
+	} else if !rs.isClaimed() {
+		s.notStarted(ctx, rs, res)
+		return
 	}
 	unlock := s.lockTask(info.Task.ID)
 	defer unlock()
@@ -380,6 +383,46 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 	}
 	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{reply: res.Reply, test: res.Test, errorCode: in.ErrorCode,
 		reason: reason, notes: notes})
+	s.startRun(f.Next.RunID)
+}
+
+// notStarted records a run whose executor answered with a Result without
+// starting a process. Both executors do so when a check before the start
+// fails: with NeedsOwner (design「需要你回到电脑前」: login expired, CLI
+// version not verified, hook self-check or config check failed, dependency
+// missing) the line pauses and the round ends needs_owner, so its queue
+// waits for the owner (R4.3); otherwise (a refused copy, a cancellation
+// before the start) the round ends not_done(failed) with the code.
+func (s *Scheduler) notStarted(ctx context.Context, rs *runState, res executor.Result) {
+	code := res.ErrorCode
+	if code == "" {
+		code = ErrStartFailed
+	}
+	if res.NeedsOwner == "" {
+		s.failPending(ctx, rs, code)
+		return
+	}
+	info := rs.info
+	unlock := s.lockTask(info.Task.ID)
+	defer unlock()
+	if line, err := s.store.LineOf(ctx, info.Task.BindingID); err == nil && line != 0 {
+		if _, err := s.store.PauseLine(ctx, line, string(res.NeedsOwner)); err != nil {
+			s.logf("scheduler: pause line %d: %v", line, err)
+		}
+	}
+	f, err := s.store.OwnerPending(ctx, rs.id, code)
+	if errors.Is(err, task.ErrConflict) {
+		return // stopped meanwhile: the stop ended the round
+	}
+	if err != nil {
+		s.logf("scheduler: run %d needs the owner: %v", rs.id, err)
+		return
+	}
+	reason := string(res.NeedsOwner)
+	if f.RoundState != task.RoundNeedsOwner {
+		reason = f.RoundReason
+	}
+	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{errorCode: code, reason: reason})
 	s.startRun(f.Next.RunID)
 }
 

@@ -196,6 +196,9 @@ type fakeExec struct {
 	mu     sync.Mutex
 	queue  []play
 	reqs   []executor.Request
+	// refuse are results returned before a process starts, in order, as
+	// the executors' checks before the start do.
+	refuse []executor.Result
 }
 
 func newFakeExec(id executor.ID) *fakeExec {
@@ -219,6 +222,12 @@ func (f *fakeExec) requests() []executor.Request {
 func (f *fakeExec) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
+	if len(f.refuse) > 0 {
+		r := f.refuse[0]
+		f.refuse = f.refuse[1:]
+		f.mu.Unlock()
+		return r, nil
+	}
 	var p play
 	if len(f.queue) > 0 {
 		p, f.queue = f.queue[0], f.queue[1:]
