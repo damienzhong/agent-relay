@@ -99,7 +99,9 @@ func (s *Service) viewRules() StepView {
 	v := s.base(stepRules, StageWS)
 	v.Done = s.acked(stepRules)
 	v.Data = map[string]any{"acked": v.Done}
-	return finish(v)
+	v = finish(v)
+	v.CanNext = true // the page enables 「授权这个文件夹」 once 「我知道了」 is ticked; the button records it
+	return v
 }
 
 func kindLabel(kind string) string {
