@@ -297,6 +297,11 @@ func (s *Service) flowAction(ctx context.Context, a ActionRequest) error {
 }
 
 func (s *Service) settings(ctx context.Context, args map[string]string) error {
+	if v, ok := args["ide_push"]; ok && v == "1" && s.cfg.Hooks != nil {
+		if err := s.writeHooks(ctx, args["confirm_hooks"] == "1"); err != nil {
+			return err
+		}
+	}
 	if v, ok := args["intake"]; ok {
 		if v != "open" && v != "paused" {
 			return ErrWorkspace{"接单开关只有开和关"}
@@ -354,7 +359,42 @@ func (s *Service) settings(ctx context.Context, args map[string]string) error {
 	if bad {
 		return ErrWorkspace{"没有这个私聊"}
 	}
+	if err == nil && args["ide_push"] == "0" && s.cfg.Hooks != nil {
+		// 关闭: only what AgentRelay wrote goes.
+		if rerr := s.cfg.Hooks.Remove(ctx); rerr != nil {
+			s.logf("remove hook files: %v", rerr)
+			return ErrWorkspace{"IDE 完成推送已关闭，但有钩子文件没删掉，再点一次关闭试试"}
+		}
+	}
 	return err
+}
+
+// writeHooks writes the hook file of every workspace the plan lists, except
+// those where another file has the name. design: 开启前引导页列出要写的每个
+// 文件夹和文件，本人确认后才写 — without confirmed it refuses when there is a
+// file to write.
+func (s *Service) writeHooks(ctx context.Context, confirmed bool) error {
+	plans, err := s.cfg.Hooks.Plan(ctx)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for _, p := range plans {
+		if p.State != HookConflict {
+			ids = append(ids, p.WorkspaceID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if !confirmed {
+		return ErrWorkspace{"先看一下要写入的文件，再点「确认写入并开启」"}
+	}
+	if _, err := s.cfg.Hooks.Write(ctx, ids...); err != nil {
+		s.logf("write hook files: %v", err)
+		return ErrWorkspace{"钩子文件没写成功，IDE 完成推送没有开启"}
+	}
+	return nil
 }
 
 func (s *Service) workspaceAction(ctx context.Context, args map[string]string) error {

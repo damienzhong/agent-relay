@@ -426,7 +426,15 @@ func (s *Service) RenameWorkspace(ctx context.Context, id int64, name string) er
 // RemoveWorkspace marks a workspace removed; copies and branches stay, and
 // its tasks can no longer continue or put back (task.Store.RemoveWorkspace).
 func (s *Service) RemoveWorkspace(ctx context.Context, id int64) error {
-	return s.tasks.RemoveWorkspace(ctx, id)
+	if err := s.tasks.RemoveWorkspace(ctx, id); err != nil {
+		return err
+	}
+	if s.cfg.Hooks != nil {
+		if err := s.cfg.Hooks.Remove(ctx, id); err != nil {
+			s.logf("remove hook file of workspace %d: %v", id, err)
+		}
+	}
+	return nil
 }
 
 // SetTreatAsPlain switches a git workspace between git and 「按普通文件夹
