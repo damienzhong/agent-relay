@@ -22,6 +22,7 @@ func TestTextPagesKeepTheirKeyAcrossRetries(t *testing.T) {
 		return nil
 	}
 	f.n.Text(chatFor(1), "", strings.Repeat("恢复在线：中断了 6 分钟，重新入队 1 轮。\n", 400))
+	f.settle() // Text returns at once: let Run arm its timer before the clock moves
 	f.advance(30*time.Second, 250*time.Millisecond)
 	byText := map[string]map[string]bool{}
 	pages := 0
