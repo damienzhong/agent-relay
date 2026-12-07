@@ -58,11 +58,20 @@ func (s *Service) Check(key string) error {
 	if !ok {
 		return ErrWorkspace{"这一步没有检查"}
 	}
+	ex := s.flow().Executor
+	cli := s.bestCLI(ex)
 	s.goCheck(key, func(ctx context.Context) {
 		prev, had := s.lastResult(key)
 		r := fn(ctx)
 		r.At = s.nowMs()
-		if err := s.record(key, r); err != nil {
+		record := s.record
+		switch {
+		case key == stepLogin:
+			record = func(key string, r Result) error { return s.recordForCLI(key, ex, cli, r) }
+		case executorStep(key):
+			record = func(key string, r Result) error { return s.recordFor(key, ex, r) }
+		}
+		if err := record(key, r); err != nil {
 			s.logf("record %s: %v", key, err)
 		}
 		if had && prev.Waiting() && !r.same(prev) {
@@ -149,12 +158,13 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 	case stepInstall:
 		switch a.Value {
 		case "install":
+			ex := s.flow().Executor
 			s.goCheck(stepInstall, func(ctx context.Context) {
 				s.installing.Store(true)
 				defer s.installing.Store(false)
 				r := s.install(ctx)
 				r.At = s.nowMs()
-				_ = s.record(stepInstall, r)
+				_ = s.recordFor(stepInstall, ex, r)
 			})
 			return nil
 		case "pick":
@@ -195,7 +205,12 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		case "yes":
 			return s.confirmBinding(ctx, channel)
 		case "no":
-			return s.chans[channel].Reject(ctx)
+			if err := s.chans[channel].Reject(ctx); err != nil {
+				return err
+			}
+			// The rejected code's results are gone with it: the step waits
+			// for the new code (watchPhone checks it again).
+			return s.forget(a.Step)
 		}
 		return s.chans[channel].Act(ctx, id, a.Value)
 	}
@@ -216,11 +231,21 @@ func (s *Service) pickExecutable(ctx context.Context) error {
 			if p.Chosen == nil {
 				p.Chosen = map[string]string{}
 			}
+			if p.Chosen[ex] != path && p.Flow.Executor == ex {
+				// The login result was the other program's; the step
+				// checks again for this one.
+				delete(p.Records, stepLogin)
+			}
 			p.Chosen[ex] = path
 		})
 		r := s.checkInstall(ctx)
 		r.At = s.nowMs()
-		_ = s.record(stepInstall, r)
+		_ = s.recordFor(stepInstall, ex, r)
+		if ex == s.flow().Executor {
+			// A login check that ran on the program found before is gone
+			// with it (recordForCLI drops one that ends after this).
+			_ = s.forget(stepLogin)
+		}
 	})
 	return nil
 }

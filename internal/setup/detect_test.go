@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -95,7 +96,8 @@ func TestLoginRunsOnPseudoTerminal(t *testing.T) {
 	}
 	f.wait()
 	s := f.step(stepLogin)
-	if !s.Done || !s.Result.Passed() || !strings.Contains(s.Result.Note, "tester@example.invalid") {
+	// The note says how it is logged in, not the CLI's own line.
+	if !s.Done || !s.Result.Passed() || s.Result.Note != "已登录" {
 		t.Fatalf("after login: done=%v %+v", s.Done, s.Result)
 	}
 }
@@ -262,5 +264,160 @@ func TestKiroIDELoginReuse(t *testing.T) {
 	f.do(ActionRequest{Action: "act", Step: stepLogin, Value: "ide_off"})
 	if f.svc.Settings().KiroIDELogin {
 		t.Fatal("turning the option off did not stick")
+	}
+}
+
+// The login check says how the CLI is logged in, in everyday words, and
+// never shows the CLI's own output (the company's sign-in address, part of
+// an API key, the email): R4.3. The walkthrough found kiro-cli whoami's
+// first line on the login step twice.
+func TestLoginNoteIsAnAccountKind(t *testing.T) {
+	for line, want := range map[string]string{
+		"Logged in with IAM Identity Center (https://d-0000000000.awsapps.com/start/)": "用公司账号（IAM Identity Center）登录",
+		"Logged in with Builder ID":                    "用 AWS Builder ID 登录",
+		"Logged in using ChatGPT":                      "用 ChatGPT 账号登录",
+		"Logged in using an API key - sk-proj-***ABCD": "用 API key 登录",
+		"Logged in as tester@example.invalid":          "已登录",
+	} {
+		if got := accountKind(line); got != want {
+			t.Errorf("%q: %q, want %q", line, got, want)
+		}
+	}
+	f := newFixture(t)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"),
+		`echo "Logged in as tester@example.invalid"`,
+		`echo "Logged in with IAM Identity Center (https://d-0000000000.awsapps.com/start/)"; echo "Email: tester@example.invalid"`, 1))
+	f.walkToWorkspace()
+	v := f.settled()
+	s := findStep(v, stepLogin)
+	if s.Result == nil || !s.Result.Passed() || s.Result.Note != "用公司账号（IAM Identity Center）登录" {
+		t.Fatalf("login step: %+v", s.Result)
+	}
+	b, _ := json.Marshal(v)
+	for _, raw := range []string{"awsapps", "tester@", "Logged in"} {
+		if strings.Contains(string(b), raw) {
+			t.Fatalf("the page state carries the CLI's output %q", raw)
+		}
+	}
+}
+
+// Without a download source 「一键安装」 is not offered, and nothing on the
+// install step sends the owner to it (the walkthrough found the how-to and
+// the fixes pointing at the missing button).
+func TestInstallTextsWithoutOneClick(t *testing.T) {
+	f := newFixture(t)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "9.9.9"))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "check", Step: stepInstall})
+	s := f.step(stepInstall)
+	b, _ := json.Marshal(s)
+	if s.Result == nil || s.Result.Passed() || strings.Contains(string(b), "一键安装") {
+		t.Fatalf("install step without a source: %s", b)
+	}
+	var fix *Fix
+	for _, it := range s.Result.Items {
+		if it.Status == Fail {
+			fix = it.Fix
+		}
+	}
+	if fix == nil || !strings.Contains(fix.Text, "3.8.2") || !strings.Contains(fix.Text, "选择可执行文件") {
+		t.Fatalf("the fix should name the verified version and the other way: %+v", fix)
+	}
+}
+
+// The install and login steps show the chosen executor's own results: after
+// Kiro was checked, choosing Codex (another line, or a change of mind)
+// checks Codex. The walkthrough found Codex's login step showing Kiro's
+// ✓ with no check button and 继续 disabled.
+func TestAIStepsCheckTheChosenExecutor(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "check", Step: stepInstall})
+	if s := f.step(stepLogin); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("Kiro login: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("Codex is not logged in, the login step shows %+v", s.Result)
+	}
+	s := f.step(stepInstall)
+	b, _ := json.Marshal(s.Result)
+	if strings.Contains(string(b), "Kiro") || strings.Contains(string(b), "kiro-cli") {
+		t.Fatalf("Codex's install step shows Kiro's result: %s", b)
+	}
+}
+
+// A check that ends after the owner chose another executor does not land
+// on the other executor's step (the walkthrough found Kiro's login result
+// on Codex's step after switching while Kiro's check still ran).
+func TestSlowCheckDoesNotLandOnTheOtherExecutor(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view() // starts Kiro's login check, which takes a second
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("Codex is not logged in, the login step shows %+v", s.Result)
+	}
+}
+
+// Picking another program for the same executor drops the login result of
+// the one found before (the walkthrough picked a kiro-cli that is not
+// logged in; the login step kept the other one's ✓, had no check button
+// and 继续 stayed disabled).
+func TestPickedExecutableChecksItsOwnLogin(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the found kiro-cli is logged in: %+v", s.Result)
+	}
+	other := filepath.Join(t.TempDir(), "kiro-cli")
+	writeScript(t, other, kiroScript(t.TempDir(), "3.8.2"))
+	f.gui.set(func(g *fakeGUI) { g.exe = other })
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "pick"})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
+	}
+}
+
+// A login check of the program found before that ends after the owner
+// picked another one does not land on the picked one's login step (the
+// walkthrough's slow whoami of the real kiro-cli showed ✓ for a picked
+// kiro-cli that is not logged in).
+func TestSlowLoginCheckDoesNotLandOnThePickedProgram(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view() // detects the found kiro-cli
+	f.wait()
+	f.view() // starts its login check, which takes a second
+	if !f.svc.isRunning(stepLogin) {
+		t.Fatal("no login check running")
+	}
+	other := filepath.Join(t.TempDir(), "kiro-cli")
+	writeScript(t, other, kiroScript(t.TempDir(), "3.8.2"))
+	f.gui.set(func(g *fakeGUI) { g.exe = other })
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "pick"})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
 	}
 }

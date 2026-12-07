@@ -232,7 +232,11 @@ func (s *Service) AnalyseFolder(ctx context.Context, picked string, treatAsPlain
 	res := func(upTo int, st Status, code string) Result {
 		return Result{At: s.nowMs(), Items: chain(folderLabels, upTo, st, code)}
 	}
-	if unix.Access(real, unix.R_OK|unix.W_OK|unix.X_OK) != nil {
+	if unix.Access(real, unix.R_OK|unix.X_OK) != nil {
+		f.Result = res(0, Fail, "folder_not_readable")
+		return f, nil
+	}
+	if unix.Access(real, unix.W_OK) != nil {
 		f.Result = res(0, Fail, "folder_not_writable")
 		return f, nil
 	}

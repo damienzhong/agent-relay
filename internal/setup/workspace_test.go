@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,6 +204,31 @@ func TestFolderChecksAndNames(t *testing.T) {
 	var lp string
 	if err := f.db.QueryRow(`SELECT login_path FROM workspace WHERE id=?`, ws[0].ID).Scan(&lp); err != nil || lp != f.bin+":/usr/bin:/bin" {
 		t.Fatalf("login PATH on the workspace: %q %v", lp, err)
+	}
+}
+
+// A folder the owner cannot open says so; a folder they can read but not
+// write says that (the walkthrough picked a chmod 000 folder and was told
+// it could not be written, which suggests a read-only disk).
+func TestUnreadableFolderSaysItCannotBeOpened(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	f := newFixture(t)
+	for mode, code := range map[os.FileMode]string{0o000: "folder_not_readable", 0o500: "folder_not_writable"} {
+		dir := f.plainFolder(fmt.Sprintf("locked-%o", mode))
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.svc.AnalyseFolder(context.Background(), dir, false)
+		os.Chmod(dir, 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fl := withFixes(info.Result, "").Failure()
+		if fl == nil || fl.Code != code || fl.Fix == nil || fl.Fix.Title == "" || fl.Fix.Text == "" {
+			t.Fatalf("mode %o: want %s with a reason and what to do, got %+v", mode, code, info.Result)
+		}
 	}
 }
 

@@ -117,6 +117,16 @@ func TestE2EControl(t *testing.T) {
 	if st.DevChat == "" {
 		t.Errorf("status does not say devchat is on")
 	}
+	// The intake switch is in the status (the walkthrough found status and
+	// doctor saying 可以接单 with intake paused).
+	if st.Intake != "open" {
+		t.Errorf("status intake %q, want open", st.Intake)
+	}
+	b.send("/pause")
+	if r, err := control.Call(ctx, app.ControlSocket(b.dir), control.Request{Op: control.OpStatus}); err != nil || r.Status.Intake != "paused" {
+		t.Errorf("status intake after /pause: %+v %v", r.Status.Intake, err)
+	}
+	b.send("/resume")
 	if _, err := control.Call(ctx, app.ControlSocket(b.dir), control.Request{Op: control.OpStop}); err != nil {
 		t.Fatal(err)
 	}

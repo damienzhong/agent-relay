@@ -51,7 +51,7 @@ func (s *Service) viewMove(ctx context.Context) StepView {
 	case st.InApplications:
 		v.Skipped = "AgentRelay 已经在「应用程序」里了。"
 	case skip && !st.Translocated:
-		v.Skipped = "你选了先不移。公司电脑上不移，可能被安全软件拦下；以后再双击打开这一页还可以移。"
+		v.Skipped = "你选了先不移。公司电脑上不移，可能被安全软件拦下。"
 	}
 	if !st.Translocated {
 		v.Actions = []Action{{ID: "skipmove", Label: "先不移，继续"}}

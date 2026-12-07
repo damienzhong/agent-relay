@@ -76,7 +76,7 @@ var builtin = map[string]Step{
 		Adv: "点按钮后由本机服务弹出 macOS 原生的选择面板，浏览器拿不到真实路径。文件夹是 git 仓库时，任务在它的 worktree 和 `ar/*` 分支上做；不是时，任务在 AgentRelay 数据目录里的副本上做，本人同意后再放回。检测 git 时不直接运行 `/usr/bin/git`（没装命令行开发者工具时它会弹出安装框）。"},
 	stepRules: {ID: stepRules, Title: "AI 能做什么", Heading: "看一眼 AI 能做什么", Widget: "rules", Next: "授权这个文件夹", Demo: "wsRule",
 		Why: "有的事 AI 直接做，有的会先在手机上问你，有的永远不做。",
-		How: []string{"看一下下面三类", "做完后，卡片上会列出改了哪些文件，你点「放回我的文件夹」才会改到你的文件",
+		How: []string{"看一下下面三类", "普通文件夹：做完后卡片列出改了哪些文件，你点「放回我的文件夹」才会改到你的文件；git 仓库：改动留在单独的分支上，你回到电脑合并",
 			"「先问你」的其他事，AI 会另发一张确认卡片，你点「同意」才做。30 分钟没回，就当不同意", "勾选「我知道了」，点「授权这个文件夹」"},
 		Adv: "按 R6.1 的分级执行。直接做：读文件；改任务副本里的文件；构建、测试、lint；按锁文件安装依赖；提交到任务分支。先问你：推送、开 PR；发布、部署、改服务器；删除数据或分支；新增依赖包；改副本以外的文件。不做：读写凭据位置；修改 AgentRelay 自身的配置和拦截规则；关闭沙箱或跳过审批。"},
 	stepRunCheck: {ID: stepRunCheck, Title: "试跑一次", Heading: "试跑一次", Widget: "runcheck", Check: "试跑一次", Demo: "aiTest",
@@ -90,7 +90,7 @@ var builtin = map[string]Step{
 		Adv: "验通走正式的接收路径：去重、核对绑定的本人后回复一张验证卡片，再原地更新一次。Lark 的卡片还要点一次「收到了」，证明按钮回调可用。只连上、只发出卡片都不算完成。"},
 	stepDone: {ID: stepDone, Title: "完成", Heading: "全部设好了", Widget: "done", Demo: "daily",
 		Why: "AgentRelay 会在后台一直运行。关掉这个页面、合上电脑盖再打开，都没关系。",
-		How: []string{"想让 AI 干新的活：直接发一句话", "想接着刚才的任务：长按那张卡片，回复你的补充", "想停下来：发「停止」", "忘了怎么用：发「帮助」"}},
+		How: []string{"想让 AI 干活：直接发一句话，之后发的消息默认接着这件事做", "想换一件新的事：发 /new，后面跟上要做的事", "想停下来：发「停止」", "忘了怎么用：发「帮助」"}},
 }
 
 // loginText are the per-executor texts of 「登录」.
@@ -114,7 +114,7 @@ var habitsText = map[string]string{
 var reasons = map[string]Fix{
 	"move_cancelled":         {Title: "没有移动", Text: "你在密码窗口点了「取消」。再点一次「帮我移过去」；没有管理员密码的话，点「先不移，继续」。"},
 	"move_no_permission":     {Title: "你的账号不能往「应用程序」里放东西", Text: "请管理员帮你把 AgentRelay 拖进「应用程序」，或者先不移。公司电脑上不移，可能被安全软件拦下。"},
-	"move_failed":            {Title: "没有移动成功", Text: "可以先不移，继续配置；以后在「已配置」页面再移。"},
+	"move_failed":            {Title: "没有移动成功", Text: "点「重新检查」再试一次；不行的话，点「先不移，继续」接着配置。公司电脑上不移，可能被安全软件拦下。"},
 	"move_required":          {Title: "必须先移过去", Text: "AgentRelay 正从 macOS 的临时位置运行，重启后后台和安全检查都会找不到它。请点「帮我移过去」。"},
 	"login_item_disabled":    {Title: "后台运行被关掉了", Text: "点「打开登录项设置」，在「允许在后台」里找到 AgentRelay，打开开关，再回来检查。", Button: "打开登录项设置", Action: "open_login_items"},
 	"login_item_missing":     {Title: "后台项目还没添加", Text: "退出 AgentRelay，再双击打开一次。"},
@@ -134,6 +134,7 @@ var reasons = map[string]Fix{
 	"ide_not_logged_in":      {Title: "Kiro IDE 没有登录", Text: "先在 Kiro IDE 里登录，或者改用浏览器登录。"},
 	"ide_unsupported":        {Title: "只支持用公司账号（IAM Identity Center）登录的 Kiro IDE", Text: "改用浏览器登录。"},
 	"ide_sync_failed":        {Title: "没能用上 Kiro IDE 的登录", Text: "改用浏览器登录。"},
+	"folder_not_readable":    {Title: "打不开这个文件夹", Text: "你的账号没有读这个文件夹的权限，可能是别人的文件夹。换一个文件夹，或者在 Finder 里给自己「读与写」权限后再选。"},
 	"folder_not_writable":    {Title: "这个文件夹不能写入", Text: "可能是只读的磁盘，或者别人的文件夹。换一个文件夹。"},
 	"folder_access_denied":   {Title: "后台运行时 macOS 拦下了访问", Text: "点「打开系统设置」，在「隐私与安全性 → 文件与文件夹」里打开 AgentRelay 的开关，再回来检查。", Button: "打开系统设置", Action: "open_files_settings"},
 	"folder_too_large":       {Title: "这个文件夹太大了", Text: "普通文件夹最多 10 万个文件、5GB。换一个更小的文件夹。"},

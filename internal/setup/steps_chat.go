@@ -29,10 +29,15 @@ func (s *Service) viewChannel(ctx context.Context, channel string) ([]StepView, 
 		s.fill(&v, "")
 		if cs.Widget == WidgetBind {
 			v.Done = bound
-			if !bound {
-				if c, err := p.Candidate(ctx); err == nil && c != nil {
-					v.Data = map[string]any{"step": cs.Data, "candidate": c}
+			if bound {
+				// The code is used up; a fresh one the provider shows is
+				// not for sending.
+				v.Data = nil
+				if v.OK == "" {
+					v.OK = "已绑定本人。只有你发的消息会被处理。"
 				}
+			} else if c, err := p.Candidate(ctx); err == nil && c != nil {
+				v.Data = map[string]any{"step": cs.Data, "candidate": c}
 			}
 		}
 		out = append(out, finish(v))

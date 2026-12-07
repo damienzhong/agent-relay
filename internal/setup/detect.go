@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"agentrelay/internal/executor/codexapp"
@@ -211,11 +212,32 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 	if res.Exit != 0 {
 		return LoginStatus{Code: "not_logged_in"}
 	}
-	account := oneLine(res.Stdout, 120)
-	if account == "" {
-		account = oneLine(res.Stderr, 120)
+	line := oneLine(res.Stdout, 120)
+	if line == "" {
+		line = oneLine(res.Stderr, 120)
 	}
-	return LoginStatus{LoggedIn: true, Account: account}
+	return LoginStatus{LoggedIn: true, Account: accountKind(line)}
+}
+
+// accountKind says in everyday words how the CLI is logged in, from the
+// first line of kiro-cli whoami or codex login status. The line itself is
+// raw tool output (the company's sign-in address, part of an API key) and
+// never reaches the page (R4.3).
+func accountKind(line string) string {
+	l := strings.ToLower(line)
+	for _, k := range []struct{ word, text string }{
+		{"identity center", "用公司账号（IAM Identity Center）登录"},
+		{"builder id", "用 AWS Builder ID 登录"},
+		{"google", "用 Google 账号登录"},
+		{"github", "用 GitHub 账号登录"},
+		{"chatgpt", "用 ChatGPT 账号登录"},
+		{"api key", "用 API key 登录"},
+	} {
+		if strings.Contains(l, k.word) {
+			return k.text
+		}
+	}
+	return "已登录"
 }
 
 // readiness is an executor's state on 「选 AI 助手」.

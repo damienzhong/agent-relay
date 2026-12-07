@@ -38,18 +38,23 @@ func TestDoctorSetupChecks(t *testing.T) {
 			VALUES (1, 1, 1, 1, 'paused', 'dependency_missing', 1, 0)`,
 		`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
 			VALUES (1, 'notes', '` + here + `', 'plain', 'plain', '/x', 0), (2, 'old ` + token + `', '` + gone + `', 'plain', 'plain', '/x', 0)`,
+		`UPDATE intake_state SET state='paused', source='command', updated_at=1 WHERE id=1`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
 	db.Close()
+	if got := lineStateText("active", "paused"); got != "线路正常，接单已暂停" {
+		t.Errorf("an active line with intake paused reads %q", got)
+	}
 	if code := h.c.run("doctor", nil); code != 1 {
 		t.Errorf("doctor = %d, want 1", code)
 	}
 	out := h.out.String()
 	for _, want := range []string{
 		"✗ 线路 钉钉 → Codex：已暂停（依赖缺失）", "不要自己重装绕过",
+		"! 接单：已暂停", "发 /resume",
 		"✗ 执行器 Codex：", "找不到了",
 		"✓ 工作区 notes：" + here, "✗ 工作区 old [已隐藏]：" + gone + " 不在了",
 		"✓ 模拟渠道：没有启用",

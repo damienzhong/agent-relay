@@ -104,6 +104,7 @@ var noteTexts = map[string]string{
 	scheduler.NoteCopyNotCloned: "这次的副本是普通复制（不在同一个磁盘，或磁盘不支持克隆），会多占一些空间。",
 	scheduler.NoteCommitFailed:  "这一轮的改动没能提交到分支，还在副本里。",
 	scheduler.NotePushUnknown:   "推送结果不明，回到电脑看一下。",
+	scheduler.NotePushBehind:    "推送之后分支上又有了新的提交，远端还没有它们。要推上去，让 AI 再推送一次。",
 	scheduler.NoteRequeued:      "后台停止了，重启后接着做。",
 	scheduler.NoteReplyAgain:    "",
 }

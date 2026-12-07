@@ -319,6 +319,19 @@ var executorNames = map[string]string{"kiro": "Kiro", "codex": "Codex"}
 var lineStates = map[string]string{
 	"active": "可以接单", "paused": "已暂停", "draft": "配置中", "waiting_for_owner": "等你确认绑定", "verifying": "验通中",
 }
+
+// intakePausedText is the intake switch turned off (R10.1).
+const intakePausedText = "已暂停：新任务和接着做只回一句「已暂停接单」。在引导页「已配置」里打开接单开关，或在私聊里发 /resume 恢复"
+
+// lineStateText is a line's state; an active line does not take tasks
+// while the intake switch is off.
+func lineStateText(state, intake string) string {
+	if state == "active" && intake == "paused" {
+		return "线路正常，接单已暂停"
+	}
+	return name(lineStates, state)
+}
+
 var pauseReasons = map[string]string{
 	"login_expired": "执行器登录过期", "version_unverified": "执行器版本未经验证",
 	"guard_selfcheck_failed": "钩子自检没通过", "config_check_failed": "配置检查没通过", "dependency_missing": "依赖缺失",
@@ -356,9 +369,12 @@ func (c *cli) cmdStatus(args []string) int {
 	if len(st.Lines) == 0 {
 		c.printf("线路：还没有配置。双击 AgentRelay.app，或运行 agentrelay setup 开始配置。\n")
 	} else {
+		if st.Intake == "paused" {
+			c.printf("接单：%s\n", intakePausedText)
+		}
 		c.printf("线路：\n")
 		for _, l := range st.Lines {
-			line := fmt.Sprintf("  %s → %s：%s", name(channelNames, l.Channel), name(executorNames, l.Executor), name(lineStates, l.State))
+			line := fmt.Sprintf("  %s → %s：%s", name(channelNames, l.Channel), name(executorNames, l.Executor), lineStateText(l.State, st.Intake))
 			if l.PauseReason != "" {
 				line += "（" + name(pauseReasons, l.PauseReason) + "）"
 			}

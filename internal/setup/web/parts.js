@@ -36,7 +36,7 @@
   function install(s) {
     const d = s.data || {};
     const found = (d.found || []).map((f) => `<li><code>${esc(f.real_path)}</code> ${f.version ? esc(f.version) : "读不出版本"}${f.verified ? " ✓" : ""}</li>`).join("");
-    return `<div class="small muted">AgentRelay 只用经过验证的版本：${esc(d.name)} ${esc(d.version)}。一键安装装在 AgentRelay 自己的目录，不改 PATH，不改 shell 配置。</div>${found ? `<details class="adv"><summary>找到的程序</summary><ul>${found}</ul></details>` : ""}${d.installing ? `<div class="pend"><span class="spin"></span>&nbsp; 正在下载并安装…</div>` : ""}`;
+    return `<div class="small muted">AgentRelay 只用经过验证的版本：${esc(d.name)} ${esc(d.version)}。${d.offered ? "一键安装装在 AgentRelay 自己的目录，不改 PATH，不改 shell 配置。" : ""}</div>${found ? `<details class="adv"><summary>找到的程序</summary><ul>${found}</ul></details>` : ""}${d.installing ? `<div class="pend"><span class="spin"></span>&nbsp; 正在下载并安装…</div>` : ""}`;
   }
 
   function login(s) {
@@ -49,7 +49,6 @@
         ? `<div class="chk soft"><div class="ct"><span>正在用 Kiro IDE 的登录</span></div><div class="small">每次开工前，AgentRelay 把 Kiro IDE 的登录同步给 kiro-cli（先备份，不覆盖更新的登录，不输出令牌）。</div><div class="btnrow"><button class="b" data-a="act:ide_off">改用浏览器登录</button></div></div>`
         : `<div class="chk soft"><div class="ct"><span>或者，直接用 Kiro IDE 的登录</span></div><div class="small">这台 Mac 上有 Kiro IDE 的登录。用它的话，不用再登录一次。</div><div class="btnrow"><button class="b" data-a="act:use_ide">用 Kiro IDE 的登录</button></div></div>`;
     }
-    if (d.account) h += `<div class="small muted">${esc(d.account)}</div>`;
     return h;
   }
 
@@ -69,7 +68,7 @@
   function folderCard(f, ctx) {
     if (!f) return "";
     const n = ctx === "cfg" ? "c" : "f";
-    let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected === "git" && !f.treat_as_plain ? "git" : "plain"))}${f.measured ? ` · ${f.files} 个文件 · ${bytes(f.bytes)}` : ""}</div></div></div>`;
+    let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected === "git" && !f.treat_as_plain ? "git" : "plain"))}${f.detected === "git" && !f.treat_as_plain && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}${f.measured ? ` · ${f.files} 个文件 · ${bytes(f.bytes)}` : ""}</div></div></div>`;
     if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经添加过了</b>换一个文件夹。</div>`;
     if (f.icloud) h += `<div class="banner">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到；同步中的改动可能和 AI 的改动冲突。</div>`;
     if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，先按普通文件夹处理。装上命令行开发者工具后，可以在「已配置」页面改回来。</div>`;
@@ -122,7 +121,7 @@
   function done(s) {
     const d = s.data || {};
     const l = d.line;
-    return `<div class="chk">${l ? `<div class="ci ok"><span class="ic">✓</span><div>${esc(l.channel_name)} → ${esc(l.executor_name)}<small>已绑定本人，正在接任务</small></div></div>` : ""}${(d.workspaces || []).map((w) => `<div class="ci ok"><span class="ic">✓</span><div>工作文件夹 ${esc(w.name)}<small>任务在单独的副本里做，你同意后才放回这个文件夹</small></div></div>`).join("")}</div>
+    return `<div class="chk">${l ? `<div class="ci ok"><span class="ic">✓</span><div>${esc(l.channel_name)} → ${esc(l.executor_name)}<small>已绑定本人，正在接任务</small></div></div>` : ""}${(d.workspaces || []).map((w) => `<div class="ci ok"><span class="ic">✓</span><div>工作文件夹 ${esc(w.name)}<small>${w.kind === "git" ? "任务在单独的分支上做，做完你回到电脑合并" : "任务在单独的副本里做，你同意后才放回这个文件夹"}</small></div></div>`).join("")}</div>
 <div class="btnrow"><button class="b pri lg" data-a="act:finish">去「已配置」页面</button></div>`;
   }
 

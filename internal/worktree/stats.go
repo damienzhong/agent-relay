@@ -161,3 +161,25 @@ func parseNameStatus(s string) ([]FileChange, error) {
 	}
 	return out, nil
 }
+
+// Unpushed counts the branch's commits that the remote-tracking branch of
+// remote does not have: commits made after AgentRelay pushed the branch for
+// the AI. A remote-tracking branch that does not exist counts as zero (no
+// push to compare with).
+func (c Copy) Unpushed(ctx context.Context, remote string) (int, error) {
+	if err := c.check(); err != nil {
+		return 0, err
+	}
+	if remote == "" || strings.Contains(remote, "..") {
+		return 0, nil
+	}
+	tracking := "refs/remotes/" + remote + "/" + c.Branch
+	if _, err := c.git(ctx, noIndex, "rev-parse", "--verify", "--quiet", tracking); err != nil {
+		return 0, nil
+	}
+	n, err := c.git(ctx, noIndex, "rev-list", "--count", tracking+"..refs/heads/"+c.Branch)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(n)
+}

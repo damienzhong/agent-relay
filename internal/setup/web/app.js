@@ -114,8 +114,13 @@
     return h + `<div class="btnrow"><button class="b" data-a="check">现在再查一次</button></div>`;
   }
 
+  // Steps that wait for the owner's own phone: the page finds the message
+  // by itself, so no 「提醒我」 and no 「可以先关掉这个页面」.
+  const phone = (s) => s.widget === "bind" || s.key === "t-first";
+  const waitHTML = (s) => `<div class="pend"><span class="spin"></span>&nbsp; ${esc(s.wait || "正在等待")}<div class="small">页面会自动发现，不用点任何按钮。</div></div>`;
   function actHTML(s, v) {
     if (s.skipped) return `<div class="good">✓ ${esc(s.skipped)}</div>`;
+    if (s.done && !s.result && s.ok && !s.ext) return `<div class="good">✓ ${esc(s.ok)}</div>`;
     let h = s.block ? `<div class="pend">${esc(s.block)}</div>` : "";
     const r = s.result;
     if (s.ext) {
@@ -123,7 +128,7 @@
       if (s.opened && !r) h += `<div class="opened">已在新标签页打开。按左边的说明做完后，回到这个页面，点下面的按钮。</div>`;
     }
     if (s.form && s.form.length) h += W.form(s);
-    if (s.wait && !r && !s.running) h += `<div class="pend"><span class="spin"></span>&nbsp; ${esc(s.wait)}<div class="small">页面会自动发现，不用点任何按钮。</div></div>`;
+    if (s.wait && !r && !s.running) h += waitHTML(s);
     const fail = r && (r.items || []).find((it) => it.status === "fail");
     const fixBtn = fail && fail.fix && (fail.fix.action || fail.fix.jump);
     if ((s.check || (s.alt || []).length) && !s.block && (!r || (fail && !fixBtn))) {
@@ -138,7 +143,7 @@
       const f = fail.fix;
       h += `<div class="fix"><b>${esc(f.title)}</b>${esc(f.text)}</div>`;
       if (fixBtn) h += `<div class="btnrow">${f.action ? `<button class="b pri" data-a="act:${esc(f.action)}">${esc(f.button || "处理")}</button>` : ""}${f.jump ? `<button class="b pri" data-a="go:${esc(f.jump)}">回到「${esc(titleOf(f.jump))}」</button>` : ""}<button class="b" data-a="check">重新检查</button></div>`;
-    } else if ((r.items || []).some((it) => it.status === "waiting")) h += pendingHTML(s, v);
+    } else if ((r.items || []).some((it) => it.status === "waiting")) h += phone(s) ? waitHTML(s) : pendingHTML(s, v);
     else if (passed && s.ok) h += `<div class="good">✓ ${esc(s.ok)}</div>`;
     return h;
   }
@@ -236,5 +241,7 @@
     }
   });
 
+  // A new ticket opened in this tab only changes the fragment: trade it too.
+  window.addEventListener("hashchange", () => { if (location.hash.length > 1) start(); });
   start();
 })();

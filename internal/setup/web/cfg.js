@@ -17,7 +17,7 @@
   }
 
   function line(l, c) {
-    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state === "active" ? pill("正在接单", "ok") : pill("已暂停：" + (l.reason_text || l.reason), "bad")}</div>`;
+    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
     if (l.state === "paused") {
       if (l.repair === "auto") h += `<div class="small muted">缺的程序回来后，这条线路会自动恢复。程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过。</div>`;
       else if (l.repair === "login") h += `<div class="row">${btn(l.repairing ? "正在检查…" : "我已重新登录，检查一下", { action: "line", args: { op: "repair", id: String(l.id) } }, "pri")}${btn("去重新登录", { action: "flow", value: "setup_executor", args: { executor: l.executor } })}</div>`;
@@ -40,7 +40,12 @@
 <input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
 ${w.detected === "git" ? btn(w.treat_as_plain ? "按 git 仓库处理" : "按普通文件夹处理", { action: "workspace", args: { op: "plain", id: String(w.id), plain: w.treat_as_plain ? "0" : "1" } }) : ""}
 ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>`).join("");
-    if (c.folder) h += W.folderCard(c.folder, "cfg");
+    if (c.folder) {
+      h += W.folderCard(c.folder, "cfg");
+      const failed = ((c.folder.result || {}).items || []).some((i) => i.status === "fail");
+      if (failed) h += itemsHTML(c.folder.result);
+      if (failed || c.folder.duplicate) h += `<div class="row"><button class="b" data-a="cfgpick">换一个</button><button class="b link" data-a="cfgcancel">取消</button></div>`;
+    }
     return h + `<div class="small muted">移除只是不再接这个文件夹的任务，已有的副本和分支都保留；它的任务不能再放回或接着做。</div></div>`;
   }
 
@@ -60,7 +65,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     }
     h += `<div class="card"><div class="ct"><span>通知发到哪个私聊</span></div><div class="fld"><select data-c="req" data-req="${req({ action: "settings" })}" data-arg="notify_chat">${(c.lines || []).map((l) => `<option value="${l.binding}" ${l.binding === c.notify_chat ? "selected" : ""}>${esc(l.channel_name)}（${esc(l.executor_name)}）</option>`).join("")}</select><small>IDE 完成推送、恢复在线、依赖缺失和每日状态都发到这里。</small></div></div>`;
     const feat = (key, label, desc) => `<label class="switch"><input type="checkbox" data-c="req" data-req="${req({ action: "settings" })}" data-arg="${key}" data-on="1" data-off="0" ${c.features[key] ? "checked" : ""}> <span><b>${esc(label)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
-    const ideDesc = "电脑上 Kiro IDE 或 Codex 做完一段回复时，推送到手机。";
+    const ideDesc = "电脑上 Kiro IDE 里的会话做完一轮时，推送到手机（只支持 Kiro IDE）。";
     const hooks = c.hooks || [];
     const hookList = (fs) => `<ul class="small">${fs.map((f) => `<li>${esc(f.workspace)}：<code>${esc(f.file)}</code>${f.exclude ? `；<code>${esc(f.exclude)}</code> 里加一行，不进提交` : ""}${f.state === "conflict" ? "（已经有同名的文件，不会动它，这个文件夹收不到推送）" : f.state === "ours" ? "（已写入）" : ""}</li>`).join("")}</ul>`;
     const confirm = { action: "settings", args: { ide_push: "1", confirm_hooks: "1" } };

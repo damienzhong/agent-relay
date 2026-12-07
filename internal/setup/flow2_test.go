@@ -2,10 +2,12 @@ package setup
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentrelay/internal/task"
 )
@@ -97,6 +99,65 @@ func TestBindingCandidateConfirmAndReject(t *testing.T) {
 	}
 	if !f.step("lark/code").Done {
 		t.Fatal("the code step should pass once bound")
+	}
+}
+
+// Steps that wait for the phone watch on their own while they are the step
+// to do, as their text promises: the code step and 「试一下」 are checked as
+// soon as they show, without the check button; 「不是我」 drops the old
+// results so the step waits for the new code; once bound, the step shows no
+// code to send. The walkthrough found the page stuck after 「不是我」 (the
+// old ✓ results, no button, no refresh) and a fresh code shown after 「是我」.
+func TestPhoneStepsWatchWithoutAButton(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(when string) {
+		t.Helper()
+		v := f.settled()
+		s := findStep(v, "lark/code")
+		if v.Resume != "lark/code" || !v.Waiting || s.Result == nil || !s.Result.Waiting() {
+			t.Fatalf("%s: the code step should be checked and waiting: resume %s, page refreshes %v, result %+v", when, v.Resume, v.Waiting, s.Result)
+		}
+	}
+	waiting("first shown")
+	f.ch.sendCode()
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step("lark/code"); s.Result == nil || !s.Result.Passed() || s.Data.(map[string]any)["candidate"] == nil {
+		t.Fatalf("the code arrived: %+v %+v", s.Result, s.Data)
+	}
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "no"})
+	waiting("after 「不是我」")
+	f.ch.sendCode()
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step("lark/code"); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the new code arrived: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "yes"})
+	if s := f.step("lark/code"); !s.Done || s.Data != nil || s.OK == "" {
+		t.Fatalf("bound: done %v, data %+v, ok %q", s.Done, s.Data, s.OK)
+	}
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"model": "claude-haiku-5.5"}})
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	v := f.settled()
+	if s := findStep(v, stepTest); v.Resume != stepTest || !v.Waiting || s.Result == nil || !s.Result.Waiting() {
+		t.Fatalf("「试一下」 should be checked and waiting: resume %s, page refreshes %v, result %+v", v.Resume, v.Waiting, s.Result)
+	}
+	f.ch.phoneVerify(4)
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step(stepTest); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the verification passed on the phone: %+v", s.Result)
 	}
 }
 
@@ -215,5 +276,120 @@ func TestFailedRealRunKeepsStepOpen(t *testing.T) {
 	}
 	if blk := findStep(v, stepTest).Block; blk == "" {
 		t.Fatal("「试一下」 must wait for a passed real run")
+	}
+}
+
+// A folder that does not pass, picked in the configured view, comes with
+// the reason and what to do, as on 「选文件夹」 (the walkthrough found the
+// card without a reason and without a button to cancel it).
+func TestConfiguredFolderFailureSaysWhy(t *testing.T) {
+	f := newFixture(t)
+	f.walkToWorkspace()
+	f.finishWizard()
+	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	locked := filepath.Join(f.root, "locked")
+	mustDir(t, locked)
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	f.gui.set(func(g *fakeGUI) { g.folder = locked })
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
+	v := f.settled()
+	if v.Mode != "configured" || v.Configured.Folder == nil {
+		t.Fatalf("no pending folder: %+v", v.Configured)
+	}
+	var failed *Item
+	for i, it := range v.Configured.Folder.Result.Items {
+		if it.Status == Fail {
+			failed = &v.Configured.Folder.Result.Items[i]
+			break
+		}
+	}
+	if failed == nil || failed.Code != "folder_not_writable" || failed.Fix == nil || failed.Fix.Text == "" {
+		t.Fatalf("the failure should say why and what to do: %+v", v.Configured.Folder.Result.Items)
+	}
+}
+
+// Texts the walkthrough found wrong: the move step promised a later move
+// the page does not offer; 「完成」 said a new message starts new work
+// (messages continue the current task, /new starts one).
+func TestTextsKeepTheirPromises(t *testing.T) {
+	f := newFixture(t, func(f *fixture) { f.gui.app.InApplications = false })
+	f.do(ActionRequest{Action: "act", Step: stepMove, Value: "skipmove"})
+	if s := f.step(stepMove); s.Skipped == "" || strings.Contains(s.Skipped, "还可以移") {
+		t.Fatalf("skipped move: %q", s.Skipped)
+	}
+	if strings.Contains(reasons["move_failed"].Text, "已配置") {
+		t.Fatalf("move_failed promises the configured view: %q", reasons["move_failed"].Text)
+	}
+	how := strings.Join(builtin[stepDone].How, "\n")
+	if !strings.Contains(how, "/new") || strings.Contains(how, "干新的活：直接发一句话") {
+		t.Fatalf("完成 how-to: %s", how)
+	}
+}
+
+// 「试一下」 says what it still waits for once the message arrived (the
+// walkthrough saw 「等你从手机发消息…」 while the card waited for 收到了).
+func TestTrialWaitTextFollowsTheLinks(t *testing.T) {
+	f := newFixture(t)
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	f.step(stepTest) // the page shows the challenge
+	for n, want := range map[int]string{0: "等你从手机发消息", 1: "正在给手机发卡片", 3: "在卡片上点「收到了」"} {
+		f.ch.phoneVerify(n)
+		f.do(ActionRequest{Action: "check", Step: stepTest})
+		if s := f.step(stepTest); !strings.Contains(s.Wait, want) {
+			t.Fatalf("after %d links the page says %q, want %q", n, s.Wait, want)
+		}
+	}
+}
+
+// The configured view describes IDE 完成推送 as R9.3 has it: Kiro IDE only
+// (the walkthrough read 「Kiro IDE 或 Codex」; Codex's push is not in the
+// first version).
+func TestIDEPushTextSaysKiroOnly(t *testing.T) {
+	b, err := webFS.ReadFile("web/cfg.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "const ideDesc")
+	if i < 0 {
+		t.Fatal("no ideDesc in cfg.js")
+	}
+	line, _, _ := strings.Cut(s[i:], "\n")
+	if strings.Contains(line, "Codex") || !strings.Contains(line, "Kiro IDE") {
+		t.Fatalf("IDE 完成推送 text: %s", line)
+	}
+}
+
+// 试跑一次 for another executor does not show the previous one's pass (the
+// walkthrough's Codex step showed Kiro's items with ✓ 可以干活了, both
+// kinds 还没试跑, no 试跑一次 button and 继续 disabled).
+func TestRunCheckOfAnotherExecutorStartsOver(t *testing.T) {
+	f := newFixture(t)
+	f.login(Codex, true)
+	f.walkToWorkspace()
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	if s := f.step(stepRunCheck); !s.Done {
+		t.Fatalf("Kiro's run check: %+v", s.Result)
+	}
+	passed := *f.step(stepRunCheck).Result
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+		t.Fatalf("Codex has not run, the step shows done=%v %+v", s.Done, s.Result)
+	}
+	// A pass recorded before this fix (or for kinds since added) is not
+	// shown either.
+	if err := f.svc.record(stepRunCheck, passed); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+		t.Fatalf("a stale pass is shown: done=%v %+v", s.Done, s.Result)
 	}
 }

@@ -132,16 +132,28 @@ func TestKiroGitVerificationPasses(t *testing.T) {
 
 func TestPlainVerificationUsesAPlainFolder(t *testing.T) {
 	req := request(t, setup.Codex, setup.KindPlain)
-	c := &fakeCodex{cmd: "pwd", res: executor.Result{Outcome: executor.Succeeded}}
+	c := &fakeCodex{cmd: "pwd", res: executor.Result{Outcome: executor.Succeeded, SessionID: "thr-verify"}}
+	var deleted []string
 	v := &Verifier{NewCodex: func(bin, home, gitDir string) executor.Executor {
 		if gitDir != "" || home != req.HomeDir || bin != req.CLIPath {
 			t.Errorf("codex built with %s %s %q", bin, home, gitDir)
 		}
 		return c
+	}, DeleteThread: func(_ context.Context, bin, home string, _ executor.Env, id string) error {
+		if bin != req.CLIPath || home != req.HomeDir {
+			t.Errorf("thread deleted with %s %s", bin, home)
+		}
+		deleted = append(deleted, id)
+		return nil
 	}}
 	res, err := v.Verify(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The verification's thread is not left in the owner's ~/.codex (the
+	// walkthrough found it in thread/list).
+	if len(deleted) != 1 || deleted[0] != "thr-verify" {
+		t.Fatalf("deleted threads %v", deleted)
 	}
 	if !res.Passed() || statuses(res.Items) != "version=pass config=pass login=pass sandbox=pass approval=pass" {
 		t.Fatalf("items: %s", statuses(res.Items))

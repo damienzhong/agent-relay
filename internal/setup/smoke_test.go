@@ -113,7 +113,12 @@ func TestPageSmokeFullFlow(t *testing.T) {
 		t.Fatal("the picked folder is not shown")
 	}
 	must(ActionRequest{Action: "act", Step: stepPick, Value: "add", Args: map[string]string{"name": "notes"}})
-	expect(stepRules)
+	v = expect(stepRules)
+	if s := findStep(v, stepRules); !s.CanNext || s.Done {
+		// The page enables 「授权这个文件夹」 when can_next is set and the box
+		// is ticked; the button is what records the acknowledgement.
+		t.Fatalf("rules step before the acknowledgement: can_next %v, done %v", s.CanNext, s.Done)
+	}
 	must(ActionRequest{Action: "ack", Step: stepRules})
 	expect(stepRunCheck)
 	must(ActionRequest{Action: "check", Step: stepRunCheck})

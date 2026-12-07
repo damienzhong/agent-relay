@@ -99,7 +99,9 @@ func (s *Service) viewRules() StepView {
 	v := s.base(stepRules, StageWS)
 	v.Done = s.acked(stepRules)
 	v.Data = map[string]any{"acked": v.Done}
-	return finish(v)
+	v = finish(v)
+	v.CanNext = true // the page enables 「授权这个文件夹」 once 「我知道了」 is ticked; the button records it
+	return v
 }
 
 func kindLabel(kind string) string {
@@ -132,6 +134,11 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 		return finish(v)
 	}
 	v.Done, _ = s.kindsVerified(ctx, p.ID)
+	if !v.Done && v.Result != nil && v.Result.Passed() {
+		// A pass of another executor (or of kinds since added): this one
+		// still has to run, so the step offers 试跑一次 again.
+		v.Result = nil
+	}
 	return finish(v)
 }
 

@@ -91,9 +91,19 @@ func (c *cli) checkLines(ctx context.Context, db *sql.DB, st *control.Status) []
 	if len(lines) == 0 {
 		return []finding{{level: "warn", name: "线路", text: "还没有配置好的线路", fix: "双击 AgentRelay.app，按引导页配置聊天工具和 AI 助手"}}
 	}
+	intake := ""
+	if st != nil {
+		intake = st.Intake
+	} else {
+		_ = db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&intake)
+	}
 	var fs []finding
+	if intake == "paused" {
+		fs = append(fs, finding{level: "warn", name: "接单", text: "已暂停：新任务和接着做只回一句「已暂停接单」",
+			fix: "在引导页「已配置」里打开接单开关，或在私聊里发 /resume"})
+	}
 	for _, l := range lines {
-		f := finding{level: "ok", name: "线路 " + name(channelNames, l.Channel) + " → " + name(executorNames, l.Executor), text: name(lineStates, l.State)}
+		f := finding{level: "ok", name: "线路 " + name(channelNames, l.Channel) + " → " + name(executorNames, l.Executor), text: lineStateText(l.State, intake)}
 		switch {
 		case l.State == "paused":
 			f.level = "fail"
