@@ -369,3 +369,28 @@ func TestSlowCheckDoesNotLandOnTheOtherExecutor(t *testing.T) {
 		t.Fatalf("Codex is not logged in, the login step shows %+v", s.Result)
 	}
 }
+
+// Picking another program for the same executor drops the login result of
+// the one found before (the walkthrough picked a kiro-cli that is not
+// logged in; the login step kept the other one's ✓, had no check button
+// and 继续 stayed disabled).
+func TestPickedExecutableChecksItsOwnLogin(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the found kiro-cli is logged in: %+v", s.Result)
+	}
+	other := filepath.Join(t.TempDir(), "kiro-cli")
+	writeScript(t, other, kiroScript(t.TempDir(), "3.8.2"))
+	f.gui.set(func(g *fakeGUI) { g.exe = other })
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "pick"})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
+	}
+}

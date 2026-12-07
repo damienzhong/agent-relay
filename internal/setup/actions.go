@@ -227,6 +227,11 @@ func (s *Service) pickExecutable(ctx context.Context) error {
 			if p.Chosen == nil {
 				p.Chosen = map[string]string{}
 			}
+			if p.Chosen[ex] != path && p.Flow.Executor == ex {
+				// The login result was the other program's; the step
+				// checks again for this one.
+				delete(p.Records, stepLogin)
+			}
 			p.Chosen[ex] = path
 		})
 		r := s.checkInstall(ctx)
