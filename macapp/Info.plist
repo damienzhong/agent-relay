@@ -8,6 +8,8 @@
 	<string>AgentRelay</string>
 	<key>CFBundleExecutable</key>
 	<string>AgentRelayApp</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.agentrelay.AgentRelay</string>
 	<key>CFBundleInfoDictionaryVersion</key>
