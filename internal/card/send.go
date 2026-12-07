@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"agentrelay/internal/card/lark"
@@ -66,13 +67,14 @@ func (n *Notifier) start(ctx context.Context, s *slot, now time.Time) {
 	rev, c, env := s.desired, s.card, *s.env
 	ref := im.MessageRef{Channel: s.channel, ID: s.platform}
 	replyTo := n.replyTo(ctx, s)
-	text := ""
+	text, key := "", env.Key
 	switch op {
 	case opText:
 		text = c.Body
 	case opFallback:
 		text = n.fallbackText(s)
 		replyTo = s.platform
+		key = fallbackKey(env.Key, rev)
 	}
 	out := n.cfg.Outbound(s.channel)
 	s.inflight = true
@@ -94,10 +96,19 @@ func (n *Notifier) start(ctx context.Context, s *slot, now time.Time) {
 		case op == opUpdate:
 			r.err = out.UpdateCard(ctx, ref, c)
 		default:
-			r.ref, r.err = out.SendText(ctx, im.TextMessage{ChatID: s.chatID, ReplyTo: replyTo, Text: text})
+			r.ref, r.err = out.SendText(ctx, im.TextMessage{ChatID: s.chatID, ReplyTo: replyTo, Key: key, Text: text})
 		}
 		n.report(r)
 	}()
+}
+
+// fallbackKey is the idempotency key of the text a Lark card older than 14
+// days gets instead of revision rev: another key than the card's own send
+// (that one belongs to the card), the same on every retry of the revision.
+// A card key (36 characters) and a revision stay within Lark's 50
+// characters for a uuid.
+func fallbackKey(cardKey string, rev int64) string {
+	return cardKey + "-" + strconv.FormatInt(rev, 10)
 }
 
 // plan picks the slot's next operation; "" when there is nothing to send
@@ -289,10 +300,13 @@ func (n *Notifier) failed(ctx context.Context, s *slot, r result, now time.Time)
 // textJob is a text reply being sent, page by page. Text replies are not
 // cards: they are retried for a while and not kept across a restart.
 type textJob struct {
-	channel  im.ID
-	chatID   string
-	replyTo  string
-	pages    []string
+	channel im.ID
+	chatID  string
+	replyTo string
+	pages   []string
+	// keys are the pages' idempotency keys: a retry of a page sends the
+	// same key (Lark uuid), so an unsure send does not post it twice.
+	keys     []string
 	next     int
 	inflight bool
 	failures int
@@ -313,7 +327,7 @@ func (n *Notifier) textReadyAt(j *textJob, now time.Time) time.Time {
 
 func (n *Notifier) startText(ctx context.Context, j *textJob, now time.Time) {
 	out := n.cfg.Outbound(j.channel)
-	m := im.TextMessage{ChatID: j.chatID, ReplyTo: j.replyTo, Text: j.pages[j.next]}
+	m := im.TextMessage{ChatID: j.chatID, ReplyTo: j.replyTo, Key: j.keys[j.next], Text: j.pages[j.next]}
 	j.inflight = true
 	n.mu.Lock()
 	n.inflight++

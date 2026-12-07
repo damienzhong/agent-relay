@@ -248,7 +248,12 @@ type MessageRef struct {
 type TextMessage struct {
 	ChatID  string
 	ReplyTo string // the platform message it answers; empty for a new message
-	Text    string
+	// Key is the idempotency key of the send, the same on every retry of
+	// it: Lark sends it as the message's uuid (the platform posts at most
+	// one message per uuid within an hour), so a retry after an unsure
+	// send does not post the text twice. Empty sends without one.
+	Key  string
+	Text string
 }
 
 // CardMessage is an outbound card.

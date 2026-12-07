@@ -86,6 +86,10 @@ func TestRepliesNeverCarryCredentials(t *testing.T) {
 			Conclusion: longReply()}); err != nil {
 			t.Fatal(err)
 		}
+		// IDENotice returns while Run goes on; the fake clock must not move
+		// before Run has armed its timer (it would be armed past its
+		// deadline and nothing would move the clock to it).
+		f.settle()
 		f.advance(30*time.Second, 500*time.Millisecond)
 		calls := f.outs[chat.Channel].ok()
 		pages := 0
