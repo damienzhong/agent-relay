@@ -182,6 +182,8 @@ type RoundSummary struct {
 	// declined or let expire: the steps that were not done.
 	Declined []string
 	Proxies  []ProxyRecord
+	// Files is the round's file list (AddRoundFiles).
+	Files []FileChange
 }
 
 // Round returns the summary of round id.
@@ -190,11 +192,15 @@ func (s *Store) Round(ctx context.Context, id int64) (RoundSummary, error) {
 	var reason sql.NullString
 	var card, started, ended sql.NullInt64
 	var active int64
+	var files string
 	err := s.db.QueryRowContext(ctx, `SELECT task_id, kind, state, reason, card_id, started_at, ended_at,
-		active_ms + CASE WHEN last_output_at IS NULL THEN 0 ELSE MAX(0, ? - last_output_at) END, credits FROM round WHERE id=?`,
-		s.nowMs(), id).Scan(&r.TaskID, &r.Kind, &r.State, &reason, &card, &started, &ended, &active, &r.Credits)
+		active_ms + CASE WHEN last_output_at IS NULL THEN 0 ELSE MAX(0, ? - last_output_at) END, credits, files FROM round WHERE id=?`,
+		s.nowMs(), id).Scan(&r.TaskID, &r.Kind, &r.State, &reason, &card, &started, &ended, &active, &r.Credits, &files)
 	if err != nil {
 		return RoundSummary{}, notFound(err)
+	}
+	if r.Files, err = decodeFiles(files); err != nil {
+		return RoundSummary{}, err
 	}
 	r.Reason, r.CardID, r.Active = reason.String, card.Int64, time.Duration(active)*time.Millisecond
 	if started.Valid {

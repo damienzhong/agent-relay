@@ -40,6 +40,9 @@ func flows(t *testing.T, b *backend) {
 			b.t.Fatalf("task #%d, want #1", n)
 		}
 		c := b.taskCard(n, "done")
+		if !strings.Contains(c.Card.Body, "hello.txt") {
+			b.t.Errorf("done card does not list hello.txt:\n%s", c.Card.Body)
+		}
 		if b.lark() && c.ReplyTo == "" {
 			b.t.Errorf("task card is not a reply to the owner's message")
 		}

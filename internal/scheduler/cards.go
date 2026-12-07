@@ -83,8 +83,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 			m.notes = addNote(m.notes, n)
 		}
 	})
-	var files []FileChange
-	var git *GitStats
+	files, git := s.roundFiles(ctx, t, r)
 	putBack := t.PutBackState
 	reason := r.Reason
 	if reason == "" {
@@ -190,4 +189,27 @@ func firstLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// roundFiles is what the card shows of the workspace at the end of a round
+// (design「工作区」文件清单): the round's file list, and for a git
+// workspace the branch checked out now.
+func (s *Scheduler) roundFiles(ctx context.Context, t task.TaskInfo, r task.RoundSummary) ([]FileChange, *GitStats) {
+	files := make([]FileChange, 0, len(r.Files))
+	for _, f := range r.Files {
+		files = append(files, FileChange{Path: f.Path, Change: f.Change})
+	}
+	if t.Kind != task.KindGit {
+		return files, nil
+	}
+	w, err := s.store.Workspace(ctx, t.WorkspaceID)
+	if err != nil {
+		s.logf("scheduler: workspace of #%d: %v", t.Number, err)
+		return files, nil
+	}
+	branch, err := s.currentBranch(ctx, w)
+	if err != nil {
+		s.logf("scheduler: branch of #%d: %v", t.Number, err)
+	}
+	return files, &GitStats{Branch: branch}
 }

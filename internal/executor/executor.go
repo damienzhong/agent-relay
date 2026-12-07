@@ -113,6 +113,24 @@ type ActionRequest struct {
 	// example the Codex JSON-RPC id and itemId.
 	RequestID string
 	ItemID    string
+	// Changes are the files the action changes as the executor reports
+	// them: Codex fileChange items, Kiro fs_write and str_replace. Once the
+	// action is allowed they go on the round's file list (design「工作区」
+	// 文件清单); commands report none.
+	Changes []FileChange
+}
+
+// File change kinds of FileChange.Change.
+const (
+	ChangeAdded    = "added"
+	ChangeModified = "modified"
+	ChangeDeleted  = "deleted"
+)
+
+// FileChange is one file an action changes.
+type FileChange struct {
+	Path   string // absolute, or relative to the action's Cwd
+	Change string // ChangeAdded, ChangeModified or ChangeDeleted
 }
 
 // Callbacks connect a run to the scheduler. Any of them may be nil.

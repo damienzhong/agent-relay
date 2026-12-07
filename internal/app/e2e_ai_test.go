@@ -17,7 +17,7 @@ import (
 // scriptedAI is the executortest fixture of one executor, driven by
 // directives in the owner's message, one per line:
 //
-//	写 <path> <content>   write a file in the copy
+//	写 <path> <content>   write a file in the workspace (judged, with the file change reported)
 //	删 <path>             delete a file in the copy
 //	问 <command>          ask to run a command (judged by Policy)
 //	等 <name>             wait until release(name) or cancellation
@@ -99,13 +99,26 @@ func (ai *scriptedAI) run(ctx context.Context, req executor.Request, cb executor
 		case "写":
 			name, content, _ := strings.Cut(arg, " ")
 			p := filepath.Join(req.Workspace, name)
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
-				_ = os.WriteFile(p, []byte(content+"\n"), 0o644)
+			change := executor.ChangeModified
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				change = executor.ChangeAdded
+			}
+			j := cb.OnJudge(ctx, executor.ActionRequest{Action: policy.Action{Executor: string(ai.ID()), Kind: policy.KindWrite,
+				Paths: []string{p}, Cwd: req.Workspace}, Changes: []executor.FileChange{{Path: p, Change: change}}})
+			if j.Verdict == executor.Accept {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
+					_ = os.WriteFile(p, []byte(content+"\n"), 0o644)
+				}
 			}
 			cb.OnOutput()
 			cb.OnStep(executor.Step{Text: "改了 " + name})
 		case "删":
-			_ = os.Remove(filepath.Join(req.Workspace, arg))
+			p := filepath.Join(req.Workspace, arg)
+			j := cb.OnJudge(ctx, executor.ActionRequest{Action: policy.Action{Executor: string(ai.ID()), Kind: policy.KindDelete,
+				Paths: []string{p}, Cwd: req.Workspace}, Changes: []executor.FileChange{{Path: p, Change: executor.ChangeDeleted}}})
+			if j.Verdict == executor.Accept {
+				_ = os.Remove(p)
+			}
 			cb.OnStep(executor.Step{Text: "删了 " + arg})
 		case "问":
 			cb.OnOutput()

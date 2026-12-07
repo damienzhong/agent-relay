@@ -5,6 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 
 	"agentrelay/internal/executor"
@@ -142,6 +146,24 @@ func Fingerprint(in HookInput) string {
 }
 
 // ActionRequest is what the service hands Callbacks.Judge for a hook input.
+// fs_write and str_replace also report their file for the round's file
+// list: str_replace modifies it, fs_write adds it when it does not exist
+// yet (looked up now, before the tool runs) and modifies it otherwise.
 func ActionRequest(in HookInput) executor.ActionRequest {
-	return executor.ActionRequest{Action: Action(in), Fingerprint: Fingerprint(in)}
+	a := Action(in)
+	req := executor.ActionRequest{Action: a, Fingerprint: Fingerprint(in)}
+	if a.Kind == policy.KindWrite && len(a.Paths) == 1 && (in.ToolName == "fs_write" || in.ToolName == "str_replace") {
+		change := executor.ChangeModified
+		if in.ToolName == "fs_write" {
+			p := a.Paths[0]
+			if !filepath.IsAbs(p) && a.Cwd != "" {
+				p = filepath.Join(a.Cwd, p)
+			}
+			if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+				change = executor.ChangeAdded
+			}
+		}
+		req.Changes = []executor.FileChange{{Path: a.Paths[0], Change: change}}
+	}
+	return req
 }

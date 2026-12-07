@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/gitrepo"
@@ -95,4 +96,49 @@ func (s *Scheduler) currentBranch(ctx context.Context, w task.WorkspaceInfo) (st
 		return "", fmt.Errorf("scheduler: current branch of %s: %w", w.Name, err)
 	}
 	return b, nil
+}
+
+// recordFiles puts the file changes of an allowed action on the round's
+// file list (design「工作区」文件清单), relative to the task's workspace.
+// Paths outside the workspace are left out: the sandbox does not let them
+// be written anyway.
+func (s *Scheduler) recordFiles(ctx context.Context, rs *runState, req executor.ActionRequest) {
+	ws := rs.work.workDir
+	cwd := req.Action.Cwd
+	if cwd == "" {
+		cwd = ws
+	}
+	var changes []task.FileChange
+	for _, c := range req.Changes {
+		if rel, ok := inWorkspace(ws, cwd, c.Path); ok {
+			changes = append(changes, task.FileChange{Path: rel, Change: c.Change})
+		}
+	}
+	if err := s.store.AddRoundFiles(ctx, rs.info.RoundID, changes); err != nil {
+		s.logf("scheduler: file list of #%d: %v", rs.info.Task.Number, err)
+	}
+}
+
+// inWorkspace returns p relative to the workspace ws (slash separated),
+// resolving p's directory when the lexical form is not inside (macOS
+// /var and /private/var).
+func inWorkspace(ws, cwd, p string) (string, bool) {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	p = filepath.Clean(p)
+	rel := func(p string) (string, bool) {
+		r, err := filepath.Rel(ws, p)
+		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, "../") {
+			return "", false
+		}
+		return filepath.ToSlash(r), true
+	}
+	if r, ok := rel(p); ok {
+		return r, true
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return rel(filepath.Join(dir, filepath.Base(p)))
+	}
+	return "", false
 }

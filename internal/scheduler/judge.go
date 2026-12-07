@@ -58,6 +58,14 @@ func describe(d policy.Decision) string {
 //     and told to explain and end the round (Paused); Codex waits for the
 //     decision, its clocks stopped.
 func (s *Scheduler) judge(ctx context.Context, rs *runState, req executor.ActionRequest) executor.Judgement {
+	j := s.judgeAction(ctx, rs, req)
+	if j.Verdict == executor.Accept && len(req.Changes) > 0 {
+		s.recordFiles(context.WithoutCancel(ctx), rs, req)
+	}
+	return j
+}
+
+func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.ActionRequest) executor.Judgement {
 	if rs.policy == nil {
 		return executor.Judgement{Verdict: executor.Decline}
 	}

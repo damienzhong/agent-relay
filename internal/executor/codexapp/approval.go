@@ -245,7 +245,32 @@ func fileChangeRequest(p fileChangeParams, changes []fileChange, copy string) ex
 	}
 	sorted := append([]string(nil), a.Paths...)
 	sort.Strings(sorted)
-	return executor.ActionRequest{Action: a, Fingerprint: fingerprint(methodFileChangeApproval, strings.Join(sorted, "\x00"), copy), ItemID: p.ItemID}
+	req := executor.ActionRequest{Action: a, Fingerprint: fingerprint(methodFileChangeApproval, strings.Join(sorted, "\x00"), copy), ItemID: p.ItemID}
+	if a.Kind != policy.KindPermission {
+		req.Changes = fileChanges(changes)
+	}
+	return req
+}
+
+// fileChanges maps fileChange kinds onto the round's file list: add,
+// delete and update; an update with move_path deletes the old path and
+// adds the new one.
+func fileChanges(changes []fileChange) []executor.FileChange {
+	var out []executor.FileChange
+	for _, c := range changes {
+		switch mp := deref(c.Kind.MovePath); {
+		case c.Kind.Type == "add":
+			out = append(out, executor.FileChange{Path: c.Path, Change: executor.ChangeAdded})
+		case c.Kind.Type == "delete":
+			out = append(out, executor.FileChange{Path: c.Path, Change: executor.ChangeDeleted})
+		case mp != "":
+			out = append(out, executor.FileChange{Path: c.Path, Change: executor.ChangeDeleted},
+				executor.FileChange{Path: mp, Change: executor.ChangeAdded})
+		default:
+			out = append(out, executor.FileChange{Path: c.Path, Change: executor.ChangeModified})
+		}
+	}
+	return out
 }
 
 // permissionsRequest is a request for more sandbox permissions; policy
