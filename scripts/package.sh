@@ -64,9 +64,12 @@ app=dist/AgentRelay.app
 work=dist/package
 if [ -n "$identity" ]; then
 	zip=dist/AgentRelay-macOS-arm64.zip
+	# Only a Developer ID Application certificate can be notarized for
+	# distribution outside the App Store.
 	identities=$(security find-identity -v -p codesigning)
-	if ! grep -qF -- "$identity" <<<"$identities"; then
-		echo "no valid code signing identity matches \"$identity\" (security find-identity -v -p codesigning)" >&2
+	matches=$(grep -F -- "$identity" <<<"$identities" || true)
+	if ! grep -q '"Developer ID Application: ' <<<"$matches"; then
+		echo "no valid Developer ID Application identity matches \"$identity\" (security find-identity -v -p codesigning)" >&2
 		exit 1
 	fi
 else
