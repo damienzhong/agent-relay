@@ -326,3 +326,29 @@ func TestInstallTextsWithoutOneClick(t *testing.T) {
 		t.Fatalf("the fix should name the verified version and the other way: %+v", fix)
 	}
 }
+
+// The install and login steps show the chosen executor's own results: after
+// Kiro was checked, choosing Codex (another line, or a change of mind)
+// checks Codex. The walkthrough found Codex's login step showing Kiro's
+// ✓ with no check button and 继续 disabled.
+func TestAIStepsCheckTheChosenExecutor(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "check", Step: stepInstall})
+	if s := f.step(stepLogin); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("Kiro login: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("Codex is not logged in, the login step shows %+v", s.Result)
+	}
+	s := f.step(stepInstall)
+	b, _ := json.Marshal(s.Result)
+	if strings.Contains(string(b), "Kiro") || strings.Contains(string(b), "kiro-cli") {
+		t.Fatalf("Codex's install step shows Kiro's result: %s", b)
+	}
+}

@@ -147,5 +147,14 @@ func (s *Service) flow() Flow {
 }
 
 func (s *Service) setFlow(fn func(f *Flow)) error {
-	return s.state.update(func(p *persisted) { fn(&p.Flow) })
+	return s.state.update(func(p *persisted) {
+		prev := p.Flow.Executor
+		fn(&p.Flow)
+		if p.Flow.Executor != prev {
+			// The install and login results were the previous executor's;
+			// the steps check again for this one.
+			delete(p.Records, stepInstall)
+			delete(p.Records, stepLogin)
+		}
+	})
 }
