@@ -87,7 +87,7 @@ type Decision struct {
 	// with Level Ask and Rule RulePush; other RulePush decisions (gh api,
 	// gh pr comment, ...) run in the sandbox like any approved Ask.
 	Proxy     bool
-	ProxyKind ProxyKind // with Proxy: push, or pr (push the task branch, then open a PR)
+	ProxyKind ProxyKind // with Proxy: push, or pr (push the checked-out branch, then open a PR)
 	// Remote is the remote named in the command ("origin" when none is
 	// written), set with Proxy. It is a syntactically valid remote name;
 	// PushProxy still has to check that the repository has it configured.
@@ -98,7 +98,7 @@ type Decision struct {
 type ProxyKind string
 
 const (
-	ProxyPush ProxyKind = "push" // git push <remote> refs/heads/<task branch>:refs/heads/<task branch>
+	ProxyPush ProxyKind = "push" // git push <remote> refs/heads/<branch>:refs/heads/<branch>, the checked-out branch
 	ProxyPR   ProxyKind = "pr"   // the same push, then gh pr create --base <default branch>
 )
 
@@ -130,7 +130,7 @@ const (
 	// --mirror), and gh pr merge / glab mr merge.
 	RulePushDefault = "deny.push-default"
 	// RulePushPlain: git push, gh pr create and glab mr create in a plain
-	// workspace task, which has no task branch.
+	// workspace task, which has nothing to push.
 	RulePushPlain = "deny.push-plain"
 	// RulePushTarget: git push whose repository is a URL, a local path or
 	// not a literal. PushProxy only pushes to a configured remote name, and
@@ -262,6 +262,22 @@ func New(env Env) (*Policy, error) {
 		return nil, fmt.Errorf("policy: Env.DefaultBranch %q is not a branch name", env.DefaultBranch)
 	}
 	return &Policy{env: env, roots: newRoots(env)}, nil
+}
+
+// OnBranch applies the checked-out branch to a decision of Decide (design
+// 「动作分级与拦截」: 当前分支是默认分支或 detached HEAD 时的 git push、gh pr
+// create 不做). A proxied push or PR in a git workspace whose branch is the
+// default one, or "" for a detached HEAD, becomes Deny without an approval,
+// since PushProxy would push nothing; anything else is returned as it is.
+// The caller reads the branch outside the sandbox right before.
+func (p *Policy) OnBranch(d Decision, branch string) Decision {
+	if !d.Proxy || p.env.WorkspaceKind != WorkspaceGit {
+		return d
+	}
+	if branch != "" && !strings.EqualFold(branch, p.env.DefaultBranch) {
+		return d
+	}
+	return Decision{Level: Deny, Rule: RulePushDefault, Target: d.Target}
 }
 
 // Decide grades a against the rule table.

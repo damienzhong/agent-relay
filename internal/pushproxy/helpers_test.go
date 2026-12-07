@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/gitrepo"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/store"
 	"agentrelay/internal/task"
-	"agentrelay/internal/worktree"
 )
 
 // TestMain isolates git and gh from the real user: HOME is a temporary
@@ -141,7 +141,9 @@ type fixture struct {
 	repo   string
 	bare   string
 	app    string
-	copy   worktree.Copy
+	ws     gitrepo.Repo // the workspace, through the git wrapper
+	branch string       // checked out in the workspace, with the AI's commit
+	base   string       // main's commit
 	aiTip  string
 	wrap   string // the wrapper's directory: args, push-env and mode files
 	noGH   string // a PATH without gh
@@ -192,26 +194,21 @@ func newFixture(t *testing.T) *fixture {
 	git(t, f.repo, "push", "-q", "origin", "main", "other")
 
 	f.app = filepath.Join(root, "app")
-	base, err := worktree.Repo{Dir: f.repo}.DefaultBranchCommit(f.ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := int(f.in.Number)
-	f.copy = worktree.Copy{Repo: worktree.Repo{Dir: f.repo}, Number: n, Path: worktree.Path(filepath.Join(f.app, "worktrees"), n),
-		Branch: worktree.BranchName(n, "fix-login"), Base: base, ObjectDir: filepath.Join(f.app, "objects", fmt.Sprint(n))}
-	if err := f.copy.Create(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(f.copy.Path, "login.txt"), "fixed\n")
+	// The owner works on fix-login; the AI committed there, in the
+	// workspace itself.
+	f.base = git(t, f.repo, "rev-parse", "main")
+	f.branch = "fix-login"
+	git(t, f.repo, "checkout", "-q", "-b", f.branch)
+	writeFile(t, filepath.Join(f.repo, "login.txt"), "fixed\n")
 	f.ai(t, "add", "login.txt")
 	f.ai(t, "commit", "-q", "-m", "fix login")
 	f.aiTip = f.ai(t, "rev-parse", "HEAD")
-
+	f.ws = gitrepo.Repo{Dir: f.repo}
 	f.wrap = filepath.Join(root, "wrap")
 	if err := os.Mkdir(f.wrap, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.copy.Git = script(t, filepath.Join(f.wrap, "git"), fmt.Sprintf(`w=%q
+	f.ws.Git = script(t, filepath.Join(f.wrap, "git"), fmt.Sprintf(`w=%q
 { printf '\036'; for a in "$@"; do printf '%%s\0' "$a"; done; } >> "$w/args"
 case " $* " in
 *" push "*)
@@ -257,11 +254,11 @@ func (f *fixture) approve(t *testing.T, s *task.Store, runID int64) int64 {
 // the worktree's .git file, with the task's object directory.
 func (f *fixture) ai(t *testing.T, args ...string) string {
 	t.Helper()
-	return gitEnv(t, []string{"GIT_OBJECT_DIRECTORY=" + f.copy.ObjectDir}, f.copy.Path, args...)
+	return gitEnv(t, nil, f.repo, args...)
 }
 
 func (f *fixture) request(kind policy.ProxyKind, remote string) Request {
-	return Request{ApprovalID: f.grant, Kind: kind, Remote: remote, Copy: f.copy, DefaultBranch: "main", PATH: f.noGH}
+	return Request{ApprovalID: f.grant, Kind: kind, Remote: remote, Repo: f.ws, Number: f.in.Number, DefaultBranch: "main", PATH: f.noGH}
 }
 
 func (f *fixture) run(t *testing.T, req Request) Result {

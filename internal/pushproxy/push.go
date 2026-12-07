@@ -12,15 +12,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"agentrelay/internal/worktree"
+	"agentrelay/internal/gitrepo"
 )
 
 // noIndex keeps git away from the user's .git/index; no call here needs an
 // index.
-var noIndex = []string{"GIT_INDEX_FILE=/dev/null"}
+var noIndex = []string{gitrepo.NoIndex}
 
 // remoteNames lists the remotes configured in the repository.
-func remoteNames(ctx context.Context, r worktree.Repo) (map[string]bool, error) {
+func remoteNames(ctx context.Context, r gitrepo.Repo) (map[string]bool, error) {
 	stdout, stderr, err := runCmd(r.Command(ctx, false, noIndex, "remote"))
 	if err != nil {
 		return nil, fmt.Errorf("git remote: %v: %s", err, stderr)
@@ -33,7 +33,7 @@ func remoteNames(ctx context.Context, r worktree.Repo) (map[string]bool, error) 
 }
 
 // remoteURL is the remote's fetch URL with insteadOf rewrites applied.
-func remoteURL(ctx context.Context, r worktree.Repo, remote string) string {
+func remoteURL(ctx context.Context, r gitrepo.Repo, remote string) string {
 	stdout, _, err := runCmd(r.Command(ctx, false, noIndex, "remote", "get-url", remote))
 	if err != nil {
 		return ""
@@ -44,7 +44,7 @@ func remoteURL(ctx context.Context, r worktree.Repo, remote string) string {
 // pushArgs are the only push AgentRelay makes. --no-verify, --no-signed,
 // --no-follow-tags and --recurse-submodules=no override the user's config
 // (a pre-push hook, push.gpgSign, push.followTags, push.recurseSubmodules),
-// so nothing but the task branch leaves and no gpg prompt can block.
+// so nothing but the branch leaves and no gpg prompt can block.
 // core.askPass is cleared as well: there is no terminal or user to answer,
 // and the credential helper from the system config stays in effect.
 func pushArgs(remote, branch string) []string {
@@ -63,8 +63,7 @@ type pushOutcome struct {
 // push runs the hardened push with the system config (the credential
 // helper is configured there), GIT_TERMINAL_PROMPT=0 and without
 // GIT_ASKPASS or SSH_ASKPASS, and reads git's porcelain status for the ref.
-// It reads only the shared object store: no GIT_OBJECT_DIRECTORY.
-func push(ctx context.Context, r worktree.Repo, remote, branch string) pushOutcome {
+func push(ctx context.Context, r gitrepo.Repo, remote, branch string) pushOutcome {
 	args := pushArgs(remote, branch)
 	stdout, stderr, err := runCmd(r.Command(ctx, true, noIndex, args...))
 	out := pushOutcome{remoteLink: remoteLink(stderr)}

@@ -10,7 +10,7 @@ import (
 	"agentrelay/internal/policy"
 )
 
-const compare = "https://github.com/synthetic/repo/compare/main...ar/1/fix-login?expand=1"
+const compare = "https://github.com/synthetic/repo/compare/main...fix-login?expand=1"
 
 // Guard: without gh on the recorded PATH the branch is pushed and the
 // result is GitHub's compare link for opening the PR on the web.
@@ -19,10 +19,10 @@ func TestPRWithoutGH(t *testing.T) {
 	f.githubRemote(t)
 	res := f.run(t, f.request(policy.ProxyPR, "origin"))
 	if !res.OK || !res.Pushed || res.PRURL != "" || res.WebURL != compare ||
-		res.Message != "已把 ar/1/fix-login 推到 origin 的同名分支，本机没有 gh，没有开 PR，在网页上开："+compare {
+		res.Message != "已把 fix-login 推到 origin 的同名分支，本机没有 gh，没有开 PR，在网页上开："+compare {
 		t.Fatalf("result = %+v", res)
 	}
-	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.branch]; got != f.aiTip {
 		t.Errorf("remote branch = %q", got)
 	}
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"succeeded/" + compare}) {
@@ -32,7 +32,7 @@ func TestPRWithoutGH(t *testing.T) {
 
 // Guard: gh, a fake that records its arguments, is asked whether it is
 // logged in and then gets exactly gh pr create --repo <from the remote>
-// --head <task branch> --base <default branch> --title --body, with the
+// --head <checked-out branch> --base <default branch> --title --body, with the
 // literal title and body of the AI's command (also inside zsh -lc, and
 // glab's flags), "#<n>" and the round's conclusion otherwise. The AI's own
 // --base and --body-file are not used. gh runs from / with the recorded
@@ -57,12 +57,12 @@ func TestPRWithGH(t *testing.T) {
 			req.PATH, req.Command, req.Conclusion = gh, c.command, c.conclusion
 			res := f.run(t, req)
 			const pr = "https://github.com/synthetic/repo/pull/7"
-			if !res.OK || !res.Pushed || res.PRURL != pr || res.WebURL != "" || res.Message != "已把 ar/1/fix-login 推到 origin 的同名分支，已开 PR："+pr {
+			if !res.OK || !res.Pushed || res.PRURL != pr || res.WebURL != "" || res.Message != "已把 fix-login 推到 origin 的同名分支，已开 PR："+pr {
 				t.Fatalf("result = %+v", res)
 			}
 			want := [][]string{
 				{"auth", "status", "--hostname", "github.com"},
-				{"pr", "create", "--repo", "github.com/synthetic/repo", "--head", "ar/1/fix-login", "--base", "main", "--title", c.title, "--body", c.body},
+				{"pr", "create", "--repo", "github.com/synthetic/repo", "--head", "fix-login", "--base", "main", "--title", c.title, "--body", c.body},
 			}
 			if got := ghCalls(t, gh); !reflect.DeepEqual(got, want) {
 				t.Errorf("gh calls =\n%q\nwant\n%q", got, want)
@@ -109,7 +109,7 @@ func TestPRFallbacks(t *testing.T) {
 		req := f.request(policy.ProxyPR, "origin")
 		req.PATH = gh
 		res := f.run(t, req)
-		want := "已把 ar/1/fix-login 推到 origin 的同名分支，开 PR 失败：a pull request for branch \"x\" into branch \"main\" already exists: " +
+		want := "已把 fix-login 推到 origin 的同名分支，开 PR 失败：a pull request for branch \"x\" into branch \"main\" already exists: " +
 			"https://github.com/synthetic/repo/pull/3，没有重试，可以在网页上开：" + compare
 		if res.OK || !res.Pushed || res.Code != CodePRFailed || res.WebURL != compare || res.Message != want {
 			t.Fatalf("result = %+v", res)
@@ -127,13 +127,13 @@ func TestPRFallbacks(t *testing.T) {
 // result is the first https:// link of the remote: lines (GitLab-style
 // here), or only the branch name.
 func TestPRNotGitHub(t *testing.T) {
-	const link = "https://gitlab.example.invalid/synthetic/repo/-/merge_requests/new?merge_request%5Bsource_branch%5D=ar%2F1%2Ffix-login"
+	const link = "https://gitlab.example.invalid/synthetic/repo/-/merge_requests/new?merge_request%5Bsource_branch%5D=fix-login"
 	for _, c := range []struct {
 		desc, hook, webURL, message string
 	}{
-		{"link", "echo 'To create a merge request for ar/1/fix-login, visit:'\necho '  " + link + "'\n", link,
-			"已把 ar/1/fix-login 推到 origin 的同名分支，远端不是 GitHub，没有代开 PR，在网页上开：" + link},
-		{"no link", "echo 'thanks'\n", "", "已把 ar/1/fix-login 推到 origin 的同名分支，远端不是 GitHub，没有代开 PR，分支是 ar/1/fix-login"},
+		{"link", "echo 'To create a merge request for fix-login, visit:'\necho '  " + link + "'\n", link,
+			"已把 fix-login 推到 origin 的同名分支，远端不是 GitHub，没有代开 PR，在网页上开：" + link},
+		{"no link", "echo 'thanks'\n", "", "已把 fix-login 推到 origin 的同名分支，远端不是 GitHub，没有代开 PR，分支是 fix-login"},
 	} {
 		t.Run(c.desc, func(t *testing.T) {
 			f := newFixture(t)

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,6 +106,49 @@ func TestProxyPushCurrentBranch(t *testing.T) {
 			last := f.endCard(round)
 			if last.State != CardDone || len(last.Proxies) != 1 || last.Proxies[0].Branch != "feature" {
 				t.Errorf("done card %+v\n%s", last, f.rec.dump())
+			}
+		})
+	}
+}
+
+// TestNoPushFromTheDefaultBranch (design「数据模型」: 代推只推同意时检出的
+// 分支, 默认分支和 detached HEAD 判为「不做」): with main checked out, a
+// plain git push and git push origin HEAD:main are refused without an
+// approval card; with a detached HEAD git push origin HEAD:other is too.
+// The remote does not change and PushProxy never runs.
+func TestNoPushFromTheDefaultBranch(t *testing.T) {
+	for _, ex := range []task.Executor{task.Kiro, task.Codex} {
+		t.Run(string(ex), func(t *testing.T) {
+			f := newFixture(t, "lark", ex)
+			before := remoteRefs(f)
+			f.exec[ex].then(ask(command("git push"), command("git push origin HEAD:main")))
+			f.send(f.text(chatA, "push from main"))
+			run := f.started(ex)
+			round := f.lastRound(chatA)
+			f.waitRound(round, task.RoundDone)
+			js := run.judgements()
+			if len(js) != 2 || js[0].Verdict != executor.Decline || js[1].Verdict != executor.Decline || js[0].Paused || js[1].Paused {
+				t.Fatalf("judgements on main %+v", js)
+			}
+			if !strings.Contains(js[0].Message, "推送或改写默认分支") {
+				t.Errorf("the AI was told %q", js[0].Message)
+			}
+			f.git(f.repo, "checkout", "-q", "--detach")
+			f.exec[ex].then(ask(command("git push origin HEAD:other")))
+			f.send(f.text(chatA, "/new push detached"))
+			run = f.started(ex)
+			f.waitRound(f.lastRound(chatA), task.RoundDone)
+			if js := run.judgements(); len(js) != 1 || js[0].Verdict != executor.Decline || js[0].Paused {
+				t.Fatalf("judgements detached %+v", js)
+			}
+			if cards := f.rec.approvalCards(); len(cards) != 0 {
+				t.Errorf("approval cards %+v", cards)
+			}
+			if n := f.count(`SELECT COUNT(*) FROM proxy_action`); n != 0 {
+				t.Errorf("%d proxy actions", n)
+			}
+			if after := remoteRefs(f); fmt.Sprint(after) != fmt.Sprint(before) {
+				t.Errorf("remote refs %v, want %v", after, before)
 			}
 		})
 	}

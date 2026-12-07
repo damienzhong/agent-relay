@@ -3,10 +3,8 @@ package pushproxy
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,21 +17,16 @@ import (
 	"agentrelay/internal/task"
 )
 
-// sharedHas reports whether the repository's own object store has obj.
-func sharedHas(repo, obj string) bool {
-	return exec.Command(realGit, "-C", repo, "cat-file", "-e", obj).Run() == nil
-}
-
-// Guard (design「数据模型」, 代推只用 refs/heads/<任务分支>:refs/heads/<任务分支>):
-// the AI asks for git push origin HEAD:main, which Policy refuses, and
-// git push origin HEAD:other, which Policy makes a proxied push to origin.
-// Approved, the remote gets only ar/<n>/<slug>: main and other stay, and
+// Guard (design「数据模型」, 代推只推同意时检出的分支到同名远端分支): the AI
+// asks for git push origin HEAD:main, which Policy refuses, and git push
+// origin HEAD:other, which Policy makes a proxied push to origin. Approved,
+// the remote gets only the checked-out fix-login: main and other stay, and
 // the annotated tag that the user's push.followTags would add stays local.
-// The push is the hardened one: exactly the task refspec, the user's
-// pre-push hook, signing, tags and submodules overridden, GIT_DIR from the
-// database, the system config read (no GIT_CONFIG_NOSYSTEM), no prompt,
-// GIT_ASKPASS and SSH_ASKPASS gone, only the shared object store.
-func TestPushOnlyTaskBranch(t *testing.T) {
+// The push is the hardened one: exactly that refspec, the user's pre-push
+// hook, signing, tags and submodules overridden, GIT_DIR and GIT_WORK_TREE
+// from the database, the system config read (no GIT_CONFIG_NOSYSTEM), no
+// prompt, GIT_ASKPASS and SSH_ASKPASS gone.
+func TestPushOnlyCurrentBranch(t *testing.T) {
 	f := newFixture(t)
 	t.Setenv("GIT_ASKPASS", "/synthetic/askpass.sh")
 	t.Setenv("SSH_ASKPASS", "/synthetic/ssh-askpass")
@@ -54,7 +47,7 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 	before := refs(t, f.bare)
 
 	res := f.run(t, f.request(d.ProxyKind, d.Remote))
-	branch := f.copy.Branch
+	branch := f.branch
 	if !res.OK || !res.Pushed || res.Code != "" || res.Remote != "origin" || res.Branch != branch ||
 		res.Message != "已把 "+branch+" 推到 origin 的同名分支" {
 		t.Fatalf("result = %+v", res)
@@ -74,7 +67,7 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 		t.Errorf("pushes = %q\nwant one %q", pushes, wantArgs)
 	}
 	env := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(f.wrap, "push-env"))), "\n")
-	for _, kv := range []string{"GIT_DIR=" + filepath.Join(f.repo, ".git"), "GIT_TERMINAL_PROMPT=0", "GIT_INDEX_FILE=/dev/null"} {
+	for _, kv := range []string{"GIT_DIR=" + filepath.Join(f.repo, ".git"), "GIT_WORK_TREE=" + f.repo, "GIT_TERMINAL_PROMPT=0", "GIT_INDEX_FILE=/dev/null"} {
 		if !slices.Contains(env, kv) {
 			t.Errorf("push env %q lacks %s", env, kv)
 		}
@@ -82,51 +75,34 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "GIT_CONFIG_NOSYSTEM", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE":
+		case "GIT_CONFIG_NOSYSTEM", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_OBJECT_DIRECTORY":
 			t.Errorf("push env has %s", kv)
 		}
 	}
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"succeeded/"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push origin ar/%d/succeeded", f.in.Number)}) {
+	if got := f.audits(t); !slices.Equal(got, []string{"push origin fix-login/succeeded"}) {
 		t.Errorf("audit = %q", got)
 	}
 }
 
 // Guard (design「数据模型」, AgentRelay 的 git 调用一律设 GIT_DIR、
-// core.fsmonitor=false、core.hooksPath=/dev/null): the worktree's .git
-// points at a forged repository whose core.fsmonitor and hooks run a
-// marker script, the user's repository has a pre-push hook and fsmonitor
-// configured. Pushing and opening the PR (gh runs git status where it
-// runs) run none of them, while git in the worktree and the user's own
-// push do.
-func TestForgedConfigAndUserHooksNotRun(t *testing.T) {
+// core.fsmonitor=false、core.hooksPath=/dev/null): the repository has a
+// pre-push hook and an fsmonitor that write a marker. Reading the branch,
+// pushing and opening the PR (gh runs git status where it runs) run
+// neither, while plain git in the workspace and the owner's own push do.
+func TestUserConfigAndHooksNotRun(t *testing.T) {
 	f := newFixture(t)
 	f.githubRemote(t)
 	evil, mark := marker(t)
-	dir := tempDir(t)
-	fake := filepath.Join(dir, "fake")
-	git(t, dir, "init", "-q", fake)
-	git(t, fake, "config", "core.fsmonitor", evil)
-	hooks := filepath.Join(dir, "hooks")
-	if err := os.Mkdir(hooks, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range []string{"pre-push", "post-checkout", "reference-transaction", "post-index-change"} {
-		if err := os.Symlink(evil, filepath.Join(hooks, h)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git(t, fake, "config", "core.hooksPath", hooks)
-	writeFile(t, filepath.Join(f.copy.Path, ".git"), "gitdir: "+filepath.Join(fake, ".git")+"\n")
 	if err := os.Symlink(evil, filepath.Join(f.repo, ".git", "hooks", "pre-push")); err != nil {
 		t.Fatal(err)
 	}
 	git(t, f.repo, "config", "core.fsmonitor", evil)
-	gitEnv(t, nil, f.copy.Path, "status", "--porcelain")
+	gitEnv(t, nil, f.repo, "status", "--porcelain")
 	if !exists(mark) {
-		t.Fatal("control: git in the worktree did not run the forged fsmonitor")
+		t.Fatal("control: git in the workspace did not run the fsmonitor")
 	}
 	os.Remove(mark)
 
@@ -135,11 +111,11 @@ func TestForgedConfigAndUserHooksNotRun(t *testing.T) {
 	req := f.request(policy.ProxyPR, "origin")
 	req.PATH = gh
 	res := f.run(t, req)
-	if !res.OK || !res.Pushed || res.PRURL == "" {
+	if !res.OK || !res.Pushed || res.PRURL == "" || res.Branch != f.branch {
 		t.Fatalf("result = %+v", res)
 	}
 	if exists(mark) {
-		t.Errorf("the push or gh ran the forged config or a hook: %q", readFile(t, mark))
+		t.Errorf("reading the branch, the push or gh ran the fsmonitor or a hook: %q", readFile(t, mark))
 	}
 	if env := readFile(t, filepath.Join(gh, "env.log")); !strings.Contains(env, "CWD /\n") {
 		t.Errorf("gh did not run from /: %q", env)
@@ -148,6 +124,57 @@ func TestForgedConfigAndUserHooksNotRun(t *testing.T) {
 	git(t, f.repo, "push", "-q", f.bare, "main:refs/heads/control")
 	if !exists(mark) {
 		t.Error("control: the user's own push did not run pre-push")
+	}
+}
+
+// The branch is read when the push runs, right after the approval: the
+// one checked out then is pushed. The default branch, a detached HEAD and
+// a .git that is not a directory push nothing (Policy refuses the first
+// two before asking; this is the last check).
+func TestPushesTheBranchCheckedOutNow(t *testing.T) {
+	f := newFixture(t)
+	git(t, f.repo, "checkout", "-q", "-b", "fix-login-2")
+	res := f.run(t, f.request(policy.ProxyPush, "origin"))
+	if !res.OK || res.Branch != "fix-login-2" || refs(t, f.bare)["refs/heads/fix-login-2"] != f.aiTip {
+		t.Fatalf("result = %+v, remote %v", res, refs(t, f.bare))
+	}
+	if _, ok := refs(t, f.bare)["refs/heads/"+f.branch]; ok {
+		t.Error("the branch checked out before was pushed")
+	}
+	for name, c := range map[string]struct {
+		setup func()
+		code  string
+	}{
+		"default":  {func() { git(t, f.repo, "checkout", "-q", "main") }, CodeDefaultBranch},
+		"detached": {func() { git(t, f.repo, "checkout", "-q", "--detach") }, CodeDetached},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.setup()
+			req := f.request(policy.ProxyPush, "origin")
+			before, calls := refs(t, f.bare), len(f.pushCalls(t))
+			res := f.run(t, req)
+			if res.OK || res.Pushed || res.Code != c.code {
+				t.Errorf("result = %+v", res)
+			}
+			if n := len(f.pushCalls(t)) - calls; n != 0 {
+				t.Errorf("%d pushes", n)
+			}
+			if got := refs(t, f.bare); !maps.Equal(got, before) {
+				t.Errorf("remote refs changed: %v", got)
+			}
+		})
+	}
+	g := newFixture(t)
+	gitDir := filepath.Join(g.repo, ".git")
+	moved := filepath.Join(tempDir(t), "moved.git")
+	if err := os.Rename(gitDir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, gitDir); err != nil {
+		t.Fatal(err)
+	}
+	if res := g.run(t, g.request(policy.ProxyPush, "origin")); res.OK || res.Code != CodeUnsafePath || len(g.gitCalls(t)) != 0 {
+		t.Errorf("symlinked .git: result = %+v, git calls %q", res, g.gitCalls(t))
 	}
 }
 
@@ -171,10 +198,10 @@ func TestRemoteNotConfigured(t *testing.T) {
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"failed/remote_not_configured"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push upstream ar/%d/failed", f.in.Number)}) {
+	if got := f.audits(t); !slices.Equal(got, []string{"push upstream fix-login/failed"}) {
 		t.Errorf("audit = %q", got)
 	}
-	cmd := f.copy.Repo.Command(f.ctx, true, nil, pushArgs("upstream", f.copy.Branch)...)
+	cmd := f.ws.Command(f.ctx, true, nil, pushArgs("upstream", f.branch)...)
 	if out, err := cmd.CombinedOutput(); err != nil || len(refs(t, trap)) == 0 {
 		t.Fatalf("control: the same push without the check did not reach %s: %v\n%s", trap, err, out)
 	}
@@ -191,8 +218,8 @@ func TestRemoteRejects(t *testing.T) {
 			t.Fatalf("first push: %+v", res)
 		}
 		pushed := refs(t, f.bare)
-		f.ai(t, "reset", "-q", "--hard", f.copy.Base)
-		writeFile(t, filepath.Join(f.copy.Path, "login.txt"), "rewritten\n")
+		f.ai(t, "reset", "-q", "--hard", f.base)
+		writeFile(t, filepath.Join(f.repo, "login.txt"), "rewritten\n")
 		f.ai(t, "add", "login.txt")
 		f.ai(t, "commit", "-q", "-m", "rewrite")
 		calls := len(f.pushCalls(t))
@@ -256,7 +283,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 		done <- outcome{res, err}
 	}()
 	waitFor(t, filepath.Join(f.wrap, "pushed"))
-	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.branch]; got != f.aiTip {
 		t.Fatalf("control: the push did not reach the remote (%q)", got)
 	}
 
@@ -302,7 +329,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"unknown/"}) {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push origin ar/%d/unknown", f.in.Number)}) {
+	if got := f.audits(t); !slices.Equal(got, []string{"push origin fix-login/unknown"}) {
 		t.Errorf("audit = %q", got)
 	}
 
@@ -310,7 +337,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if err := s.Claim(f.ctx, rec.Runs[0], 4343, fixedNow); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(f.copy.Path, "more.txt"), "more\n")
+	writeFile(t, filepath.Join(f.repo, "more.txt"), "more\n")
 	f.ai(t, "add", "more.txt")
 	f.ai(t, "commit", "-q", "-m", "more")
 	os.Remove(filepath.Join(f.wrap, "block-after-push"))
@@ -318,7 +345,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if _, err := replay.Run(f.ctx, req); !errors.Is(err, ErrNotGranted) {
 		t.Errorf("push with the pre-restart approval: %v, want ErrNotGranted", err)
 	}
-	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.branch]; got != f.aiTip {
 		t.Errorf("remote branch moved to %s with the pre-restart approval", got)
 	}
 	if r, err := s.RequestApproval(f.ctx, task.ApprovalInput{RunID: rec.Runs[0], RuleID: policy.RulePush, Summary: "git push", Proxied: true}); err != nil || r.Granted || r.ApprovalID == 0 {
@@ -332,67 +359,12 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	}
 }
 
-// Before pushing, the task's objects are verified and merged into the
-// shared store; the push reads only that store and the remote has every
-// object of the branch.
-func TestObjectsVerifiedBeforePush(t *testing.T) {
-	f := newFixture(t)
-	if sharedHas(f.repo, f.aiTip) {
-		t.Fatal("control: the AI's commit is already in the shared store")
-	}
-	if res := f.run(t, f.request(policy.ProxyPush, "origin")); !res.OK {
-		t.Fatalf("result = %+v", res)
-	}
-	if !sharedHas(f.repo, f.aiTip) {
-		t.Error("the AI's commit was not merged into the shared store")
-	}
-	git(t, f.bare, "fsck", "--full", "--strict", "--no-progress")
-	if got := git(t, f.bare, "rev-parse", "refs/heads/"+f.copy.Branch); got != f.aiTip {
-		t.Errorf("remote branch = %s, want %s", got, f.aiTip)
-	}
-	if got := git(t, f.bare, "show", f.copy.Branch+":login.txt"); got != "fixed" {
-		t.Errorf("remote login.txt = %q", got)
-	}
-}
-
-// An object of the branch swapped for other content (task 1, P14) fails
-// verification: nothing is merged, git never pushes and the remote is
-// unchanged.
-func TestCorruptObjectsNotPushed(t *testing.T) {
-	f := newFixture(t)
-	blob := f.ai(t, "rev-parse", "HEAD:login.txt")
-	evilFile := filepath.Join(tempDir(t), "evil")
-	writeFile(t, evilFile, "evil\n")
-	evil := f.ai(t, "hash-object", "-w", evilFile)
-	blobPath := filepath.Join(f.copy.ObjectDir, blob[:2], blob[2:])
-	os.Chmod(blobPath, 0o644)
-	writeFile(t, blobPath, readFile(t, filepath.Join(f.copy.ObjectDir, evil[:2], evil[2:])))
-	before := refs(t, f.bare)
-
-	res := f.run(t, f.request(policy.ProxyPush, "origin"))
-	if res.OK || res.Pushed || res.Code != CodeObjectsCorrupt {
-		t.Fatalf("result = %+v", res)
-	}
-	if pushes := f.pushCalls(t); len(pushes) != 0 {
-		t.Errorf("git pushed: %q", pushes)
-	}
-	if got := refs(t, f.bare); !maps.Equal(got, before) {
-		t.Errorf("remote refs changed: %v", got)
-	}
-	if sharedHas(f.repo, f.aiTip) {
-		t.Error("objects merged despite the failed verification")
-	}
-	if got := f.proxyRows(t); !slices.Equal(got, []string{"failed/objects_corrupt"}) {
-		t.Errorf("proxy_action = %q", got)
-	}
-}
-
 // A push that does not finish within the timeout is stopped with its whole
 // process group and reported as unknown, not retried.
 func TestTimeout(t *testing.T) {
 	f := newFixture(t)
 	writeFile(t, filepath.Join(f.wrap, "hang-push"), "")
-	f.proxy.Timeout = 3 * time.Second // the merge before the push fits in it even on a loaded machine
+	f.proxy.Timeout = 3 * time.Second
 	start := time.Now()
 	res := f.run(t, f.request(policy.ProxyPush, "origin"))
 	if elapsed := time.Since(start); elapsed > 15*time.Second {
@@ -428,13 +400,16 @@ func TestNotGranted(t *testing.T) {
 	if _, err := f.proxy.Run(f.ctx, f.request(policy.ProxyPush, "origin")); !errors.Is(err, ErrNotGranted) {
 		t.Errorf("grant of an ended round: %v", err)
 	}
-	if _, err := f.proxy.Run(f.ctx, Request{ApprovalID: f.grant, Kind: "deploy", Copy: f.copy}); err == nil || errors.Is(err, ErrNotGranted) {
+	if _, err := f.proxy.Run(f.ctx, Request{ApprovalID: f.grant, Kind: "deploy", Repo: f.ws}); err == nil || errors.Is(err, ErrNotGranted) {
 		t.Errorf("unknown kind: %v", err)
 	}
 	if got := f.proxyRows(t); len(got) != 0 {
 		t.Errorf("proxy_action = %q", got)
 	}
-	if len(f.gitCalls(t)) != 0 {
-		t.Errorf("git ran: %q", f.gitCalls(t))
+	// Only HEAD was read (for the proxy_action row); nothing else ran.
+	for _, c := range f.gitCalls(t) {
+		if !slices.Contains(c, "symbolic-ref") {
+			t.Errorf("git ran: %q", c)
+		}
 	}
 }

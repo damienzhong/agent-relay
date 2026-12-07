@@ -20,19 +20,18 @@ import (
 // otherwise; other hosts get the first link their push output printed
 // (only GitHub PRs are opened for now, glab mr create included).
 func (p *Proxy) openPR(ctx context.Context, req Request, res Result, pushed, remoteLink string) Result {
-	c := req.Copy
 	res.OK = true
-	owner, name, ok := githubRepo(remoteURL(ctx, c.Repo, res.Remote))
+	owner, name, ok := githubRepo(remoteURL(ctx, req.Repo, res.Remote))
 	if !ok {
 		if remoteLink != "" {
 			res.WebURL = remoteLink
 			res.Message = pushed + "，远端不是 GitHub，没有代开 PR，在网页上开：" + remoteLink
 		} else {
-			res.Message = pushed + "，远端不是 GitHub，没有代开 PR，分支是 " + c.Branch
+			res.Message = pushed + "，远端不是 GitHub，没有代开 PR，分支是 " + res.Branch
 		}
 		return res
 	}
-	compare := compareURL(owner, name, req.DefaultBranch, c.Branch)
+	compare := compareURL(owner, name, req.DefaultBranch, res.Branch)
 	gh := p.GH
 	if gh == "" {
 		gh = lookPath("gh", req.PATH)
@@ -49,13 +48,13 @@ func (p *Proxy) openPR(ctx context.Context, req Request, res Result, pushed, rem
 	}
 	title, body := prText(req.Command)
 	if title == "" {
-		title = fmt.Sprintf("#%d", c.Number)
+		title = fmt.Sprintf("#%d", req.Number)
 	}
 	if body == "" {
 		body = req.Conclusion
 	}
 	stdout, stderr, err := runCmd(ghCommand(ctx, gh, req.PATH, "pr", "create", "--repo", "github.com/"+owner+"/"+name,
-		"--head", c.Branch, "--base", req.DefaultBranch, "--title", title, "--body", body))
+		"--head", res.Branch, "--base", req.DefaultBranch, "--title", title, "--body", body))
 	if err != nil {
 		reason := redact(stderr)
 		if reason == "" {
@@ -75,8 +74,8 @@ func (p *Proxy) openPR(ctx context.Context, req Request, res Result, pushed, rem
 
 // ghCommand runs gh with the recorded PATH, without the GIT_* variables
 // AgentRelay's environment may have, and from /: gh runs git in its working
-// directory, which must not be the worktree (its .git is the AI's) and
-// cannot become a repository without root.
+// directory, which must not be the workspace (the AI can change its .git)
+// and cannot become a repository without root.
 func ghCommand(ctx context.Context, gh, pathList string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gh, args...)
 	cmd.Dir = "/"

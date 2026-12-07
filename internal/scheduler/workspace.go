@@ -6,12 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/gitrepo"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
-	"agentrelay/internal/worktree"
 )
 
 // prepared is where a run works (design「工作区」: directly in the
@@ -79,22 +78,21 @@ func (s *Scheduler) policyFor(ctx context.Context, info task.RunInfo, p prepared
 	return policy.New(env)
 }
 
-// repo is a git workspace for AgentRelay's own hardened git calls: GIT_DIR
-// is <workspace>/.git from the database (design「工作区」).
-func (s *Scheduler) repo(w task.WorkspaceInfo) worktree.Repo {
-	return worktree.Repo{Dir: w.RealPath, Git: s.cfg.Git}
+// repo is a git workspace for AgentRelay's own hardened git calls: the
+// workspace path from the database (design「工作区」).
+func (s *Scheduler) repo(w task.WorkspaceInfo) gitrepo.Repo {
+	return gitrepo.Repo{Dir: w.RealPath, Git: s.cfg.Git}
 }
 
 // currentBranch reads the branch checked out in a git workspace; "" for
-// a detached HEAD.
+// a detached HEAD or a plain workspace.
 func (s *Scheduler) currentBranch(ctx context.Context, w task.WorkspaceInfo) (string, error) {
-	out, err := s.repo(w).Command(ctx, false, []string{"GIT_INDEX_FILE=/dev/null"}, "symbolic-ref", "-q", "HEAD").Output()
-	ref := strings.TrimSpace(string(out))
+	if w.Kind != task.KindGit {
+		return "", nil
+	}
+	b, err := s.repo(w).CurrentBranch(ctx)
 	if err != nil {
-		if ee, ok := err.(interface{ ExitCode() int }); ok && ee.ExitCode() == 1 {
-			return "", nil // detached
-		}
 		return "", fmt.Errorf("scheduler: current branch of %s: %w", w.Name, err)
 	}
-	return strings.TrimPrefix(ref, "refs/heads/"), nil
+	return b, nil
 }

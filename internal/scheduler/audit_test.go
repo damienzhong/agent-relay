@@ -39,6 +39,7 @@ func randomMarker(t *testing.T) string {
 // program outside the known list is written as 其他程序 (design「审计」).
 func TestAuditHasNoMarker(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
+	f.git(f.repo, "checkout", "-q", "-b", "feature") // a push needs a branch other than main
 	files := f.withFiles()
 	m := randomMarker(t)
 	files.content["key-"+m] = []byte("synthetic pd")
@@ -111,7 +112,7 @@ func TestAuditHasNoMarker(t *testing.T) {
 		if strings.Contains(strings.ToLower(row), lower) {
 			t.Errorf("audit row has the marker in lower case: %s", row)
 		}
-		if typ == task.AuditProxyExecuted && target != fmt.Sprintf("push origin ar/%d", t1.Number) {
+		if typ == task.AuditProxyExecuted && target != "push origin feature" {
 			t.Errorf("proxy_executed target %q", target)
 		}
 		if typ == AuditActionJudged && strings.HasPrefix(target, otherProgram) {

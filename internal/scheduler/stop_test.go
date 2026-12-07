@@ -91,6 +91,7 @@ func (b blockingProxy) Run(ctx context.Context, _ pushproxy.Request) (pushproxy.
 // cancels the push and the continuation never starts.
 func TestStopCancelsAContinuationStillPushing(t *testing.T) {
 	f := newFixture(t, "lark", task.Kiro)
+	f.git(f.repo, "checkout", "-q", "-b", "feature")
 	pushing := make(chan context.Context, 1)
 	f.s.cfg.PushProxy = blockingProxy{pushing: pushing}
 	f.exec[task.Kiro].then(ask(command("git push origin HEAD:other")))

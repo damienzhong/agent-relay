@@ -11,7 +11,6 @@ import (
 	"agentrelay/internal/policy"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
-	"agentrelay/internal/worktree"
 )
 
 // Audit event and its decisions written by the judge (design「审计」);
@@ -64,6 +63,13 @@ func (s *Scheduler) judge(ctx context.Context, rs *runState, req executor.Action
 	}
 	db := context.WithoutCancel(ctx)
 	d := rs.policy.Decide(req.Action)
+	if d.Proxy {
+		branch, err := s.currentBranch(db, rs.info.Workspace)
+		if err != nil {
+			s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err) // "" refuses it
+		}
+		d = rs.policy.OnBranch(d, branch)
+	}
 	switch d.Level {
 	case policy.Allow:
 		s.auditJudged(db, rs, d, JudgedAllowed, sourcePolicy)
@@ -300,15 +306,10 @@ func (s *Scheduler) proxy(ctx context.Context, rs *runState, approvalID int64, p
 	if s.cfg.PushProxy == nil || rs.info.Workspace.Kind != task.KindGit {
 		return "AgentRelay 的代为推送没有启用", false
 	}
-	branch, err := s.currentBranch(ctx, rs.info.Workspace)
-	if err != nil {
-		s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err)
-		return "AgentRelay 读不到工作区当前的分支", false
-	}
 	conclusion := s.editRound(rs.info.RoundID, func(*roundMem) {}).reply
 	res, err := s.cfg.PushProxy.Run(ctx, pushproxy.Request{
 		ApprovalID: approvalID, Kind: plan.decision.ProxyKind, Remote: plan.decision.Remote,
-		Copy:          worktree.Copy{Repo: s.repo(rs.info.Workspace), Path: rs.info.Workspace.RealPath, Branch: branch},
+		Repo: s.repo(rs.info.Workspace), Number: rs.info.Task.Number,
 		DefaultBranch: rs.info.Workspace.DefaultBranch, Command: plan.command, Conclusion: conclusion,
 		PATH: rs.info.Workspace.LoginPath,
 	})
