@@ -250,6 +250,11 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：在干净的 Apple Silicon Mac 上从下载 ZIP 开始，按 R8.2 逐个组合提交真机证据；在装有 EDR 的公司电脑上记录 R8.4 的结果；按 R8.3 记录总耗时和外部审批等待时间。再次运行 `go test ./...` 和 macOS arm64 构建检查。结果记录到 `verification/release-v4.md`。
   - _Requirements: R1, R8_
 
+- [ ] 22. 钉钉卡片按钮（高级版卡片，普通版兜底）
+  - 依赖任务 12、16。按 design「钉钉企业应用机器人」的「卡片」：`binding.card_template_id` 和 `dingtalk_card` 表（迁移 0002）；有模板 ID 的线路用 `createAndDeliver` 和 `PUT /v1.0/card/instances` 发送和更新，`cardParamMap` 按模板约定；Stream 连接订阅 `/v1.0/card/instances/callback`，按 `slot` 和卡片现状还原按钮的 `Callback`，核对操作人、组织和私聊后交给调度器，响应带回更新后的卡片；卡片渲染按私聊决定钉钉卡片带不带按钮（`im.ButtonCards`）；模板或权限错误时本次运行内退回普通版，当场重发并把按钮换成长按回复的提示；普通版卡片的排版按 kiro-bridge 的 Lark 卡片收紧（标题带状态符号、提示不加粗、页脚只留编号、执行器、用时）；引导页「卡片按钮」一步（模板 ID 的格式检查、「先不用按钮」）和带按钮的验通；随包的模板搭建说明。
+  - 守护测试：按钮回调的他人点击、其他组织、重复投递、置灰按钮、不存在的 `slot` 都不生效；同一张卡片带按钮发出后，更新仍走高级版接口，退回普通版之后的卡片更新走普通版接口；模板错误后同一张卡片只按普通版重发一次。
+  - 验证：`go test ./...`；真机（需要钉钉企业开发者权限和手机）：导入模板，验通点「收到了」，确认卡片的同意和不同意、放回和先不放、停止、冲突选择各点一次，他人点击无效；删掉模板 ID 后退回普通版。记录到 `verification/task-22-v4.md`。
+  - _Requirements: R3.4, R4.1, R5.5, R5.7, R5.8, R5.10_
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
