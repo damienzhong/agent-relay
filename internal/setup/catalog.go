@@ -134,6 +134,7 @@ var reasons = map[string]Fix{
 	"ide_not_logged_in":      {Title: "Kiro IDE 没有登录", Text: "先在 Kiro IDE 里登录，或者改用浏览器登录。"},
 	"ide_unsupported":        {Title: "只支持用公司账号（IAM Identity Center）登录的 Kiro IDE", Text: "改用浏览器登录。"},
 	"ide_sync_failed":        {Title: "没能用上 Kiro IDE 的登录", Text: "改用浏览器登录。"},
+	"folder_not_readable":    {Title: "打不开这个文件夹", Text: "你的账号没有读这个文件夹的权限，可能是别人的文件夹。换一个文件夹，或者在 Finder 里给自己「读与写」权限后再选。"},
 	"folder_not_writable":    {Title: "这个文件夹不能写入", Text: "可能是只读的磁盘，或者别人的文件夹。换一个文件夹。"},
 	"folder_access_denied":   {Title: "后台运行时 macOS 拦下了访问", Text: "点「打开系统设置」，在「隐私与安全性 → 文件与文件夹」里打开 AgentRelay 的开关，再回来检查。", Button: "打开系统设置", Action: "open_files_settings"},
 	"folder_too_large":       {Title: "这个文件夹太大了", Text: "普通文件夹最多 10 万个文件、5GB。换一个更小的文件夹。"},
