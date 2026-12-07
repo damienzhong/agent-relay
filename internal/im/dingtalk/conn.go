@@ -148,6 +148,7 @@ func (cn *conn) newClient() *client.StreamClient {
 		client.WithSubscription(utils.SubscriptionTypeKSystem, "disconnect", cn.onDisconnect),
 	)
 	cli.RegisterCallbackRouter(payload.BotMessageCallbackTopic, cn.onMessage)
+	cli.RegisterCallbackRouter(payload.CardInstanceCallbackTopic, cn.onCard)
 	return cli
 }
 

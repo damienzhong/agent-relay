@@ -85,6 +85,9 @@ type trial struct {
 	cardID    int64
 	sent      bool
 	updated   bool
+	buttons   bool // the line has a card template: the card has 「收到了」
+	button    bool // its callback arrived
+	done      bool // the card says 已验通
 	failCode  string
 	seen      map[string]bool
 }
@@ -107,7 +110,7 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 			p.ch.Hold(dingtalk.ClientOf(b.AppID), sec)
 		}
 	}
-	t := &trial{bindingID: bindingID, binding: b, token: randomCode(4), seen: map[string]bool{}}
+	t := &trial{bindingID: bindingID, binding: b, token: randomCode(4), seen: map[string]bool{}, buttons: p.ch.CardButtons(b.ChatID)}
 	p.mu.Lock()
 	p.trials[bindingID] = t
 	p.mu.Unlock()
@@ -115,8 +118,9 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 }
 
 // VerifyStatus is the check function of 「试一下」: the message arrived
-// with the bound identity, the card was sent, the card was updated.
-// DingTalk's ordinary card has no button, so there is no fourth item.
+// with the bound identity, the card was sent, the card was updated, and
+// on a line with a card template the 「收到了」 button's callback arrived
+// (a StandardCard has no button, so it has no fourth item).
 func (p *Provider) VerifyStatus(_ context.Context, bindingID int64) (setup.Result, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -129,6 +133,9 @@ func (p *Provider) VerifyStatus(_ context.Context, bindingID int64) (setup.Resul
 // answered with the verification card, which is then updated once.
 func (p *Provider) onVerify(_ context.Context, in dingtalk.Inbound) bool {
 	ev := in.Event
+	if ev.Kind == im.EventCallback {
+		return p.onVerifyButton(ev)
+	}
 	if ev.Kind != im.EventMessage {
 		return false
 	}
@@ -160,7 +167,54 @@ func (p *Provider) onVerify(_ context.Context, in dingtalk.Inbound) bool {
 	return true
 }
 
-// runTrial sends the verification card and updates it once.
+// onVerifyButton takes the 「收到了」 callback of a trial's card: the
+// bound owner's tap (im.Check against the draft binding) marks the button
+// and, once the card was updated, turns it 已验通. Someone else's tap goes
+// on to the gate, which drops it.
+func (p *Provider) onVerifyButton(ev im.Event) bool {
+	if ev.Callback == nil || ev.Callback.Object != im.CallbackVerify {
+		return false
+	}
+	p.mu.Lock()
+	var t *trial
+	for _, x := range p.trials {
+		if x.token == ev.Callback.ID {
+			t = x
+		}
+	}
+	if t == nil || !t.buttons || im.Check(t.binding, ev) != "" {
+		p.mu.Unlock()
+		return false
+	}
+	first := !t.button
+	t.button = true
+	ready := t.updated && !t.done
+	p.mu.Unlock()
+	if first && ready {
+		ctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
+		go func() {
+			defer cancel()
+			p.verifyDone(ctx, t)
+		}()
+	}
+	return true
+}
+
+// verifyDone turns the trial's card 已验通.
+func (p *Provider) verifyDone(ctx context.Context, t *trial) {
+	p.mu.Lock()
+	id := t.cardID
+	p.mu.Unlock()
+	if _, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: id, VerifyID: t.token, State: card.VerifyDone, At: t.at}); err != nil {
+		p.logf("dingtalk setup: verification card not marked done yet: %v", err)
+	}
+	p.mu.Lock()
+	t.done = true
+	p.mu.Unlock()
+}
+
+// runTrial sends the verification card and updates it once, then shows
+// 已验通 when the button's callback came meanwhile.
 func (p *Provider) runTrial(t *trial) {
 	ctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
 	defer cancel()
@@ -176,19 +230,32 @@ func (p *Provider) runTrial(t *trial) {
 	p.mu.Unlock()
 	_, err = p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: d.CardID, VerifyID: t.token, State: card.VerifyUpdated, At: t.at})
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if err != nil {
 		t.failCode = CodeCardUpdate
+		p.mu.Unlock()
 		p.logf("dingtalk setup: verification card not updated: %v", err)
 		return
 	}
 	t.updated = true
+	pressed := t.button && !t.done
+	p.mu.Unlock()
+	if pressed {
+		p.verifyDone(ctx, t)
+	}
 }
 
 var verifyLabels = [][2]string{{"message", "收到你的消息（身份匹配）"}, {"card_sent", "卡片已发出"}, {"card_updated", "卡片已更新"}}
 
+// buttonLabels are verifyLabels with the button of a line with a card
+// template.
+var buttonLabels = append(append([][2]string{}, verifyLabels...), [2]string{"button", "按钮回调已收到"})
+
 // trialResult is VerifyStatus of t. The caller holds p.mu.
 func trialResult(t *trial) setup.Result {
+	verifyLabels := verifyLabels
+	if t != nil && t.buttons {
+		verifyLabels = buttonLabels
+	}
 	switch {
 	case t == nil:
 		r := chainResult(verifyLabels, 0, setup.Fail, CodeNoTrial)
@@ -209,6 +276,10 @@ func trialResult(t *trial) setup.Result {
 		return r
 	case !t.updated:
 		return chainResult(verifyLabels, 2, setup.Waiting, "")
+	case t.buttons && !t.button:
+		r := chainResult(verifyLabels, 3, setup.Waiting, "")
+		r.Items[3].Detail = "点手机上卡片里的「收到了」；卡片上没有按钮，说明模板没生效，回到「卡片按钮」检查模板 ID 和互动卡片权限"
+		return r
 	}
 	return chainResult(verifyLabels, len(verifyLabels), setup.Pass, "")
 }

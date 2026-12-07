@@ -16,7 +16,8 @@
 //
 // The ordinary card's buttons do not call back over Stream mode, so the
 // cards here have no buttons: the card renderer writes the long-press
-// reply hints into the body instead. Limits not measured yet (P30, P33)
+// reply hints into the body instead. A line with a card template sends the
+// advanced card of advanced.go, which has buttons; this is its fallback. Limits not measured yet (P30, P33)
 // are conservative constants.
 package dingtalk
 
@@ -64,10 +65,11 @@ type content struct {
 	ID   string `json:"id"`
 }
 
-// CardData is the cardData of c: the title, the body as markdown and the
-// footer as markdown under a divider. Buttons are left out.
+// CardData is the cardData of c: the title after its state's mark, the
+// body as markdown and the footer as markdown under a divider. Buttons are
+// left out.
 func CardData(c im.Card) ([]byte, error) {
-	d := cardData{Config: config{AutoLayout: true, EnableForward: true}, Header: header{Title: text{Type: "text", Text: c.Title}}}
+	d := cardData{Config: config{AutoLayout: true, EnableForward: true}, Header: header{Title: text{Type: "text", Text: mark(c.Status) + c.Title}}}
 	if c.Body != "" {
 		d.Contents = append(d.Contents, content{Type: "markdown", Text: c.Body, ID: "markdown_1"})
 	}
@@ -82,6 +84,13 @@ func CardData(c im.Card) ([]byte, error) {
 	}
 	return marshal(d)
 }
+
+// marks stand in for the advanced card's header colors: the StandardCard's
+// header has one color, so its title starts with the card's state.
+var marks = map[string]string{"running": "⏳ ", "ask": "🟠 ", "conflict": "🟠 ", "done": "✅ ", "put": "✅ ",
+	"verified": "✅ ", "not_done": "⚠️ ", "needs_owner": "⚠️ "}
+
+func mark(status string) string { return marks[status] }
 
 type sendBody struct {
 	CardTemplateID     string `json:"cardTemplateId"`

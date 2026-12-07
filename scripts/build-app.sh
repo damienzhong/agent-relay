@@ -7,6 +7,7 @@
 #   Contents/Library/LaunchAgents/com.agentrelay.agent.plist
 #   Contents/Resources/AppIcon.icns
 #   Contents/Resources/assets/     the DingTalk robot icon and message preview
+#   Contents/Resources/assets/dingtalk/  the DingTalk card template (build notes, later its JSON)
 #                                  (dingtalksetup.Assets is relative to
 #                                  Contents/Resources; drawn by
 #                                  scripts/make-assets.sh)
@@ -31,6 +32,8 @@ cp macapp/Info.plist "$app/Contents/Info.plist"
 cp macapp/LaunchAgents/com.agentrelay.agent.plist "$app/Contents/Library/LaunchAgents/"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/agentrelay-240.png assets/agentrelay-preview.png "$app/Contents/Resources/assets/"
+mkdir -p "$app/Contents/Resources/assets/dingtalk"
+cp assets/dingtalk/* "$app/Contents/Resources/assets/dingtalk/"
 plutil -lint "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/com.agentrelay.agent.plist"
 
 # Nested code first, then the bundle (which signs AgentRelayApp and seals

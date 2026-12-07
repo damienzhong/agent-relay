@@ -23,6 +23,7 @@ const (
 	CodeConnRefused    = "connection_refused"
 	CodeNoPermission   = "no_permission" // the owner cannot create apps yet
 	CodeAppNotAnswered = "not_answered"  // the permission step has no answer yet
+	CodeBadTemplate    = "bad_template"  // not the shape of a card template ID
 )
 
 // onlineWait is how long Submit waits for the new connection.
@@ -57,10 +58,50 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 		return p.checkReview(donePublish, [][2]string{{"published", "已发布线上版本"}, {"visible", "可见范围包含你"}},
 			"你说版本正在等管理员审核；通过后点「审核通过了」",
 			"发布状态和可见范围用应用凭据查不到（P29），只记录你的确认；发验证码时用消息里有没有员工 ID 判断"), nil
+	case stepCard:
+		return p.checkCard(), nil
 	case stepCode:
 		return p.checkBind(), nil
 	}
 	return setup.Result{}, setup.ErrUnknownStep
+}
+
+// checkCard reports the saved card template or 「先不用按钮」.
+func (p *Provider) checkCard() setup.Result {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.st.CardTemplate != "":
+		return setup.Result{Items: []setup.Item{{ID: "template", Label: "模板 ID 已保存", Status: setup.Recorded,
+			Detail: "模板和权限用应用凭据查不到；「试一下」时点卡片上的「收到了」确认"}}}
+	case p.st.Done[doneCard] != 0:
+		return setup.Result{Items: []setup.Item{{ID: "template", Label: "先不用按钮", Status: setup.Recorded,
+			Detail: "卡片上没有按钮，长按卡片回复"}}}
+	}
+	return setup.Result{Items: []setup.Item{{ID: "template", Label: "模板 ID", Status: setup.Todo}}}
+}
+
+// setTemplate saves the card template ("" for 「先不用按钮」) and gives it
+// to the app's bindings already stored, so a change after binding takes
+// effect with the next card.
+func (p *Provider) setTemplate(ctx context.Context, tmpl string) error {
+	p.mu.Lock()
+	p.st.CardTemplate = tmpl
+	p.confirm(doneCard)
+	app := p.st.AppID
+	p.mu.Unlock()
+	if app == "" {
+		return nil
+	}
+	_, err := p.cfg.DB.ExecContext(ctx, `UPDATE binding SET card_template_id = ? WHERE channel = ?
+		AND (app_id = ? OR substr(app_id, 1, length(?) + 1) = ? || '/')`, tmpl, string(dingtalk.ID), app, app, app)
+	return err
+}
+
+// validTemplate reports whether s has the shape of a card template ID:
+// one word ending in .schema.
+func validTemplate(s string) bool {
+	return len(s) > len(".schema") && len(s) <= 128 && strings.HasSuffix(s, ".schema") && !strings.ContainsAny(s, " \t\r\n/")
 }
 
 // checkPerm reports the answer to the permission question.
@@ -181,6 +222,17 @@ func validClientID(s string) bool {
 // to the app's account, the app becomes the one being configured and its
 // Stream connection starts; the result waits a few seconds for it.
 func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string]string) (setup.Result, error) {
+	if step == stepCard {
+		tmpl := strings.TrimSpace(values["template_id"])
+		if !validTemplate(tmpl) {
+			return setup.Result{Items: []setup.Item{{ID: "template", Label: "模板 ID", Status: setup.Fail, Code: CodeBadTemplate,
+				Fix: &setup.Fix{Title: "模板 ID 不对", Text: "在卡片平台的模板列表里复制模板 ID，它以 .schema 结尾。"}}}}, nil
+		}
+		if err := p.setTemplate(ctx, tmpl); err != nil {
+			return setup.Result{}, err
+		}
+		return p.checkCard(), nil
+	}
 	if step != stepCred {
 		return setup.Result{}, setup.ErrUnknownStep
 	}
@@ -258,6 +310,13 @@ func (p *Provider) Act(ctx context.Context, step, action string) error {
 			return errors.New("这个版本没法打开图标所在的文件夹：图标和预览图在 AgentRelay.app 的资源里（" + strings.Join(Assets, "、") + "）")
 		}
 		return p.cfg.RevealAssets(ctx, Assets)
+	case step == stepCard && action == "template":
+		if p.cfg.RevealAssets == nil {
+			return errors.New("这个版本没法打开卡片模板所在的文件夹：模板在 AgentRelay.app 的资源里（" + TemplateFile + "）")
+		}
+		return p.cfg.RevealAssets(ctx, []string{TemplateFile})
+	case step == stepCard && action == "card_skip":
+		return p.setTemplate(ctx, "")
 	case (step == stepPermset || step == stepPub) && action == "review":
 		p.mu.Lock()
 		defer p.mu.Unlock()

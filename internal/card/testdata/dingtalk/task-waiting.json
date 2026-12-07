@@ -6,7 +6,7 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "等你确认 ↓"
+      "text": "🟠 等你确认 ↓"
     }
   },
   "contents": [
@@ -21,7 +21,7 @@
     },
     {
       "type": "markdown",
-      "text": "#15 · Codex · 已 2 分钟 · 长按回复「停止」可停下（或发「停止 #15」）",
+      "text": "#15 · Codex · 已 2 分钟 · 长按回复「停止」可停下",
       "id": "markdown_2"
     }
   ]

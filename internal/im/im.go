@@ -220,8 +220,9 @@ func (g *Gate) Dropped() map[string]int {
 
 // Card is a platform-neutral card. The card renderer (task 12) fills it
 // from the scheduler's intents; each adapter turns it into its payload
-// (Lark card JSON 2.0, DingTalk StandardCard; tasks 16, 17). DingTalk has
-// no buttons and shows reply hints in Body instead.
+// (Lark card JSON 2.0, DingTalk advanced card or StandardCard; tasks 16,
+// 17, 22). A DingTalk StandardCard has no buttons and shows reply hints in
+// Body instead.
 type Card struct {
 	Title   string
 	Status  string // a style hint: queued, running, done, not_done, needs_owner, ask, conflict
@@ -236,6 +237,14 @@ type Button struct {
 	Primary  bool
 	Disabled bool
 	Callback Callback
+}
+
+// ButtonCards is implemented by an adapter whose cards have buttons for
+// some chats only (DingTalk: a line with a card template). The card
+// renderer asks it before drawing a card; an adapter without it draws
+// buttons when its platform has them.
+type ButtonCards interface {
+	CardButtons(chatID string) bool
 }
 
 // MessageRef identifies a message or card an adapter sent.

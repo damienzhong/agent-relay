@@ -243,7 +243,7 @@ func (p *Provider) candidateLocked() *setup.Candidate {
 		c.client, c.corp, c.staff, c.chat, c.bot)
 	return &setup.Candidate{Summary: summary, Details: details, Binding: setup.BindingRecord{Platform: dingtalk.Platform,
 		AppID: dingtalk.AppID(c.client, c.bot), KeychainRef: dingtalk.SecretRef(c.client), TenantID: c.corp, OwnerUserID: c.staff,
-		OwnerChatID: c.chat}}
+		OwnerChatID: c.chat, CardTemplateID: p.st.CardTemplate}}
 }
 
 // chainResult builds a check result from (id, label) pairs: the items

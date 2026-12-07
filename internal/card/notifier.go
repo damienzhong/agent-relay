@@ -315,7 +315,18 @@ func (n *Notifier) logf(format string, args ...any) {
 	}
 }
 
-func (n *Notifier) pen(ch im.ID) pen { return pen{d: dialectOf(ch), loc: n.loc} }
+// pen draws for chatID on channel ch. DingTalk cards have buttons when
+// the adapter says the chat's line can show them (im.ButtonCards: a card
+// template); otherwise the body carries the long-press reply hints.
+func (n *Notifier) pen(ch im.ID, chatID string) pen {
+	d := dialectOf(ch)
+	if ch == DingTalk && n.cfg.Outbound != nil {
+		if b, ok := n.cfg.Outbound(ch).(im.ButtonCards); ok && b.CardButtons(chatID) {
+			d.buttons = true
+		}
+	}
+	return pen{d: d, loc: n.loc}
+}
 
 // newKey is a random UUID (version 4): a card's Lark uuid or DingTalk
 // cardBizId.

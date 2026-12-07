@@ -137,6 +137,7 @@ for f in AgentRelay.app/Contents/Info.plist \
 	AgentRelay.app/Contents/Resources/AppIcon.icns \
 	AgentRelay.app/Contents/Resources/assets/agentrelay-240.png \
 	AgentRelay.app/Contents/Resources/assets/agentrelay-preview.png \
+	AgentRelay.app/Contents/Resources/assets/dingtalk/agentrelay-card.md \
 	先看我.txt 使用说明.md 安全团队放行说明.md; do
 	[ -f "$unpacked/$f" ] || missing="$missing $f"
 done

@@ -6,7 +6,7 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "没做完"
+      "text": "⚠️ 没做完"
     }
   },
   "contents": [
@@ -21,7 +21,7 @@
     },
     {
       "type": "markdown",
-      "text": "#18 · Kiro · 30 秒 · 0.1 credits · 长按回复可接着改（或发「#18 内容」）",
+      "text": "#18 · Kiro · 30 秒 · 0.1 credits · 长按回复可接着改",
       "id": "markdown_2"
     }
   ]

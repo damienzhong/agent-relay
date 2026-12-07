@@ -16,6 +16,7 @@ const (
 	stepBot     = "dt-bot"
 	stepPermset = "dt-permset"
 	stepPub     = "dt-pub"
+	stepCard    = "dt-card"
 	stepCode    = "dt-code"
 )
 
@@ -25,6 +26,7 @@ const (
 	doneBot     = "bot"
 	donePermset = "permset"
 	donePublish = "publish"
+	doneCard    = "card"
 )
 
 // key is setup's record key of a step.
@@ -34,8 +36,9 @@ func key(step string) string { return string(dingtalk.ID) + "/" + step }
 // number in their address that the Client ID does not give, so the links
 // open the app list and the text says which page to go to.
 const (
-	consoleHome = "https://open-dev.dingtalk.com"
-	consoleApps = "https://open-dev.dingtalk.com/fe/app"
+	consoleHome  = "https://open-dev.dingtalk.com"
+	consoleApps  = "https://open-dev.dingtalk.com/fe/app"
+	cardPlatform = "https://card.dingtalk.com/card-builder"
 )
 
 // pendingAccount is the keychain account the setup page writes a pasted
@@ -112,6 +115,20 @@ func publishStep() setup.Step {
 		Adv: "发布状态和可见范围用应用凭据查不到（P29），这里只记录你的确认。未发布时消息里没有 `senderStaffId`（钉钉文档），发验证码时用它判断。"}
 }
 
+func cardStep() setup.Step {
+	return setup.Step{ID: stepCard, Title: "卡片按钮", Heading: "让卡片带上按钮（可选）",
+		Why:  "带按钮的卡片可以直接点「同意」「放回我的文件夹」「停止」。不做这一步也能用：卡片上没有按钮，长按卡片回复「同意」「放回」。",
+		Link: &setup.Link{Label: "打开钉钉卡片平台", URL: cardPlatform},
+		How: []string{"先点「显示卡片模板」，找到 `" + TemplateFile + "`", "在卡片平台点「新建模板」，类型选「消息卡片」，关联刚才的应用",
+			"进入模板后点右上角「更多」→「导入」，选这个文件，点「保存」并「发布」", "回到模板列表，复制模板 ID（以 `.schema` 结尾），贴到下面",
+			"在开发者后台「权限管理」搜索「互动卡片」，开通「互动卡片实例写权限」"},
+		Form:  []setup.Field{{Name: "template_id", Label: "模板 ID", Placeholder: "以 .schema 结尾"}},
+		Check: "保存", OK: "模板 ID 已保存，「试一下」时点卡片上的按钮确认。",
+		Actions: []setup.Action{{ID: "template", Label: "显示卡片模板"}, {ID: "card_skip", Label: "先不用按钮"}},
+		Adv: "带按钮的卡片是钉钉的互动卡片高级版，按钮回调走同一条 Stream 连接。模板 ID 和权限用应用凭据查不到，这里只核对格式；" +
+			"「试一下」时验通卡片带「收到了」按钮，点了才算通过。按钮卡片发不出去时（模板 ID 不对、权限没开），AgentRelay 自动改发不带按钮的卡片。"}
+}
+
 func codeStep() setup.Step {
 	return setup.Step{ID: stepCode, Title: "在手机上发验证码", Heading: "在钉钉里给机器人发这串验证码",
 		Why:    "钉钉不会让机器人先给你发消息，所以要你先发一条。",
@@ -140,6 +157,7 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 		{Step: botStep(), Done: done(doneBot)},
 		p.reviewView(permsetStep(), donePermset, "已提交，等审批", "审批通过了"),
 		p.reviewView(publishStep(), donePublish, "已提交，等管理员审核", "审核通过了"),
+		p.cardView(),
 		p.codeView(),
 	}
 	return out, nil
@@ -155,6 +173,19 @@ func (p *Provider) reviewView(s setup.Step, done, wait, approved string) setup.C
 		cs.Actions = []setup.Action{{ID: "approved", Label: approved, Kind: "pri"}}
 	default:
 		cs.Actions = []setup.Action{{ID: "review", Label: wait}}
+	}
+	return cs
+}
+
+// cardView is 「卡片按钮」: done with a template ID or 「先不用按钮」. The
+// caller holds p.mu.
+func (p *Provider) cardView() setup.ChannelStep {
+	cs := setup.ChannelStep{Step: cardStep(), Done: p.st.CardTemplate != "" || p.st.Done[doneCard] != 0}
+	if p.st.CardTemplate == "" && p.st.Done[doneCard] != 0 {
+		cs.Skipped = "先不用按钮：卡片上没有按钮，长按卡片回复。想加按钮时，贴上模板 ID 保存。"
+	}
+	if p.st.CardTemplate != "" {
+		cs.Data = map[string]any{"hint": "已保存的模板 ID：" + p.st.CardTemplate}
 	}
 	return cs
 }

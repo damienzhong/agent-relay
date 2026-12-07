@@ -14,7 +14,7 @@ func TestCardDataAndBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"config":{"autoLayout":true,"enableForward":true},"header":{"title":{"type":"text","text":"做完了"}},` +
+	want := `{"config":{"autoLayout":true,"enableForward":true},"header":{"title":{"type":"text","text":"✅ 做完了"}},` +
 		`"contents":[{"type":"markdown","text":"**好了**","id":"markdown_1"},{"type":"divider","id":"divider_1"},` +
 		`{"type":"markdown","text":"#12 · 40 秒","id":"markdown_2"}]}`
 	if string(raw) != want {

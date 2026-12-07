@@ -87,9 +87,11 @@ var errNoApp = errors.New("dingtalk: no app for this chat")
 
 // chatOwner is the app and the owner of a private chat.
 type chatOwner struct {
+	app    string // binding.app_id: Client ID and chatbotUserId
 	client string // Client ID: the robot code of the sends
 	staff  string // the owner's staffId: the receiver of the sends
 	ref    string // where the app's secret is
+	tmpl   string // the line's card template: "" sends StandardCards
 }
 
 // chatApp returns the app and owner of the latest binding (draft or
@@ -97,12 +99,12 @@ type chatOwner struct {
 func chatApp(ctx context.Context, db *sql.DB, chatID string) (chatOwner, error) {
 	var app string
 	var o chatOwner
-	err := db.QueryRowContext(ctx, `SELECT app_id, owner_user_id, keychain_ref FROM binding WHERE channel = ? AND owner_chat_id = ?
-		ORDER BY id DESC LIMIT 1`, string(ID), chatID).Scan(&app, &o.staff, &o.ref)
+	err := db.QueryRowContext(ctx, `SELECT app_id, owner_user_id, keychain_ref, card_template_id FROM binding WHERE channel = ? AND owner_chat_id = ?
+		ORDER BY id DESC LIMIT 1`, string(ID), chatID).Scan(&app, &o.staff, &o.ref, &o.tmpl)
 	if errors.Is(err, sql.ErrNoRows) {
 		return chatOwner{}, errNoApp
 	}
-	o.client = ClientOf(app)
+	o.app, o.client = app, ClientOf(app)
 	return o, err
 }
 

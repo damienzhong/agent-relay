@@ -35,7 +35,7 @@ func (p pen) approval(v *approvalView) im.Card {
 				{Text: "不同意", Callback: im.Callback{Object: im.CallbackApproval, ID: id, Option: im.OptionDecline}},
 			}
 		} else {
-			c.Body = blocks(c.Body, d.bold("长按这张卡片回复「同意」或「不同意」")+
+			c.Body = blocks(c.Body, "长按这张卡片回复「同意」或「不同意」"+
 				fmt.Sprintf("（或发「同意 #%d」「不同意 #%d」）", v.Number, v.Number))
 		}
 		return c
@@ -120,7 +120,7 @@ func (p pen) conflict(v *conflictView) im.Card {
 		if v.Undo {
 			reply = "都恢复"
 		}
-		c.Body = blocks(c.Body, d.bold("长按这张卡片回复「"+reply+"」或「"+mine+"」")+d.fallback("#%d "+reply, v.Number))
+		c.Body = blocks(c.Body, "长按这张卡片回复「"+reply+"」或「"+mine+"」"+d.fallback("#%d "+reply, v.Number))
 	}
 	return c
 }
@@ -176,7 +176,7 @@ func (p pen) verify(v *verifyView) im.Card {
 // page draws a continuation page of a long reply: 「#n 续 k/m」.
 func (p pen) page(v *pageView) im.Card {
 	return im.Card{Title: fmt.Sprintf("#%d 续 %d/%d", v.Number, v.Page, v.Pages), Status: "page", Body: v.Text,
-		Footer: joinDot(fmt.Sprintf("#%d", v.Number), "长按回复可接着改"+p.d.fallback("#%d 内容", v.Number))}
+		Footer: joinDot(fmt.Sprintf("#%d", v.Number), "长按回复可接着改")}
 }
 
 // notice draws a page of an IDE completion push (R9.3).

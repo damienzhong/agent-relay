@@ -21,28 +21,32 @@ type Server struct {
 	srv *httptest.Server
 	up  websocket.Upgrader
 
-	mu        sync.Mutex
-	apps      map[string]string // Client ID → Client Secret
-	expireIn  int64
-	seq       int
-	tokens    map[string]string // valid access token → Client ID
-	tokenReqs int
-	requests  []Request
-	opens     map[string]int
-	subs      map[string][]Subscription
-	tickets   map[string]string // unused ticket → Client ID
-	conns     map[string][]*Conn
-	cards     []Card
-	updates   []Card
-	messages  []OTO
-	uploads   []Upload
-	downloads []DownloadRequest
-	fetches   []Fetch
-	files     map[string]File
-	known     map[string]bool // cardBizIds of cards that exist
-	fail      map[string][]Failure
-	noDLPerm  bool
-	otoResult func(OTO) map[string][]string
+	mu           sync.Mutex
+	apps         map[string]string // Client ID → Client Secret
+	expireIn     int64
+	seq          int
+	tokens       map[string]string // valid access token → Client ID
+	tokenReqs    int
+	requests     []Request
+	opens        map[string]int
+	subs         map[string][]Subscription
+	tickets      map[string]string // unused ticket → Client ID
+	conns        map[string][]*Conn
+	cards        []Card
+	updates      []Card
+	messages     []OTO
+	uploads      []Upload
+	downloads    []DownloadRequest
+	fetches      []Fetch
+	files        map[string]File
+	known        map[string]bool // cardBizIds of cards that exist
+	knownInst    map[string]bool // outTrackIds of advanced cards that exist
+	delivers     []Instance
+	instUpdates  []Instance
+	badTemplates map[string]bool
+	fail         map[string][]Failure
+	noDLPerm     bool
+	otoResult    func(OTO) map[string][]string
 }
 
 // New starts a fake platform knowing the apps given as Client ID, Client
@@ -51,7 +55,7 @@ func New(t testing.TB, idsAndSecrets ...string) *Server {
 	t.Helper()
 	s := &Server{t: t, apps: map[string]string{}, expireIn: 7200, tokens: map[string]string{}, opens: map[string]int{},
 		subs: map[string][]Subscription{}, tickets: map[string]string{}, conns: map[string][]*Conn{}, files: map[string]File{},
-		known: map[string]bool{}, fail: map[string][]Failure{}}
+		known: map[string]bool{}, knownInst: map[string]bool{}, fail: map[string][]Failure{}}
 	for i := 0; i+1 < len(idsAndSecrets); i += 2 {
 		s.apps[idsAndSecrets[i]] = idsAndSecrets[i+1]
 	}
@@ -62,6 +66,8 @@ func New(t testing.TB, idsAndSecrets ...string) *Server {
 	mux.HandleFunc("/v1.0/im/v1.0/robot/interactiveCards/send", s.api(s.cardSend))
 	mux.HandleFunc("/v1.0/im/robots/interactiveCards", s.api(s.cardUpdate))
 	mux.HandleFunc("/v1.0/robot/oToMessages/batchSend", s.api(s.batchSend))
+	mux.HandleFunc("/v1.0/card/instances/createAndDeliver", s.api(s.deliver))
+	mux.HandleFunc("/v1.0/card/instances", s.api(s.instanceUpdate))
 	mux.HandleFunc("/v1.0/robot/messageFiles/download", s.api(s.download))
 	mux.HandleFunc("/media/upload", s.mediaUpload)
 	mux.HandleFunc("/files/", s.fetch)

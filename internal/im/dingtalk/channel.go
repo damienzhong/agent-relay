@@ -46,6 +46,10 @@ type Config struct {
 	// timeout. Downloads and uploads use a copy without the overall
 	// timeout: their context bounds them.
 	HTTPClient *http.Client
+	// Latest returns what the card with this cardBizId shows now
+	// (card.Notifier.Latest): a button callback finds the tapped button in
+	// it and is answered with it. Nil leaves the buttons without effect.
+	Latest func(ctx context.Context, platformID string) (im.Card, error)
 	// Reconnected is called when a Stream connection is back after a drop
 	// (card.Notifier.Retry, R7.4). May be nil.
 	Reconnected func()
@@ -88,6 +92,7 @@ type Channel struct {
 	secrets map[string]string // Client ID → secret: every app this channel knows
 	clients map[string]*apiClient
 	sent    map[string]sentCard // cardBizId → app and when this channel sent it
+	plain   map[string]string   // Client ID → the code that made its button cards fail: StandardCards until restart
 	kick    chan struct{}
 }
 
@@ -105,7 +110,7 @@ func New(cfg Config) (*Channel, error) {
 	quietSDK()
 	c := &Channel{cfg: cfg, base: cfg.BaseURL, oapi: cfg.OAPIURL, hc: cfg.HTTPClient, now: cfg.Now,
 		hooks: map[int]Hook{}, conns: map[string]*conn{}, held: map[string]string{}, secrets: map[string]string{},
-		clients: map[string]*apiClient{}, sent: map[string]sentCard{}, kick: make(chan struct{}, 1)}
+		clients: map[string]*apiClient{}, sent: map[string]sentCard{}, plain: map[string]string{}, kick: make(chan struct{}, 1)}
 	if c.base == "" {
 		c.base = BaseURL
 	}

@@ -87,7 +87,7 @@ func (p pen) running(v *taskView) im.Card {
 	case d.buttons:
 		hint = "发「停止」可停下"
 	default:
-		hint = "长按回复「停止」可停下" + d.fallback("停止 #%d", v.Number)
+		hint = "长按回复「停止」可停下"
 	}
 	c.Footer = joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor), sofar(v.ElapsedMs), hint)
 	return c
@@ -103,8 +103,7 @@ func (p pen) footer(v *taskView) string {
 			cr = credits(v.Credits)
 		}
 	}
-	return joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor), t, cr,
-		"长按回复可接着改"+p.d.fallback("#%d 内容", v.Number))
+	return joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor), t, cr, "长按回复可接着改")
 }
 
 // replyBlock is the reply's first page, and where the rest went.
@@ -238,11 +237,11 @@ func (p pen) plainBlock(v *taskView) string {
 	if !d.buttons && !d.plain {
 		switch {
 		case v.Super && (st == task.PutBackOffered || st == task.PutBackNotNow):
-			ls = append(ls, d.bold("到最新的卡片上放回。"))
+			ls = append(ls, "到最新的卡片上放回。")
 		case st == task.PutBackOffered:
-			ls = append(ls, d.bold("长按这张卡片回复「放回」或「先不放」")+d.fallback("#%d 放回", v.Number))
+			ls = append(ls, "长按这张卡片回复「放回」或「先不放」"+d.fallback("#%d 放回", v.Number))
 		case st == task.PutBackNotNow:
-			ls = append(ls, d.bold("想放回时，长按这张卡片回复「放回」")+d.fallback("#%d 放回", v.Number))
+			ls = append(ls, "想放回时，长按这张卡片回复「放回」"+d.fallback("#%d 放回", v.Number))
 		}
 	}
 	return d.lines(ls...)

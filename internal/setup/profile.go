@@ -146,8 +146,9 @@ func (s *Service) storeBinding(ctx context.Context, channel string, rec BindingR
 			(SELECT id FROM binding WHERE channel=?) AND binding_id NOT IN (SELECT binding_id FROM setup_profile WHERE effective=1)`, channel); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO binding (channel, platform, app_id, keychain_ref, tenant_id, owner_user_id, owner_chat_id, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, channel, rec.Platform, rec.AppID, rec.KeychainRef, rec.TenantID, rec.OwnerUserID, rec.OwnerChatID, now)
+		res, err := tx.ExecContext(ctx, `INSERT INTO binding (channel, platform, app_id, keychain_ref, tenant_id, owner_user_id, owner_chat_id, card_template_id, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, channel, rec.Platform, rec.AppID, rec.KeychainRef, rec.TenantID, rec.OwnerUserID, rec.OwnerChatID,
+			rec.CardTemplateID, now)
 		if err != nil {
 			return err
 		}

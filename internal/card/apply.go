@@ -181,7 +181,7 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 // the first page shares the card with the rest of the card and room for
 // later changes; the others fill a page card.
 func (n *Notifier) taskLimits(s *slot, v *taskView) (first, rest limit) {
-	p := n.pen(s.channel)
+	p := n.pen(s.channel, s.chatID)
 	probe := *v
 	probe.First, probe.Pages, probe.Cut = "x", 99, 0
 	c := p.task(&probe)
@@ -339,7 +339,7 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 	if body == "" {
 		body = "（没有回复内容）"
 	}
-	p := n.pen(in.Chat.Channel)
+	p := n.pen(in.Chat.Channel, in.Chat.ChatID)
 	register := func() (int64, error) {
 		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: in.Session,
 			Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})

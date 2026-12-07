@@ -6,7 +6,7 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "正在做"
+      "text": "⏳ 正在做"
     }
   },
   "contents": [
@@ -21,7 +21,7 @@
     },
     {
       "type": "markdown",
-      "text": "#12 · Kiro · 已 1 分钟 · 长按回复「停止」可停下（或发「停止 #12」）",
+      "text": "#12 · Kiro · 已 1 分钟 · 长按回复「停止」可停下",
       "id": "markdown_2"
     }
   ]

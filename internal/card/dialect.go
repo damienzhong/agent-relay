@@ -19,9 +19,10 @@ const (
 )
 
 // dialect is how one platform writes card text: Lark has buttons, colors
-// and entity escapes; DingTalk has no buttons (the body carries the
-// long-press reply hints) and no colors that were measured; a text message
-// has no markdown at all.
+// and entity escapes; DingTalk has buttons only on a line with a card
+// template (Notifier.pen; otherwise the body carries the long-press reply
+// hints) and no colors that were measured; a text message has no markdown
+// at all.
 type dialect struct {
 	ch      im.ID
 	plain   bool

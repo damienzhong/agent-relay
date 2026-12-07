@@ -121,7 +121,8 @@ func newFx(t *testing.T) *fx {
 	t.Cleanup(func() { f.db.Close() })
 	f.exec(`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, updated_at) VALUES (1, 'codex', '/synthetic/codex', '0.174.0', '/synthetic/codex-home', 0)`)
 	f.srv = dingtalktest.New(t, clientA, secretA)
-	f.ch, err = dingtalk.New(dingtalk.Config{DB: f.db, Secrets: f.kc, BaseURL: f.srv.URL, OAPIURL: f.srv.URL})
+	f.ch, err = dingtalk.New(dingtalk.Config{DB: f.db, Secrets: f.kc, BaseURL: f.srv.URL, OAPIURL: f.srv.URL,
+		Latest: func(ctx context.Context, id string) (im.Card, error) { return f.n.Latest(ctx, id) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,8 +315,8 @@ func (f *fx) bind() int64 {
 		f.t.Fatalf("candidate %v %v", c, err)
 	}
 	b := c.Binding
-	id := f.exec(`INSERT INTO binding (channel, platform, app_id, keychain_ref, tenant_id, owner_user_id, owner_chat_id, created_at)
-		VALUES ('dingtalk', ?, ?, ?, ?, ?, ?, 0)`, b.Platform, b.AppID, b.KeychainRef, b.TenantID, b.OwnerUserID, b.OwnerChatID)
+	id := f.exec(`INSERT INTO binding (channel, platform, app_id, keychain_ref, tenant_id, owner_user_id, owner_chat_id, card_template_id, created_at)
+		VALUES ('dingtalk', ?, ?, ?, ?, ?, ?, ?, 0)`, b.Platform, b.AppID, b.KeychainRef, b.TenantID, b.OwnerUserID, b.OwnerChatID, b.CardTemplateID)
 	f.exec(`INSERT INTO setup_profile (binding_id, executor_profile_id, effective, line_state, updated_at) VALUES (?, 1, 0, 'draft', 0)`, id)
 	if err := f.p.Bound(f.ctx, id); err != nil {
 		f.t.Fatal(err)

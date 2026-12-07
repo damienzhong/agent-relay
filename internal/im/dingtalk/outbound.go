@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	carddingtalk "agentrelay/internal/card/dingtalk"
 	"agentrelay/internal/im"
 )
 
@@ -33,11 +32,15 @@ var (
 	_ im.Files   = (*Channel)(nil)
 )
 
-// SendCard sends a StandardCard to the owner of m.ChatID (POST
-// /v1.0/im/v1.0/robot/interactiveCards/send, internal/card/dingtalk's body
-// as it is) with m.Key as the cardBizId: the card renderer made it before
-// the first send and keeps it for every retry and update, so the
-// reference is the cardBizId. m.ReplyTo has no counterpart and is ignored.
+// SendCard sends m to the owner of m.ChatID with m.Key as the cardBizId:
+// the card renderer made it before the first send and keeps it for every
+// retry and update, so the reference is the cardBizId. A line with a card
+// template gets an advanced card with buttons (createAndDeliver, cards.go);
+// when the platform refuses it for the template or a permission, the app
+// falls back to StandardCards for this run and this card is sent again as
+// one at once. Others get a StandardCard (POST
+// /v1.0/im/v1.0/robot/interactiveCards/send). m.ReplyTo has no counterpart
+// and is ignored.
 func (c *Channel) SendCard(ctx context.Context, m im.CardMessage) (im.MessageRef, error) {
 	if m.Key == "" {
 		return im.MessageRef{}, &Error{Op: "card_send", Code: CodeNoCardBizID, Local: true}
@@ -46,19 +49,30 @@ func (c *Channel) SendCard(ctx context.Context, m im.CardMessage) (im.MessageRef
 	if err != nil {
 		return im.MessageRef{}, err
 	}
-	body, err := carddingtalk.SendBody(o.client, o.staff, m.Key, m.Card)
-	if err != nil {
-		return im.MessageRef{}, err
+	sent := false
+	if o.tmpl != "" && !c.isPlain(o.client) {
+		err := c.sendButtons(ctx, o, cl, m)
+		switch {
+		case err == nil:
+			sent = true
+		case templateError(err):
+			c.fallBack(o.client, codeOf(err))
+		default:
+			return im.MessageRef{}, err
+		}
 	}
-	if err := cl.call(ctx, "card_send", http.MethodPost, pathCardSend, body, nil); err != nil {
-		return im.MessageRef{}, err
+	if !sent {
+		if err := c.sendStandard(ctx, o, cl, m); err != nil {
+			return im.MessageRef{}, err
+		}
 	}
 	c.created(m.Key, o.client)
 	return im.MessageRef{Channel: ID, ID: m.Key}, nil
 }
 
-// UpdateCard replaces the content of card ref.ID, a cardBizId (PUT
-// /v1.0/im/robots/interactiveCards). A cardBizId the platform does not know
+// UpdateCard replaces the content of card ref.ID, a cardBizId, with the
+// API that created it: PUT /v1.0/card/instances for an advanced card, PUT
+// /v1.0/im/robots/interactiveCards for a StandardCard. A cardBizId the platform does not know
 // is refused (invalid.bizId); after an unsure send the card renderer takes
 // that to send the card again with the same cardBizId.
 func (c *Channel) UpdateCard(ctx context.Context, ref im.MessageRef, card im.Card) error {
@@ -73,11 +87,7 @@ func (c *Channel) UpdateCard(ctx context.Context, ref im.MessageRef, card im.Car
 	if err != nil {
 		return err
 	}
-	body, err := carddingtalk.UpdateBody(ref.ID, card)
-	if err != nil {
-		return err
-	}
-	return cl.call(ctx, "card_update", http.MethodPut, pathCardUpdate, body, nil)
+	return c.updateCard(ctx, cl, ref.ID, card)
 }
 
 // otoBody is the body of batchSend (批量发送人与机器人会话中机器人消息).

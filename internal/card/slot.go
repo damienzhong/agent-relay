@@ -116,7 +116,7 @@ func (n *Notifier) slotFor(ctx context.Context, id int64, register func() (int64
 
 // render draws the slot's view for its platform, screened once more.
 func (n *Notifier) render(s *slot) im.Card {
-	p := n.pen(s.channel)
+	p := n.pen(s.channel, s.chatID)
 	e := s.env
 	var c im.Card
 	switch {

@@ -71,7 +71,7 @@ func TestMigrateCreatesAllTablesAndIsIdempotent(t *testing.T) {
 	db, path := openTemp(t)
 	want := []string{"setup_profile", "executor_profile", "workspace", "binding", "chat_state", "inbound_event",
 		"task_counter", "task", "round", "run", "approval", "proxy_action", "put_back", "put_back_file", "attachment",
-		"session_import", "ide_notice", "intake_state", "ops_state", "card", "audit_event"}
+		"session_import", "ide_notice", "intake_state", "ops_state", "card", "audit_event", "dingtalk_card"}
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestMigrateCreatesAllTablesAndIsIdempotent(t *testing.T) {
 		t.Errorf("unexpected tables %v (control_action is gone)", got)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
 		t.Fatalf("user_version=%d err=%v", version, err)
 	}
 	if err := Migrate(context.Background(), db); err != nil {

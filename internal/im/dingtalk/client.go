@@ -25,6 +25,8 @@ const (
 	pathToken        = "/v1.0/oauth2/accessToken"
 	pathCardSend     = "/v1.0/im/v1.0/robot/interactiveCards/send"
 	pathCardUpdate   = "/v1.0/im/robots/interactiveCards"
+	pathCardDeliver  = "/v1.0/card/instances/createAndDeliver"
+	pathCardInstance = "/v1.0/card/instances"
 	pathOTOSend      = "/v1.0/robot/oToMessages/batchSend"
 	pathFileDownload = "/v1.0/robot/messageFiles/download"
 	pathMediaUpload  = "/media/upload"

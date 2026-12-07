@@ -31,6 +31,10 @@ type state struct {
 	// Review is when the owner said a step waits for an administrator
 	// (the permission's approval, the version's review).
 	Review map[string]int64 `json:"review,omitempty"`
+	// CardTemplate is the AgentRelay card template's ID pasted in 「卡片按
+	// 钮」; the binding gets it. Empty with Done[doneCard] set: 「先不用按
+	// 钮」, StandardCards.
+	CardTemplate string `json:"card_template,omitempty"`
 }
 
 func loadState(path string) (state, error) {

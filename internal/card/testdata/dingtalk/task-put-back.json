@@ -6,7 +6,7 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "已放回 · 14:36"
+      "text": "✅ 已放回 · 14:36"
     }
   },
   "contents": [
@@ -21,7 +21,7 @@
     },
     {
       "type": "markdown",
-      "text": "#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改（或发「#12 内容」）",
+      "text": "#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改",
       "id": "markdown_2"
     }
   ]

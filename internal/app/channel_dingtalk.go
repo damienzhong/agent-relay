@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 
 	"agentrelay/internal/im"
@@ -15,6 +16,7 @@ func (dingtalkFactory) ID() im.ID { return dingtalk.ID }
 
 func (dingtalkFactory) New(env ChannelEnv) (*Channel, error) {
 	ch, err := dingtalk.New(dingtalk.Config{DB: env.DB, Secrets: env.Secrets,
+		Latest:      func(ctx context.Context, id string) (im.Card, error) { return env.Cards.Latest(ctx, id) },
 		Reconnected: env.Cards.Retry, Logf: env.Logf})
 	if err != nil {
 		return nil, err

@@ -6,7 +6,7 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "做完了"
+      "text": "✅ 做完了"
     }
   },
   "contents": [
@@ -21,7 +21,7 @@
     },
     {
       "type": "markdown",
-      "text": "#14 · Codex · 6 分 12 秒 · 长按回复可接着改（或发「#14 内容」）",
+      "text": "#14 · Codex · 6 分 12 秒 · 长按回复可接着改",
       "id": "markdown_2"
     }
   ]

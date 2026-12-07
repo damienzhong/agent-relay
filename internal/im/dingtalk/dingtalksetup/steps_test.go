@@ -25,11 +25,11 @@ func TestStepsInOrder(t *testing.T) {
 	var ids []string
 	for _, s := range steps {
 		ids = append(ids, s.ID)
-		if s.Link != nil && !strings.HasPrefix(s.Link.URL, "https://open-dev.dingtalk.com") {
+		if s.Link != nil && !strings.HasPrefix(s.Link.URL, "https://open-dev.dingtalk.com") && s.Link.URL != cardPlatform {
 			t.Errorf("%s links to %s", s.ID, s.Link.URL)
 		}
 	}
-	if strings.Join(ids, ",") != "dt-perm,dt-app,dt-cred,dt-bot,dt-permset,dt-pub,dt-code" {
+	if strings.Join(ids, ",") != "dt-perm,dt-app,dt-cred,dt-bot,dt-permset,dt-pub,dt-card,dt-code" {
 		t.Fatalf("steps %v", ids)
 	}
 	if f.step(stepPerm).Done {

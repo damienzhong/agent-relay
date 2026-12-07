@@ -45,6 +45,11 @@ type Cards interface {
 // relative to the app's resources: the packaging task puts them there.
 var Assets = []string{"assets/agentrelay-240.png", "assets/agentrelay-preview.png"}
 
+// TemplateFile is the AgentRelay card template for the DingTalk card
+// platform (its build notes until the exported JSON is there), in the
+// app's resources.
+const TemplateFile = "assets/dingtalk/agentrelay-card.md"
+
 // Config wires a Provider.
 type Config struct {
 	Channel *dingtalk.Channel // the channel whose Stream connections are shared

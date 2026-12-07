@@ -94,6 +94,9 @@ type BindingRecord struct {
 	TenantID    string // tenant or organisation
 	OwnerUserID string // Lark open_id, DingTalk staffId
 	OwnerChatID string // the private chat
+	// CardTemplateID is the DingTalk card template of the line's cards
+	// with buttons; "" sends StandardCards (and is Lark's).
+	CardTemplateID string
 }
 
 // Challenge is what the owner sends in 「试一下」.
