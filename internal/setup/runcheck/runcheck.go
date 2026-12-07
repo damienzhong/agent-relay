@@ -88,7 +88,7 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 	ereq := executor.Request{Task: 1, Run: runBase + randInt(), Workspace: lay.workspace, Kind: kind, Inbox: lay.inbox,
 		Model: req.Model, Effort: req.Effort, Prompt: Prompt, Env: env}
 	pe := policy.Env{Home: env.Home, AppDataDir: env.DataDir, TempDir: lay.tmp, CacheDir: executor.CacheDir(env.DataDir),
-		WorkspaceKind: pk, Workspace: lay.workspace, Copy: lay.workspace, Inbox: lay.inbox}
+		WorkspaceKind: pk, Workspace: lay.workspace, Inbox: lay.inbox}
 	if pk == policy.WorkspaceGit {
 		pe.DefaultBranch = "main"
 	}

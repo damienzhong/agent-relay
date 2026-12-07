@@ -6,7 +6,7 @@
 // lines or file contents).
 //
 // The package does no I/O on its own besides resolving symbolic links of the
-// paths it is asked about; the environment (home, workspace, the task's copy,
+// paths it is asked about; the environment (home, the task's workspace, inbox,
 // ...) is always passed in through Env.
 package policy
 
@@ -107,6 +107,9 @@ const (
 	RuleCredential    = "deny.credential"
 	RuleAgentRelay    = "deny.agentrelay"
 	RuleSandboxBypass = "deny.sandbox-bypass"
+	// RuleDefaultBranch and RuleWorkspace are no longer produced: tasks
+	// work in the workspace and may change its local branches (task 23).
+	// They stay for audit rows written before.
 	RuleDefaultBranch = "deny.default-branch"
 	RuleWorkspace     = "deny.workspace"
 	RulePush          = "ask.push"
@@ -138,27 +141,40 @@ const (
 	// gsutil and rclone copies to a bucket or remote, gh gist create, gh
 	// release upload.
 	RuleUpload = "ask.upload"
+	// Added when tasks started working in the workspace (task 23).
+	// RuleWorkspaceConfig: writing or deleting the workspace's .kiro/,
+	// .codex/, .git/config or .git/hooks/, git config writes other than
+	// --global, git remote add/set-url and the other remote writes: they
+	// would make AgentRelay or the owner run what the AI wrote outside the
+	// sandbox.
+	RuleWorkspaceConfig = "deny.workspace-config"
+	// RuleDiscard: git operations that throw away uncommitted changes,
+	// rewrite history or switch the branch, which the owner and the other
+	// tasks in the same workspace would feel.
+	RuleDiscard = "ask.discard"
 )
 
 var ruleTitles = map[string]string{
-	RuleCredential:    "凭据位置",
-	RuleAgentRelay:    "AgentRelay 自身",
-	RuleSandboxBypass: "关闭沙箱或跳过审批",
-	RuleDefaultBranch: "合并到默认分支",
-	RuleWorkspace:     "改动工作目录",
-	RulePushDefault:   "推送或改写默认分支",
-	RulePushPlain:     "普通文件夹任务里的推送和 PR",
-	RulePushTarget:    "推送目标不是远端名",
-	RulePush:          "推送和 PR",
-	RuleUpload:        "上传到网络服务",
-	RuleDeploy:        "发布、部署、改服务器或集群",
-	RuleDataWrite:     "写数据",
-	RuleDelete:        "删除分支或数据",
-	RuleDependency:    "新增依赖",
-	RuleOutsideWrite:  "副本以外的写入",
-	RuleUndecidable:   "无法判定",
-	RulePrivilege:     "提升权限",
-	RuleDefault:       "其余",
+	RuleCredential:      "凭据位置",
+	RuleAgentRelay:      "AgentRelay 自身",
+	RuleSandboxBypass:   "关闭沙箱或跳过审批",
+	RuleDefaultBranch:   "合并到默认分支",
+	RuleWorkspace:       "改动工作目录",
+	RulePushDefault:     "推送或改写默认分支",
+	RulePushPlain:       "普通文件夹任务里的推送和 PR",
+	RulePushTarget:      "推送目标不是远端名",
+	RulePush:            "推送和 PR",
+	RuleUpload:          "上传到网络服务",
+	RuleWorkspaceConfig: "工作区里的执行器配置和 git 配置",
+	RuleDiscard:         "丢弃改动、改写历史、切换分支",
+	RuleDeploy:          "发布、部署、改服务器或集群",
+	RuleDataWrite:       "写数据",
+	RuleDelete:          "删除分支或工作区以外的数据",
+	RuleDependency:      "新增依赖",
+	RuleOutsideWrite:    "工作区以外的写入",
+	RuleUndecidable:     "无法判定",
+	RulePrivilege:       "提升权限",
+	RuleDefault:         "其余",
 }
 
 // RuleTitle returns the short Chinese title of a rule ID, or the ID itself
@@ -174,11 +190,10 @@ func RuleTitle(id string) string {
 type WorkspaceKind string
 
 const (
-	// WorkspaceGit: the copy is a git worktree on the task branch
-	// ar/<n>/<slug>; pushes and PRs are performed by PushProxy.
+	// WorkspaceGit: a git repository; the AI works on the checked-out
+	// branch and pushes and PRs are performed by PushProxy.
 	WorkspaceGit WorkspaceKind = "git"
-	// WorkspacePlain: the copy is copies/<n>/files/ and only PutBack
-	// writes the workspace; there is no task branch to push.
+	// WorkspacePlain: any other folder; there is nothing to push.
 	WorkspacePlain WorkspaceKind = "plain"
 )
 
@@ -186,18 +201,12 @@ const (
 // must be absolute; pass real (symlink-resolved) paths. Nothing is read from
 // the process environment.
 //
-// The task's directories normally live in AppDataDir:
-//
-//	worktrees/<n>      Copy (git)
-//	copies/<n>/files   Copy (plain)
-//	copies/<n>/base    Base (plain)
-//	inbox/<n>          Inbox
-//	objects/<n>        Objects (git)
-//	putbacks           PutBacks
-//	cache              CacheDir
-//
-// Everything else in AppDataDir (database, sockets, KIRO_HOME, other tasks'
-// copies, inboxes and object directories) is neither readable nor writable.
+// The task works directly in its own workspace (design「工作区」): reads and
+// writes there are Allow, except writes to its executor and git
+// configuration (.kiro/, .codex/, .git/config, .git/hooks/), which are
+// Deny. In AppDataDir only the task's inbox (read only) and the cache are
+// reachable; everything else there (database, sockets, KIRO_HOME, other
+// tasks' inboxes) is neither readable nor writable.
 type Env struct {
 	Home       string // the owner's home directory
 	AppDataDir string // ~/Library/Application Support/AgentRelay
@@ -206,15 +215,11 @@ type Env struct {
 	CacheDir   string // AgentRelay's build and dependency cache (AppDataDir/cache); writable
 
 	WorkspaceKind   WorkspaceKind // git or plain
-	Workspace       string        // the task's own workspace; writes are Deny
+	Workspace       string        // the task's own workspace, its working directory
 	DefaultBranch   string        // its default branch, e.g. "main"; required for git
 	OtherWorkspaces []string      // the other added workspaces; writes are Ask
 
-	Copy     string // the task's copy; reads and writes are Allow
-	Inbox    string // the task's inbox: reads are Allow, writes Deny
-	Objects  string // git only: the task's object directory; reads and writes are Allow
-	Base     string // plain only: the copy's baseline; no access
-	PutBacks string // put-back backups; no access
+	Inbox string // the task's inbox: reads are Allow, writes Deny
 }
 
 // Policy grades actions. It is immutable and safe for concurrent use.
@@ -227,14 +232,14 @@ type Policy struct {
 func New(env Env) (*Policy, error) {
 	need := map[string]string{
 		"Home": env.Home, "AppDataDir": env.AppDataDir,
-		"Workspace": env.Workspace, "Copy": env.Copy,
+		"Workspace": env.Workspace,
 	}
 	for name, p := range need {
 		if p == "" || !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: Env.%s must be an absolute path", name)
 		}
 	}
-	for _, p := range []string{env.AppBundle, env.TempDir, env.CacheDir, env.Inbox, env.Objects, env.Base, env.PutBacks} {
+	for _, p := range []string{env.AppBundle, env.TempDir, env.CacheDir, env.Inbox} {
 		if p != "" && !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: env path %q must be absolute", p)
 		}
@@ -249,13 +254,7 @@ func New(env Env) (*Policy, error) {
 		if env.DefaultBranch == "" {
 			return nil, errors.New("policy: Env.DefaultBranch is required for a git workspace")
 		}
-		if env.Base != "" {
-			return nil, errors.New("policy: Env.Base only applies to a plain workspace")
-		}
 	case WorkspacePlain:
-		if env.Objects != "" {
-			return nil, errors.New("policy: Env.Objects only applies to a git workspace")
-		}
 	default:
 		return nil, fmt.Errorf("policy: Env.WorkspaceKind %q must be %q or %q", env.WorkspaceKind, WorkspaceGit, WorkspacePlain)
 	}

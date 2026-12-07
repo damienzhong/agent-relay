@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
 )
 
 // ProfileName is the permission profile default_permissions selects.
@@ -96,10 +97,9 @@ func newLayout(req executor.Request) (layout, error) {
 // entries is the permission profile of design「两个执行器共用的约定」: everything
 // readable except the credential locations and the application data
 // directory; inside the data directory the task's inbox and the git config
-// file are readable, the copy, the cache and (git) the task's object
-// directory writable; <copy>/.codex is read only; for git the task's
-// branch and reflog directories and worktree record are writable; the real
-// $TMPDIR is writable.
+// file are readable, the cache writable; the workspace is writable except
+// its executor and git configuration (policy.WorkspaceConfig), which is
+// read only; the real $TMPDIR is writable.
 func (l layout) entries() []Entry {
 	e := []Entry{{":minimal", Read}, {"/", Read}}
 	for _, c := range CredentialPaths {
@@ -108,8 +108,10 @@ func (l layout) entries() []Entry {
 	e = append(e,
 		Entry{l.dataDir, Deny},
 		Entry{l.workspace, Write},
-		Entry{filepath.Join(l.workspace, ".codex"), Read},
 	)
+	for _, c := range policy.WorkspaceConfig {
+		e = append(e, Entry{filepath.Join(l.workspace, c), Read})
+	}
 	if l.inbox != "" {
 		e = append(e, Entry{l.inbox, Read})
 	}

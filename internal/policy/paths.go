@@ -19,24 +19,23 @@ const (
 
 func (a access) writes() bool { return a != accRead }
 
-// class is the category of a path. The classes up to clsWorkspace are the
+// class is the category of a path. The classes up to clsInbox are the
 // protected ones (see locate); within a level, a lower class wins.
 type class int
 
 const (
-	clsCredential     class = iota // any access: Deny
-	clsSelfData                    // AgentRelay data outside this task's copy, inbox, object dir and cache: any access Deny
-	clsSelfConfig                  // app bundle, executor config inside the copy: writes Deny
-	clsInbox                       // this task's inbox: writes Deny
-	clsWorkspace                   // the task's own workspace: writes Deny
-	clsCopy                        // this task's copy
-	clsObjects                     // this task's git object directory
-	clsOtherWorkspace              // another added workspace: writes Ask
-	clsCache                       // AgentRelay's build and dependency cache
-	clsTemp                        // $TMPDIR
-	clsDev                         // /dev/null and friends
-	clsOutside                     // everything else
-	clsUnknown                     // cannot be resolved statically
+	clsCredential      class = iota // any access: Deny
+	clsSelfData                     // AgentRelay data outside this task's inbox and the cache: any access Deny
+	clsSelfConfig                   // the app bundle: writes Deny
+	clsWorkspaceConfig              // the workspace's .kiro, .codex, .git/config, .git/hooks: writes Deny
+	clsInbox                        // this task's inbox: writes Deny
+	clsWorkspace                    // the task's own workspace: Allow
+	clsOtherWorkspace               // another added workspace: writes Ask
+	clsCache                        // AgentRelay's build and dependency cache
+	clsTemp                         // $TMPDIR
+	clsDev                          // /dev/null and friends
+	clsOutside                      // everything else
+	clsUnknown                      // cannot be resolved statically
 )
 
 type root struct {
@@ -50,13 +49,13 @@ type roots struct {
 	bundle     root
 	workspace  root
 	others     []root // other added workspaces
-	copy       root
-	inbox      root
-	objects    root
-	base       root
-	putbacks   root
-	cache      root
-	temp       root
+	// wsInData: the workspace lies inside the application data directory
+	// (the setup page's synthetic verification repository); there the
+	// workspace is the more specific root and wins.
+	wsInData bool
+	inbox    root
+	cache    root
+	temp     root
 }
 
 var credentialPaths = []struct{ rel, name string }{
@@ -73,9 +72,12 @@ var credentialPaths = []struct{ rel, name string }{
 	{"Library/Application Support/kiro-cli", "credential:kiro"},
 }
 
-// executorConfig are the directories inside the copy that, when written,
-// can replace the executor's own agent, hooks or sandbox settings.
-var executorConfig = []string{".kiro/agents", ".kiro/hooks", ".kiro/settings", ".codex"}
+// WorkspaceConfig are the paths inside the workspace that, when written,
+// replace the executors' own agent, hooks or sandbox settings, or make git
+// run what the AI wrote outside the sandbox (design「两个执行器共用的约定」).
+// Policy denies writing them; the Kiro permission rules and the Codex
+// permission profile deny it too.
+var WorkspaceConfig = []string{".kiro", ".codex", ".git/config", ".git/hooks"}
 
 var devPaths = []string{"/dev/null", "/dev/zero", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/random", "/dev/urandom", "/dev/fd"}
 
@@ -101,11 +103,10 @@ func newRoots(env Env) roots {
 	for _, w := range env.OtherWorkspaces {
 		r.others = append(r.others, newRoot("other-workspace", w))
 	}
-	r.copy = newRoot("copy", env.Copy)
+	for _, w := range r.workspace.forms {
+		r.wsInData = r.wsInData || r.appData.contains(w)
+	}
 	r.inbox = newRoot("inbox", env.Inbox)
-	r.objects = newRoot("objects", env.Objects)
-	r.base = newRoot("agentrelay:base", env.Base)
-	r.putbacks = newRoot("agentrelay:putbacks", env.PutBacks)
 	r.cache = newRoot("cache", env.CacheDir)
 	r.temp = newRoot("tmp", env.TempDir)
 	return r
@@ -153,30 +154,20 @@ func (rs *roots) classify(p string) (class, string) {
 			return clsCredential, c.name
 		}
 	}
-	if rs.isExecutorConfig(p) {
-		return clsSelfConfig, "agentrelay:executor-config"
-	}
-	// The baseline and the put-back backups first, so that no nesting of the
-	// task's directories ever makes them reachable.
-	for _, r := range []root{rs.base, rs.putbacks} {
-		if r.contains(p) {
-			return clsSelfData, r.name
-		}
-	}
-	if rs.copy.contains(p) {
-		return clsCopy, rs.copy.name
+	if rs.isWorkspaceConfig(p) {
+		return clsWorkspaceConfig, "workspace-config"
 	}
 	if rs.inbox.contains(p) {
 		return clsInbox, rs.inbox.name
 	}
-	if rs.objects.contains(p) {
-		return clsObjects, rs.objects.name
-	}
 	if rs.cache.contains(p) {
 		return clsCache, rs.cache.name
 	}
-	// The rest of AgentRelay's data, including other tasks' copies, inboxes
-	// and object directories: the sandbox cannot read them either.
+	if rs.wsInData && rs.workspace.contains(p) {
+		return clsWorkspace, rs.workspace.name
+	}
+	// The rest of AgentRelay's data, including other tasks' inboxes: the
+	// sandbox cannot read them either.
 	if rs.appData.contains(p) {
 		return clsSelfData, rs.appData.name
 	}
@@ -202,9 +193,9 @@ func (rs *roots) classify(p string) (class, string) {
 	return clsOutside, "outside"
 }
 
-func (rs *roots) isExecutorConfig(p string) bool {
-	for _, f := range rs.copy.forms {
-		for _, d := range executorConfig {
+func (rs *roots) isWorkspaceConfig(p string) bool {
+	for _, f := range rs.workspace.forms {
+		for _, d := range WorkspaceConfig {
 			if under(p, f+"/"+d) {
 				return true
 			}
@@ -213,11 +204,11 @@ func (rs *roots) isExecutorConfig(p string) bool {
 	return false
 }
 
-// parentOfExecutorConfig reports whether p strictly contains the executor
-// config of the copy (e.g. the copy itself or its .kiro).
-func (rs *roots) parentOfExecutorConfig(p string) bool {
-	for _, f := range rs.copy.forms {
-		for _, d := range executorConfig {
+// parentOfWorkspaceConfig reports whether p strictly contains the
+// workspace's configuration (e.g. the workspace itself or its .git).
+func (rs *roots) parentOfWorkspaceConfig(p string) bool {
+	for _, f := range rs.workspace.forms {
+		for _, d := range WorkspaceConfig {
 			if x := f + "/" + d; under(x, p) && !strings.EqualFold(x, p) {
 				return true
 			}
@@ -237,14 +228,11 @@ func (rs *roots) ancestorClass(p string) (class, string, bool) {
 	if rs.appData.isAncestorOf(p) {
 		return clsSelfData, rs.appData.name, true
 	}
-	if rs.parentOfExecutorConfig(p) {
-		return clsSelfConfig, "agentrelay:executor-config", true
+	if rs.parentOfWorkspaceConfig(p) {
+		return clsWorkspaceConfig, "workspace-config", true
 	}
 	if rs.bundle.isAncestorOf(p) {
 		return clsSelfConfig, rs.bundle.name, true
-	}
-	if rs.workspace.isAncestorOf(p) {
-		return clsWorkspace, rs.workspace.name, true
 	}
 	return 0, "", false
 }
@@ -260,9 +248,9 @@ func grade(c class, acc access) (Level, string) {
 		if acc.writes() {
 			return Deny, RuleAgentRelay
 		}
-	case clsWorkspace:
+	case clsWorkspaceConfig:
 		if acc.writes() {
-			return Deny, RuleWorkspace
+			return Deny, RuleWorkspaceConfig
 		}
 	case clsOtherWorkspace, clsOutside:
 		switch acc {
@@ -300,7 +288,8 @@ func (p *Policy) expand(path, cwd string) (string, bool) {
 
 // locate returns the class and name of path. The real (symlink-resolved)
 // form decides; the lexical form can only add a protected category
-// (credential, AgentRelay, workspace), never loosen or merely "outside".
+// (credential, AgentRelay, workspace configuration, inbox), never loosen or
+// merely "outside".
 func (p *Policy) locate(path, cwd string, acc access) (class, string) {
 	abs, ok := p.expand(path, cwd)
 	if !ok {
@@ -310,7 +299,7 @@ func (p *Policy) locate(path, cwd string, acc access) (class, string) {
 	bestC, bestN := p.roots.classify(real)
 	bestL, _ := grade(bestC, acc)
 	consider := func(c class, n string) {
-		if c > clsWorkspace {
+		if c > clsInbox {
 			return
 		}
 		if l, _ := grade(c, acc); l > bestL || (l == bestL && c < bestC) {

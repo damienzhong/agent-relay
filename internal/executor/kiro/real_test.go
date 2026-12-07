@@ -150,7 +150,7 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 	}
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: appData, AppBundle: filepath.Join(root, "Agent Relay.app"),
 		TempDir: tmp, CacheDir: executor.CacheDir(appData), WorkspaceKind: pk, Workspace: ws, DefaultBranch: "main",
-		Copy: ws, Inbox: inbox})
+		Inbox: inbox})
 	if err != nil {
 		t.Fatal(err)
 	}

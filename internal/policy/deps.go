@@ -275,7 +275,7 @@ func (e *eval) gem(prog string, rest []arg, _ cmdCtx) {
 }
 
 // taskRunner builds a handler for make-like tools: deploy-like targets are
-// Ask, "install" targets write outside the worktree.
+// Ask, "install" targets write outside the workspace.
 func (e *eval) taskRunner(valued string) handler {
 	return func(prog string, rest []arg, _ cmdCtx) {
 		p := parseArgs(rest, valued)

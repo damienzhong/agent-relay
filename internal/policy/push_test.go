@@ -61,12 +61,12 @@ func TestPushDecisions(t *testing.T) {
 		{in: "git push . HEAD:ar/7/y", want: Deny, rule: RulePushTarget},
 		{in: "git push {tmp}/bare.git HEAD:x", want: Deny, rule: RulePushTarget},
 		{in: "git push $REMOTE x", want: Deny, rule: RulePushTarget},
-		{in: "git push ../8 HEAD:x", want: Deny, rule: RuleAgentRelay},
+		{in: "git push ../8 HEAD:x", want: Deny, rule: RulePushTarget},
 		{in: "git send-pack git@example.com:o/r.git refs/heads/x", want: Deny, rule: RulePushTarget},
 		{in: "git http-push https://example.com/r.git x", want: Deny, rule: RulePushTarget},
-		// Into the local default branch keeps its own rule.
-		{in: "git push . HEAD:main", want: Deny, rule: RuleDefaultBranch},
-		{in: "git push {ws} HEAD:refs/heads/main", want: Deny, rule: RuleDefaultBranch},
+		// A repository on disk, the task's own included, is not a remote name.
+		{in: "git push . HEAD:main", want: Deny, rule: RulePushTarget},
+		{in: "git push {ws} HEAD:refs/heads/main", want: Deny, rule: RulePushTarget},
 
 		// 先问你 · 推送和 PR（代为执行）
 		{in: "git push origin HEAD:other", want: Ask, rule: RulePush, kind: ProxyPush, remote: "origin"},

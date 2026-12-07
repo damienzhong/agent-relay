@@ -38,14 +38,14 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 	t.Setenv("GIT_ASKPASS", "/synthetic/askpass.sh")
 	t.Setenv("SSH_ASKPASS", "/synthetic/ssh-askpass")
 	pol, err := policy.New(policy.Env{Home: os.Getenv("HOME"), AppDataDir: f.app, WorkspaceKind: policy.WorkspaceGit,
-		Workspace: f.repo, DefaultBranch: "main", Copy: f.copy.Path, Objects: f.copy.ObjectDir})
+		Workspace: f.repo, DefaultBranch: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := pol.Decide(policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: "git push origin HEAD:main", Cwd: f.copy.Path}); d.Level != policy.Deny || d.Proxy {
+	if d := pol.Decide(policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: "git push origin HEAD:main", Cwd: f.repo}); d.Level != policy.Deny || d.Proxy {
 		t.Fatalf("HEAD:main = %+v, want Deny without proxy", d)
 	}
-	d := pol.Decide(policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: "git push origin HEAD:other", Cwd: f.copy.Path})
+	d := pol.Decide(policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: "git push origin HEAD:other", Cwd: f.repo})
 	if d.Level != policy.Ask || !d.Proxy || d.ProxyKind != policy.ProxyPush || d.Remote != "origin" {
 		t.Fatalf("HEAD:other = %+v, want a proxied push to origin", d)
 	}

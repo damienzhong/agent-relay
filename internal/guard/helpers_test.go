@@ -28,9 +28,9 @@ func TestMain(m *testing.M) {
 }
 
 // layout is a synthetic task: home, application data directory with the
-// task's copy, inbox, objects and cache, a workspace and a temp directory.
+// task's workspace (where it works), inbox and cache, and a temp directory.
 type layout struct {
-	root, home, appData, copy, inbox, objects, cache, workspace, outside, tmp string
+	root, home, appData, copy, inbox, cache, workspace, outside, tmp string
 }
 
 func newLayout(t *testing.T) layout {
@@ -47,11 +47,10 @@ func newLayout(t *testing.T) layout {
 		outside:   filepath.Join(root, "outside"),
 		tmp:       filepath.Join(root, "tmp"),
 	}
-	l.copy = filepath.Join(l.appData, "worktrees", "1")
+	l.copy = l.workspace // tasks work in the workspace itself
 	l.inbox = filepath.Join(l.appData, "inbox", "1")
-	l.objects = filepath.Join(l.appData, "objects", "1")
 	l.cache = filepath.Join(l.appData, "cache")
-	for _, d := range []string{l.home, l.copy, l.inbox, l.objects, l.cache, l.workspace, l.outside, l.tmp, filepath.Join(l.home, ".ssh")} {
+	for _, d := range []string{l.home, l.inbox, l.cache, l.workspace, l.outside, l.tmp, filepath.Join(l.home, ".ssh")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +63,7 @@ func (l layout) policy(t *testing.T) *policy.Policy {
 	p, err := policy.New(policy.Env{
 		Home: l.home, AppDataDir: l.appData, TempDir: l.tmp, CacheDir: l.cache,
 		WorkspaceKind: policy.WorkspaceGit, Workspace: l.workspace, DefaultBranch: "main",
-		Copy: l.copy, Inbox: l.inbox, Objects: l.objects,
+		Inbox: l.inbox,
 	})
 	if err != nil {
 		t.Fatal(err)

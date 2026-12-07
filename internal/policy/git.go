@@ -10,11 +10,10 @@ import (
 type gitLoc int
 
 const (
-	locCopy      gitLoc = iota // this task's copy or object dir (or a worktree admin dir)
+	locWorkspace gitLoc = iota // the task's own workspace
 	locScratch                 // tmp or cache: some throwaway repository
 	locOther                   // any other directory
 	locUnknown                 // cannot be known statically
-	locWorkspace               // the owner's working directory
 )
 
 // gitValued are git's global options that take a value.
@@ -53,7 +52,8 @@ var gitMutating = set(`add commit checkout switch restore reset merge rebase che
 
 // isDefaultRef reports whether s names the default branch. Loose refs live
 // on a case-insensitive volume, so the comparison is too. A plain workspace
-// may have no default branch.
+// may have no default branch. It only matters for pushes: the AI may change
+// the workspace's local branches, the default one included.
 func (e *eval) isDefaultRef(s string) bool {
 	d := e.p.env.DefaultBranch
 	if d == "" {
@@ -92,18 +92,11 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	}
 	gx := cx
 	gx.st = &shState{cwd: dir}
-	ours := loc == locCopy || loc == locWorkspace || loc == locUnknown
-	e.gitRules(sub, args, t, ours, gx)
+	e.gitRules(sub, args, t, gx)
 	if !gitMutating[sub] || gitQuery(sub, args) {
 		return
 	}
 	switch loc {
-	case locWorkspace:
-		rule := RuleWorkspace
-		if sub == "merge" || sub == "pull" || sub == "rebase" {
-			rule = RuleDefaultBranch
-		}
-		e.hit(Deny, rule, t)
 	case locUnknown:
 		e.hit(Ask, RuleUndecidable, t)
 	case locOther:
@@ -164,17 +157,7 @@ func (e *eval) dirLoc(d string) gitLoc {
 	}
 	c, _ := e.p.locate(d, "", accRead)
 	switch c {
-	case clsCopy, clsObjects:
-		return locCopy
-	case clsWorkspace:
-		// A git task's worktree admin dir lives in <workspace>/.git/worktrees/<n>.
-		if e.p.env.WorkspaceKind == WorkspaceGit {
-			for _, f := range e.p.roots.workspace.forms {
-				if under(d, f+"/.git/worktrees") && len(d) > len(f+"/.git/worktrees") {
-					return locCopy
-				}
-			}
-		}
+	case clsWorkspace, clsWorkspaceConfig:
 		return locWorkspace
 	case clsCache, clsTemp, clsDev:
 		return locScratch
@@ -228,34 +211,43 @@ func hasPrefixOpt(p parsed, prefix string) bool {
 	return false
 }
 
-// gitRules are the per-subcommand rules: default branch, push, deletions,
-// configuration and paths written outside the repository.
-func (e *eval) gitRules(sub string, args []arg, t string, ours bool, cx cmdCtx) {
-	deny := func(cond bool) {
-		if cond && ours {
-			e.hit(Deny, RuleDefaultBranch, t)
-		}
-	}
-	undecidable := func(as ...arg) {
-		for _, a := range as {
-			if !a.lit {
-				e.hit(Ask, RuleUndecidable, t)
-			}
-		}
-	}
+// gitRules are the per-subcommand rules: discarding changes, rewriting
+// history and switching branches (Ask), deletions, the repository's own
+// configuration (Deny), pushes and paths written outside the repository.
+func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
+	discard := func(target string) { e.hit(Ask, RuleDiscard, target) }
 	switch sub {
-	case "checkout", "switch":
-		p := parseArgs(args, "-b -B -c -C --orphan --create --force-create --conflict")
-		for _, v := range p.val("-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create") {
-			undecidable(v)
-			deny(e.isDefaultRef(v.s))
+	case "checkout":
+		// git checkout <branch>, -b, --detach, -- <paths>, . : each one
+		// switches the branch or overwrites the working tree.
+		if len(args) > 0 {
+			discard(t)
 		}
-		creating := len(p.val("-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create")) > 0
-		if p.dashdash || creating || p.has("--detach") || (sub == "switch" && p.has("-d")) || len(p.pos) != 1 {
-			return
+	case "switch":
+		discard(t)
+	case "restore":
+		p := parseArgs(args, "-s --source --conflict")
+		if !(p.has("--staged") || p.short('S')) || p.has("--worktree") || p.short('W') {
+			discard(t)
 		}
-		undecidable(p.pos[0])
-		deny(e.isDefaultRef(p.pos[0].s))
+	case "reset":
+		p := parseArgs(args, "")
+		if p.has("--hard", "--keep", "--merge") {
+			discard(t + " --hard")
+		}
+	case "clean":
+		p := parseArgs(args, "-e --exclude")
+		if !p.has("--dry-run") && !p.short('n') {
+			discard(t)
+		}
+	case "stash":
+		if !gitQuery(sub, args) {
+			discard(t)
+		}
+	case "commit":
+		if parseArgs(args, "-m --message -F --file -C -c --reuse-message --reedit-message --fixup --squash --author --date -t --template --cleanup").has("--amend") {
+			discard(t + " --amend")
+		}
 	case "rebase":
 		p := parseArgs(args, "--onto -s --strategy -X --strategy-option -x --exec")
 		for _, x := range p.val("-x", "--exec") {
@@ -265,63 +257,33 @@ func (e *eval) gitRules(sub string, args []arg, t string, ours bool, cx cmdCtx) 
 				e.hit(Ask, RuleUndecidable, t+" --exec")
 			}
 		}
-		if len(p.pos) >= 2 {
-			undecidable(p.pos[1])
-			deny(e.isDefaultRef(p.pos[1].s))
+		discard(t)
+	case "symbolic-ref":
+		p := parseArgs(args, "-m")
+		if p.has("-d", "--delete") {
+			e.hit(Ask, RuleDelete, t+" -d")
+		} else if !gitQuery(sub, args) {
+			discard(t) // HEAD onto another branch
 		}
 	case "fetch", "pull":
 		p := parseArgs(args, "--depth --deepen --shallow-since --shallow-exclude -j --jobs --refmap --upload-pack -o --server-option --negotiation-tip --filter -s --strategy -X --strategy-option")
 		if len(p.val("--upload-pack")) > 0 {
 			e.hit(Ask, RuleUndecidable, t+" --upload-pack")
 		}
-		if len(p.pos) > 1 {
-			for _, r := range p.pos[1:] {
-				undecidable(r)
-				if _, dst, ok := strings.Cut(r.s, ":"); ok {
-					deny(e.isDefaultRef(dst))
-				}
-			}
-		}
 	case "push":
-		e.gitPush(args, t, cx, ours)
+		e.gitPush(args, t)
 	case "update-ref":
 		p := parseArgs(args, "-m")
 		if p.has("--stdin") {
 			e.hit(Ask, RuleUndecidable, t+" --stdin")
 			return
 		}
-		if len(p.pos) == 0 {
-			return
-		}
-		undecidable(p.pos[0])
-		deny(e.isDefaultRef(p.pos[0].s))
 		if p.has("-d") {
-			e.hit(Ask, RuleDelete, t+" -d")
-		}
-	case "symbolic-ref":
-		p := parseArgs(args, "-m")
-		if len(p.pos) >= 2 {
-			undecidable(p.pos[1])
-			deny(e.isDefaultRef(p.pos[1].s))
-		}
-		if p.has("-d", "--delete") {
 			e.hit(Ask, RuleDelete, t+" -d")
 		}
 	case "branch":
 		p := parseArgs(args, "-u --set-upstream-to --format --sort --contains --no-contains --merged --no-merged --points-at --column")
-		if gitQuery(sub, args) {
-			return
-		}
-		del := p.has("--delete") || p.short('d') || p.short('D')
-		names := p.pos
-		if !del && !p.has("--move", "--copy") && !p.short('m') && !p.short('M') && !p.short('c') && !p.short('C') && len(names) > 1 {
-			names = names[:1] // git branch <new> <start-point>: only <new> is written
-		}
-		undecidable(names...)
-		for _, a := range names {
-			deny(e.isDefaultRef(a.s))
-		}
-		if del {
+		if !gitQuery(sub, args) && (p.has("--delete") || p.short('d') || p.short('D')) {
 			e.hit(Ask, RuleDelete, "git branch -d")
 		}
 	case "tag":
@@ -336,19 +298,28 @@ func (e *eval) gitRules(sub string, args []arg, t string, ours bool, cx cmdCtx) 
 		case "remove", "prune":
 			e.hit(Ask, RuleDelete, "git worktree "+first)
 		case "add":
-			for _, v := range append(p.val("-b", "-B"), p.pos[1:]...) {
-				undecidable(v)
-				deny(e.isDefaultRef(v.s))
-			}
 			if len(p.pos) >= 2 {
 				e.targets(t, p.pos[1:2], accWrite, cx)
 			}
 		case "move", "lock", "unlock", "repair":
 			e.hit(Ask, RuleOutsideWrite, "git worktree "+first)
 		}
-	case "config", "remote":
+	case "config":
+		if gitQuery(sub, args) {
+			return
+		}
+		p := parseArgs(args, "-f --file --blob --type --default --comment")
+		switch {
+		case p.has("--global", "--system"):
+			e.hit(Ask, RuleOutsideWrite, t+" --global") // GIT_CONFIG_GLOBAL or /etc, outside the workspace
+		case len(p.val("-f", "--file")) > 0:
+			e.targets(t, p.val("-f", "--file"), accWrite, cx)
+		default:
+			e.hit(Deny, RuleWorkspaceConfig, t) // .git/config
+		}
+	case "remote":
 		if !gitQuery(sub, args) {
-			e.hit(Ask, RuleOutsideWrite, t) // shared .git/config or ~/.gitconfig
+			e.hit(Deny, RuleWorkspaceConfig, t) // .git/config
 		}
 	case "submodule":
 		p := parseArgs(args, "")
@@ -398,10 +369,11 @@ func localRepo(s string) bool {
 
 // gitPush grades git push.
 //
-// A plain workspace task has no task branch: every push is Deny. In a git
+// A plain workspace task has nothing to push: every push is Deny. In a git
 // workspace task an approved push is performed by PushProxy, which only
-// pushes the task branch to the remote of the same name and never runs the
-// executor's own command (design「代为推送和开 PR」). So:
+// pushes the branch checked out in the workspace to the remote branch of
+// the same name and never runs the executor's own command (design「代为推送
+// 和开 PR」). So:
 //   - writing the remote's default branch (destination, + or --force onto
 //     it, --delete of it, matching or wildcard refspecs, --all, --branches,
 //     --mirror) is Deny, without a card;
@@ -409,7 +381,7 @@ func localRepo(s string) bool {
 //     and must not run as written: Deny;
 //   - everything else is Ask, proxied, with the remote named in the
 //     command ("origin" when none is written).
-func (e *eval) gitPush(args []arg, t string, cx cmdCtx, ours bool) {
+func (e *eval) gitPush(args []arg, t string) {
 	if e.p.env.WorkspaceKind == WorkspacePlain {
 		e.hit(Deny, RulePushPlain, t)
 		return
@@ -426,7 +398,6 @@ func (e *eval) gitPush(args []arg, t string, cx cmdCtx, ours bool) {
 		e.hit(Deny, RulePushTarget, t)
 		return
 	case localRepo(repo.s):
-		e.localPush(repo.s, refs, p, t, cx, ours)
 		e.hit(Deny, RulePushTarget, t)
 		return
 	case !remoteName.MatchString(repo.s) || strings.Contains(repo.s, ".."):
@@ -444,31 +415,6 @@ func (e *eval) gitPush(args []arg, t string, cx cmdCtx, ours bool) {
 		}
 	}
 	e.proxyHit(ProxyPush, repo.s, explicit, t)
-}
-
-// localPush keeps the rule for pushing into a repository on disk: into the
-// default branch of the task's repository (git push . x:main) is Deny.
-func (e *eval) localPush(repo string, refs []arg, p parsed, t string, cx cmdCtx, ours bool) {
-	if repo != "." {
-		// Another repository on disk: only ours if it is the workspace or the copy.
-		abs, ok := e.p.expand(strings.TrimPrefix(repo, "file://"), cx.st.cwd)
-		l := locUnknown
-		if ok {
-			l = e.dirLoc(filepath.Clean(abs))
-		}
-		ours = l == locCopy || l == locWorkspace || l == locUnknown
-	}
-	if !ours {
-		return
-	}
-	if p.has("--all", "--mirror", "--branches") {
-		e.hit(Deny, RuleDefaultBranch, t)
-	}
-	for _, r := range refs {
-		if r.lit && e.writesDefault(r.s) {
-			e.hit(Deny, RuleDefaultBranch, t)
-		}
-	}
 }
 
 // writesDefault reports whether one push refspec can write the default

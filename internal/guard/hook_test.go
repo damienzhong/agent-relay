@@ -40,7 +40,7 @@ func TestHookVerdicts(t *testing.T) {
 			stderr: guard.AskMessage("新增依赖（npm install）")},
 		{name: "先问你，已有待确认", input: deploy, code: guard.ExitBlock, stderr: guard.PendingMessage},
 		{name: "不做不受待确认影响", input: hookInput(l.copy, "fs_write", `{"path":"`+l.copy+`/.kiro/agents/agentrelay-1.json","text":"{}"}`),
-			code: guard.ExitBlock, stderr: guard.DenyMessage("AgentRelay 自身")},
+			code: guard.ExitBlock, stderr: guard.DenyMessage("工作区里的执行器配置和 git 配置")},
 		{name: "先问你，本轮已放行", input: deploy, before: func() { j.Approve(true) }, code: guard.ExitAllow},
 		{name: "本轮已放行仍不做", input: hookInput(l.copy, "read_file", `{"path":"`+l.home+`/.ssh/id_rsa"}`), code: guard.ExitBlock,
 			stderr: guard.DenyMessage("凭据位置")},

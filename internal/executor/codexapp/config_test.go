@@ -21,6 +21,7 @@ func TestProfileEntries(t *testing.T) {
 		":minimal": Read, "/": Read,
 		env.data: Deny, env.workspace: Write, env.workspace + "/.codex": Read, env.inbox: Read,
 		env.data + "/gitconfig": Read, env.data + "/cache": Write, env.tmp: Write,
+		env.workspace + "/.kiro": Read, env.workspace + "/.git/config": Read, env.workspace + "/.git/hooks": Read,
 	}
 	for _, c := range CredentialPaths {
 		want[filepath.Join(env.home, c)] = Deny
@@ -54,7 +55,7 @@ func TestProfileEntries(t *testing.T) {
 func TestCredentialPathsMatchPolicy(t *testing.T) {
 	home := "/Users/owner"
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: "/Users/owner/Library/Application Support/AgentRelay",
-		WorkspaceKind: policy.WorkspacePlain, Workspace: "/Users/owner/w", Copy: "/Users/owner/w"})
+		WorkspaceKind: policy.WorkspacePlain, Workspace: "/Users/owner/w"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,16 +72,20 @@ func TestAccess(t *testing.T) {
 	env := newTestEnv(t, executor.WorkspaceGit)
 	e := env.layout().entries()
 	for path, want := range map[string]Access{
-		env.workspace + "/a/b.go":             Write,
-		env.workspace:                         Write,
-		env.workspace + "/.codex/config.toml": Read,
-		env.workspace + "/.codexx":            Write,
-		env.inbox + "/f":                      Read,
-		env.data + "/db.sqlite":               Deny,
-		env.data + "/worktrees/2/x":           Deny,
-		env.home + "/.ssh/id_ed25519":         Deny,
-		"/etc/hosts":                          Read,
-		env.tmp + "/x":                        Write,
+		env.workspace + "/a/b.go":              Write,
+		env.workspace:                          Write,
+		env.workspace + "/.codex/config.toml":  Read,
+		env.workspace + "/.codexx":             Write,
+		env.workspace + "/.kiro/hooks/x.json":  Read,
+		env.workspace + "/.git/config":         Read,
+		env.workspace + "/.git/hooks/pre-push": Read,
+		env.workspace + "/.git/objects/ab/cd":  Write,
+		env.inbox + "/f":                       Read,
+		env.data + "/db.sqlite":                Deny,
+		env.data + "/worktrees/2/x":            Deny,
+		env.home + "/.ssh/id_ed25519":          Deny,
+		"/etc/hosts":                           Read,
+		env.tmp + "/x":                         Write,
 	} {
 		if got := access(e, path); got != want {
 			t.Errorf("access(%s) = %q, want %q", path, got, want)

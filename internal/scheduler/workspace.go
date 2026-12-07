@@ -69,8 +69,7 @@ func (s *Scheduler) policyFor(ctx context.Context, info task.RunInfo, p prepared
 	env := policy.Env{
 		Home: s.cfg.Home, AppDataDir: s.cfg.AppData, AppBundle: s.cfg.AppBundle, TempDir: s.cfg.TmpDir,
 		CacheDir: executor.CacheDir(s.cfg.AppData), Workspace: info.Workspace.RealPath,
-		DefaultBranch: info.Workspace.DefaultBranch, OtherWorkspaces: others, Copy: p.workDir, Inbox: p.inbox,
-		PutBacks: s.dataPath("putbacks"),
+		DefaultBranch: info.Workspace.DefaultBranch, OtherWorkspaces: others, Inbox: p.inbox,
 	}
 	if info.Workspace.Kind == task.KindGit {
 		env.WorkspaceKind = policy.WorkspaceGit

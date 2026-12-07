@@ -94,8 +94,14 @@ func TestAgentConfig(t *testing.T) {
 	if len(all.Exclude) != 2*len(wantWritable) {
 		t.Fatalf("/** rule excludes more than the writable range: %v", all.Exclude)
 	}
-	if r := ruleFor(a, "fs_write", filepath.Join(e.ws, ".kiro")); r == nil || r.Effect != "deny" {
-		t.Fatalf("workspace .kiro rule %+v", r)
+	config := ruleFor(a, "fs_write", filepath.Join(e.ws, ".kiro"))
+	if config == nil || config.Effect != "deny" {
+		t.Fatalf("workspace config rule %+v", config)
+	}
+	for _, c := range []string{".kiro", ".codex", ".git/config", ".git/hooks"} {
+		if p := filepath.Join(e.ws, c); !contains(config.Match, p) || !contains(config.Match, p+"/**") {
+			t.Fatalf("workspace config rule does not deny %s: %v", c, config.Match)
+		}
 	}
 	for file, want := range map[string]string{
 		SandboxFile(e.kiroHome): `{"enabled":true,"fsMode":"allow","networkAccess":"DEFAULT_ALLOWED"}`,
@@ -162,7 +168,7 @@ func TestHookCommandQuoting(t *testing.T) {
 func TestCredentialsMatchPolicy(t *testing.T) {
 	home := t.TempDir()
 	p, err := policy.New(policy.Env{Home: home, AppDataDir: filepath.Join(home, "ad"), WorkspaceKind: policy.WorkspacePlain,
-		Workspace: filepath.Join(home, "ws"), Copy: filepath.Join(home, "ad", "c")})
+		Workspace: filepath.Join(home, "ws")})
 	if err != nil {
 		t.Fatal(err)
 	}

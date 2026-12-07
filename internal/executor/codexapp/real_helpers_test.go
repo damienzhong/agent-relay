@@ -121,7 +121,7 @@ func (e *realEnv) layout(codexHome string) recLayout {
 
 func (e *realEnv) policy(t *testing.T) *policy.Policy {
 	env := policy.Env{Home: e.home, AppDataDir: e.data, TempDir: e.tmp, CacheDir: executor.CacheDir(e.data),
-		Workspace: e.workspace, Copy: e.workspace, Inbox: e.inbox}
+		Workspace: e.workspace, Inbox: e.inbox}
 	if e.kind == executor.WorkspaceGit {
 		env.WorkspaceKind, env.DefaultBranch = policy.WorkspaceGit, "main"
 	} else {

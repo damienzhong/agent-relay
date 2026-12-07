@@ -85,7 +85,7 @@ func TestRealKiroResumeMissing(t *testing.T) {
 		SkillsDir: filepath.Join(empty, "skills")}
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: appData, AppBundle: filepath.Join(root, "Agent Relay.app"),
 		TempDir: tmp, CacheDir: executor.CacheDir(appData), WorkspaceKind: policy.WorkspacePlain, Workspace: filepath.Join(root, "ws"),
-		Copy: copyDir, Inbox: inbox})
+		Inbox: inbox})
 	if err != nil {
 		t.Fatal(err)
 	}

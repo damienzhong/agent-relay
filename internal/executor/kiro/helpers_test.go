@@ -90,7 +90,7 @@ func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
 	p, err := policy.New(policy.Env{
 		Home: e.home, AppDataDir: e.appData, TempDir: e.tmp, CacheDir: executor.CacheDir(e.appData),
 		WorkspaceKind: pk, Workspace: e.ws, DefaultBranch: "main",
-		Copy: e.ws, Inbox: e.inbox,
+		Inbox: e.inbox,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
 )
 
 // AgentName is the dedicated agent of task n, agentrelay-<n>.
@@ -136,6 +137,11 @@ func (s scope) rules() ([]rule, error) {
 	readable := append(trees(s.inbox, s.cache), s.gitconf)
 	// Writable at all: the workspace (with its .git), $TMPDIR, the cache.
 	writable := trees(s.workspace, s.tmp, s.cache)
+	// Inside the workspace: its executor and git configuration.
+	var config []string
+	for _, c := range policy.WorkspaceConfig {
+		config = append(config, tree(filepath.Join(s.workspace, c))...)
+	}
 	return []rule{
 		{Capability: "fs_read", Match: creds, Effect: "deny"},
 		{Capability: "fs_write", Match: creds, Effect: "deny"},
@@ -143,7 +149,7 @@ func (s scope) rules() ([]rule, error) {
 		{Capability: "fs_write", Match: tree(s.appData), Exclude: trees(s.cache), Effect: "deny"},
 		{Capability: "fs_write", Match: tree(s.inbox), Effect: "deny"},
 		{Capability: "fs_write", Match: []string{"/**"}, Exclude: writable, Effect: "deny"},
-		{Capability: "fs_write", Match: tree(filepath.Join(s.workspace, ".kiro")), Effect: "deny"},
+		{Capability: "fs_write", Match: config, Effect: "deny"},
 	}, nil
 }
 

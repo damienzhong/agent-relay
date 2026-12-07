@@ -14,7 +14,7 @@ import (
 const otherProgram = "其他程序"
 
 // auditTarget redacts a Policy target for audit_event. A target is a path
-// category ("copy", "credential:ssh"), a fixed word of Policy
+// category ("workspace", "credential:ssh"), a fixed word of Policy
 // ("dynamic-program", "tool:<name>") or a command: the program, maybe its
 // subcommand words, maybe ": <category>" for a path it touched. When its
 // first word is neither a known program nor one of Policy's fixed words,
@@ -55,7 +55,7 @@ func knownWord(w string) bool {
 // Policy's path categories and fixed words. The list only decides what
 // audit writes; Policy itself is unchanged.
 var knownWords = setOf(`
-	cwd copy inbox objects cache tmp dev outside workspace other-workspace credential agentrelay tool kind
+	cwd inbox cache tmp dev outside workspace workspace-config other-workspace credential agentrelay tool kind
 	empty-command nesting-too-deep command-too-long unparsed redirect dynamic-program deploy-script stdin no-path permission
 	bash sh zsh dash ksh mksh fish
 	kiro-cli kiro codex claude claude-code gemini gemini-cli cursor-agent opencode opencode-ai aider amp goose
