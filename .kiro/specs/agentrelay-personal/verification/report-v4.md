@@ -21,7 +21,7 @@
 1. **真机验收**（任务 16、17、20）：一个 Lark 国际版测试租户、一个有开发者权限的钉钉企业，加手机。逐项步骤在 `task-16-v4.md`、`task-17-v4.md`、`task-20-v4.md` 的「真机项」。顺带补测 P25–P33。
 2. **需要你在场的本机项**（任务 14、15、18）：解压 `~/project/agent-relay-wt/spec-write-mode/dist/AgentRelay-macOS-arm64-dev.zip`（开发包，已用 `scripts/package.sh` 打好），双击里面的 `AgentRelay.app` 走一遍引导（会注册登录项、弹「后台项目已添加」）；移到「应用程序」；「文稿」里的文件夹授权弹窗（P24）；iCloud 云盘文件夹（P23）；Kiro IDE 的完成推送钩子（P38–P40）。步骤在 `walkthrough-v4.md` 的最后一节。
 3. **发行凭据**（任务 21）：Developer ID Application 证书和 notarytool 钥匙串配置；之后 `scripts/package.sh --sign … --notarize …`。签名主体、Team ID 和一键安装的 SHA-256 在发版时填。
-4. **钉钉卡片模板**（任务 22）：登录钉钉卡片平台，按 `assets/dingtalk/agentrelay-card.md` 搭一次 AgentRelay 模板，导出 JSON 放进 `assets/dingtalk/agentrelay-card.json`；之后真机按 `task-22-v4.md` 的真机项走。
+4. **钉钉卡片模板**（任务 22）：在钉钉卡片平台导入 `assets/dingtalk/agentrelay-card.json`（生成的，没导入过），看预览、保存发布，复制模板 ID；之后真机按 `task-22-v4.md` 的真机项走。
 5. **请过目的措辞**：原型里没有的文本回复（`/status`、`/ws`、`/pause`、各种拒绝）在 `internal/card/testdata/replies-*.txt`。
 6. **手动删除的临时目录**（`rm -rf` 被你的权限规则拦了，我没有换写法绕过）：`~/Library/Caches/agentrelay-probe`（211MB，合成数据）、`/tmp/t2anti.*`、`/tmp/ar-task4-new`、`/tmp/arw.*`（走查数据）。合并完的任务 worktree 已用 `git worktree remove` 清掉，只留 `v4-walkthrough`（走查截图在它的 `dist/walkthrough/` 里）；`dist/` 都被 .gitignore 忽略。
 

@@ -119,7 +119,7 @@ func cardStep() setup.Step {
 	return setup.Step{ID: stepCard, Title: "卡片按钮", Heading: "让卡片带上按钮（可选）",
 		Why:  "带按钮的卡片可以直接点「同意」「放回我的文件夹」「停止」。不做这一步也能用：卡片上没有按钮，长按卡片回复「同意」「放回」。",
 		Link: &setup.Link{Label: "打开钉钉卡片平台", URL: cardPlatform},
-		How: []string{"先点「显示卡片模板」，找到 `" + TemplateFile + "`", "在卡片平台点「新建模板」，类型选「消息卡片」，关联刚才的应用",
+		How: []string{"先点「显示卡片模板」，找到 `agentrelay-card.json`", "在卡片平台点「新建模板」，类型选「消息卡片」，关联刚才的应用",
 			"进入模板后点右上角「更多」→「导入」，选这个文件，点「保存」并「发布」", "回到模板列表，复制模板 ID（以 `.schema` 结尾），贴到下面",
 			"在开发者后台「权限管理」搜索「互动卡片」，开通「互动卡片实例写权限」"},
 		Form:  []setup.Field{{Name: "template_id", Label: "模板 ID", Placeholder: "以 .schema 结尾"}},

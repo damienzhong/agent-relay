@@ -16,11 +16,23 @@ import (
 
 // Template variables. Every value is a string.
 const (
-	VarTitle  = "title"
-	VarStatus = "status" // im.Card.Status: the template picks the header color with it
-	VarBody   = "body"   // markdown
-	VarFooter = "footer" // markdown, small print
+	VarTitle    = "title"
+	VarStatus   = "status"    // im.Card.Status, for diagnostics; the template does not show it
+	VarTag      = "tag"       // the state's label next to the title; "" hides it
+	VarTagColor = "tag_color" // the label's color
+	VarBody     = "body"      // markdown
+	VarFooter   = "footer"    // markdown, small print
 )
+
+// tags are the state labels and colors of the header (the standard card's
+// header has one color; its tag stands in for kiro-bridge's header
+// colors): queued grey, running blue, asking orange, done green, not done
+// red. Decided cards, pages, notices and verification cards have none.
+var tags = map[string][2]string{
+	"queued": {"排队", "gray"}, "running": {"进行中", "blue"}, "ask": {"待确认", "orange"}, "conflict": {"待选择", "orange"},
+	"done": {"完成", "green"}, "put": {"已放回", "green"}, "verified": {"已验通", "green"},
+	"not_done": {"未完成", "red"}, "needs_owner": {"需处理", "red"},
+}
 
 // Slots is how many buttons the template has. Button n has the variables
 // btn<n>_text and btn<n>_state and the fixed callback param slot = n.
@@ -50,7 +62,11 @@ func StateVar(n int) string { return "btn" + strconv.Itoa(n) + "_state" }
 // by key replaces the whole card. Buttons past Slots are left out; an
 // unused slot has an empty text, which the template hides.
 func Params(c im.Card) map[string]string {
-	m := map[string]string{VarTitle: c.Title, VarStatus: c.Status, VarBody: c.Body, VarFooter: c.Footer}
+	tag := tags[c.Status]
+	if tag[1] == "" {
+		tag[1] = "gray"
+	}
+	m := map[string]string{VarTitle: c.Title, VarStatus: c.Status, VarTag: tag[0], VarTagColor: tag[1], VarBody: c.Body, VarFooter: c.Footer}
 	for n := 1; n <= Slots; n++ {
 		text, state := "", ""
 		if n <= len(c.Buttons) {

@@ -7,7 +7,7 @@
 #   Contents/Library/LaunchAgents/com.agentrelay.agent.plist
 #   Contents/Resources/AppIcon.icns
 #   Contents/Resources/assets/     the DingTalk robot icon and message preview
-#   Contents/Resources/assets/dingtalk/  the DingTalk card template (build notes, later its JSON)
+#   Contents/Resources/assets/dingtalk/  the DingTalk card template and its import notes
 #                                  (dingtalksetup.Assets is relative to
 #                                  Contents/Resources; drawn by
 #                                  scripts/make-assets.sh)

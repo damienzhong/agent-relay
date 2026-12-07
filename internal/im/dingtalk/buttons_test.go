@@ -199,7 +199,7 @@ func TestParamsAndWithoutButtons(t *testing.T) {
 		{Text: "第三个", Callback: im.Callback{Object: im.CallbackTask, ID: "1", Option: im.OptionStop}},
 	}}
 	p := carddingtalk.Params(c)
-	if p["btn1_state"] != "primary" || p["btn2_state"] != "normal" || p["btn2_text"] != "不同意" || len(p) != 8 {
+	if p["btn1_state"] != "primary" || p["btn2_state"] != "normal" || p["btn2_text"] != "不同意" || p["tag"] != "待确认" || p["tag_color"] != "orange" || len(p) != 10 {
 		t.Fatalf("params %v", p)
 	}
 	w := carddingtalk.WithoutButtons(c)

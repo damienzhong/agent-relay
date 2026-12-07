@@ -28,6 +28,6 @@
 
 ## 没做、要真机或主人在场的
 
-- **模板本身**：还没有导出的 `agentrelay-card.json`。需要主人登录钉钉卡片平台，按 `assets/dingtalk/agentrelay-card.md` 搭一次（变量、两个回传按钮 `slot` = 1、2、`status` 决定标题栏颜色），导出放进 `assets/dingtalk/`。在此之前线路没有模板 ID，走普通版。
+- **模板本身**：`assets/dingtalk/agentrelay-card.json` 由 `scripts/gen-dingtalk-template.py` 从官方示例 helloworld 的导出改出（标准卡片：标题、彩色状态标签、正文、分隔线、小字、一个按钮组里 6 个按钮，按 `btn<n>_state` 显示其一，回传参数 `slot`）。没在卡片平台导入过：导入是否接受、`widgetInfo` 沿用 helloworld 的旧编译结果是否会在保存时重新生成、`tag_color` 绑变量是否生效、按钮组里按钮的显示条件是否生效，都要主人导入后看预览确认。导入不成时按 `agentrelay-card.md` 手工搭，再导出覆盖。
 - **真机项**：互动卡片实例写权限的名称和是否要审批；`createAndDeliver` 对同一 `outTrackId` 重发的行为（创建结果不确定时会先按实例接口更新对账，再用同一 `outTrackId` 重发）；回调帧的 `messageId` 在平台重投时是否不变（去重键用它）；回调里 `userId` 是不是 staffId（`userIdType` 1）；模板 markdown 组件的长度上限（暂按普通版的 2000 字分页）；锁屏通知和更新是否提醒。
 - 引导页「已配置」视图里改模板 ID：现在要回到向导的「卡片按钮」一步。
