@@ -5,7 +5,13 @@
 #                                  CGO_ENABLED=0)
 #   Contents/Info.plist
 #   Contents/Library/LaunchAgents/com.agentrelay.agent.plist
-# signed ad hoc. Developer ID signing, notarization and the ZIP are task 21.
+#   Contents/Resources/AppIcon.icns
+#   Contents/Resources/assets/     the DingTalk robot icon and message preview
+#                                  (dingtalksetup.Assets is relative to
+#                                  Contents/Resources; drawn by
+#                                  scripts/make-assets.sh)
+# signed ad hoc. scripts/package.sh wraps it in the ZIP and, with a
+# Developer ID, signs it again and has it notarized.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -15,7 +21,7 @@ version=${VERSION:-$(git describe --always --dirty 2>/dev/null || echo dev)}
 if [ -e "$app" ]; then
 	rm -r "$app"
 fi
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents" "$app/Contents/Resources/assets"
 
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$version" \
 	-o "$app/Contents/MacOS/agentrelay" ./cmd/agentrelay
@@ -23,6 +29,8 @@ swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
 	-o "$app/Contents/MacOS/AgentRelayApp" macapp/Sources/*.swift
 cp macapp/Info.plist "$app/Contents/Info.plist"
 cp macapp/LaunchAgents/com.agentrelay.agent.plist "$app/Contents/Library/LaunchAgents/"
+cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp assets/agentrelay-240.png assets/agentrelay-preview.png "$app/Contents/Resources/assets/"
 plutil -lint "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/com.agentrelay.agent.plist"
 
 # Nested code first, then the bundle (which signs AgentRelayApp and seals
