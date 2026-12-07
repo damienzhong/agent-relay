@@ -92,6 +92,9 @@ type backend struct {
 	secrets *memSecrets
 	logs    *logWriter
 
+	wait   time.Duration // how long eventually waits; 0 is 20 seconds
+	asm    app.Assembly  // the real-executor tests set it; empty is the fixtures'
+	exe    string        // Options.Executable; empty is the test binary
 	sys    *app.System
 	api    string
 	cancel context.CancelFunc
@@ -118,6 +121,16 @@ func (l *logWriter) String() string {
 // newBackend makes the synthetic workspaces, binds the devchat style to a
 // line with the executor and starts the background.
 func newBackend(t *testing.T, style im.ID, ex executor.ID) *backend {
+	t.Helper()
+	b := prepareBackend(t, style, ex)
+	b.seed()
+	b.start()
+	return b
+}
+
+// prepareBackend makes the synthetic repository with its bare remote and
+// the plain folder.
+func prepareBackend(t *testing.T, style im.ID, ex executor.ID) *backend {
 	t.Helper()
 	b := &backend{t: t, rt: t, style: style, exec: ex, secrets: &memSecrets{}, logs: &logWriter{}}
 	b.dir = t.TempDir()
@@ -156,8 +169,6 @@ func newBackend(t *testing.T, style im.ID, ex executor.ID) *backend {
 		other = "kiro"
 	}
 	b.execs = []executor.Executor{b.ai, newAI(other)}
-	b.seed()
-	b.start()
 	return b
 }
 
@@ -239,11 +250,14 @@ func (b *backend) start() {
 	ready := make(chan struct{})
 	b.done = make(chan error, 1)
 	b.cancel = cancel
-	asm := app.Assembly{Home: b.home, User: "tester", Dev: true, Secrets: b.secrets, Executors: b.execs,
-		Verifier: passVerifier{}, Git: b.git, TickInterval: 100 * time.Millisecond,
-		Built: func(s *app.System) { b.sys = s }}
+	asm := b.asm
+	if asm.Home == "" {
+		asm = app.Assembly{Home: b.home, User: "tester", Executors: b.execs, Verifier: passVerifier{}, Git: b.git,
+			TickInterval: 100 * time.Millisecond}
+	}
+	asm.Dev, asm.Secrets, asm.Built = true, b.secrets, func(s *app.System) { b.sys = s }
 	go func() {
-		b.done <- app.Run(ctx, app.Options{DataDir: b.dir, Version: "e2e", Log: log.New(b.logs, "", log.Lmicroseconds),
+		b.done <- app.Run(ctx, app.Options{DataDir: b.dir, Version: "e2e", Executable: b.exe, Log: log.New(b.logs, "", log.Lmicroseconds),
 			Build: asm.Build, LaunchGUI: func() error { return fmt.Errorf("no GUI process in tests") },
 			StopTimeout: 10 * time.Second, Ready: func() { close(ready) }})
 	}()

@@ -81,7 +81,11 @@ func (b *backend) lark() bool { return b.style == devchat.Lark }
 // eventually polls cond for 20 seconds.
 func (b *backend) eventually(what string, cond func() bool) {
 	b.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	wait := b.wait
+	if wait == 0 {
+		wait = 20 * time.Second
+	}
+	deadline := time.Now().Add(wait)
 	for !cond() {
 		if time.Now().After(deadline) {
 			b.t.Fatalf("timed out waiting for %s\n--- log ---\n%s", what, tail(b.logs.String(), 40))

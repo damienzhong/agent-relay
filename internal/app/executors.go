@@ -83,6 +83,7 @@ type profileCodex struct {
 	gitDir        func(executor.Request) (string, error)
 	checkCodexDir func(context.Context, executor.Request) error
 	unjudged      func(executor.Request, executor.ActionRequest)
+	effort        string
 	logf          func(format string, args ...any)
 }
 
@@ -97,7 +98,7 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 		codexHome = filepath.Join(p.home, ".codex")
 	}
 	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome, GitDir: p.gitDir, CheckCodexDir: p.checkCodexDir,
-		Unjudged: p.unjudged, Logf: p.logf}
+		Unjudged: p.unjudged, Effort: p.effort, Logf: p.logf}
 	return e.Run(ctx, req, cb)
 }
 

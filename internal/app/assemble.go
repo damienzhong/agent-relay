@@ -61,6 +61,9 @@ type Assembly struct {
 	Executors []executor.Executor
 	// Verifier replaces the setup page's real-run verification (tests).
 	Verifier setup.RunVerifier
+	// CodexEffort is passed to Codex's turn/start (the real-executor tests
+	// use "low"); empty keeps the owner's configured effort.
+	CodexEffort string
 	// Git is the git of AgentRelay's own calls; empty detects it the way
 	// the setup page does.
 	Git string
@@ -216,7 +219,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				_, err := syncer.Sync(ctx)
 				return err
 			}}
-		codexEx = &profileCodex{db: d.DB, home: home, logf: logf}
+		codexEx = &profileCodex{db: d.DB, home: home, effort: a.CodexEffort, logf: logf}
 		if err := execs.Register(kiroEx); err != nil {
 			return nil, err
 		}
