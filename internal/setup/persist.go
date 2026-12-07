@@ -124,6 +124,28 @@ func (s *Service) recordFor(key, executor string, r Result) error {
 	})
 }
 
+// recordForCLI is recordFor for a login check: it also drops the result
+// when the program the check ran (the detection's best) is no longer the
+// one detected, because the owner picked another while it ran (a slow
+// whoami of the kiro-cli found before landed after a not-logged-in one was
+// picked, and the login step showed ✓).
+func (s *Service) recordForCLI(key, executor, cli string, r Result) error {
+	if s.bestCLI(executor) != cli {
+		return nil
+	}
+	return s.recordFor(key, executor, r)
+}
+
+// bestCLI is the program the AI steps check: the last detection's best.
+func (s *Service) bestCLI(executor string) string {
+	if d, ok := s.lastDetection(executor); ok {
+		if b := d.Best(); b != nil {
+			return b.RealPath
+		}
+	}
+	return ""
+}
+
 // executorStep reports the steps whose results belong to the flow's
 // executor.
 func executorStep(key string) bool { return key == stepInstall || key == stepLogin }

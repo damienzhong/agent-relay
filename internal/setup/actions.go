@@ -59,12 +59,16 @@ func (s *Service) Check(key string) error {
 		return ErrWorkspace{"这一步没有检查"}
 	}
 	ex := s.flow().Executor
+	cli := s.bestCLI(ex)
 	s.goCheck(key, func(ctx context.Context) {
 		prev, had := s.lastResult(key)
 		r := fn(ctx)
 		r.At = s.nowMs()
 		record := s.record
-		if executorStep(key) {
+		switch {
+		case key == stepLogin:
+			record = func(key string, r Result) error { return s.recordForCLI(key, ex, cli, r) }
+		case executorStep(key):
 			record = func(key string, r Result) error { return s.recordFor(key, ex, r) }
 		}
 		if err := record(key, r); err != nil {
@@ -237,6 +241,11 @@ func (s *Service) pickExecutable(ctx context.Context) error {
 		r := s.checkInstall(ctx)
 		r.At = s.nowMs()
 		_ = s.recordFor(stepInstall, ex, r)
+		if ex == s.flow().Executor {
+			// A login check that ran on the program found before is gone
+			// with it (recordForCLI drops one that ends after this).
+			_ = s.forget(stepLogin)
+		}
 	})
 	return nil
 }

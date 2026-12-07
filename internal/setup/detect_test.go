@@ -394,3 +394,30 @@ func TestPickedExecutableChecksItsOwnLogin(t *testing.T) {
 		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
 	}
 }
+
+// A login check of the program found before that ends after the owner
+// picked another one does not land on the picked one's login step (the
+// walkthrough's slow whoami of the real kiro-cli showed ✓ for a picked
+// kiro-cli that is not logged in).
+func TestSlowLoginCheckDoesNotLandOnThePickedProgram(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.view() // detects the found kiro-cli
+	f.wait()
+	f.view() // starts its login check, which takes a second
+	if !f.svc.isRunning(stepLogin) {
+		t.Fatal("no login check running")
+	}
+	other := filepath.Join(t.TempDir(), "kiro-cli")
+	writeScript(t, other, kiroScript(t.TempDir(), "3.8.2"))
+	f.gui.set(func(g *fakeGUI) { g.exe = other })
+	f.do(ActionRequest{Action: "act", Step: stepInstall, Value: "pick"})
+	f.view()
+	f.settled()
+	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
+		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
+	}
+}
