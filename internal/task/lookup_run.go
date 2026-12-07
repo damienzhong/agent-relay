@@ -45,8 +45,12 @@ func (s *Store) Run(ctx context.Context, id int64) (RunInfo, error) {
 	if r.Workspace, err = s.Workspace(ctx, wsID); err != nil {
 		return RunInfo{}, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT model, effort FROM executor_profile WHERE executor=? AND config_version=?
-		ORDER BY id DESC LIMIT 1`, string(r.Task.Executor), r.Task.ExecutorConfigVersion).Scan(&r.Model, &r.Effort)
+	// Every profile starts at config_version 1: among those with the
+	// task's version, the line's own profile comes first (a draft for
+	// another CLI must not lend its model).
+	err = s.db.QueryRowContext(ctx, `SELECT e.model, e.effort FROM executor_profile e WHERE e.executor=? AND e.config_version=?
+		ORDER BY EXISTS (SELECT 1 FROM setup_profile p WHERE p.binding_id=? AND p.effective=1 AND p.executor_profile_id=e.id) DESC,
+		e.id DESC LIMIT 1`, string(r.Task.Executor), r.Task.ExecutorConfigVersion, r.Task.BindingID).Scan(&r.Model, &r.Effort)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, err
 	}

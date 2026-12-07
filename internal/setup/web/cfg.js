@@ -60,7 +60,18 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     }
     h += `<div class="card"><div class="ct"><span>通知发到哪个私聊</span></div><div class="fld"><select data-c="req" data-req="${req({ action: "settings" })}" data-arg="notify_chat">${(c.lines || []).map((l) => `<option value="${l.binding}" ${l.binding === c.notify_chat ? "selected" : ""}>${esc(l.channel_name)}（${esc(l.executor_name)}）</option>`).join("")}</select><small>IDE 完成推送、恢复在线、依赖缺失和每日状态都发到这里。</small></div></div>`;
     const feat = (key, label, desc) => `<label class="switch"><input type="checkbox" data-c="req" data-req="${req({ action: "settings" })}" data-arg="${key}" data-on="1" data-off="0" ${c.features[key] ? "checked" : ""}> <span><b>${esc(label)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
-    h += `<div class="card"><div class="ct"><span>可选功能</span>${pill("默认都关")}</div>${feat("ide_push", "IDE 完成推送", "电脑上 Kiro IDE 或 Codex 做完一段回复时，推送到手机。")}${feat("daily_status", "每日状态", "每天 9 点后发一次：过去 24 小时的任务数、Kiro 的 credits、各线路的状态。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊里显示「列表」「状态」「新任务」菜单，需要你在开放平台配置。")}</div>`;
+    const ideDesc = "电脑上 Kiro IDE 或 Codex 做完一段回复时，推送到手机。";
+    const hooks = c.hooks || [];
+    const hookList = (fs) => `<ul class="small">${fs.map((f) => `<li>${esc(f.workspace)}：<code>${esc(f.file)}</code>${f.exclude ? `；<code>${esc(f.exclude)}</code> 里加一行，不进提交` : ""}${f.state === "conflict" ? "（已经有同名的文件，不会动它，这个文件夹收不到推送）" : f.state === "ours" ? "（已写入）" : ""}</li>`).join("")}</ul>`;
+    const confirm = { action: "settings", args: { ide_push: "1", confirm_hooks: "1" } };
+    let ide;
+    if (c.features.ide_push || !hooks.length) {
+      const pending = hooks.filter((f) => f.state === "new");
+      ide = feat("ide_push", "IDE 完成推送", ideDesc) + (c.features.ide_push && pending.length ? `<div class="small">这些文件夹还没有钩子文件，确认后写入：</div>${hookList(pending)}${btn("确认写入", confirm, "")}` : "");
+    } else {
+      ide = `<div><b>IDE 完成推送</b><br><span class="small muted">${esc(ideDesc)}</span><div class="small">开启时会写这些文件：</div>${hookList(hooks)}${btn("确认写入并开启", confirm, "pri")}</div>`;
+    }
+    h += `<div class="card"><div class="ct"><span>可选功能</span>${pill("默认都关")}</div>${ide}${feat("daily_status", "每日状态", "每天 9 点后发一次：过去 24 小时的任务数、Kiro 的 credits、各线路的状态。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊里显示「列表」「状态」「新任务」菜单，需要你在开放平台配置。")}</div>`;
     h += `<div class="card"><div class="ct"><span>继续配置</span></div><div class="row">${(c.add_channels || []).map((ch) => btn("添加" + ch.name, { action: "flow", value: "add_channel", args: { channel: ch.id } })).join("")}${btn("重新检测 AI 助手", { action: "line", args: { op: "detect" } }, "link")}</div></div>`;
     return h + `</div><div class="wz-f"><span class="help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span></div>`;
   }

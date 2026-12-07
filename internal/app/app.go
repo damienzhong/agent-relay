@@ -398,6 +398,12 @@ func (a *daemon) status(ctx context.Context) (control.Status, error) {
 	} else if tasks != nil {
 		st.Tasks = tasks
 	}
+	if k, ok := c.Scheduler.(interface{ Kept() []control.Kept }); ok {
+		st.Kept = k.Kept()
+	}
+	if d, ok := c.Scheduler.(interface{ DevChat() string }); ok {
+		st.DevChat = d.DevChat()
+	}
 	return st, nil
 }
 

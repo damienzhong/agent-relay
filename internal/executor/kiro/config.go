@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"agentrelay/internal/executor"
 )
 
 // AgentName is the dedicated agent of task n, agentrelay-<n>.
@@ -79,6 +81,7 @@ type hook struct {
 type agentConfig struct {
 	Name           string         `json:"name"`
 	Description    string         `json:"description"`
+	Prompt         string         `json:"prompt"`
 	Tools          []string       `json:"tools"`
 	IncludeMCPJSON bool           `json:"includeMcpJson"`
 	IncludePowers  bool           `json:"includePowers"`
@@ -162,6 +165,7 @@ func (s scope) agentJSON() ([]byte, error) {
 	a := agentConfig{
 		Name:        AgentName(s.task),
 		Description: "AgentRelay task #" + strconv.FormatInt(s.task, 10),
+		Prompt:      executor.FileReturnInstructions,
 		Tools:       []string{"read", "write", "shell"},
 		MCPServers:  map[string]any{},
 		Hooks: []hook{{

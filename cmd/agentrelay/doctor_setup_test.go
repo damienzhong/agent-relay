@@ -1,0 +1,64 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentrelay/internal/app"
+	"agentrelay/internal/store"
+)
+
+// TestDoctorSetupChecks: with the background stopped, doctor reads the
+// database read-only and reports a paused line with its reason and what to
+// do, an executor whose CLI is gone, a workspace that is gone and one that
+// is fine, the simulated channel off; credentials in names never print.
+func TestDoctorSetupChecks(t *testing.T) {
+	h := newHarness(t)
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	here, gone := filepath.Join(root, "notes"), filepath.Join(root, "gone")
+	if err := os.Mkdir(here, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(app.DatabasePath(h.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	for _, q := range []string{
+		`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
+			VALUES (1, 'dingtalk', 'dingtalk', 'app', 'kc', 'owner', 'chat', 0)`,
+		`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, updated_at)
+			VALUES (1, 'codex', '` + filepath.Join(root, "no-codex") + `', '0.174.0', '', 0)`,
+		`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, line_state, pause_reason, paused_at, updated_at)
+			VALUES (1, 1, 1, 1, 'paused', 'dependency_missing', 1, 0)`,
+		`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, 'notes', '` + here + `', 'plain', 'plain', '/x', 0), (2, 'old ` + token + `', '` + gone + `', 'plain', 'plain', '/x', 0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	if code := h.c.run("doctor", nil); code != 1 {
+		t.Errorf("doctor = %d, want 1", code)
+	}
+	out := h.out.String()
+	for _, want := range []string{
+		"✗ 线路 钉钉 → Codex：已暂停（依赖缺失）", "不要自己重装绕过",
+		"✗ 执行器 Codex：", "找不到了",
+		"✓ 工作区 notes：" + here, "✗ 工作区 old [已隐藏]：" + gone + " 不在了",
+		"✓ 模拟渠道：没有启用",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, token) {
+		t.Errorf("doctor printed a credential:\n%s", out)
+	}
+}

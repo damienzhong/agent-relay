@@ -190,6 +190,7 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	}
 
 	st := newStream()
+	st.session = cb.OnSession
 	var paused atomic.Bool
 	judge := func(jctx context.Context, ar executor.ActionRequest) executor.Judgement {
 		// No tool runs before kiro-cli has reported an active sandbox.

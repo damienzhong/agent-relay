@@ -108,7 +108,8 @@ func TestThreadAndTurnParams(t *testing.T) {
 		finish(t, h, p)
 		var tp map[string]any
 		json.Unmarshal(ts.Params, &tp)
-		want := map[string]any{"cwd": h.env.copy, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": false, "serviceName": "agentrelay"}
+		want := map[string]any{"cwd": h.env.copy, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": false, "serviceName": "agentrelay",
+			"developerInstructions": executor.FileReturnInstructions}
 		if !sameJSON(mustJSON(tp), mustJSON(want)) {
 			t.Errorf("thread/start params %s", ts.Params)
 		}
@@ -185,7 +186,7 @@ func TestResume(t *testing.T) {
 	var rp map[string]any
 	json.Unmarshal(rs.Params, &rp)
 	want := map[string]any{"threadId": "00000000-0000-0000-0000-000000000001", "cwd": h.env.copy, "approvalPolicy": "untrusted",
-		"approvalsReviewer": "user", "excludeTurns": true}
+		"approvalsReviewer": "user", "excludeTurns": true, "developerInstructions": executor.FileReturnInstructions}
 	if !sameJSON(mustJSON(rp), mustJSON(want)) {
 		t.Errorf("thread/resume params %s", rs.Params)
 	}
