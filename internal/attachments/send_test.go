@@ -64,7 +64,7 @@ func TestSendChecks(t *testing.T) {
 		"有问题再说。",
 	}
 	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", ChatID: "chat-a", TaskID: testTask, Number: testNumber, RoundID: testRound,
-		Copy: e.copy, Inbox: e.inbox, ReplyTo: "om_card_7", Reply: strings.Join(lines, "\n")})
+		Workspace: e.copy, Inbox: e.inbox, ReplyTo: "om_card_7", Reply: strings.Join(lines, "\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestSendChecks(t *testing.T) {
 		}
 	}
 	rows := e.rows()
-	if len(rows) != 14 || rows[0] != "out/file/sent//copy/out/report.md" || rows[1] != "out/image/sent//inbox/9-1-photo.png" ||
+	if len(rows) != 14 || rows[0] != "out/file/sent//workspace/out/report.md" || rows[1] != "out/image/sent//inbox/9-1-photo.png" ||
 		rows[2] != "out/file/refused/symlink/" {
 		t.Errorf("rows\n%s", strings.Join(rows, "\n"))
 	}
@@ -142,18 +142,18 @@ func TestSendFallbacks(t *testing.T) {
 	txt := e.write(filepath.Join(e.copy, "a.txt"), "plain text\n")
 	bin := e.write(filepath.Join(e.copy, "b.bin"), "\x00\x01\x02")
 	e.svc.cfg.Screen = nil
-	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Copy: e.copy, Inbox: e.inbox,
+	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
 		Reply: "【文件】" + txt + "\n【文件】" + bin})
 	if err != nil || len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonNoScreen || len(res.Sent) != 1 || res.Sent[0].Name != "b.bin" {
 		t.Fatalf("no screen: %+v %v", res, err)
 	}
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "dingtalk", TaskID: testTask, RoundID: testRound, Copy: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "dingtalk", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
 		Reply: "【文件】" + bin})
 	if len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonUnavailable {
 		t.Errorf("no file API: %+v", res)
 	}
 	e.files.sendErr = os.ErrDeadlineExceeded
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Copy: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
 		Reply: "【文件】" + bin})
 	if len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonUploadFailed {
 		t.Errorf("upload failed: %+v", res)
@@ -163,7 +163,7 @@ func TestSendFallbacks(t *testing.T) {
 	for i := 0; i < MaxSendPerRound+2; i++ {
 		many = append(many, "【文件】"+bin)
 	}
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Copy: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
 		Reply: strings.Join(many, "\n")})
 	if len(res.Sent) != MaxSendPerRound || len(res.NotSent) != 2 || res.NotSent[0].Reason != ReasonTooMany {
 		t.Errorf("too many: %d sent, %+v", len(res.Sent), res.NotSent)

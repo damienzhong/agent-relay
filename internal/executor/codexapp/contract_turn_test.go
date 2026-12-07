@@ -267,7 +267,7 @@ func TestUnjudgedItem(t *testing.T) {
 	if len(h.unjudged) != 2 {
 		t.Fatalf("unjudged %+v", h.unjudged)
 	}
-	if a := h.unjudged[0].Action; a.Kind != policy.KindCommand || a.Command != "/bin/zsh -c 'cat add.go'" || a.Cwd != h.env.copy {
+	if a := h.unjudged[0].Action; a.Kind != policy.KindCommand || a.Command != "/bin/zsh -c 'cat add.go'" || a.Cwd != h.env.workspace {
 		t.Errorf("unjudged command %+v", a)
 	}
 	if a := h.unjudged[1].Action; a.Kind != policy.KindRead || strings.Join(a.Paths, ",") != "/etc/hosts" {

@@ -69,26 +69,26 @@ func TestCopyChecksRefuse(t *testing.T) {
 		}, ErrAgentOverride},
 		"hook file": {func(t *testing.T, c string) {
 			write(t, filepath.Join(c, ".kiro", "hooks", "x.json"), `{"version":"v1","hooks":[]}`)
-		}, ErrConfigInCopy},
+		}, ErrConfigInWorkspace},
 		"MCP settings": {func(t *testing.T, c string) {
 			write(t, filepath.Join(c, ".kiro", "settings", "mcp.json"), `{"mcpServers":{}}`)
-		}, ErrConfigInCopy},
+		}, ErrConfigInWorkspace},
 		"any file in settings": {func(t *testing.T, c string) {
 			write(t, filepath.Join(c, ".kiro", "settings", "deep", "notes.txt"), "x")
-		}, ErrConfigInCopy},
+		}, ErrConfigInWorkspace},
 		"hooks is a symlink": {func(t *testing.T, c string) {
 			os.MkdirAll(filepath.Join(c, ".kiro"), 0o700)
 			os.Symlink(t.TempDir(), filepath.Join(c, ".kiro", "hooks"))
-		}, ErrConfigInCopy},
+		}, ErrConfigInWorkspace},
 		".kiro is a symlink": {func(t *testing.T, c string) {
 			os.Symlink(t.TempDir(), filepath.Join(c, ".kiro"))
-		}, ErrConfigInCopy},
+		}, ErrConfigInWorkspace},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, executor.WorkspaceGit)
 			e.script(fakeScript{Stream: "stream-success.jsonl"})
-			c.setup(t, e.copy)
+			c.setup(t, e.ws)
 			r := e.run().Result
 			e.refused(r, c.code, "")
 			if Reason(c.code) == "" {
@@ -96,21 +96,23 @@ func TestCopyChecksRefuse(t *testing.T) {
 			}
 		})
 	}
-	if got := Reason(ErrConfigInCopy); got != "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex" {
+	if got := Reason(ErrConfigInWorkspace); got != "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex" {
 		t.Fatalf("reason %q", got)
 	}
 }
 
-// What a copy may have: other agents, steering, empty hook and settings
-// directories (kiro-cli itself creates an empty .kiro in the copy).
-func TestCopyChecksAllow(t *testing.T) {
+// What a workspace may have: other agents, steering, empty hook and settings
+// directories (kiro-cli itself creates an empty .kiro in the workspace),
+// and the IDE completion hook AgentRelay writes (R9.3).
+func TestWorkspaceChecksAllow(t *testing.T) {
 	e := newEnv(t, executor.WorkspaceGit)
 	e.script(fakeScript{Stream: "stream-success.jsonl"})
-	write(t, filepath.Join(e.copy, ".kiro", "agents", "reviewer.json"), `{"name":"reviewer","description":"not agentrelay"}`)
-	write(t, filepath.Join(e.copy, ".kiro", "agents", "writer.md"), "---\nname: writer\n---\nMention agentrelay in the body only.\n")
-	write(t, filepath.Join(e.copy, ".kiro", "steering", "style.md"), "Use tabs.")
-	os.MkdirAll(filepath.Join(e.copy, ".kiro", "hooks", "empty"), 0o700)
-	os.MkdirAll(filepath.Join(e.copy, ".kiro", "settings"), 0o700)
+	write(t, filepath.Join(e.ws, ".kiro", "agents", "reviewer.json"), `{"name":"reviewer","description":"not agentrelay"}`)
+	write(t, filepath.Join(e.ws, ".kiro", "agents", "writer.md"), "---\nname: writer\n---\nMention agentrelay in the body only.\n")
+	write(t, filepath.Join(e.ws, ".kiro", "steering", "style.md"), "Use tabs.")
+	os.MkdirAll(filepath.Join(e.ws, ".kiro", "hooks", "empty"), 0o700)
+	os.MkdirAll(filepath.Join(e.ws, ".kiro", "settings"), 0o700)
+	write(t, filepath.Join(e.ws, IDEHookFile), `{"version":"v1","hooks":[]}`)
 	if r := e.run().Result; r.Outcome != executor.Succeeded {
 		t.Fatalf("result %+v", r)
 	}

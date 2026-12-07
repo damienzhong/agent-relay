@@ -57,13 +57,13 @@ func Extract(reply string) (rest string, reqs []Request) {
 
 // SendJob is a done round's reply.
 type SendJob struct {
-	Channel im.ID
-	ChatID  string
-	TaskID  int64
-	Number  int64
-	RoundID int64
-	Copy    string // the task's copy (worktrees/<n> or copies/<n>/files), "" when it has none
-	Inbox   string // inbox/<n>/
+	Channel   im.ID
+	ChatID    string
+	TaskID    int64
+	Number    int64
+	RoundID   int64
+	Workspace string // the task's own workspace
+	Inbox     string // inbox/<n>/
 	// ReplyTo is the platform message of the round's task card, so the
 	// files go under it; "" sends them as new messages.
 	ReplyTo string
@@ -79,8 +79,9 @@ type SendResult struct {
 
 // Send sends the files job.Reply names, after the checks of design「附件」,
 // as replies under the task card, and records each one (sent or refused)
-// with file_sent. The caller runs it while no executor process of the task
-// runs, so the copy does not change underneath.
+// with file_sent. The caller runs it when the task's round has ended; other
+// tasks may still change the workspace, and every file is checked again
+// through its O_NOFOLLOW descriptor.
 func (s *Service) Send(ctx context.Context, job SendJob) (SendResult, error) {
 	rest, reqs := Extract(job.Reply)
 	out := SendResult{Reply: rest}
@@ -90,7 +91,7 @@ func (s *Service) Send(ctx context.Context, job SendJob) (SendResult, error) {
 	limits := LimitsFor(job.Channel)
 	files := s.files(job.Channel)
 	var roots []root
-	for _, r := range []root{{dir: job.Copy, label: "copy"}, {dir: job.Inbox, label: "inbox"}} {
+	for _, r := range []root{{dir: job.Workspace, label: "workspace"}, {dir: job.Inbox, label: "inbox"}} {
 		if r.dir != "" && filepath.IsAbs(r.dir) && filepath.Clean(r.dir) == r.dir {
 			roots = append(roots, r)
 		}
@@ -134,7 +135,7 @@ func (s *Service) Send(ctx context.Context, job SendJob) (SendResult, error) {
 // root is a directory files may be sent from.
 type root struct {
 	dir   string
-	label string // the record's path prefix: copy or inbox
+	label string // the record's path prefix: workspace or inbox
 }
 
 // check applies the checks of design「附件」to path and returns the file's

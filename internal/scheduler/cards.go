@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
@@ -59,9 +58,8 @@ func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 }
 
 // roundEnded shows a round that ended (done, not done, needs owner) on its
-// task card, with the copy's changes; for a plain task that also sets the
-// put-back offer. A round that ran over a minute gets a reminder, unless
-// the owner stopped it.
+// task card. A round that ran over a minute gets a reminder, unless the
+// owner stopped it.
 func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e endDetails) {
 	defer s.forgetRound(roundID)
 	t, err := s.store.Task(ctx, taskID)
@@ -85,7 +83,9 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 			m.notes = addNote(m.notes, n)
 		}
 	})
-	files, git, putBack := s.changes(ctx, t)
+	var files []FileChange
+	var git *GitStats
+	putBack := t.PutBackState
 	reason := r.Reason
 	if reason == "" {
 		reason = e.reason
@@ -101,9 +101,6 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		if p.State == task.ProxyUnknown {
 			m.notes = addNote(m.notes, NotePushUnknown)
 		}
-	}
-	if git != nil && s.pushedBehind(ctx, t, r.Proxies) {
-		m.notes = addNote(m.notes, NotePushBehind)
 	}
 	spent := elapsed(r, s.now())
 	reply := e.reply
@@ -127,17 +124,20 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 }
 
 // sendFiles sends the files a done round's reply names (design「附件」) as
-// replies under its task card, from the task's copy or inbox only, and
-// returns the reply without those lines and the files not sent. It runs
-// before the task's next round starts, so no executor process changes the
-// copy meanwhile.
+// replies under its task card, from the task's workspace or inbox only,
+// and returns the reply without those lines and the files not sent.
 func (s *Scheduler) sendFiles(ctx context.Context, t task.TaskInfo, chat Chat, roundID, card int64, reply string) (string, []attachments.Refusal) {
 	replyTo := ""
 	if card != 0 {
 		replyTo, _ = s.store.CardPlatformID(ctx, card) // "" until delivered: the files go as new messages
 	}
+	w, err := s.store.Workspace(ctx, t.WorkspaceID)
+	if err != nil {
+		s.logf("scheduler: workspace of #%d: %v", t.Number, err)
+		return reply, nil
+	}
 	res, err := s.cfg.Attachments.Send(ctx, attachments.SendJob{Channel: chat.Channel, ChatID: chat.ChatID, TaskID: t.ID,
-		Number: t.Number, RoundID: roundID, Copy: t.CopyPath, Inbox: s.dataPath("inbox", strconv.FormatInt(t.Number, 10)),
+		Number: t.Number, RoundID: roundID, Workspace: w.RealPath, Inbox: s.inboxDir(t.Number),
 		ReplyTo: replyTo, Reply: reply})
 	if err != nil {
 		s.logf("scheduler: files of #%d: %v", t.Number, err)
@@ -190,36 +190,4 @@ func firstLine(s string) string {
 		}
 	}
 	return ""
-}
-
-// pushedBehind reports whether the task branch has commits that a push
-// AgentRelay made in the round did not carry: the AI committed after the
-// push, or the command that committed was the one held for the push (the
-// walkthrough's card said 已代为推送 while the remote branch had none of
-// the round's commits).
-func (s *Scheduler) pushedBehind(ctx context.Context, t task.TaskInfo, proxies []task.ProxyRecord) bool {
-	var pushed []task.ProxyRecord
-	for _, p := range proxies {
-		if p.State == task.ProxySucceeded && p.Branch == t.Branch {
-			pushed = append(pushed, p)
-		}
-	}
-	if len(pushed) == 0 {
-		return false
-	}
-	w, err := s.store.Workspace(ctx, t.WorkspaceID)
-	if err != nil || w.Kind != task.KindGit {
-		return false
-	}
-	for _, p := range pushed {
-		n, err := s.gitCopy(t, w).Unpushed(ctx, p.Remote)
-		if err != nil {
-			s.logf("scheduler: unpushed commits of #%d: %v", t.Number, err)
-			continue
-		}
-		if n > 0 {
-			return true
-		}
-	}
-	return false
 }

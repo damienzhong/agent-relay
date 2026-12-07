@@ -130,8 +130,9 @@ func flowRestartReplay(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 }
 
 // flowProxyPush: an approved push is PushProxy's: the bare remote gains
-// only the task branch.
+// only the branch checked out in the workspace.
 func flowProxyPush(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
+	f.git(f.repo, "checkout", "-q", "-b", "feature")
 	before := remoteRefs(f)
 	f.exec[c.ex].then(aiCommit("tests.txt", "ok\n", ask(command("git push origin HEAD:other"))))
 	r := f.followUp(t2, "推上去", c.ch == "dingtalk")
@@ -145,9 +146,8 @@ func flowProxyPush(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	for ref, sha := range before {
 		checkf(t, after[ref] == sha, "remote %s changed", ref)
 	}
-	checkf(t, len(after) == len(before)+1 && after["refs/heads/"+t2.Branch] != "", "remote refs %v", after)
+	checkf(t, len(after) == len(before)+1 && after["refs/heads/feature"] != "", "remote refs %v", after)
 	end := f.endCard(r)
-	checkf(t, len(end.Proxies) == 1 && end.Proxies[0].State == task.ProxySucceeded && end.Proxies[0].Branch == t2.Branch, "proxies %+v", end.Proxies)
-	checkf(t, end.Git != nil && end.Git.Commits >= 1, "git stats %+v", end.Git)
+	checkf(t, len(end.Proxies) == 1 && end.Proxies[0].State == task.ProxySucceeded && end.Proxies[0].Branch == "feature", "proxies %+v", end.Proxies)
 	checkf(t, f.count(`SELECT COUNT(*) FROM proxy_action`) == 1, "proxy actions %d", f.count(`SELECT COUNT(*) FROM proxy_action`))
 }

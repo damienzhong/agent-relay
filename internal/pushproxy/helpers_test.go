@@ -171,7 +171,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 	}
 	var err error
-	f.in, err = f.store.Submit(f.ctx, task.MessageInput{DedupKey: "im:synthetic:1", BindingID: 2, Prompt: "synthetic prompt", Slug: "fix-login", ForceNew: true})
+	f.in, err = f.store.Submit(f.ctx, task.MessageInput{DedupKey: "im:synthetic:1", BindingID: 2, Prompt: "synthetic prompt", ForceNew: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	n := int(f.in.Number)
 	f.copy = worktree.Copy{Repo: worktree.Repo{Dir: f.repo}, Number: n, Path: worktree.Path(filepath.Join(f.app, "worktrees"), n),
-		Branch: f.in.Branch, Base: base, ObjectDir: filepath.Join(f.app, "objects", fmt.Sprint(n))}
+		Branch: worktree.BranchName(n, "fix-login"), Base: base, ObjectDir: filepath.Join(f.app, "objects", fmt.Sprint(n))}
 	if err := f.copy.Create(f.ctx); err != nil {
 		t.Fatal(err)
 	}

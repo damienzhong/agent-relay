@@ -19,7 +19,7 @@ func TestStopPendingRunEndsRoundAtOnce(t *testing.T) {
 	e := newEnv(t)
 	in := e.newTask(t, Codex)
 	res := e.stop(t, in)
-	if !res.RoundEnded || len(res.RunsToCancel) != 0 || res.Branch != in.Branch || res.Number != in.Number {
+	if !res.RoundEnded || len(res.RunsToCancel) != 0 || res.Branch != "" || res.Number != in.Number {
 		t.Fatalf("%+v", res)
 	}
 	if s := e.str(t, `SELECT state FROM run WHERE id=?`, in.RunID); s != "cancelled" {

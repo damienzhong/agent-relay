@@ -190,15 +190,15 @@ func (c *cleanedSessions) Use(context.Context, Chat, int, string) (string, error
 func (c *cleanedSessions) FromNotice(context.Context, Chat, string, string) (int64, string, error) {
 	return 0, "", nil
 }
-func (c *cleanedSessions) CopyCleaned(_ context.Context, taskID int64) error {
+func (c *cleanedSessions) TaskCleaned(_ context.Context, taskID int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = append(c.gone, taskID)
 	return nil
 }
 
-// TestDailyCleanupTellsSessions: a Sessions that is a CopyCleaner (task 18
-// deletes the Codex fork there) hears of every copy the daily cleanup
+// TestDailyCleanupTellsSessions: a Sessions that is a TaskCleaner (task 18
+// deletes the Codex fork there) hears of every idle task the daily cleanup
 // removed, and of no other.
 func TestDailyCleanupTellsSessions(t *testing.T) {
 	f := newFixture(t, "dingtalk", task.Codex)
@@ -219,6 +219,6 @@ func TestDailyCleanupTellsSessions(t *testing.T) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if len(cs.gone) != 1 || cs.gone[0] != idle.ID {
-		t.Errorf("CopyCleaned for %v, want only task %d", cs.gone, idle.ID)
+		t.Errorf("TaskCleaned for %v, want only task %d", cs.gone, idle.ID)
 	}
 }

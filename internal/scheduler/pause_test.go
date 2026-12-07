@@ -38,7 +38,6 @@ func TestLinePauseOnlyBlocksNewWork(t *testing.T) {
 	f.send(f.text(chatA, "改一下周报"))
 	f.started(task.Codex)
 	plainRound := f.lastRound(chatA)
-	t2 := f.taskOf(plainRound)
 	f.waitRound(plainRound, task.RoundDone)
 	f.send(f.text(chatA, "/ws 1"))
 	f.send(f.text(chatA, "跑一下测试"))
@@ -69,16 +68,10 @@ func TestLinePauseOnlyBlocksNewWork(t *testing.T) {
 		t.Errorf("queued round on a paused line: %s", got)
 	}
 
-	// Put-back and undo still work.
-	f.send(f.button(chatA, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t2.ID), Round: fmt.Sprint(plainRound), Option: im.OptionPutBack}))
+	// The plain task's change went straight into the workspace.
 	if b, _ := os.ReadFile(filepath.Join(f.plain, "周报", "草稿.md")); string(b) != "第二版\n" {
-		t.Errorf("put back on a paused line: %q", b)
+		t.Errorf("plain workspace: %q", b)
 	}
-	f.send(f.text(chatA, fmt.Sprintf("#%d 撤回", t2.Number)))
-	if b, _ := os.ReadFile(filepath.Join(f.plain, "周报", "草稿.md")); string(b) != "第一版\n" {
-		t.Errorf("undo on a paused line: %q (reply %+v)", b, f.lastReply())
-	}
-
 	// Stop still works.
 	f.send(f.text(chatA, fmt.Sprintf("停止 #%d", t3.Number)))
 	if r := f.lastReply(); r.Kind != ReplyStopped || r.Number != t3.Number {
@@ -130,7 +123,7 @@ func TestUnverifiedKindTakesNoTask(t *testing.T) {
 	}
 	f.send(f.text(chatA, "改一下周报"))
 	l := f.started(task.Kiro)
-	if l.req.Kind != "plain" || filepath.Base(l.req.CopyPath) != "files" {
+	if l.req.Kind != "plain" || l.req.Workspace != f.plain {
 		t.Errorf("request = %+v", l.req)
 	}
 	f.waitRound(f.lastRound(chatA), task.RoundDone)

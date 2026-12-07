@@ -30,7 +30,7 @@ type runState struct {
 	cancel context.CancelFunc
 	info   task.RunInfo
 	chat   Chat
-	copy   prepared
+	work   prepared
 	policy *policy.Policy
 
 	mu      sync.Mutex
@@ -133,29 +133,22 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	})
 	p, code, err := s.prepare(db, info)
 	if err != nil {
-		s.logf("scheduler: copy of #%d: %s: %v", info.Task.Number, code, err)
+		s.logf("scheduler: workspace of #%d: %s: %v", info.Task.Number, code, err)
 		s.failPending(db, rs, code)
 		return
 	}
-	rs.copy = p
-	if len(p.notes) > 0 {
-		s.editRound(info.RoundID, func(m *roundMem) {
-			for _, n := range p.notes {
-				m.notes = addNote(m.notes, n)
-			}
-		})
-	}
+	rs.work = p
 	if rs.policy, err = s.policyFor(db, info, p); err != nil {
 		s.logf("scheduler: policy of #%d: %v", info.Task.Number, err)
-		s.failPending(db, rs, ErrCopyFailed)
+		s.failPending(db, rs, ErrStartFailed)
 		return
 	}
 	prompt, images := s.prompt(ctx, rs)
 	req := executor.Request{
-		Task: info.Task.Number, Run: rs.id, CopyPath: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
+		Task: info.Task.Number, Run: rs.id, Workspace: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
 		Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: prompt, Images: images,
 		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
-			Lang: s.cfg.Lang, DataDir: s.cfg.AppData, ObjectDir: p.objectDir},
+			Lang: s.cfg.Lang, DataDir: s.cfg.AppData},
 		Model: info.Model, Effort: info.Effort,
 	}
 	if ctx.Err() != nil { // stopped while preparing (a stop already ended the run) or shutting down
@@ -243,7 +236,7 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	}
 	if info.Attachments != "" && s.cfg.Attachments != nil {
 		rec, err := s.cfg.Attachments.Receive(db, attachments.ReceiveJob{Channel: rs.chat.Channel, TaskID: info.Task.ID,
-			Number: info.Task.Number, RoundID: info.RoundID, Inbox: rs.copy.inbox, Manifest: info.Attachments})
+			Number: info.Task.Number, RoundID: info.RoundID, Inbox: rs.work.inbox, Manifest: info.Attachments})
 		if err != nil {
 			s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
 		}
@@ -259,7 +252,7 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	}
 	if sp, ok := s.cfg.Sessions.(SessionPrompts); ok {
 		var notes []string
-		prompt, notes = sp.Prompt(db, info, rs.copy.workDir, prompt)
+		prompt, notes = sp.Prompt(db, info, rs.work.workDir, prompt)
 		if len(notes) > 0 {
 			s.editRound(info.RoundID, func(m *roundMem) {
 				for _, n := range notes {
@@ -294,8 +287,8 @@ func (s *Scheduler) failPending(ctx context.Context, rs *runState, code string) 
 }
 
 // resumeFailed reports whether an executor error code means the session
-// to resume is gone (design「重启恢复」: start a new session on the same
-// copy instead): Codex thread/resume failed, or kiro-cli could not load
+// to resume is gone (design「重启恢复」: start a new session in the same
+// workspace instead): Codex thread/resume failed, or kiro-cli could not load
 // the --resume-id session.
 func resumeFailed(code string) bool {
 	return code == codexapp.CodeResume || code == kiro.ErrResumeFailed
@@ -303,8 +296,8 @@ func resumeFailed(code string) bool {
 
 // finish records how the run ended. Under the task lock, so that a stop or
 // timeout either finds the round still running (and its reason wins) or
-// ended: the git objects are merged after every run; a git round that
-// ended normally is committed to the task branch first.
+// ended. Nothing is committed or rolled back: what the run changed stays in
+// the workspace (design「工作区」).
 func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Result, runErr error) {
 	info := rs.info
 	if runErr != nil {
@@ -345,25 +338,6 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 	}
 	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
 		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits}
-	var notes []string
-	if g := rs.copy.git; g != nil {
-		if err := g.MergeObjects(ctx); err != nil {
-			s.logf("scheduler: merge objects of #%d: %v", info.Task.Number, err)
-			in = task.FinishInput{State: task.RunFailed, ErrorCode: ErrObjectsCorrupt, Credits: res.Credits}
-		} else if in.State == task.RunSucceeded && !s.stopRequested(ctx, info.RoundID) {
-			commit, err := g.AutoCommit(ctx, info.RoundSeq)
-			if err != nil {
-				s.logf("scheduler: auto-commit of #%d: %v", info.Task.Number, err)
-				notes = append(notes, NoteCommitFailed)
-			}
-			if commit != "" {
-				if err := g.MergeObjects(ctx); err != nil {
-					s.logf("scheduler: merge objects of #%d: %v", info.Task.Number, err)
-					in = task.FinishInput{State: task.RunFailed, ErrorCode: ErrObjectsCorrupt, Credits: res.Credits}
-				}
-			}
-		}
-	}
 	if res.NeedsOwner != "" {
 		// Pause first: FinishRun promotes the next queued round only on an
 		// active line, so the queue waits for the owner (R4.3).
@@ -390,7 +364,7 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 		reason = f.RoundReason
 	}
 	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{reply: res.Reply, test: res.Test, errorCode: in.ErrorCode,
-		reason: reason, notes: notes})
+		reason: reason})
 	s.startRun(f.Next.RunID)
 }
 
@@ -399,8 +373,8 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 // fails: with NeedsOwner (design「需要你回到电脑前」: login expired, CLI
 // version not verified, hook self-check or config check failed, dependency
 // missing) the line pauses and the round ends needs_owner, so its queue
-// waits for the owner (R4.3); otherwise (a refused copy, a cancellation
-// before the start) the round ends not_done(failed) with the code.
+// waits for the owner (R4.3); otherwise (a refused workspace, a
+// cancellation before the start) the round ends not_done(failed) with the code.
 func (s *Scheduler) notStarted(ctx context.Context, rs *runState, res executor.Result) {
 	code := res.ErrorCode
 	if code == "" {

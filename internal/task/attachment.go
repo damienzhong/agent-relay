@@ -98,70 +98,52 @@ func (s *Store) CardPlatformID(ctx context.Context, cardID int64) (string, error
 	return id.String, notFound(err)
 }
 
-// CopyCandidate is a task whose copy exists and whose last activity is
-// older than the daily cleanup's cutoff (design「两种副本共用的规则」清理).
-type CopyCandidate struct {
-	TaskID        int64
-	Number        int64
-	Kind          string // git or plain
-	WorkspacePath string // the workspace's real path (git: the repository)
-	Branch        string // git
-	BaseCommit    string // git
-	LastActivity  time.Time
+// IdleTask is a task for the daily cleanup of what AgentRelay keeps per
+// task (design「附件」收件目录: 7 days without a new round).
+type IdleTask struct {
+	TaskID       int64
+	Number       int64
+	LastActivity time.Time
 	// Busy: a round is accepted, running, waiting for approval or queued.
 	Busy bool
-	// UndoOpen: a put-back of the task can still be undone (done, within
-	// its undo deadline, not undone).
-	UndoOpen bool
 }
 
-const copyCandidateQuery = `SELECT t.id, t.number, w.kind, w.real_path, COALESCE(t.branch, ''), COALESCE(t.base_commit, ''),
-	t.last_activity_at,
-	EXISTS (SELECT 1 FROM round r WHERE r.task_id = t.id AND r.state IN ('queued', 'accepted', 'running', 'waiting_approval')),
-	EXISTS (SELECT 1 FROM put_back p WHERE p.task_id = t.id AND p.kind = 'put_back' AND p.state = 'done' AND p.undo_deadline >= ?
-		AND NOT EXISTS (SELECT 1 FROM put_back u WHERE u.undo_of = p.id AND u.state = 'done'))
-	FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.copy_state = 'ready'`
+const idleTaskQuery = `SELECT t.id, t.number, t.last_activity_at,
+	EXISTS (SELECT 1 FROM round r WHERE r.task_id = t.id AND r.state IN ('queued', 'accepted', 'running', 'waiting_approval'))
+	FROM task t`
 
-// CopyCandidates lists the tasks whose copy exists and whose last activity
-// is before cutoff, oldest first.
-func (s *Store) CopyCandidates(ctx context.Context, cutoff time.Time) ([]CopyCandidate, error) {
-	rows, err := s.db.QueryContext(ctx, copyCandidateQuery+` AND t.last_activity_at < ? ORDER BY t.last_activity_at, t.id`,
-		s.nowMs(), cutoff.UnixMilli())
+// IdleTasks lists the tasks whose last activity is before cutoff and that
+// have no round in progress or queued, oldest first.
+func (s *Store) IdleTasks(ctx context.Context, cutoff time.Time) ([]IdleTask, error) {
+	rows, err := s.db.QueryContext(ctx, idleTaskQuery+` WHERE t.last_activity_at < ?
+		AND NOT EXISTS (SELECT 1 FROM round r WHERE r.task_id = t.id AND r.state IN ('queued', 'accepted', 'running', 'waiting_approval'))
+		ORDER BY t.last_activity_at, t.id`, cutoff.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []CopyCandidate
+	var out []IdleTask
 	for rows.Next() {
-		c, err := scanCopyCandidate(rows)
+		it, err := scanIdleTask(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		out = append(out, it)
 	}
 	return out, rows.Err()
 }
 
-// CopyCandidateOf reads one task's candidate fields again (under the
-// scheduler's copy lock, right before the cleanup decides). ErrNotFound
-// when its copy is no longer ready.
-func (s *Store) CopyCandidateOf(ctx context.Context, taskID int64) (CopyCandidate, error) {
-	c, err := scanCopyCandidate(s.db.QueryRowContext(ctx, copyCandidateQuery+` AND t.id = ?`, s.nowMs(), taskID))
-	return c, notFound(err)
+// IdleTaskOf reads one task's fields again (under the scheduler's inbox
+// lock, right before the cleanup decides).
+func (s *Store) IdleTaskOf(ctx context.Context, taskID int64) (IdleTask, error) {
+	it, err := scanIdleTask(s.db.QueryRowContext(ctx, idleTaskQuery+` WHERE t.id = ?`, taskID))
+	return it, notFound(err)
 }
 
-func scanCopyCandidate(r interface{ Scan(...any) error }) (CopyCandidate, error) {
-	var c CopyCandidate
+func scanIdleTask(r interface{ Scan(...any) error }) (IdleTask, error) {
+	var it IdleTask
 	var last int64
-	err := r.Scan(&c.TaskID, &c.Number, &c.Kind, &c.WorkspacePath, &c.Branch, &c.BaseCommit, &last, &c.Busy, &c.UndoOpen)
-	c.LastActivity = time.UnixMilli(last)
-	return c, err
-}
-
-// MarkCopyCleaned records that the daily cleanup removed the task's copy;
-// the next round rebuilds it (git from the branch, plain from the
-// workspace as it is then).
-func (s *Store) MarkCopyCleaned(ctx context.Context, taskID int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE task SET copy_state='cleaned' WHERE id=? AND copy_state='ready'`, taskID)
-	return affectedOne(res, err)
+	err := r.Scan(&it.TaskID, &it.Number, &last, &it.Busy)
+	it.LastActivity = time.UnixMilli(last)
+	return it, err
 }

@@ -36,7 +36,7 @@ var loadSessionFailed = regexp.MustCompile(`load_session failed`)
 // RunReport runs one round's run and also returns what only Kiro reports.
 // The checks before the start, in order: the request; the version
 // (VersionUnverified); the IDE login sync, when enabled; kiro-cli whoami
-// (LoginExpired); the copy's .kiro (ErrConfigInCopy, ErrAgentOverride);
+// (LoginExpired); the workspace's .kiro (ErrConfigInWorkspace, ErrAgentOverride);
 // the agent configuration, sandbox.json and cli.json are written; steering
 // and skills are synced; the hook self-check (GuardSelfcheckFailed); the
 // agent configuration and sandbox.json still hash as written
@@ -72,15 +72,15 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if e.AuthSync != nil {
 		rep.AuthSyncErr = e.AuthSync(ctx)
 	}
-	if !whoami(ctx, real, req.CopyPath, env) {
+	if !whoami(ctx, real, req.Workspace, env) {
 		if ctx.Err() != nil {
 			return cancelled()
 		}
 		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
 		return rep, nil
 	}
-	if code := checkCopy(req.CopyPath); code != "" {
-		rep.Result, rep.Check = fail(code, ""), "copy"
+	if code := checkWorkspace(req.Workspace); code != "" {
+		rep.Result, rep.Check = fail(code, ""), "workspace"
 		return rep, nil
 	}
 	sc, err := e.realScope(req, e.Guard.Executable())
@@ -113,7 +113,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	if err := selfCheck(ctx, e.Guard, req.Task, hookCmd, req.CopyPath, env); err != nil {
+	if err := selfCheck(ctx, e.Guard, req.Task, hookCmd, req.Workspace, env); err != nil {
 		if ctx.Err() != nil {
 			return cancelled()
 		}
@@ -149,7 +149,7 @@ func (e *Executor) syncContext(home string) (string, error) {
 // and reads its stream until it ends.
 func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor.Callbacks, real string, env []string, rep Report) (Report, error) {
 	cmd := exec.Command(real, args(req)...)
-	cmd.Dir, cmd.Env = req.CopyPath, env
+	cmd.Dir, cmd.Env = req.Workspace, env
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return rep, err

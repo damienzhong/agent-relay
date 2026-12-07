@@ -1,5 +1,5 @@
 // Package kiro is the Kiro executor (design「Kiro 执行器」): each run is one
-// non-interactive `kiro-cli chat` in the task's copy, with a dedicated
+// non-interactive `kiro-cli chat` in the task's workspace, with a dedicated
 // agent whose PreToolUse hook asks AgentRelay (`agentrelay guard` over
 // guard.sock) before every tool call, Kiro's own command sandbox, and a
 // dedicated KIRO_HOME.
@@ -40,10 +40,6 @@ type Executor struct {
 	// Guard is the guard.sock service. Its Executable, the app's
 	// agentrelay at its actual location, is the hook command.
 	Guard *guard.Server
-	// RepoGitDir returns the .git directory of a git workspace task's
-	// repository, from the database (not from the worktree's .git file,
-	// which the AI can rewrite).
-	RepoGitDir func(task int64) (string, error)
 	// SteeringDir and SkillsDir are synced into KiroHome every round.
 	// Empty means ~/.kiro/steering and ~/.kiro/skills of Request.Env.Home.
 	SteeringDir, SkillsDir string
@@ -146,17 +142,14 @@ func validate(req executor.Request) error {
 	if req.Kind != executor.WorkspaceGit && req.Kind != executor.WorkspacePlain {
 		return fmt.Errorf("kiro: unknown workspace kind %q", req.Kind)
 	}
-	for name, p := range map[string]string{"CopyPath": req.CopyPath, "Inbox": req.Inbox, "Env.Home": req.Env.Home,
+	for name, p := range map[string]string{"Workspace": req.Workspace, "Inbox": req.Inbox, "Env.Home": req.Env.Home,
 		"Env.DataDir": req.Env.DataDir, "Env.TmpDir": req.Env.TmpDir} {
 		if p == "" || !filepath.IsAbs(p) {
 			return fmt.Errorf("kiro: %s must be an absolute path", name)
 		}
 	}
-	if req.Kind == executor.WorkspaceGit && (req.Env.ObjectDir == "" || !filepath.IsAbs(req.Env.ObjectDir)) {
-		return errors.New("kiro: Env.ObjectDir must be an absolute path for a git workspace")
-	}
-	if fi, err := os.Stat(req.CopyPath); err != nil || !fi.IsDir() {
-		return errors.New("kiro: the copy is not a directory")
+	if fi, err := os.Stat(req.Workspace); err != nil || !fi.IsDir() {
+		return errors.New("kiro: the workspace is not a directory")
 	}
 	return nil
 }
@@ -206,29 +199,11 @@ func (e *Executor) realScope(req executor.Request, hookExec string) (scope, erro
 		dst *string
 		src string
 	}{
-		{&s.home, req.Env.Home}, {&s.appData, req.Env.DataDir}, {&s.copy, req.CopyPath}, {&s.inbox, req.Inbox},
+		{&s.home, req.Env.Home}, {&s.appData, req.Env.DataDir}, {&s.workspace, req.Workspace}, {&s.inbox, req.Inbox},
 		{&s.tmp, req.Env.TmpDir}, {&s.cache, executor.CacheDir(req.Env.DataDir)},
 		{&s.gitconf, executor.GitConfigPath(req.Env.DataDir)},
 	} {
 		if *f.dst, err = real(f.src); err != nil {
-			return s, err
-		}
-	}
-	if req.Kind == executor.WorkspaceGit {
-		if s.objects, err = real(req.Env.ObjectDir); err != nil {
-			return s, err
-		}
-		if e.RepoGitDir == nil {
-			return s, errors.New("kiro: RepoGitDir is required for git workspaces")
-		}
-		g, err := e.RepoGitDir(req.Task)
-		if err != nil {
-			return s, err
-		}
-		if !filepath.IsAbs(g) {
-			return s, errors.New("kiro: repository .git must be absolute")
-		}
-		if s.gitDir, err = real(g); err != nil {
 			return s, err
 		}
 	}

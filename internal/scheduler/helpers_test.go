@@ -278,10 +278,10 @@ func hold(release <-chan struct{}) play {
 // writeFile writes a file in the run's copy, as the AI would.
 func writeFile(name, content string, next play) play {
 	return func(l *live) executor.Result {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(l.req.CopyPath, name)), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(l.req.Workspace, name)), 0o755); err != nil {
 			panic(err)
 		}
-		if err := os.WriteFile(filepath.Join(l.req.CopyPath, name), []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(l.req.Workspace, name), []byte(content), 0o644); err != nil {
 			panic(err)
 		}
 		return next(l)
@@ -422,7 +422,7 @@ func (f *fixture) newScheduler() *Scheduler {
 	}
 	s, err := New(Config{Store: f.store, Executors: f.reg, Notifier: f.rec, PushProxy: &pushproxy.Proxy{Store: f.store}, PutBack: pb,
 		Attachments: f.att,
-		AppData:     f.app, Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
+		AppData:     f.app, KiroHome: filepath.Join(f.app, "kiro-home"), Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
 		Reap: func(int, time.Time) error { f.reaped.Add(1); return nil }})
 	if err != nil {
 		f.t.Fatal(err)

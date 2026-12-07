@@ -2,6 +2,8 @@ package scheduler
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"agentrelay/internal/executor"
@@ -53,24 +55,25 @@ func TestFourCombinations(t *testing.T) {
 	}
 }
 
-// flowNewTask: a message opens task #1 on the git workspace; the card
-// answers the message, shows the steps and ends done with the branch.
+// flowNewTask: a message opens task #1 on the git workspace, run in the
+// workspace itself; the card answers the message, shows the steps and
+// ends done.
 func flowNewTask(t *testing.T, f *fixture, c combo) task.TaskInfo {
 	ev := f.send(f.text(chatA, "fix login page"))
 	l := f.started(c.ex)
 	round := f.lastRound(chatA)
 	t1 := f.taskOf(round)
-	checkf(t, t1.Number == 1 && t1.Executor == c.ex && t1.Branch == "ar/1/fix-login-page" && t1.WorkspaceID == 1, "task %+v", t1)
-	checkf(t, l.req.Prompt == "fix login page" && l.req.SessionID == "" && l.req.Kind == executor.WorkspaceGit, "request %+v", l.req)
+	checkf(t, t1.Number == 1 && t1.Executor == c.ex && t1.Branch == "" && t1.WorkspaceID == 1, "task %+v", t1)
+	checkf(t, l.req.Prompt == "fix login page" && l.req.SessionID == "" && l.req.Kind == executor.WorkspaceGit && l.req.Workspace == f.repo, "request %+v", l.req)
 	end := f.endCard(round)
-	checkf(t, end.State == CardDone && end.Git != nil && end.Git.Branch == t1.Branch && end.Reply == "做完了", "end card %+v", end)
+	checkf(t, end.State == CardDone && end.Reply == "做完了", "end card %+v", end)
 	cards := f.rec.taskCards(round)
 	checkf(t, len(cards) > 0 && cards[0].ReplyTo == ev.MessageID && cards[0].State == CardRunning, "first card %+v", cards)
 	return t1
 }
 
 // flowFollowUpsQueue: follow-ups continue task #1 in the same session and
-// copy; while a round runs, two more queue (cards 排队中, no "还在做"
+// workspace; while a round runs, two more queue (cards 排队中, no "还在做"
 // reply) and then run in order.
 func flowFollowUpsQueue(t *testing.T, f *fixture, c combo, t1 task.TaskInfo) {
 	release := make(chan struct{})
@@ -90,7 +93,7 @@ func flowFollowUpsQueue(t *testing.T, f *fixture, c combo, t1 task.TaskInfo) {
 	close(release)
 	l3 := f.started(c.ex)
 	l4 := f.started(c.ex)
-	checkf(t, l3.req.Prompt == "第三轮" && l4.req.Prompt == "第四轮" && l3.req.CopyPath == l2.req.CopyPath, "queued runs %q %q", l3.req.Prompt, l4.req.Prompt)
+	checkf(t, l3.req.Prompt == "第三轮" && l4.req.Prompt == "第四轮" && l3.req.Workspace == l2.req.Workspace, "queued runs %q %q", l3.req.Prompt, l4.req.Prompt)
 	for _, r := range []int64{r2, r3, r4} {
 		f.waitRound(r, task.RoundDone)
 	}
@@ -120,10 +123,11 @@ func flowNewAndWorkspace(t *testing.T, f *fixture, c combo) task.TaskInfo {
 	l := f.started(c.ex)
 	r3 := f.lastRound(chatA)
 	t3 := f.taskOf(r3)
-	checkf(t, t3.Number == 3 && t3.WorkspaceID == 2 && t3.Branch == "" && l.req.Kind == executor.WorkspacePlain, "plain task %+v %+v", t3, l.req)
+	checkf(t, t3.Number == 3 && t3.WorkspaceID == 2 && t3.Branch == "" && l.req.Kind == executor.WorkspacePlain && l.req.Workspace == f.plain, "plain task %+v %+v", t3, l.req)
 	end := f.endCard(r3)
-	checkf(t, end.State == CardDone && end.PutBack == task.PutBackOffered && len(end.Files) == 1 && end.Files[0].Change == "added",
-		"plain end card %+v", end)
+	checkf(t, end.State == CardDone, "plain end card %+v", end)
+	_, err := os.Stat(filepath.Join(f.plain, "周报", "12月.md"))
+	checkf(t, err == nil, "the AI's file is not in the workspace: %v", err)
 	f.send(f.text(chatA, "/ws 1"))
 	return t2
 }

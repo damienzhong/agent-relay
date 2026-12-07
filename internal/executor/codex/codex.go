@@ -94,8 +94,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.Command(bin, Args(bin, req.CopyPath)...)
-	cmd.Dir = req.CopyPath
+	cmd := exec.Command(bin, Args(bin, req.Workspace)...)
+	cmd.Dir = req.Workspace
 	cmd.Env = Env(e.CodexHome)
 	cmd.Stdin = strings.NewReader(preamble + req.Prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -34,7 +34,7 @@ func (r *run) startProcess(bin string, mcp []string) error {
 		return err
 	}
 	cmd := exec.Command(bin, args(r.entries, mcp)...)
-	cmd.Dir = r.l.copy
+	cmd.Dir = r.l.workspace
 	cmd.Env = r.req.CodexEnv(r.e.codexHome(r.req))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	g, err := proc.Start(cmd)

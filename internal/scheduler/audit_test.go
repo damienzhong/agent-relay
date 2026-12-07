@@ -15,8 +15,8 @@ import (
 	"agentrelay/internal/task"
 )
 
-// randomMarker is mixed case on purpose: branch names keep the message's
-// first ASCII words in lower case (worktree.Slug), see the test below.
+// randomMarker is mixed case on purpose: the audit check below looks for it
+// in any case.
 func randomMarker(t *testing.T) string {
 	const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 	b := []byte("Mk")
@@ -34,11 +34,9 @@ func randomMarker(t *testing.T) string {
 // TestAuditHasNoMarker: a full flow whose messages, commands, paths, script
 // names and attachment names carry a random marker (an allowed, an
 // approved, a denied and a proxied action, the AI's own script run
-// directly and with a bypass flag, a declined approval, /ws, a stop, a
-// put-back and its undo) leaves audit rows that never contain the marker,
-// in any case: proxy_executed names the branch as ar/<n> only (its summary
-// comes from the message), and a program outside the known list is
-// written as 其他程序 (design「审计」).
+// directly and with a bypass flag, a declined approval, /ws, a stop)
+// leaves audit rows that never contain the marker, in any case, and a
+// program outside the known list is written as 其他程序 (design「审计」).
 func TestAuditHasNoMarker(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
 	files := f.withFiles()
@@ -57,12 +55,12 @@ func TestAuditHasNoMarker(t *testing.T) {
 		ask(command("npm install "+m)),
 		// The reply sends one file and names one that is refused.
 		func(l *live) executor.Result {
-			p := filepath.Join(l.req.CopyPath, m+".md")
+			p := filepath.Join(l.req.Workspace, m+".md")
 			if err := os.WriteFile(p, []byte(m+"\n"), 0o644); err != nil {
 				panic(err)
 			}
 			return executor.Result{Outcome: executor.Succeeded,
-				Reply: m + " 写好了\n【文件】" + p + "\n【文件】" + filepath.Join(l.req.CopyPath, m+"-missing.md")}
+				Reply: m + " 写好了\n【文件】" + p + "\n【文件】" + filepath.Join(l.req.Workspace, m+"-missing.md")}
 		},
 		hold(nil),
 	)
@@ -85,19 +83,7 @@ func TestAuditHasNoMarker(t *testing.T) {
 	f.send(f.text(chatA, m+" 改周报"))
 	f.started(task.Codex)
 	plainRound := f.lastRound(chatA)
-	t2 := f.taskOf(plainRound)
 	f.waitRound(plainRound, task.RoundDone)
-	// The put back button only exists once the round end has offered it.
-	f.eventually("put back offered", func() bool {
-		return f.str(`SELECT put_back_state FROM task WHERE id=?`, t2.ID) == "offered"
-	})
-	f.send(f.button(chatA, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t2.ID), Round: fmt.Sprint(plainRound), Option: im.OptionPutBack}))
-	// The put back finishes asynchronously; undo before it is done has nothing to undo.
-	f.eventually("put back done", func() bool { return f.lastReply().Kind == ReplyPutBackDone })
-	f.send(f.quoting(chatA, f.cardOf(plainRound), "撤回"))
-	if r := f.lastReply(); r.Kind != ReplyUndoDone {
-		t.Fatalf("undo: %+v", r)
-	}
 	f.send(f.text(chatA, "/new "+m+" 长任务"))
 	f.started(task.Codex)
 	f.send(f.text(chatA, "停止"))
@@ -136,14 +122,10 @@ func TestAuditHasNoMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{task.AuditTaskCreated, task.AuditFollowUp, AuditActionJudged, task.AuditApprovalRequested,
-		task.AuditApprovalDecided, task.AuditProxyExecuted, task.AuditTaskStopped, task.AuditPutBackRequested,
-		task.AuditPutBackDone, task.AuditUndoDone, task.AuditFileReceived, task.AuditFileSent} {
+		task.AuditApprovalDecided, task.AuditProxyExecuted, task.AuditTaskStopped, task.AuditFileReceived, task.AuditFileSent} {
 		if !types[want] {
 			t.Errorf("no %s row: the flow did not cover it", want)
 		}
-	}
-	if !strings.Contains(t1.Branch, lower[:10]) {
-		t.Errorf("branch %s does not carry the message's first word; the branch check above is moot", t1.Branch)
 	}
 	if scripts != 2 {
 		t.Errorf("%d action_judged rows for the script (run and bypass); want 2 written as %s", scripts, otherProgram)

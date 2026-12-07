@@ -56,14 +56,14 @@ func TestReplayAcceptAndSteerDecline(t *testing.T) {
 		command string
 		paths   []string
 	}{
-		{policy.KindCommand, "/bin/zsh -c 'cat add.go'", []string{h.env.copy + "/add.go"}},
-		{policy.KindWrite, "", []string{h.env.copy + "/notes.txt"}},
+		{policy.KindCommand, "/bin/zsh -c 'cat add.go'", []string{h.env.workspace + "/add.go"}},
+		{policy.KindWrite, "", []string{h.env.workspace + "/notes.txt"}},
 		{policy.KindCommand, "/bin/zsh -c 'go test ./...'", nil},
 		{policy.KindCommand, "/bin/zsh -c 'git branch -D ar-probe-old'", nil},
 	}
 	for i, w := range want {
 		a := acts[i].Action
-		if a.Executor != "codex" || a.Kind != w.kind || a.Command != w.command || strings.Join(a.Paths, ",") != strings.Join(w.paths, ",") || a.Cwd != h.env.copy {
+		if a.Executor != "codex" || a.Kind != w.kind || a.Command != w.command || strings.Join(a.Paths, ",") != strings.Join(w.paths, ",") || a.Cwd != h.env.workspace {
 			t.Errorf("action %d = %+v, want %+v", i, a, w)
 		}
 		if acts[i].RequestID != itoaJSON(i) || acts[i].ItemID == "" || len(acts[i].Fingerprint) != 64 {
@@ -360,7 +360,7 @@ func TestPermissionsNeverGranted(t *testing.T) {
 	// Shape from generate-ts PermissionsRequestApprovalParams (not recorded:
 	// request_permissions is off in 0.174.0).
 	p.sendf(`{"method":"item/permissions/requestApproval","id":50,"params":{"threadId":"00000000-0000-0000-0000-000000000001","turnId":"00000000-0000-0000-0000-000000000002","itemId":"perm-1","environmentId":"local","startedAtMs":1,"cwd":%q,"reason":"need more","permissions":{"network":{"enabled":true},"fileSystem":{"read":["/etc"],"write":[%q]}}}}`,
-		h.env.copy, h.env.home)
+		h.env.workspace, h.env.home)
 	m := p.expectReply("50")
 	if !sameJSON(m.Result, json.RawMessage(`{"permissions":{},"scope":"turn"}`)) {
 		t.Errorf("reply %s", m.Result)
@@ -408,7 +408,7 @@ func TestAcceptedFileChangeOutsideIsDeclined(t *testing.T) {
 			fc = l.raw
 		}
 	}
-	p.send(strings.ReplaceAll(fc, h.env.copy+"/notes.txt", outside))
+	p.send(strings.ReplaceAll(fc, h.env.workspace+"/notes.txt", outside))
 	p.send(approvalLine(t, h.basic, methodFileChangeApproval, 0).raw)
 	steer := p.expect("turn/steer")
 	if !strings.Contains(string(steer.Params), "可写范围以外") {

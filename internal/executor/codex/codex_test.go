@@ -33,7 +33,7 @@ func fakeCodex(t *testing.T, version, body string) string {
 
 func run(t *testing.T, e *Executor, ctx context.Context) executor.Result {
 	t.Helper()
-	res, err := e.Run(ctx, executor.Request{Task: 1, CopyPath: t.TempDir(), Prompt: "read"}, executor.Callbacks{})
+	res, err := e.Run(ctx, executor.Request{Task: 1, Workspace: t.TempDir(), Prompt: "read"}, executor.Callbacks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ exit 1
 func TestRunRejectsUnverifiedVersion(t *testing.T) {
 	bin := fakeCodex(t, "0.149.0", "exit 0\n")
 	_, err := (&Executor{Bin: bin, CodexHome: t.TempDir()}).Run(context.Background(),
-		executor.Request{CopyPath: t.TempDir()}, executor.Callbacks{})
+		executor.Request{Workspace: t.TempDir()}, executor.Callbacks{})
 	if err == nil || !strings.Contains(err.Error(), "0.149.0") {
 		t.Fatalf("err = %v", err)
 	}

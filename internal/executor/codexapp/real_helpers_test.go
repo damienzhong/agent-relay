@@ -57,12 +57,12 @@ func write(t *testing.T, path, content string) {
 }
 
 // realEnv is a synthetic task in a temporary root: for git a repository
-// with a bare remote and the task worktree on ar/<n>/probe, for plain a
-// folder copy; both a Go module.
+// with a bare remote, branch probe checked out, for plain a folder; both a
+// Go module, worked in directly.
 type realEnv struct {
-	root, copy, data, gitDir, repo, remote, tmp, home, inbox, objects, workspace string
-	kind                                                                         executor.WorkspaceKind
-	task                                                                         int64
+	root, data, gitDir, repo, remote, tmp, home, inbox, workspace string
+	kind                                                          executor.WorkspaceKind
+	task                                                          int64
 }
 
 func newRealEnv(t *testing.T, kind executor.WorkspaceKind, task int64, repoName string) *realEnv {
@@ -98,38 +98,32 @@ func newRealEnv(t *testing.T, kind executor.WorkspaceKind, task int64, repoName 
 		run1(t, root, "git", "init", "-q", "--bare", e.remote)
 		run1(t, e.repo, "git", "remote", "add", "origin", e.remote)
 		run1(t, e.repo, "git", "push", "-q", "origin", "main")
-		e.copy = filepath.Join(e.data, "worktrees", n)
-		run1(t, e.repo, "git", "worktree", "add", "-q", "-b", "ar/"+n+"/probe", e.copy, "main")
-		e.objects = filepath.Join(e.data, "objects", n)
-		write(t, filepath.Join(e.objects, "info", "alternates"), filepath.Join(e.gitDir, "objects")+"\n")
+		run1(t, e.repo, "git", "checkout", "-q", "-b", "probe")
 	} else {
 		e.workspace = filepath.Join(root, "folder")
 		write(t, filepath.Join(e.workspace, "go.mod"), module)
 		write(t, filepath.Join(e.workspace, "add.go"), add)
-		e.copy = filepath.Join(e.data, "copies", n, "files")
-		write(t, filepath.Join(e.copy, "go.mod"), module)
-		write(t, filepath.Join(e.copy, "add.go"), add)
 	}
 	return e
 }
 
 func (e *realEnv) request(prompt, session string) executor.Request {
 	return executor.Request{
-		Task: e.task, Run: 1, CopyPath: e.copy, Kind: e.kind, Inbox: e.inbox, SessionID: session, Prompt: prompt,
+		Task: e.task, Run: 1, Workspace: e.workspace, Kind: e.kind, Inbox: e.inbox, SessionID: session, Prompt: prompt,
 		Env: executor.Env{Path: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", Home: e.home,
-			User: os.Getenv("USER"), TmpDir: e.tmp, DataDir: e.data, ObjectDir: e.objects},
+			User: os.Getenv("USER"), TmpDir: e.tmp, DataDir: e.data},
 	}
 }
 
 func (e *realEnv) layout(codexHome string) recLayout {
-	return recLayout{Root: e.root, Copy: e.copy, Data: e.data, GitDir: e.gitDir, Tmp: e.tmp, Home: e.home, CodexHome: codexHome}
+	return recLayout{Root: e.root, Workspace: e.workspace, Data: e.data, GitDir: e.gitDir, Tmp: e.tmp, Home: e.home, CodexHome: codexHome}
 }
 
 func (e *realEnv) policy(t *testing.T) *policy.Policy {
 	env := policy.Env{Home: e.home, AppDataDir: e.data, TempDir: e.tmp, CacheDir: executor.CacheDir(e.data),
-		Workspace: e.workspace, Copy: e.copy, Inbox: e.inbox}
+		Workspace: e.workspace, Copy: e.workspace, Inbox: e.inbox}
 	if e.kind == executor.WorkspaceGit {
-		env.WorkspaceKind, env.DefaultBranch, env.Objects = policy.WorkspaceGit, "main", e.objects
+		env.WorkspaceKind, env.DefaultBranch = policy.WorkspaceGit, "main"
 	} else {
 		env.WorkspaceKind = policy.WorkspacePlain
 	}

@@ -11,6 +11,7 @@ import (
 	"agentrelay/internal/policy"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
+	"agentrelay/internal/worktree"
 )
 
 // Audit event and its decisions written by the judge (design「审计」);
@@ -208,7 +209,11 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 		if remote == "" {
 			remote = "origin"
 		}
-		push = &PushPlan{Remote: remote, Branch: t.Branch, PR: d.ProxyKind == policy.ProxyPR, Base: rs.info.Workspace.DefaultBranch}
+		branch, err := s.currentBranch(ctx, rs.info.Workspace)
+		if err != nil {
+			s.logf("scheduler: approval %d: %v", r.ApprovalID, err)
+		}
+		push = &PushPlan{Remote: remote, Branch: branch, PR: d.ProxyKind == policy.ProxyPR, Base: rs.info.Workspace.DefaultBranch}
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
 		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt})
@@ -292,12 +297,18 @@ func (s *Scheduler) runProxy(ctx context.Context, rs *runState, approvalID int64
 // it ran, msg then being its redacted result (success or failure);
 // otherwise msg says why nothing ran.
 func (s *Scheduler) proxy(ctx context.Context, rs *runState, approvalID int64, plan proxyPlan) (msg string, done bool) {
-	if s.cfg.PushProxy == nil || rs.copy.git == nil {
+	if s.cfg.PushProxy == nil || rs.info.Workspace.Kind != task.KindGit {
 		return "AgentRelay 的代为推送没有启用", false
+	}
+	branch, err := s.currentBranch(ctx, rs.info.Workspace)
+	if err != nil {
+		s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err)
+		return "AgentRelay 读不到工作区当前的分支", false
 	}
 	conclusion := s.editRound(rs.info.RoundID, func(*roundMem) {}).reply
 	res, err := s.cfg.PushProxy.Run(ctx, pushproxy.Request{
-		ApprovalID: approvalID, Kind: plan.decision.ProxyKind, Remote: plan.decision.Remote, Copy: *rs.copy.git,
+		ApprovalID: approvalID, Kind: plan.decision.ProxyKind, Remote: plan.decision.Remote,
+		Copy:          worktree.Copy{Repo: s.repo(rs.info.Workspace), Path: rs.info.Workspace.RealPath, Branch: branch},
 		DefaultBranch: rs.info.Workspace.DefaultBranch, Command: plan.command, Conclusion: conclusion,
 		PATH: rs.info.Workspace.LoginPath,
 	})

@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -82,51 +81,6 @@ func TestQuotedCardRouting(t *testing.T) {
 	})
 	f.waitRound(r, task.RoundDone)
 	f.waitRound(queued, task.RoundDone)
-}
-
-// TestConflictChoiceByNumber: DingTalk has no conflict-card buttons and may
-// not give the quoted card: "#n 都保留我的" chooses on the put-back's
-// conflict, "#n 都保留现在的" on the undo's.
-func TestConflictChoiceByNumber(t *testing.T) {
-	f := newFixture(t, "dingtalk", task.Kiro)
-	f.send(f.text(chatA, "/ws 2"))
-	f.exec[task.Kiro].then(writeFile("notes.txt", "AI 改的\n", writeFile("周报/草稿.md", "AI 第二版\n", done("改好了"))))
-	f.send(f.text(chatA, "改两个文件"))
-	f.started(task.Kiro)
-	r := f.lastRound(chatA)
-	t1 := f.taskOf(r)
-	f.waitRound(r, task.RoundDone)
-	f.eventually("put back offered", func() bool {
-		return f.str(`SELECT put_back_state FROM task WHERE id=?`, t1.ID) == task.PutBackOffered
-	})
-	f.writeTo(filepath.Join(f.plain, "notes.txt"), "我改的\n")
-	f.send(f.text(chatA, fmt.Sprintf("#%d 放回", t1.Number)))
-	if c := f.lastConflict(); c.Undo || c.Choice != "" || len(c.Conflicts) != 1 || c.Conflicts[0].Path != "notes.txt" {
-		t.Fatalf("conflict card %+v", c)
-	}
-	f.send(f.text(chatA, fmt.Sprintf("#%d 都保留我的。", t1.Number)))
-	if c := f.lastConflict(); c.Choice != task.ChoiceMine {
-		t.Fatalf("after the choice %+v", c)
-	}
-	if f.lastReply().Kind != ReplyPutBackDone {
-		t.Fatalf("reply %+v", f.lastReply())
-	}
-	f.readIs(filepath.Join(f.plain, "notes.txt"), "我改的\n")
-	f.readIs(filepath.Join(f.plain, "周报", "草稿.md"), "AI 第二版\n")
-
-	f.writeTo(filepath.Join(f.plain, "周报", "草稿.md"), "我又改了\n")
-	f.send(f.text(chatA, fmt.Sprintf("#%d 撤回", t1.Number)))
-	if c := f.lastConflict(); !c.Undo || len(c.Conflicts) != 1 || c.Conflicts[0].Path != "周报/草稿.md" {
-		t.Fatalf("undo conflict card %+v", c)
-	}
-	f.send(f.text(chatA, fmt.Sprintf("＃%d 都保留现在的", t1.Number)))
-	if c := f.lastConflict(); c.Choice != task.ChoiceMine || !c.Undo {
-		t.Fatalf("after the undo choice %+v", c)
-	}
-	if f.lastReply().Kind != ReplyUndoDone {
-		t.Fatalf("reply %+v", f.lastReply())
-	}
-	f.readIs(filepath.Join(f.plain, "周报", "草稿.md"), "我又改了\n")
 }
 
 func (f *fixture) lastConflict() ConflictCard {

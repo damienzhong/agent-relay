@@ -25,16 +25,16 @@ type ID string
 // before every turn, Kiro in the agent configuration's prompt and Codex in
 // the thread's developerInstructions. internal/attachments takes those
 // lines out of the final reply, checks the paths and sends the files.
-const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是副本或收件目录里的文件"
+const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是工作区或收件目录里的文件"
 
 // WorkspaceKind is the kind of the task's workspace (workspace.kind).
 type WorkspaceKind string
 
 const (
-	// WorkspaceGit: the copy is the git worktree worktrees/<n> on the
-	// task branch ar/<n>/<slug>.
+	// WorkspaceGit: a git repository; the AI works on the branch that is
+	// checked out.
 	WorkspaceGit WorkspaceKind = "git"
-	// WorkspacePlain: the copy is copies/<n>/files/.
+	// WorkspacePlain: any other folder.
 	WorkspacePlain WorkspaceKind = "plain"
 )
 
@@ -42,10 +42,11 @@ const (
 type Request struct {
 	Task int64 // task number (#n); names the Kiro agent, AGENTRELAY_TASK
 	Run  int64 // run ID; AGENTRELAY_RUN
-	// CopyPath is the task's copy and the executor process's working
-	// directory: worktrees/<n> for git, copies/<n>/files/ for plain.
-	CopyPath string
-	Kind     WorkspaceKind
+	// Workspace is the real path of the task's own workspace and the
+	// executor process's working directory: the AI changes it directly
+	// (design「工作区」).
+	Workspace string
+	Kind      WorkspaceKind
 	// Inbox is the task's inbox directory inbox/<n>/. The AI may read it
 	// but never write it.
 	Inbox string
@@ -280,7 +281,7 @@ type Result struct {
 // Executor is implemented by every coding assistant CLI adapter.
 type Executor interface {
 	ID() ID
-	// Run runs one executor process for req in req.CopyPath, with
+	// Run runs one executor process in req.Workspace, with
 	// req.KiroEnv or req.CodexEnv as its whole environment. It returns
 	// only after the process, its process group and every recorded
 	// descendant are gone (see internal/proc); when that cannot be

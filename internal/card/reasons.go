@@ -16,20 +16,20 @@ import (
 // errorTexts are the everyday reasons of the scheduler's and Codex's error
 // codes; Kiro's come from kiro.Reason.
 var errorTexts = map[string]string{
-	scheduler.ErrCopyFailed:      "副本没能准备好",
-	scheduler.ErrNoSpace:         "磁盘空间不够，副本没能复制",
-	scheduler.ErrBranchGone:      "这项任务的分支已经被删掉了，没法接着做",
-	scheduler.ErrObjectsCorrupt:  "副本里的 git 数据没通过校验，这一轮的改动没有合并",
-	scheduler.ErrExecutorMissing: "这项任务用的 AI 助手没有配置",
-	scheduler.ErrStartFailed:     "AI 助手没能启动",
-	scheduler.ErrKindUnsupported: "这个文件夹的类型不对",
-	codexapp.CodeCodexDir:        "副本里的 .codex 配置被改过，为了安全没有运行",
-	codexapp.CodeResume:          "原会话没法接上",
-	codexapp.CodeProtocol:        "Codex 的回应不对",
-	codexapp.CodeExited:          "Codex 中途退出了",
-	codexapp.CodeUsageLimit:      "Codex 的用量到上限了",
-	codexapp.CodeTurnFailed:      "Codex 这一轮失败了",
-	codexapp.CodeTurnInterrupted: "Codex 自己中断了这一轮",
+	scheduler.ErrCopyFailed:       "副本没能准备好",
+	scheduler.ErrNoSpace:          "磁盘空间不够，副本没能复制",
+	scheduler.ErrBranchGone:       "这项任务的分支已经被删掉了，没法接着做",
+	scheduler.ErrObjectsCorrupt:   "副本里的 git 数据没通过校验，这一轮的改动没有合并",
+	scheduler.ErrExecutorMissing:  "这项任务用的 AI 助手没有配置",
+	scheduler.ErrStartFailed:      "AI 助手没能启动",
+	scheduler.ErrKindUnsupported:  "这个文件夹的类型不对",
+	scheduler.ErrWorkspaceMissing: "这项任务的文件夹不在了，可能被移动或删除",
+	codexapp.CodeResume:           "原会话没法接上",
+	codexapp.CodeProtocol:         "Codex 的回应不对",
+	codexapp.CodeExited:           "Codex 中途退出了",
+	codexapp.CodeUsageLimit:       "Codex 的用量到上限了",
+	codexapp.CodeTurnFailed:       "Codex 这一轮失败了",
+	codexapp.CodeTurnInterrupted:  "Codex 自己中断了这一轮",
 }
 
 // errorText is the reason of an error code, "" for unknown codes.

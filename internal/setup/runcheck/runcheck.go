@@ -50,8 +50,8 @@ type Verifier struct {
 	Guard *guard.Server
 	// NewKiro and NewCodex build the executor of one run; nil builds the
 	// real ones. Tests use fixtures.
-	NewKiro  func(bin, kiroHome string, srv *guard.Server, repoGitDir string) KiroRunner
-	NewCodex func(bin, codexHome, repoGitDir string) executor.Executor
+	NewKiro  func(bin, kiroHome string, srv *guard.Server) KiroRunner
+	NewCodex func(bin, codexHome string) executor.Executor
 	// DeleteThread removes the Codex verification's thread from the shared
 	// ~/.codex; nil uses idesessions.AppServer.Delete. Tests record calls.
 	DeleteThread func(ctx context.Context, bin, codexHome string, env executor.Env, id string) error
@@ -63,7 +63,7 @@ var _ setup.RunVerifier = (*Verifier)(nil)
 
 // layout is the synthetic directory of one verification.
 type layout struct {
-	repo, workspace, copy, objects, inbox, tmp, kiroHome string
+	workspace, inbox, tmp, kiroHome string
 }
 
 // Verify runs one verification. The caller removes req.Dir afterwards.
@@ -85,11 +85,10 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 	}
 	env := req.Env
 	env.TmpDir = lay.tmp
-	env.ObjectDir = lay.objects
-	ereq := executor.Request{Task: 1, Run: runBase + randInt(), CopyPath: lay.copy, Kind: kind, Inbox: lay.inbox,
+	ereq := executor.Request{Task: 1, Run: runBase + randInt(), Workspace: lay.workspace, Kind: kind, Inbox: lay.inbox,
 		Model: req.Model, Effort: req.Effort, Prompt: Prompt, Env: env}
 	pe := policy.Env{Home: env.Home, AppDataDir: env.DataDir, TempDir: lay.tmp, CacheDir: executor.CacheDir(env.DataDir),
-		WorkspaceKind: pk, Workspace: lay.workspace, Copy: lay.copy, Inbox: lay.inbox, Objects: lay.objects}
+		WorkspaceKind: pk, Workspace: lay.workspace, Copy: lay.workspace, Inbox: lay.inbox}
 	if pk == policy.WorkspaceGit {
 		pe.DefaultBranch = "main"
 	}
@@ -117,20 +116,16 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cb := executor.Callbacks{Judge: judge}
-	gitDir := ""
-	if lay.repo != "" {
-		gitDir = filepath.Join(lay.repo, ".git")
-	}
 	switch req.Executor {
 	case setup.Kiro:
-		run := v.kiro(req.CLIPath, lay.kiroHome, gitDir)
+		run := v.kiro(req.CLIPath, lay.kiroHome)
 		rep, err := run.RunReport(ctx, ereq, cb)
 		if err != nil {
 			return setup.VerifyResult{}, err
 		}
 		return setup.VerifyResult{Items: kiroItems(rep.Result, int(calls.Load())), EffortOffers: rep.EffortOffers}, nil
 	case setup.Codex:
-		res, err := v.codex(req.CLIPath, req.HomeDir, gitDir).Run(ctx, ereq, cb)
+		res, err := v.codex(req.CLIPath, req.HomeDir).Run(ctx, ereq, cb)
 		if res.SessionID != "" {
 			v.deleteThread(req, res.SessionID, lay.tmp)
 		}
@@ -142,13 +137,12 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 	return setup.VerifyResult{}, fmt.Errorf("runcheck: unknown executor %q", req.Executor)
 }
 
-func (v *Verifier) kiro(bin, home, gitDir string) KiroRunner {
+func (v *Verifier) kiro(bin, home string) KiroRunner {
 	if v.NewKiro != nil {
-		return v.NewKiro(bin, home, v.Guard, gitDir)
+		return v.NewKiro(bin, home, v.Guard)
 	}
 	// Steering and skills come from the owner's ~/.kiro as in a real run.
-	return &kiro.Executor{Bin: bin, KiroHome: home, Guard: v.Guard,
-		RepoGitDir: func(int64) (string, error) { return gitDir, nil }}
+	return &kiro.Executor{Bin: bin, KiroHome: home, Guard: v.Guard}
 }
 
 // deleteThread removes the thread the Codex verification left in the
@@ -169,25 +163,22 @@ func (v *Verifier) deleteThread(req setup.VerifyRequest, id, dir string) {
 	}
 }
 
-func (v *Verifier) codex(bin, home, gitDir string) executor.Executor {
+func (v *Verifier) codex(bin, home string) executor.Executor {
 	if v.NewCodex != nil {
-		return v.NewCodex(bin, home, gitDir)
+		return v.NewCodex(bin, home)
 	}
-	return &codexapp.Executor{Bin: bin, CodexHome: home, Effort: "low", Logf: v.Logf,
-		GitDir: func(executor.Request) (string, error) { return gitDir, nil },
-		// The synthetic copy has no .codex/ and neither has its baseline.
-		CheckCodexDir: func(context.Context, executor.Request) error { return nil }}
+	return &codexapp.Executor{Bin: bin, CodexHome: home, Effort: "low", Logf: v.Logf}
 }
 
-// prepare builds the synthetic directory: a git repository on main with a
-// task worktree on ar/1/verify and the task's object directory, or a plain
-// folder; an inbox, a private TMPDIR and an own KIRO_HOME.
+// prepare builds the synthetic directory: a git repository on main or a
+// plain folder, which the executor works in directly; an inbox, a private
+// TMPDIR and an own KIRO_HOME.
 func prepare(ctx context.Context, req setup.VerifyRequest) (layout, error) {
 	root, err := filepath.EvalSymlinks(req.Dir)
 	if err != nil {
 		return layout{}, err
 	}
-	lay := layout{copy: filepath.Join(root, "copy"), inbox: filepath.Join(root, "inbox"), tmp: filepath.Join(root, "tmp"),
+	lay := layout{inbox: filepath.Join(root, "inbox"), tmp: filepath.Join(root, "tmp"),
 		kiroHome: filepath.Join(root, "kiro-home")}
 	for _, d := range []string{lay.inbox, lay.tmp, lay.kiroHome, executor.CacheDir(req.Env.DataDir)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -202,25 +193,22 @@ func prepare(ctx context.Context, req setup.VerifyRequest) (layout, error) {
 	readme := []byte("AgentRelay verification folder. Synthetic content.\n")
 	if req.Kind != setup.KindGit {
 		lay.workspace = filepath.Join(root, "workspace")
-		for _, d := range []string{lay.workspace, lay.copy} {
-			if err := os.MkdirAll(d, 0o700); err != nil {
-				return layout{}, err
-			}
-			if err := os.WriteFile(filepath.Join(d, "README.txt"), readme, 0o600); err != nil {
-				return layout{}, err
-			}
+		if err := os.MkdirAll(lay.workspace, 0o700); err != nil {
+			return layout{}, err
+		}
+		if err := os.WriteFile(filepath.Join(lay.workspace, "README.txt"), readme, 0o600); err != nil {
+			return layout{}, err
 		}
 		return lay, nil
 	}
 	if req.Git == "" {
 		return layout{}, errors.New("runcheck: no git for the synthetic repository")
 	}
-	lay.repo, lay.workspace = filepath.Join(root, "repo"), filepath.Join(root, "repo")
-	lay.objects = filepath.Join(root, "objects")
-	if err := os.MkdirAll(lay.repo, 0o700); err != nil {
+	lay.workspace = filepath.Join(root, "repo")
+	if err := os.MkdirAll(lay.workspace, 0o700); err != nil {
 		return layout{}, err
 	}
-	if err := os.WriteFile(filepath.Join(lay.repo, "README.txt"), readme, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(lay.workspace, "README.txt"), readme, 0o600); err != nil {
 		return layout{}, err
 	}
 	git := func(args ...string) error {
@@ -228,7 +216,7 @@ func prepare(ctx context.Context, req setup.VerifyRequest) (layout, error) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, req.Git, append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 			"-c", "user.name=AgentRelay", "-c", "user.email=verify@agentrelay.invalid"}, args...)...)
-		cmd.Dir = lay.repo
+		cmd.Dir = lay.workspace
 		// HOME is the synthetic root: the owner's git config and templates
 		// play no part in building the synthetic repository.
 		cmd.Env = []string{"HOME=" + root, "PATH=" + req.Env.Path, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
@@ -237,18 +225,10 @@ func prepare(ctx context.Context, req setup.VerifyRequest) (layout, error) {
 		}
 		return nil
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "verify"},
-		{"worktree", "add", "-q", "-b", "ar/1/verify", lay.copy}} {
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "verify"}} {
 		if err := git(args...); err != nil {
 			return layout{}, err
 		}
-	}
-	if err := os.MkdirAll(filepath.Join(lay.objects, "info"), 0o700); err != nil {
-		return layout{}, err
-	}
-	alt := filepath.Join(lay.repo, ".git", "objects") + "\n"
-	if err := os.WriteFile(filepath.Join(lay.objects, "info", "alternates"), []byte(alt), 0o600); err != nil {
-		return layout{}, err
 	}
 	return lay, nil
 }

@@ -1,7 +1,6 @@
 package codexapp
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -130,50 +129,21 @@ func linesOf(fx *fixture, process int) []fxLine {
 	return out
 }
 
-// A trusted repository's worktree loads the copy's .codex/ (recorded: a
-// project layer without disabledReason), so the baseline check decides.
-func TestProjectConfigNeedsBaseline(t *testing.T) {
-	for _, mismatch := range []bool{false, true} {
-		env := newTestEnvN(t, executor.WorkspaceGit, 2, "repo-trusted")
-		h := newHarnessEnv(t, env)
-		cfg := string(loadFixture(t, "config-trusted", h.vars).result(t, "config/read", 0))
-		if mismatch {
-			h.dirErr = errors.New(".codex/hooks.json is new")
-		}
-		h.start("")
-		p := h.f.next()
-		h.opening(p, cfg)
-		if mismatch {
-			p.waitEOF()
-			r := h.wait()
-			if r.err != nil || r.res.Outcome != executor.Failed || r.res.ErrorCode != CodeCodexDir || r.res.NeedsOwner != "" {
-				t.Fatalf("result %+v %v", r.res, r.err)
-			}
-		} else {
-			p.reply(p.expect("thread/start"), edit(t, string(h.basic.result(t, "thread/start", 0)), func(m map[string]any) {
-				obj(m, "sandbox")["writableRoots"] = []string{env.tmp, env.data + "/cache", env.data + "/objects/2",
-					env.gitDir + "/logs/refs/heads/ar/2", env.gitDir + "/refs/heads/ar/2", env.gitDir + "/worktrees/2"}
-			}))
-			p.reply(p.expect("turn/start"), string(h.basic.result(t, "turn/start", 0)))
-			finish(t, h, p)
-		}
-		if h.dirCalls != 1 {
-			t.Errorf("CheckCodexDir called %d times", h.dirCalls)
-		}
-	}
-}
-
-// Without a baseline check a loaded project configuration stops the run.
-func TestProjectConfigWithoutCheck(t *testing.T) {
-	h := newHarness(t, executor.WorkspaceGit)
-	h.e.CheckCodexDir = nil
+// A trusted repository loads the workspace's own .codex/ (recorded: a
+// project layer without disabledReason), as when the owner runs Codex
+// there; the profile keeps the AI from writing it, so the run starts.
+func TestProjectConfigLoaded(t *testing.T) {
+	env := newTestEnvN(t, executor.WorkspaceGit, 2, "repo-trusted")
+	h := newHarnessEnv(t, env)
+	cfg := string(loadFixture(t, "config-trusted", h.vars).result(t, "config/read", 0))
 	h.start("")
 	p := h.f.next()
-	h.opening(p, h.configResult()) // no project layer: cannot be ruled out
-	p.waitEOF()
-	if r := h.wait(); r.res.ErrorCode != CodeCodexDir {
-		t.Fatalf("result %+v", r.res)
-	}
+	h.opening(p, cfg)
+	p.reply(p.expect("thread/start"), edit(t, string(h.basic.result(t, "thread/start", 0)), func(m map[string]any) {
+		obj(m, "sandbox")["writableRoots"] = []string{env.tmp, env.data + "/cache"}
+	}))
+	p.reply(p.expect("turn/start"), string(h.basic.result(t, "turn/start", 0)))
+	finish(t, h, p)
 }
 
 // The thread's sandbox must be the one the profile gives.
@@ -213,7 +183,7 @@ func TestSandboxMismatchRefuses(t *testing.T) {
 
 // The recorded plain-folder session: untrusted .codex/ is not loaded, the
 // profile has no git entries.
-func TestPlainCopy(t *testing.T) {
+func TestPlainWorkspace(t *testing.T) {
 	h := newHarness(t, executor.WorkspacePlain)
 	cfg := string(loadFixture(t, "config-plain-untrusted", h.vars).result(t, "config/read", 0))
 	real := loadFixture(t, "real-plain", h.vars)
@@ -229,9 +199,6 @@ func TestPlainCopy(t *testing.T) {
 	r := h.wait()
 	if r.err != nil || r.res.Outcome != executor.Succeeded {
 		t.Fatalf("result %+v %v", r.res, r.err)
-	}
-	if h.dirCalls != 0 {
-		t.Errorf("CheckCodexDir called for an untrusted folder")
 	}
 	if o := strings.Join(p.overrides(), " "); strings.Contains(o, "refs/heads") || strings.Contains(o, "objects") {
 		t.Errorf("plain profile has git entries: %s", o)

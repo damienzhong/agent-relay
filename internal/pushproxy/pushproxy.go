@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"agentrelay/internal/policy"
@@ -42,6 +43,8 @@ const (
 	CodePushFailed     = "push_failed"           // git push failed before any ref was updated
 	CodePRFailed       = "pr_failed"             // pushed, but gh pr create failed
 	CodeError          = "error"                 // AgentRelay could not run a step
+	CodeDefaultBranch  = "default_branch"        // the workspace has the default branch checked out
+	CodeDetached       = "detached_head"         // the workspace is on no branch
 )
 
 // ErrNotGranted means the approval is not the current grant of a round
@@ -167,18 +170,30 @@ func (p *Proxy) execute(ctx context.Context, req Request, remote string, timeout
 		res.Code, res.Message = code, msg
 		return res
 	}
-	if err := c.MergeObjects(ctx); err != nil {
-		switch {
-		case errors.Is(err, worktree.ErrBranchGone):
-			return fail(CodeBranchGone, fmt.Sprintf("没有推送：任务分支 %s 不存在", c.Branch))
-		case errors.Is(err, worktree.ErrObjectsCorrupt):
-			return fail(CodeObjectsCorrupt, "没有推送：任务的提交对象没有通过校验，没有并入仓库")
-		case errors.Is(err, worktree.ErrUnsafePath):
-			return fail(CodeUnsafePath, "没有推送：任务分支或对象目录被换成了符号链接或符号引用")
-		case ctx.Err() != nil:
-			return fail(CodeTimeout, fmt.Sprintf("没有推送：校验任务对象超过 %d 秒，已中止", int(timeout.Seconds())))
+	// Only a branch other than the default one is pushed (design「代为推送和
+	// 开 PR」).
+	switch {
+	case c.Branch == "":
+		return fail(CodeDetached, "没有推送：工作区现在不在任何分支上（detached HEAD）")
+	case strings.EqualFold(c.Branch, req.DefaultBranch):
+		return fail(CodeDefaultBranch, fmt.Sprintf("没有推送：工作区当前是默认分支 %s，不代为推送默认分支", c.Branch))
+	}
+	// Tasks work in the workspace and have no object directory (task 23);
+	// the merge goes away with the rest of the copy code.
+	if c.ObjectDir != "" {
+		if err := c.MergeObjects(ctx); err != nil {
+			switch {
+			case errors.Is(err, worktree.ErrBranchGone):
+				return fail(CodeBranchGone, fmt.Sprintf("没有推送：任务分支 %s 不存在", c.Branch))
+			case errors.Is(err, worktree.ErrObjectsCorrupt):
+				return fail(CodeObjectsCorrupt, "没有推送：任务的提交对象没有通过校验，没有并入仓库")
+			case errors.Is(err, worktree.ErrUnsafePath):
+				return fail(CodeUnsafePath, "没有推送：任务分支或对象目录被换成了符号链接或符号引用")
+			case ctx.Err() != nil:
+				return fail(CodeTimeout, fmt.Sprintf("没有推送：校验任务对象超过 %d 秒，已中止", int(timeout.Seconds())))
+			}
+			return fail(CodeError, "没有推送：校验任务对象出错（"+redact(err.Error())+"）")
 		}
-		return fail(CodeError, "没有推送：校验任务对象出错（"+redact(err.Error())+"）")
 	}
 	remotes, err := remoteNames(ctx, c.Repo)
 	if err != nil {

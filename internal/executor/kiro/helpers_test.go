@@ -17,22 +17,22 @@ import (
 
 // tenv is a synthetic task in a temp directory: the owner's home, the
 // application data directory (with a space in its name) holding
-// KIRO_HOME, the copy, inbox and objects, a temp dir, a repository .git,
-// and a guard service whose Executable is the test binary.
+// KIRO_HOME and the inbox, a temp dir, the workspace (a repository .git for
+// git), and a guard service whose Executable is the test binary.
 type tenv struct {
-	t                                        *testing.T
-	root, home, appData, kiroHome, copy      string
-	inbox, objects, tmp, gitDir, ws, outside string
-	steering, skills, log                    string
-	srv                                      *guard.Server
-	exe                                      *Executor
-	req                                      executor.Request
-	kind                                     executor.WorkspaceKind
-	judge                                    *guardtest.Judge
-	mu                                       sync.Mutex
-	steps                                    []string
-	outputs                                  int
-	started                                  int
+	t                             *testing.T
+	root, home, appData, kiroHome string
+	inbox, tmp, ws, outside       string
+	steering, skills, log         string
+	srv                           *guard.Server
+	exe                           *Executor
+	req                           executor.Request
+	kind                          executor.WorkspaceKind
+	judge                         *guardtest.Judge
+	mu                            sync.Mutex
+	steps                         []string
+	outputs                       int
+	started                       int
 }
 
 func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
@@ -52,21 +52,13 @@ func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
 	e.steering = filepath.Join(root, "src", "steering")
 	e.skills = filepath.Join(root, "src", "skills")
 	e.log = filepath.Join(root, "fake.log")
-	if kind == executor.WorkspaceGit {
-		e.copy = filepath.Join(e.appData, "worktrees", "1")
-		e.objects = filepath.Join(e.appData, "objects", "1")
-		e.gitDir = filepath.Join(e.ws, ".git")
-	} else {
-		e.copy = filepath.Join(e.appData, "copies", "1", "files")
-	}
-	for _, d := range []string{e.home, e.kiroHome, e.copy, e.inbox, e.tmp, e.ws, e.outside, executor.CacheDir(e.appData)} {
+	for _, d := range []string{e.home, e.kiroHome, e.inbox, e.tmp, e.ws, e.outside, executor.CacheDir(e.appData)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if e.objects != "" {
-		os.MkdirAll(e.objects, 0o700)
-		os.MkdirAll(e.gitDir, 0o700)
+	if kind == executor.WorkspaceGit {
+		os.MkdirAll(filepath.Join(e.ws, ".git"), 0o700)
 	}
 	bin, err := os.Executable()
 	if err != nil {
@@ -84,13 +76,12 @@ func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
 	t.Cleanup(func() { e.srv.Close() })
 	e.exe = &Executor{
 		Bin: bin, KiroHome: e.kiroHome, Guard: e.srv,
-		RepoGitDir:  func(int64) (string, error) { return e.gitDir, nil },
 		SteeringDir: e.steering, SkillsDir: e.skills,
 	}
 	e.req = executor.Request{
-		Task: 1, Run: 7, CopyPath: e.copy, Kind: kind, Inbox: e.inbox,
+		Task: 1, Run: 7, Workspace: e.ws, Kind: kind, Inbox: e.inbox,
 		Prompt: "PROMPT-MARKER do the task",
-		Env:    executor.Env{Path: "/usr/bin:/bin", Home: e.home, User: "tester", TmpDir: e.tmp, DataDir: e.appData, ObjectDir: e.objects},
+		Env:    executor.Env{Path: "/usr/bin:/bin", Home: e.home, User: "tester", TmpDir: e.tmp, DataDir: e.appData},
 	}
 	pk := policy.WorkspaceGit
 	if kind == executor.WorkspacePlain {
@@ -99,7 +90,7 @@ func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
 	p, err := policy.New(policy.Env{
 		Home: e.home, AppDataDir: e.appData, TempDir: e.tmp, CacheDir: executor.CacheDir(e.appData),
 		WorkspaceKind: pk, Workspace: e.ws, DefaultBranch: "main",
-		Copy: e.copy, Inbox: e.inbox, Objects: e.objects,
+		Copy: e.ws, Inbox: e.inbox,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +102,7 @@ func newEnv(t *testing.T, kind executor.WorkspaceKind) *tenv {
 // vars are the fixture placeholders.
 func (e *tenv) vars() map[string]string {
 	return map[string]string{
-		"{{COPY}}": e.copy, "{{INBOX}}": e.inbox, "{{APPDATA}}": e.appData, "{{KIRO_HOME}}": e.kiroHome,
+		"{{COPY}}": e.ws, "{{INBOX}}": e.inbox, "{{APPDATA}}": e.appData, "{{KIRO_HOME}}": e.kiroHome,
 		"{{TMP}}": e.tmp, "{{SYSTMP}}": e.tmp, "{{OUTSIDE}}": e.outside,
 	}
 }

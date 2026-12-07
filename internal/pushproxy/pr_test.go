@@ -22,7 +22,7 @@ func TestPRWithoutGH(t *testing.T) {
 		res.Message != "已把 ar/1/fix-login 推到 origin 的同名分支，本机没有 gh，没有开 PR，在网页上开："+compare {
 		t.Fatalf("result = %+v", res)
 	}
-	if got := refs(t, f.bare)["refs/heads/"+f.in.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
 		t.Errorf("remote branch = %q", got)
 	}
 	if got := f.proxyRows(t); !slices.Equal(got, []string{"succeeded/" + compare}) {

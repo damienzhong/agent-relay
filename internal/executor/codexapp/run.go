@@ -3,7 +3,6 @@ package codexapp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,25 +58,14 @@ type run struct {
 
 // Run implements executor.Executor.
 func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
-	gitDir := ""
-	if req.Kind == executor.WorkspaceGit {
-		if e.GitDir == nil {
-			return executor.Result{}, errors.New("codexapp: GitDir is required for git tasks")
-		}
-		d, err := e.GitDir(req)
-		if err != nil {
-			return executor.Result{}, fmt.Errorf("codexapp: git dir: %w", err)
-		}
-		gitDir = d
-	}
-	l, err := newLayout(req, gitDir)
+	l, err := newLayout(req)
 	if err != nil {
 		return executor.Result{}, err
 	}
 	// cmd.Dir follows symbolic links, and Codex makes the process's working
 	// directory writable, so the copy must already be a real path.
-	if real, err := filepath.EvalSymlinks(l.copy); err != nil || real != l.copy {
-		return executor.Result{}, fmt.Errorf("codexapp: copy %s is missing or not a real path", l.copy)
+	if real, err := filepath.EvalSymlinks(l.workspace); err != nil || real != l.workspace {
+		return executor.Result{}, fmt.Errorf("codexapp: workspace %s is missing or not a real path", l.workspace)
 	}
 	// app-server reads a localImage itself, outside the sandbox: only the
 	// task's inbox may be named.
@@ -182,23 +170,6 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		return owner(executor.LoginExpired, CodeNotLoggedIn), nil
 	}
 
-	if check.ProjectLoaded {
-		var err error
-		if r.e.CheckCodexDir == nil {
-			err = errors.New("no baseline check configured")
-		} else {
-			err = r.e.CheckCodexDir(ctx, r.req)
-		}
-		if err != nil {
-			r.e.logf("codexapp: project .codex/ is loaded and differs from the baseline: %v", err)
-			r.closeProcess()
-			if ctx.Err() != nil {
-				return r.cancelledBeforeStart(), nil
-			}
-			return failed(CodeCodexDir), nil
-		}
-	}
-
 	if err := r.cb.OnStarted(r.g.Pid(), r.g.StartedAt()); err != nil {
 		r.closeProcess()
 		return executor.Result{}, err
@@ -293,7 +264,7 @@ func (r *run) open(ctx context.Context, bin string, mcp []string) (configCheck, 
 	if err := r.c.notify("initialized"); err != nil {
 		return configCheck{}, err
 	}
-	raw, err := r.c.call(ctx, "config/read", map[string]any{"includeLayers": true, "cwd": r.l.copy}, setupTimeout)
+	raw, err := r.c.call(ctx, "config/read", map[string]any{"includeLayers": true, "cwd": r.l.workspace}, setupTimeout)
 	if err != nil {
 		return configCheck{}, err
 	}
@@ -307,7 +278,7 @@ func (r *run) startThread(ctx context.Context) (string, error) {
 	resume := r.req.SessionID != ""
 	method := "thread/start"
 	params := map[string]any{
-		"cwd": r.l.copy, "approvalPolicy": "untrusted", "approvalsReviewer": "user",
+		"cwd": r.l.workspace, "approvalPolicy": "untrusted", "approvalsReviewer": "user",
 		"developerInstructions": executor.FileReturnInstructions,
 	}
 	if resume {

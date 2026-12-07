@@ -4,21 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-
-	"agentrelay/internal/worktree"
 )
 
-func TestNewTaskRecordsWorkspaceSourceAndBranch(t *testing.T) {
+func TestNewTaskRecordsWorkspaceAndSource(t *testing.T) {
 	e := newEnv(t)
-	in := e.submit(t, MessageInput{BindingID: larkKiro, Slug: "fix-login"})
+	in := e.submit(t, MessageInput{BindingID: larkKiro})
 	if !in.NewTask || in.Number != 1 || in.Result != ResultCreated || in.RoundState != RoundAccepted || in.RunID == 0 {
 		t.Fatalf("%+v", in)
 	}
-	if want := worktree.BranchName(1, "fix-login"); in.Branch != want {
-		t.Fatalf("branch %q, want %q", in.Branch, want)
-	}
-	row := e.str(t, `SELECT workspace_id || '/' || source || '/' || executor || '/' || branch FROM task WHERE id=?`, in.TaskID)
-	if row != fmt.Sprintf("%d/message/kiro/%s", wsGit, in.Branch) {
+	// No task branch: the task works on the workspace's checked-out branch.
+	row := e.str(t, `SELECT workspace_id || '/' || source || '/' || executor || '/' || COALESCE(branch, '-') FROM task WHERE id=?`, in.TaskID)
+	if row != fmt.Sprintf("%d/message/kiro/-", wsGit) {
 		t.Fatalf("task row %s", row)
 	}
 	if s := e.str(t, `SELECT state || '/' || kind FROM run WHERE id=?`, in.RunID); s != "pending/start" {
@@ -27,12 +23,12 @@ func TestNewTaskRecordsWorkspaceSourceAndBranch(t *testing.T) {
 	if n := e.count(t, `SELECT current_task_id FROM chat_state WHERE binding_id=?`, larkKiro); int64(n) != in.TaskID {
 		t.Fatalf("current task %d", n)
 	}
-	// A plain workspace gets no branch.
+	// Nor does a plain workspace.
 	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, wsPlain); err != nil {
 		t.Fatal(err)
 	}
-	plain := e.submit(t, MessageInput{BindingID: larkKiro, Slug: "notes"})
-	if !plain.NewTask || plain.Branch != "" || plain.WorkspaceID != wsPlain {
+	plain := e.submit(t, MessageInput{BindingID: larkKiro})
+	if !plain.NewTask || plain.WorkspaceID != wsPlain {
 		t.Fatalf("plain task %+v", plain)
 	}
 	if n := e.count(t, `SELECT COUNT(*) FROM task WHERE id=? AND branch IS NULL AND base_commit IS NULL`, plain.TaskID); n != 1 {
@@ -69,7 +65,7 @@ func TestDuplicateMessageCreatesOneTask(t *testing.T) {
 	results := make([]Intake, 10)
 	errs := parallel(10, func(i int) error {
 		var err error
-		results[i], err = e.s.Submit(e.ctx, MessageInput{DedupKey: key, BindingID: larkKiro, Prompt: "p", Slug: "x"})
+		results[i], err = e.s.Submit(e.ctx, MessageInput{DedupKey: key, BindingID: larkKiro, Prompt: "p"})
 		return err
 	})
 	dups := 0
@@ -78,7 +74,7 @@ func TestDuplicateMessageCreatesOneTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := results[i]
-		if r.TaskID != results[0].TaskID || r.RoundID != results[0].RoundID || r.Branch != results[0].Branch {
+		if r.TaskID != results[0].TaskID || r.RoundID != results[0].RoundID {
 			t.Fatalf("different outcome: %+v vs %+v", r, results[0])
 		}
 		if r.Duplicate {
@@ -107,43 +103,35 @@ func TestDuplicateMessageCreatesOneTask(t *testing.T) {
 	}
 }
 
-// Guard: 50 concurrent new tasks get consecutive numbers and unique branches.
-func TestConcurrentNewTasksNumbersAndBranches(t *testing.T) {
+// Guard: 50 concurrent new tasks get consecutive numbers.
+func TestConcurrentNewTasksNumbers(t *testing.T) {
 	e := newEnv(t)
 	const n = 50
 	results := make([]Intake, n)
-	slugs := make([]string, n)
 	errs := parallel(n, func(i int) error {
-		if i%2 == 1 {
-			slugs[i] = "fix-login"
-		}
 		var err error
 		results[i], err = e.s.Submit(e.ctx, MessageInput{DedupKey: fmt.Sprintf("im:synthetic:concurrent-%d", i),
-			BindingID: larkKiro, ForceNew: true, Prompt: "p", Slug: slugs[i]})
+			BindingID: larkKiro, ForceNew: true, Prompt: "p"})
 		return err
 	})
 	numbers := map[int64]bool{}
-	branches := map[string]bool{}
 	for i, err := range errs {
 		if err != nil {
 			t.Fatalf("task %d: %v", i, err)
 		}
 		r := results[i]
-		if numbers[r.Number] || branches[r.Branch] {
-			t.Fatalf("duplicate number or branch: %+v", r)
+		if numbers[r.Number] {
+			t.Fatalf("duplicate number: %+v", r)
 		}
-		numbers[r.Number], branches[r.Branch] = true, true
-		if want := worktree.BranchName(int(r.Number), slugs[i]); r.Branch != want {
-			t.Fatalf("branch %s, want %s", r.Branch, want)
-		}
+		numbers[r.Number] = true
 	}
 	for k := int64(1); k <= n; k++ {
 		if !numbers[k] {
 			t.Fatalf("number %d missing", k)
 		}
 	}
-	if c := e.count(t, `SELECT COUNT(DISTINCT branch) FROM task`); c != n {
-		t.Fatalf("distinct branches=%d", c)
+	if c := e.count(t, `SELECT COUNT(*) FROM task WHERE branch IS NULL`); c != n {
+		t.Fatalf("%d of %d tasks without a branch", c, n)
 	}
 }
 

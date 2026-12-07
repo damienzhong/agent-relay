@@ -54,16 +54,14 @@ func TestEnvHasOnlyListedVariables(t *testing.T) {
 
 	data := t.TempDir()
 	base := Env{
-		Path:      "/usr/bin:/bin",
-		Home:      filepath.Join(data, "home"),
-		User:      "synthetic",
-		TmpDir:    filepath.Join(data, "tmp"),
-		DataDir:   data,
-		ObjectDir: filepath.Join(data, "objects", "7"),
+		Path:    "/usr/bin:/bin",
+		Home:    filepath.Join(data, "home"),
+		User:    "synthetic",
+		TmpDir:  filepath.Join(data, "tmp"),
+		DataDir: data,
 	}
 	git := Request{Task: 7, Run: 42, Kind: WorkspaceGit, Env: base}
 	plain := Request{Task: 8, Run: 43, Kind: WorkspacePlain, Env: base}
-	plain.Env.ObjectDir = ""
 	shared := []string{"CARGO_HOME", "GIT_CONFIG_GLOBAL", "GOCACHE", "GOMODCACHE", "HOME", "LANG", "PATH",
 		"PIP_CACHE_DIR", "TMPDIR", "USER", "YARN_CACHE_FOLDER", "npm_config_cache"}
 	sock := filepath.Join(data, "guard.sock")
@@ -73,10 +71,10 @@ func TestEnvHasOnlyListedVariables(t *testing.T) {
 		extra []string
 	}{
 		{"kiro git", git.KiroEnv(filepath.Join(data, "kiro"), sock),
-			[]string{"AGENTRELAY_RUN", "AGENTRELAY_SOCKET", "AGENTRELAY_TASK", "GIT_OBJECT_DIRECTORY", "KIRO_HOME"}},
+			[]string{"AGENTRELAY_RUN", "AGENTRELAY_SOCKET", "AGENTRELAY_TASK", "KIRO_HOME"}},
 		{"kiro plain", plain.KiroEnv(filepath.Join(data, "kiro"), sock),
 			[]string{"AGENTRELAY_RUN", "AGENTRELAY_SOCKET", "AGENTRELAY_TASK", "KIRO_HOME"}},
-		{"codex git", git.CodexEnv(filepath.Join(base.Home, ".codex")), []string{"CODEX_HOME", "GIT_OBJECT_DIRECTORY"}},
+		{"codex git", git.CodexEnv(filepath.Join(base.Home, ".codex")), []string{"CODEX_HOME"}},
 		{"codex plain", plain.CodexEnv(filepath.Join(base.Home, ".codex")), []string{"CODEX_HOME"}},
 	} {
 		got := childEnv(t, c.env)
@@ -97,7 +95,7 @@ func TestEnvHasOnlyListedVariables(t *testing.T) {
 	}
 	kiro := childEnv(t, git.KiroEnv("/k", sock))
 	if kiro["AGENTRELAY_TASK"] != "7" || kiro["AGENTRELAY_RUN"] != "42" || kiro["AGENTRELAY_SOCKET"] != sock ||
-		kiro["KIRO_HOME"] != "/k" || kiro["GIT_OBJECT_DIRECTORY"] != base.ObjectDir || kiro["PATH"] != base.Path {
+		kiro["KIRO_HOME"] != "/k" || kiro["PATH"] != base.Path {
 		t.Errorf("kiro values = %v", kiro)
 	}
 }

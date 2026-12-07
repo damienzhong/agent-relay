@@ -8,7 +8,7 @@ import "testing"
 // it again; /ws clears the mark (the owner chose a workspace).
 func TestWorkspaceMovedOnce(t *testing.T) {
 	e := newEnv(t)
-	first := e.submit(t, MessageInput{BindingID: larkKiro, Slug: "x"})
+	first := e.submit(t, MessageInput{BindingID: larkKiro})
 	if first.WorkspaceMoved || first.WorkspaceID != wsGit {
 		t.Fatalf("first %+v", first)
 	}

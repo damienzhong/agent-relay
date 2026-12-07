@@ -46,8 +46,7 @@ func TestUseThenTwoRoundsLeavesOriginalUntouched(t *testing.T) {
 	if n := f.count(`SELECT COUNT(*) FROM audit_event WHERE event_type='session_imported' AND task_number=1 AND target='resume'`); n != 1 {
 		t.Fatalf("session_imported audit rows: %d", n)
 	}
-	copyPath := filepath.Join(f.app, "copies", "1", "files")
-	copied := filepath.Join(f.app, "kiro-home", "sessions", HashDir(copyPath), sessA)
+	copied := filepath.Join(f.app, "kiro-home", "sessions", HashDir(f.notes), sessA)
 	if snap := snapshot(t, copied); snap[messagesFile] == "" || snap[sessionFile] == "" {
 		t.Fatalf("copy at %s: %v", copied, snap)
 	}
@@ -63,10 +62,10 @@ func TestUseThenTwoRoundsLeavesOriginalUntouched(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("%d runs", len(reqs))
 	}
-	if reqs[0].SessionID != sessA || reqs[1].SessionID != sessA || reqs[0].CopyPath != copyPath {
+	if reqs[0].SessionID != sessA || reqs[1].SessionID != sessA || reqs[0].Workspace != f.notes {
 		t.Fatalf("runs: %+v / %+v", reqs[0], reqs[1])
 	}
-	want := "你现在在副本 " + copyPath + " 里工作，不要改原来的目录\n\n接着做：再加一个忘记密码的链接"
+	want := "接着做：再加一个忘记密码的链接"
 	if reqs[0].Prompt != want {
 		t.Fatalf("first prompt %q", reqs[0].Prompt)
 	}
@@ -201,8 +200,7 @@ func TestSecondImportStartsOverWithLastTurns(t *testing.T) {
 		t.Fatalf("runs %+v", reqs)
 	}
 	p := reqs[0].Prompt
-	for _, want := range []string{"你现在在副本 " + filepath.Join(f.app, "copies", "2", "files") + " 里工作，不要改原来的目录",
-		"原会话没法直接续上", "【主人】第二问\n【助手】第二答", "【主人】第三问\n【助手】第三答", "【主人】第四问\n【助手】第四答"} {
+	for _, want := range []string{"原会话没法直接续上", "【主人】第二问\n【助手】第二答", "【主人】第三问\n【助手】第三答", "【主人】第四问\n【助手】第四答"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, p)
 		}
@@ -287,15 +285,19 @@ func TestCodexListUseAndForkCleanup(t *testing.T) {
 	r := f.lastRound()
 	f.waitDone(r)
 	reqs := f.codexEx.requests()
-	if len(reqs) != 1 || reqs[0].SessionID != "fork-1" || !strings.HasPrefix(reqs[0].Prompt, "你现在在副本 ") {
+	if len(reqs) != 1 || reqs[0].SessionID != "fork-1" || reqs[0].Prompt != "接着重构" {
 		t.Fatalf("runs %+v", reqs)
 	}
 
-	if err := f.svc.CopyCleaned(f.ctx, tk.ID); err != nil {
+	if err := f.svc.TaskCleaned(f.ctx, tk.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(f.codex.deleted, []string{"fork-2", "fork-1"}) {
 		t.Fatalf("deleted %v", f.codex.deleted)
+	}
+	// The next daily cleanup finds nothing left of it.
+	if err := f.svc.TaskCleaned(f.ctx, tk.ID); err != nil || len(f.codex.deleted) != 2 {
+		t.Fatalf("second cleanup: %v %v", err, f.codex.deleted)
 	}
 
 	// A fork that fails: the task starts a new thread with the last turns.
@@ -310,7 +312,7 @@ func TestCodexListUseAndForkCleanup(t *testing.T) {
 	if last.SessionID != "" || !strings.Contains(last.Prompt, "【主人】整理草稿\n【助手】整理好了") {
 		t.Fatalf("run after a failed fork: %+v", last)
 	}
-	if err := f.svc.CopyCleaned(f.ctx, 2); err != nil || len(f.codex.deleted) != 2 {
+	if err := f.svc.TaskCleaned(f.ctx, 2); err != nil || len(f.codex.deleted) != 2 {
 		t.Fatalf("cleanup of a task without a fork: %v %v", err, f.codex.deleted)
 	}
 }

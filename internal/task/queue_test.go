@@ -122,12 +122,12 @@ func TestTwoChatsSwitchWorkspaceIndependently(t *testing.T) {
 	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: dingCodex}, wsPlain); err != nil {
 		t.Fatal(err)
 	}
-	lark := e.submit(t, MessageInput{BindingID: larkKiro, Prompt: "p", Slug: "x"})
-	ding := e.submit(t, MessageInput{BindingID: dingCodex, Prompt: "p", Slug: "x"})
-	if !lark.NewTask || lark.WorkspaceID != wsGit2 || lark.Branch == "" {
+	lark := e.submit(t, MessageInput{BindingID: larkKiro, Prompt: "p"})
+	ding := e.submit(t, MessageInput{BindingID: dingCodex, Prompt: "p"})
+	if !lark.NewTask || lark.WorkspaceID != wsGit2 {
 		t.Fatalf("lark %+v", lark)
 	}
-	if !ding.NewTask || ding.WorkspaceID != wsPlain || ding.Branch != "" {
+	if !ding.NewTask || ding.WorkspaceID != wsPlain {
 		t.Fatalf("dingtalk %+v", ding)
 	}
 	if n := e.count(t, `SELECT workspace_id FROM task WHERE id=?`, oldLark.TaskID); int64(n) != wsGit {

@@ -69,13 +69,13 @@ func TestAgentConfig(t *testing.T) {
 	if read == nil || read.Effect != "deny" {
 		t.Fatalf("app data read rule %+v", read)
 	}
-	for _, p := range []string{e.copy, e.inbox, e.objects, executor.CacheDir(e.appData), executor.GitConfigPath(e.appData)} {
+	for _, p := range []string{e.inbox, executor.CacheDir(e.appData), executor.GitConfigPath(e.appData)} {
 		if !contains(read.Exclude, p) {
 			t.Fatalf("app data read rule does not exclude %s: %v", p, read.Exclude)
 		}
 	}
 	write := ruleFor(a, "fs_write", e.appData)
-	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, e.copy) {
+	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, executor.CacheDir(e.appData)) {
 		t.Fatalf("app data write rule %+v", write)
 	}
 	if r := ruleFor(a, "fs_write", e.inbox); r == nil || r.Effect != "deny" {
@@ -85,8 +85,7 @@ func TestAgentConfig(t *testing.T) {
 	if all == nil || all.Effect != "deny" {
 		t.Fatalf("/** rule %+v", all)
 	}
-	wantWritable := []string{e.copy, e.objects, e.tmp, executor.CacheDir(e.appData),
-		filepath.Join(e.gitDir, "refs/heads/ar/1"), filepath.Join(e.gitDir, "logs/refs/heads/ar/1"), filepath.Join(e.gitDir, "worktrees/1")}
+	wantWritable := []string{e.ws, e.tmp, executor.CacheDir(e.appData)}
 	for _, p := range wantWritable {
 		if !contains(all.Exclude, p) || !contains(all.Exclude, p+"/**") {
 			t.Fatalf("/** rule does not exclude %s: %v", p, all.Exclude)
@@ -95,8 +94,8 @@ func TestAgentConfig(t *testing.T) {
 	if len(all.Exclude) != 2*len(wantWritable) {
 		t.Fatalf("/** rule excludes more than the writable range: %v", all.Exclude)
 	}
-	if r := ruleFor(a, "fs_write", filepath.Join(e.copy, ".kiro")); r == nil || r.Effect != "deny" {
-		t.Fatalf("copy .kiro rule %+v", r)
+	if r := ruleFor(a, "fs_write", filepath.Join(e.ws, ".kiro")); r == nil || r.Effect != "deny" {
+		t.Fatalf("workspace .kiro rule %+v", r)
 	}
 	for file, want := range map[string]string{
 		SandboxFile(e.kiroHome): `{"enabled":true,"fsMode":"allow","networkAccess":"DEFAULT_ALLOWED"}`,
@@ -115,7 +114,8 @@ func TestAgentConfig(t *testing.T) {
 	}
 }
 
-// A plain copy has no git parts in its writable range.
+// A plain workspace has the same writable range: the workspace, $TMPDIR
+// and the cache.
 func TestAgentConfigPlain(t *testing.T) {
 	e := newEnv(t, executor.WorkspacePlain)
 	e.script(fakeScript{Stream: "stream-success.jsonl"})
@@ -123,7 +123,7 @@ func TestAgentConfigPlain(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	all := ruleFor(readAgent(t, e), "fs_write", "/**")
-	want := trees(e.copy, e.tmp, executor.CacheDir(e.appData))
+	want := trees(e.ws, e.tmp, executor.CacheDir(e.appData))
 	if all == nil || !reflect.DeepEqual(all.Exclude, want) {
 		t.Fatalf("/** excludes %v; want %v", all.Exclude, want)
 	}

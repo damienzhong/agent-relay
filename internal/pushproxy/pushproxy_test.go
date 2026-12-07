@@ -54,7 +54,7 @@ func TestPushOnlyTaskBranch(t *testing.T) {
 	before := refs(t, f.bare)
 
 	res := f.run(t, f.request(d.ProxyKind, d.Remote))
-	branch := f.in.Branch
+	branch := f.copy.Branch
 	if !res.OK || !res.Pushed || res.Code != "" || res.Remote != "origin" || res.Branch != branch ||
 		res.Message != "已把 "+branch+" 推到 origin 的同名分支" {
 		t.Fatalf("result = %+v", res)
@@ -174,7 +174,7 @@ func TestRemoteNotConfigured(t *testing.T) {
 	if got := f.audits(t); !slices.Equal(got, []string{fmt.Sprintf("push upstream ar/%d/failed", f.in.Number)}) {
 		t.Errorf("audit = %q", got)
 	}
-	cmd := f.copy.Repo.Command(f.ctx, true, nil, pushArgs("upstream", f.in.Branch)...)
+	cmd := f.copy.Repo.Command(f.ctx, true, nil, pushArgs("upstream", f.copy.Branch)...)
 	if out, err := cmd.CombinedOutput(); err != nil || len(refs(t, trap)) == 0 {
 		t.Fatalf("control: the same push without the check did not reach %s: %v\n%s", trap, err, out)
 	}
@@ -256,7 +256,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 		done <- outcome{res, err}
 	}()
 	waitFor(t, filepath.Join(f.wrap, "pushed"))
-	if got := refs(t, f.bare)["refs/heads/"+f.in.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
 		t.Fatalf("control: the push did not reach the remote (%q)", got)
 	}
 
@@ -318,7 +318,7 @@ func TestRestartDoesNotPushAgain(t *testing.T) {
 	if _, err := replay.Run(f.ctx, req); !errors.Is(err, ErrNotGranted) {
 		t.Errorf("push with the pre-restart approval: %v, want ErrNotGranted", err)
 	}
-	if got := refs(t, f.bare)["refs/heads/"+f.in.Branch]; got != f.aiTip {
+	if got := refs(t, f.bare)["refs/heads/"+f.copy.Branch]; got != f.aiTip {
 		t.Errorf("remote branch moved to %s with the pre-restart approval", got)
 	}
 	if r, err := s.RequestApproval(f.ctx, task.ApprovalInput{RunID: rec.Runs[0], RuleID: policy.RulePush, Summary: "git push", Proxied: true}); err != nil || r.Granted || r.ApprovalID == 0 {
@@ -347,10 +347,10 @@ func TestObjectsVerifiedBeforePush(t *testing.T) {
 		t.Error("the AI's commit was not merged into the shared store")
 	}
 	git(t, f.bare, "fsck", "--full", "--strict", "--no-progress")
-	if got := git(t, f.bare, "rev-parse", "refs/heads/"+f.in.Branch); got != f.aiTip {
+	if got := git(t, f.bare, "rev-parse", "refs/heads/"+f.copy.Branch); got != f.aiTip {
 		t.Errorf("remote branch = %s, want %s", got, f.aiTip)
 	}
-	if got := git(t, f.bare, "show", f.in.Branch+":login.txt"); got != "fixed" {
+	if got := git(t, f.bare, "show", f.copy.Branch+":login.txt"); got != "fixed" {
 		t.Errorf("remote login.txt = %q", got)
 	}
 }

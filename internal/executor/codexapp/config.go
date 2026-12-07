@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"agentrelay/internal/executor"
@@ -60,27 +59,22 @@ type Entry struct {
 
 // layout is what one run's permission profile is built from.
 type layout struct {
-	kind    executor.WorkspaceKind
-	task    int64
-	copy    string
-	inbox   string
-	home    string
-	dataDir string
-	tmp     string
-	objects string // git only
-	gitDir  string // git only: the repository's .git
+	kind      executor.WorkspaceKind
+	task      int64
+	workspace string // the task's own workspace, the process's working directory
+	inbox     string
+	home      string
+	dataDir   string
+	tmp       string
 }
 
-func newLayout(req executor.Request, gitDir string) (layout, error) {
+func newLayout(req executor.Request) (layout, error) {
 	l := layout{
-		kind: req.Kind, task: req.Task, copy: req.CopyPath, inbox: req.Inbox,
+		kind: req.Kind, task: req.Task, workspace: req.Workspace, inbox: req.Inbox,
 		home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir,
 	}
-	need := map[string]string{"CopyPath": l.copy, "Env.Home": l.home, "Env.DataDir": l.dataDir}
-	if l.kind == executor.WorkspaceGit {
-		l.objects, l.gitDir = req.Env.ObjectDir, gitDir
-		need["Env.ObjectDir"], need["GitDir"] = l.objects, l.gitDir
-	} else if l.kind != executor.WorkspacePlain {
+	need := map[string]string{"Workspace": l.workspace, "Env.Home": l.home, "Env.DataDir": l.dataDir}
+	if l.kind != executor.WorkspaceGit && l.kind != executor.WorkspacePlain {
 		return layout{}, fmt.Errorf("codexapp: workspace kind %q", l.kind)
 	}
 	for name, p := range need {
@@ -113,8 +107,8 @@ func (l layout) entries() []Entry {
 	}
 	e = append(e,
 		Entry{l.dataDir, Deny},
-		Entry{l.copy, Write},
-		Entry{filepath.Join(l.copy, ".codex"), Read},
+		Entry{l.workspace, Write},
+		Entry{filepath.Join(l.workspace, ".codex"), Read},
 	)
 	if l.inbox != "" {
 		e = append(e, Entry{l.inbox, Read})
@@ -125,15 +119,6 @@ func (l layout) entries() []Entry {
 	)
 	if l.tmp != "" {
 		e = append(e, Entry{l.tmp, Write})
-	}
-	if l.kind == executor.WorkspaceGit {
-		n := strconv.FormatInt(l.task, 10)
-		e = append(e,
-			Entry{l.objects, Write},
-			Entry{filepath.Join(l.gitDir, "refs", "heads", "ar", n), Write},
-			Entry{filepath.Join(l.gitDir, "logs", "refs", "heads", "ar", n), Write},
-			Entry{filepath.Join(l.gitDir, "worktrees", n), Write},
-		)
 	}
 	return e
 }
@@ -168,7 +153,7 @@ func within(path, dir string) bool {
 func (l layout) writableRoots() []string {
 	var roots []string
 	for _, e := range l.entries() {
-		if e.Access == Write && e.Path != l.copy {
+		if e.Access == Write && e.Path != l.workspace {
 			roots = append(roots, e.Path)
 		}
 	}
@@ -242,9 +227,6 @@ type configCheck struct {
 	// MCP are all MCP server names in the effective configuration;
 	// Enabled are the ones not turned off.
 	MCP, Enabled []string
-	// ProjectLoaded: a project layer (.codex/ in the copy or above it) is
-	// loaded, or config/read shows none, which cannot rule out one.
-	ProjectLoaded bool
 }
 
 type configRead struct {
@@ -340,17 +322,6 @@ func checkConfig(raw json.RawMessage, entries []Entry) (configCheck, error) {
 	sort.Strings(c.MCP)
 	sort.Strings(c.Enabled)
 
-	projects, disabled := 0, 0
-	for _, l := range cr.Layers {
-		if l.Name.Type != "project" {
-			continue
-		}
-		projects++
-		if l.DisabledReason != nil && *l.DisabledReason != "" {
-			disabled++
-		}
-	}
-	c.ProjectLoaded = projects == 0 || disabled < projects
 	sort.Strings(c.Mismatches)
 	return c, nil
 }
@@ -412,7 +383,7 @@ func checkSandbox(ts threadStarted, l layout) []string {
 	if ts.ActivePermissionProfile == nil || ts.ActivePermissionProfile.ID != ProfileName {
 		bad = append(bad, "activePermissionProfile")
 	}
-	if ts.Cwd != l.copy {
+	if ts.Cwd != l.workspace {
 		bad = append(bad, "cwd")
 	}
 	return bad

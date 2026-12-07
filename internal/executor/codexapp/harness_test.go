@@ -93,8 +93,6 @@ type harness struct {
 	unjudged []executor.ActionRequest
 	judge    func(context.Context, executor.ActionRequest) executor.Judgement
 	startErr error
-	dirErr   error // returned by CheckCodexDir
-	dirCalls int
 
 	cancel context.CancelFunc
 	done   chan runResult
@@ -116,12 +114,6 @@ func newHarnessEnv(t *testing.T, env *testEnv) *harness {
 		h.mu.Lock()
 		h.unjudged = append(h.unjudged, a)
 		h.mu.Unlock()
-	}
-	h.e.CheckCodexDir = func(_ context.Context, req executor.Request) error {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.dirCalls++
-		return h.dirErr
 	}
 	h.basic = loadFixture(t, "turn-basic", h.vars)
 	if env.kind == executor.WorkspaceGit && env.task == 1 {
@@ -201,7 +193,7 @@ func (h *harness) opening(p *fakeProc, config string) {
 		IncludeLayers bool   `json:"includeLayers"`
 	}
 	json.Unmarshal(cr.Params, &params)
-	if params.Cwd != h.env.copy || !params.IncludeLayers {
+	if params.Cwd != h.env.workspace || !params.IncludeLayers {
 		h.t.Errorf("config/read params %s", cr.Params)
 	}
 	p.reply(cr, config)

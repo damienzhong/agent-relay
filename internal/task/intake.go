@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-
-	"agentrelay/internal/worktree"
 )
 
 // Workspace kinds.
@@ -26,7 +24,6 @@ type MessageInput struct {
 	BindingID   int64
 	Prompt      string
 	Attachments string // attachment references, stored on the round as is
-	Slug        string // branch summary (worktree.Slug); used for git workspaces only
 	// TaskID continues this task (quoted card or "#n") and makes it the
 	// current task. 0 routes by chat state.
 	TaskID int64
@@ -42,7 +39,6 @@ type Intake struct {
 	Result      string
 	TaskID      int64
 	Number      int64
-	Branch      string // empty for plain workspaces
 	WorkspaceID int64
 	NewTask     bool
 	RoundID     int64
@@ -143,7 +139,7 @@ func newTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, 
 		}
 	}
 	out, err := createTask(ctx, tx, taskSpec{bindingID: in.BindingID, ws: ws, exec: exec, configVersion: cfgVersion,
-		source: sourceMessage, slug: in.Slug, eventID: eventID, prompt: in.Prompt, attachments: in.Attachments, withRound: true}, now)
+		source: sourceMessage, eventID: eventID, prompt: in.Prompt, attachments: in.Attachments, withRound: true}, now)
 	out.Result = ResultCreated
 	return out, nil, err
 }
@@ -157,7 +153,7 @@ func followUpTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput,
 	if err != nil {
 		return Intake{}, nil, err
 	}
-	out := Intake{TaskID: t.id, Number: t.number, Branch: t.branch, WorkspaceID: t.workspaceID}
+	out := Intake{TaskID: t.id, Number: t.number, WorkspaceID: t.workspaceID}
 	if t.workspaceRemoved {
 		out.Result = ResultRejected
 		return out, ErrWorkspaceRemoved, nil
@@ -192,7 +188,6 @@ type taskSpec struct {
 	exec          Executor
 	configVersion int64
 	source        string
-	slug          string
 	sessionID     string
 	eventID       int64
 	prompt        string
@@ -209,8 +204,8 @@ func consumeNewTaskFlag(ctx context.Context, tx *sql.Tx, bindingID, now int64) e
 }
 
 // createTask allocates the next number in the same transaction as the task
-// insert, gives git workspaces their branch from worktree.BranchName, and
-// makes the task the chat's current task.
+// insert and makes the task the chat's current task. Tasks have no branch
+// of their own: they work on the workspace's checked-out branch.
 func createTask(ctx context.Context, tx *sql.Tx, spec taskSpec, now int64) (Intake, error) {
 	var channel string
 	var bindingVersion int64
@@ -223,20 +218,16 @@ func createTask(ctx context.Context, tx *sql.Tx, spec taskSpec, now int64) (Inta
 		RETURNING next_number - 1`).Scan(&number); err != nil {
 		return Intake{}, err
 	}
-	var branch sql.NullString
-	if spec.ws.kind == KindGit {
-		branch = sql.NullString{String: worktree.BranchName(int(number), spec.slug), Valid: true}
-	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO task (number, channel, binding_id, binding_version, executor,
-		executor_config_version, workspace_id, source, branch, session_id, last_activity_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
+		executor_config_version, workspace_id, source, session_id, last_activity_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
 		number, channel, spec.bindingID, bindingVersion, string(spec.exec), spec.configVersion, spec.ws.id, spec.source,
-		branch, spec.sessionID, now, now)
+		spec.sessionID, now, now)
 	if err != nil {
 		return Intake{}, err
 	}
 	taskID, _ := res.LastInsertId()
-	out := Intake{TaskID: taskID, Number: number, Branch: branch.String, WorkspaceID: spec.ws.id, NewTask: true}
+	out := Intake{TaskID: taskID, Number: number, WorkspaceID: spec.ws.id, NewTask: true}
 	if spec.withRound {
 		res, err := tx.ExecContext(ctx, `INSERT INTO round (task_id, kind, inbound_event_id, prompt, attachments, state, created_at)
 			VALUES (?, 'initial', NULLIF(?, 0), ?, ?, 'accepted', ?)`, taskID, spec.eventID, spec.prompt, spec.attachments, now)
@@ -265,7 +256,6 @@ func duplicateIntake(ctx context.Context, tx *sql.Tx, ev event) (Intake, error) 
 			Scan(&out.Number, &branch, &out.WorkspaceID); err != nil {
 			return Intake{}, err
 		}
-		out.Branch = branch.String
 	}
 	return out, nil
 }

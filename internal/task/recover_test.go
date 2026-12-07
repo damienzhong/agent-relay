@@ -160,7 +160,7 @@ func TestRecoverProxyActionUnknown(t *testing.T) {
 	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton}); err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPush, Remote: "origin", Branch: in.Branch})
+	proxy, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPush, Remote: "origin", Branch: "feature"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestRecoverProxyActionUnknown(t *testing.T) {
 	if err := e.s.FinishProxy(e.ctx, proxy, true, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("late result for an unknown push: %v", err)
 	}
-	if _, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPush, Remote: "origin", Branch: in.Branch}); !errors.Is(err, ErrConflict) {
+	if _, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPush, Remote: "origin", Branch: "feature"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("push again with the pre-restart approval: %v", err)
 	}
 	if n := e.count(t, `SELECT COUNT(*) FROM proxy_action`); n != 1 {
@@ -195,13 +195,13 @@ func TestProxyActionLifecycle(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Codex)
 	id := e.askNew(t, in.RunID)
-	if _, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPR, Remote: "origin", Branch: in.Branch}); !errors.Is(err, ErrConflict) {
+	if _, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPR, Remote: "origin", Branch: "feature"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("proxy before approval: %v", err)
 	}
 	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceReply}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPR, Remote: "origin", Branch: in.Branch})
+	p, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: id, Kind: ProxyPR, Remote: "origin", Branch: "feature"})
 	if err != nil {
 		t.Fatal(err)
 	}

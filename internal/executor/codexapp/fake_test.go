@@ -323,14 +323,13 @@ type testEnv struct {
 	kind      executor.WorkspaceKind
 	task      int64
 	root      string
-	copy      string
+	workspace string // the task's workspace; for git the repository root
 	data      string
 	gitDir    string
 	tmp       string
 	home      string
 	codexHome string
 	inbox     string
-	objects   string
 }
 
 func newTestEnv(t *testing.T, kind executor.WorkspaceKind) *testEnv {
@@ -349,13 +348,12 @@ func newTestEnvN(t *testing.T, kind executor.WorkspaceKind, task int64, repo str
 		home: filepath.Join(root, "home"), codexHome: filepath.Join(root, "home", ".codex")}
 	e.inbox = filepath.Join(e.data, "inbox", n)
 	if kind == executor.WorkspaceGit {
-		e.copy = filepath.Join(e.data, "worktrees", n)
-		e.gitDir = filepath.Join(root, repo, ".git")
-		e.objects = filepath.Join(e.data, "objects", n)
+		e.workspace = filepath.Join(root, repo)
+		e.gitDir = filepath.Join(e.workspace, ".git")
 	} else {
-		e.copy = filepath.Join(e.data, "copies", n, "files")
+		e.workspace = filepath.Join(root, "folder")
 	}
-	for _, d := range []string{e.copy, e.tmp, e.home, e.codexHome, e.inbox, e.objects, e.gitDir, executor.CacheDir(e.data)} {
+	for _, d := range []string{e.workspace, e.tmp, e.home, e.codexHome, e.inbox, e.gitDir, executor.CacheDir(e.data)} {
 		if d != "" {
 			if err := os.MkdirAll(d, 0o700); err != nil {
 				t.Fatal(err)
@@ -366,28 +364,27 @@ func newTestEnvN(t *testing.T, kind executor.WorkspaceKind, task int64, repo str
 }
 
 func (e *testEnv) vars() map[string]string {
-	return map[string]string{"ROOT": e.root, "COPY": e.copy, "DATA": e.data, "GITDIR": e.gitDir,
+	return map[string]string{"ROOT": e.root, "WORKSPACE": e.workspace, "DATA": e.data, "GITDIR": e.gitDir,
 		"TMP": e.tmp, "HOME": e.home, "CODEX_HOME": e.codexHome}
 }
 
 func (e *testEnv) request(session string) executor.Request {
 	return executor.Request{
-		Task: e.task, Run: 7, CopyPath: e.copy, Kind: e.kind, Inbox: e.inbox, SessionID: session,
+		Task: e.task, Run: 7, Workspace: e.workspace, Kind: e.kind, Inbox: e.inbox, SessionID: session,
 		Prompt: "synthetic prompt",
 		Env: executor.Env{Path: "/usr/bin:/bin", Home: e.home, User: "owner", TmpDir: e.tmp,
-			DataDir: e.data, ObjectDir: e.objects},
+			DataDir: e.data},
 	}
 }
 
 func (e *testEnv) executor(bin string) *Executor {
 	return &Executor{
 		Bin: bin, CodexHome: e.codexHome,
-		GitDir: func(executor.Request) (string, error) { return e.gitDir, nil },
 	}
 }
 
 func (e *testEnv) layout() layout {
-	l, err := newLayout(e.request(""), e.gitDir)
+	l, err := newLayout(e.request(""))
 	if err != nil {
 		e.t.Fatal(err)
 	}

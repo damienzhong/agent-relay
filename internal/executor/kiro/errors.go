@@ -12,17 +12,17 @@ const (
 	ErrSandboxInactive   = "sandbox_inactive"       // ConfigCheckFailed: sandboxStatus not active seatbelt
 	ErrEngine            = "engine_unverified"      // ConfigCheckFailed: runStarted.engine not v3
 
-	// Problems of this round or this copy: the round is not done.
-	ErrConfigInCopy    = "kiro_config_in_copy" // .kiro/hooks or .kiro/settings has files
-	ErrAgentOverride   = "agent_override"      // .kiro/agents has an agentrelay* agent
-	ErrPathUnsupported = "path_unsupported"    // a path the rules need has glob characters
-	ErrBadRequest      = "bad_request"         // model, effort or session ID is not a plain value
-	ErrInvalidModel    = "invalid_model"       // runError InvalidModelError
-	ErrConnectionReset = "connection_reset"    // runError ServerConnectionResetError
-	ErrKiro            = "kiro_error"          // any other runError
-	ErrNoResult        = "no_result"           // kiro-cli ended without runFinished or with a failed status
+	// Problems of this round or this workspace: the round is not done.
+	ErrConfigInWorkspace = "kiro_config_in_workspace" // .kiro/hooks or .kiro/settings has files
+	ErrAgentOverride     = "agent_override"           // .kiro/agents has an agentrelay* agent
+	ErrPathUnsupported   = "path_unsupported"         // a path the rules need has glob characters
+	ErrBadRequest        = "bad_request"              // model, effort or session ID is not a plain value
+	ErrInvalidModel      = "invalid_model"            // runError InvalidModelError
+	ErrConnectionReset   = "connection_reset"         // runError ServerConnectionResetError
+	ErrKiro              = "kiro_error"               // any other runError
+	ErrNoResult          = "no_result"                // kiro-cli ended without runFinished or with a failed status
 	// ErrResumeFailed: --resume-id names a session kiro-cli cannot load;
-	// the scheduler starts a new session on the same copy.
+	// the scheduler starts a new session in the same workspace.
 	ErrResumeFailed = "resume_failed"
 )
 
@@ -34,7 +34,7 @@ var reasons = map[string]string{
 	ErrConfigChanged:     "AgentRelay 写给 Kiro 的配置被改动了",
 	ErrSandboxInactive:   "Kiro 的本地命令沙箱没有激活",
 	ErrEngine:            "kiro-cli 没有使用经过验证的 v3 引擎",
-	ErrConfigInCopy:      "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex",
+	ErrConfigInWorkspace: "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex",
 	ErrAgentOverride:     "这个文件夹里有和 AgentRelay 专属配置同名的 Kiro agent，会让拦截失效，所以没有运行",
 	ErrPathUnsupported:   "工作文件夹或主目录的路径里有 Kiro 规则无法表示的字符（* ? [ ] { } \\），所以没有运行",
 	ErrBadRequest:        "模型、effort 或会话标识的写法不对",

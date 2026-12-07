@@ -18,7 +18,7 @@ import (
 func AgentName(task int64) string { return "agentrelay-" + strconv.FormatInt(task, 10) }
 
 // AgentFile is the agent configuration of task n in kiroHome. It stays
-// after the task ends and is removed with the copy.
+// after the task ends and is removed with its inbox (design「附件」).
 func AgentFile(kiroHome string, task int64) string {
 	return filepath.Join(kiroHome, "agents", AgentName(task)+".json")
 }
@@ -46,13 +46,12 @@ type scope struct {
 	task    int64
 	home    string
 	appData string
-	copy    string
-	inbox   string
-	objects string // git only
-	gitDir  string // git only: the repository's .git, from the database
-	tmp     string
-	cache   string
-	gitconf string
+	// workspace is the task's own workspace, the working directory.
+	workspace string
+	inbox     string
+	tmp       string
+	cache     string
+	gitconf   string
 	// hookCommand is the hook command, HookCommand of the app's agentrelay
 	// at its actual location.
 	hookCommand string
@@ -122,7 +121,7 @@ const globChars = `*?[]{}\`
 // rules are permissions.rules (design「Kiro 执行器」): they bind the
 // built-in file tools and the sandboxed shell commands alike.
 func (s scope) rules() ([]rule, error) {
-	for _, p := range []string{s.home, s.appData, s.copy, s.inbox, s.objects, s.gitDir, s.tmp, s.cache, s.gitconf} {
+	for _, p := range []string{s.home, s.appData, s.workspace, s.inbox, s.tmp, s.cache, s.gitconf} {
 		if strings.ContainsAny(p, globChars) {
 			return nil, errors.New(ErrPathUnsupported)
 		}
@@ -131,28 +130,20 @@ func (s scope) rules() ([]rule, error) {
 	for _, c := range credentialPaths {
 		creds = append(creds, tree(filepath.Join(s.home, c))...)
 	}
-	// Readable inside the application data directory: this task's copy,
-	// inbox and objects, the shared cache, and the GIT_CONFIG_GLOBAL file
-	// git reads in every command.
-	readable := append(trees(s.copy, s.inbox, s.objects, s.cache), s.gitconf)
-	// Writable at all: the copy, this task's git parts, $TMPDIR, the cache.
-	writable := trees(s.copy, s.objects, s.tmp, s.cache)
-	if s.gitDir != "" {
-		n := strconv.FormatInt(s.task, 10)
-		writable = append(writable, trees(
-			filepath.Join(s.gitDir, "refs", "heads", "ar", n),
-			filepath.Join(s.gitDir, "logs", "refs", "heads", "ar", n),
-			filepath.Join(s.gitDir, "worktrees", n),
-		)...)
-	}
+	// Readable inside the application data directory: this task's inbox,
+	// the shared cache, and the GIT_CONFIG_GLOBAL file git reads in every
+	// command.
+	readable := append(trees(s.inbox, s.cache), s.gitconf)
+	// Writable at all: the workspace (with its .git), $TMPDIR, the cache.
+	writable := trees(s.workspace, s.tmp, s.cache)
 	return []rule{
 		{Capability: "fs_read", Match: creds, Effect: "deny"},
 		{Capability: "fs_write", Match: creds, Effect: "deny"},
 		{Capability: "fs_read", Match: tree(s.appData), Exclude: readable, Effect: "deny"},
-		{Capability: "fs_write", Match: tree(s.appData), Exclude: trees(s.copy, s.objects, s.cache), Effect: "deny"},
+		{Capability: "fs_write", Match: tree(s.appData), Exclude: trees(s.cache), Effect: "deny"},
 		{Capability: "fs_write", Match: tree(s.inbox), Effect: "deny"},
 		{Capability: "fs_write", Match: []string{"/**"}, Exclude: writable, Effect: "deny"},
-		{Capability: "fs_write", Match: tree(filepath.Join(s.copy, ".kiro")), Effect: "deny"},
+		{Capability: "fs_write", Match: tree(filepath.Join(s.workspace, ".kiro")), Effect: "deny"},
 	}, nil
 }
 

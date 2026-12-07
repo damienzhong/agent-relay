@@ -98,19 +98,19 @@ func (ai *scriptedAI) run(ctx context.Context, req executor.Request, cb executor
 		switch word {
 		case "写":
 			name, content, _ := strings.Cut(arg, " ")
-			p := filepath.Join(req.CopyPath, name)
+			p := filepath.Join(req.Workspace, name)
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
 				_ = os.WriteFile(p, []byte(content+"\n"), 0o644)
 			}
 			cb.OnOutput()
 			cb.OnStep(executor.Step{Text: "改了 " + name})
 		case "删":
-			_ = os.Remove(filepath.Join(req.CopyPath, arg))
+			_ = os.Remove(filepath.Join(req.Workspace, arg))
 			cb.OnStep(executor.Step{Text: "删了 " + arg})
 		case "问":
 			cb.OnOutput()
 			j := cb.OnJudge(ctx, executor.ActionRequest{Action: policy.Action{Executor: string(ai.ID()), Kind: policy.KindCommand,
-				Command: arg, Cwd: req.CopyPath}})
+				Command: arg, Cwd: req.Workspace}})
 			ai.mu.Lock()
 			ai.judged = append(ai.judged, j)
 			if j.Paused {
@@ -142,7 +142,7 @@ func (ai *scriptedAI) run(ctx context.Context, req executor.Request, cb executor
 			res.Test = executor.RecognizeTest("go test ./...", code)
 			cb.OnStep(executor.Step{Text: "跑了 go test"})
 		case "发":
-			reply = append(reply, "【文件】"+filepath.Join(req.CopyPath, arg))
+			reply = append(reply, "【文件】"+filepath.Join(req.Workspace, arg))
 		}
 	}
 	if ctx.Err() != nil {

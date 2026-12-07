@@ -24,15 +24,6 @@ func (s *Store) ClaimEvent(ctx context.Context, dedupKey, kind, result string) (
 	return dup, err
 }
 
-// SetCopy records the task's copy once it exists: the executor's working
-// directory (worktrees/<n> or copies/<n>/files) and, for git, the default
-// branch commit it was made from. copy_state becomes ready.
-func (s *Store) SetCopy(ctx context.Context, taskID int64, copyPath, baseCommit string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE task SET copy_path=?, base_commit=COALESCE(NULLIF(?, ''), base_commit), copy_state='ready'
-		WHERE id=?`, copyPath, baseCommit, taskID)
-	return notFoundIfNone(res, err)
-}
-
 // SetSession records the executor session the task's next run resumes.
 func (s *Store) SetSession(ctx context.Context, taskID int64, sessionID string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE task SET session_id=NULLIF(?, '') WHERE id=?`, sessionID, taskID)

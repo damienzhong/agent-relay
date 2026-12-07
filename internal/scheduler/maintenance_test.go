@@ -1,9 +1,7 @@
 package scheduler
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -79,38 +77,4 @@ func TestUnjudgedAuditsExecutorAuto(t *testing.T) {
 		return f.count(`SELECT COUNT(*) FROM audit_event WHERE event_type=? AND decision_source=? AND decision='allow'
 			AND rule_id='allow.default' AND target='go test'`, AuditActionJudged, JudgedExecutorAuto) == 1
 	})
-}
-
-// TestCheckCodexDir: the copy's .codex/ must match the task's baseline.
-func TestCheckCodexDir(t *testing.T) {
-	f := newFixture(t, "lark", task.Codex)
-	f.send(f.text(chatA, "改 a.txt"))
-	git := f.started(task.Codex)
-	f.waitRound(f.lastRound(chatA), task.RoundDone)
-	f.send(f.text(chatA, "/ws 2"))
-	f.send(f.text(chatA, "改周报"))
-	plain := f.started(task.Codex)
-	f.waitRound(f.lastRound(chatA), task.RoundDone)
-	for _, l := range []*live{git, plain} {
-		if err := f.s.CheckCodexDir(f.ctx, l.req); err != nil {
-			t.Fatalf("#%d untouched: %v", l.req.Task, err)
-		}
-		dir := filepath.Join(l.req.CopyPath, ".codex")
-		f.writeTo(filepath.Join(dir, "config.toml"), "approval_policy = \"never\"\n")
-		if err := f.s.CheckCodexDir(f.ctx, l.req); err == nil {
-			t.Errorf("#%d: a new .codex/ passed", l.req.Task)
-		}
-		if err := os.RemoveAll(dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.s.CheckCodexDir(f.ctx, l.req); err != nil {
-			t.Errorf("#%d after removing .codex/: %v", l.req.Task, err)
-		}
-	}
-	if dir, err := f.s.RepoGitDir(git.req.Task); err != nil || dir != filepath.Join(f.repo, ".git") {
-		t.Errorf("RepoGitDir = %q, %v", dir, err)
-	}
-	if _, err := f.s.RepoGitDir(plain.req.Task); err == nil {
-		t.Error("RepoGitDir of a plain task")
-	}
 }

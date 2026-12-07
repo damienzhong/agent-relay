@@ -246,15 +246,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	bundle, _ := AppBundle(d.Executable)
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, PutBack: pb, Sessions: sys.Sessions, Attachments: att,
-		AppData: appData, AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
+		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		TickInterval: a.TickInterval, Logf: logf})
 	if err != nil {
 		return nil, err
 	}
 	sched := sys.Scheduler
 	if kiroEx != nil {
-		kiroEx.repoGitDir = sched.RepoGitDir
-		codexEx.gitDir, codexEx.checkCodexDir, codexEx.unjudged = sched.CodexGitDir, sched.CheckCodexDir, sched.Unjudged
+		codexEx.unjudged = sched.Unjudged
 	}
 
 	var gui setup.GUI = &guiBridge{q: d.GUI}

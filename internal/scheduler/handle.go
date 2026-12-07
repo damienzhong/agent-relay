@@ -10,7 +10,6 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/router"
 	"agentrelay/internal/task"
-	"agentrelay/internal/worktree"
 )
 
 // attachmentOnlyPrompt is the prompt of a message that has only files
@@ -149,7 +148,6 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 			MessageID: h.ev.MessageID, Refs: h.ev.Attachments})
 		in.Attachments = staged.Manifest
 	}
-	in.Slug = worktree.Slug(in.Prompt)
 	out, err := h.s.store.Submit(ctx, in)
 	if out.Duplicate || out.RoundID == 0 {
 		if staged.Manifest != "" {

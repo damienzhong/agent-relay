@@ -53,7 +53,7 @@ func TestRealKiroResumeMissing(t *testing.T) {
 	kiroHome := filepath.Join(appData, "kiro-home")
 	tmp := filepath.Join(root, "tmp")
 	inbox := filepath.Join(appData, "inbox", "3")
-	copyDir := filepath.Join(appData, "copies", "3", "files")
+	copyDir := filepath.Join(root, "ws")
 	empty := filepath.Join(root, "empty")
 	for _, d := range []string{kiroHome, tmp, inbox, copyDir, executor.CacheDir(appData), empty} {
 		must(t, os.MkdirAll(d, 0o700))
@@ -85,7 +85,7 @@ func TestRealKiroResumeMissing(t *testing.T) {
 		SkillsDir: filepath.Join(empty, "skills")}
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: appData, AppBundle: filepath.Join(root, "Agent Relay.app"),
 		TempDir: tmp, CacheDir: executor.CacheDir(appData), WorkspaceKind: policy.WorkspacePlain, Workspace: filepath.Join(root, "ws"),
-		Copy: copyDir, Inbox: inbox, Base: filepath.Join(appData, "copies", "3", "base")})
+		Copy: copyDir, Inbox: inbox})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestRealKiroResumeMissing(t *testing.T) {
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
 	h := hex.EncodeToString(b)
 	missing := "sess_" + h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-	req := executor.Request{Task: 3, Run: 31, CopyPath: copyDir, Kind: executor.WorkspacePlain, Inbox: inbox,
+	req := executor.Request{Task: 3, Run: 31, Workspace: copyDir, Kind: executor.WorkspacePlain, Inbox: inbox,
 		Model: "claude-haiku-5.5", SessionID: missing, Prompt: "Reply with the single word OK. Do not use any tool.",
 		Env: executor.Env{Path: "/usr/bin:/bin:/usr/sbin:/sbin", Home: home, User: u.Username, TmpDir: tmp, DataDir: appData}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

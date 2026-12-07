@@ -66,7 +66,7 @@ func TestRunSucceeds(t *testing.T) {
 			if !reflect.DeepEqual(c.Env, e.req.KiroEnv(e.kiroHome, e.srv.Path())) {
 				t.Fatalf("env %q", c.Env)
 			}
-			if c.Cwd != e.copy {
+			if c.Cwd != e.ws {
 				t.Fatalf("cwd %q", c.Cwd)
 			}
 		})

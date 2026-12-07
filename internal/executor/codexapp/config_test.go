@@ -19,9 +19,8 @@ func TestProfileEntries(t *testing.T) {
 	}
 	want := map[string]Access{
 		":minimal": Read, "/": Read,
-		env.data: Deny, env.copy: Write, env.copy + "/.codex": Read, env.inbox: Read,
-		env.data + "/gitconfig": Read, env.data + "/cache": Write, env.tmp: Write, env.objects: Write,
-		env.gitDir + "/refs/heads/ar/1": Write, env.gitDir + "/logs/refs/heads/ar/1": Write, env.gitDir + "/worktrees/1": Write,
+		env.data: Deny, env.workspace: Write, env.workspace + "/.codex": Read, env.inbox: Read,
+		env.data + "/gitconfig": Read, env.data + "/cache": Write, env.tmp: Write,
 	}
 	for _, c := range CredentialPaths {
 		want[filepath.Join(env.home, c)] = Deny
@@ -35,7 +34,7 @@ func TestProfileEntries(t *testing.T) {
 		}
 	}
 	roots := strings.Join(l.writableRoots(), ",")
-	if strings.Contains(roots, env.copy+",") || !strings.Contains(roots, env.tmp) {
+	if strings.Contains(roots, env.workspace+",") || !strings.Contains(roots, env.tmp) {
 		t.Errorf("writable roots %s", roots)
 	}
 
@@ -55,7 +54,7 @@ func TestProfileEntries(t *testing.T) {
 func TestCredentialPathsMatchPolicy(t *testing.T) {
 	home := "/Users/owner"
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: "/Users/owner/Library/Application Support/AgentRelay",
-		WorkspaceKind: policy.WorkspacePlain, Workspace: "/Users/owner/w", Copy: "/Users/owner/Library/Application Support/AgentRelay/copies/1/files"})
+		WorkspaceKind: policy.WorkspacePlain, Workspace: "/Users/owner/w", Copy: "/Users/owner/w"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,16 +71,16 @@ func TestAccess(t *testing.T) {
 	env := newTestEnv(t, executor.WorkspaceGit)
 	e := env.layout().entries()
 	for path, want := range map[string]Access{
-		env.copy + "/a/b.go":             Write,
-		env.copy:                         Write,
-		env.copy + "/.codex/config.toml": Read,
-		env.copy + "/.codexx":            Write,
-		env.inbox + "/f":                 Read,
-		env.data + "/db.sqlite":          Deny,
-		env.data + "/worktrees/2/x":      Deny,
-		env.home + "/.ssh/id_ed25519":    Deny,
-		"/etc/hosts":                     Read,
-		env.tmp + "/x":                   Write,
+		env.workspace + "/a/b.go":             Write,
+		env.workspace:                         Write,
+		env.workspace + "/.codex/config.toml": Read,
+		env.workspace + "/.codexx":            Write,
+		env.inbox + "/f":                      Read,
+		env.data + "/db.sqlite":               Deny,
+		env.data + "/worktrees/2/x":           Deny,
+		env.home + "/.ssh/id_ed25519":         Deny,
+		"/etc/hosts":                          Read,
+		env.tmp + "/x":                        Write,
 	} {
 		if got := access(e, path); got != want {
 			t.Errorf("access(%s) = %q, want %q", path, got, want)
@@ -107,33 +106,30 @@ func TestOverridesQuoting(t *testing.T) {
 func TestNewLayoutValidates(t *testing.T) {
 	env := newTestEnv(t, executor.WorkspaceGit)
 	req := env.request("")
-	if _, err := newLayout(req, ""); err == nil {
-		t.Error("git without GitDir accepted")
-	}
-	req.CopyPath = "relative"
-	if _, err := newLayout(req, env.gitDir); err == nil {
-		t.Error("relative copy accepted")
+	req.Workspace = "relative"
+	if _, err := newLayout(req); err == nil {
+		t.Error("relative workspace accepted")
 	}
 	req = env.request("")
 	req.Kind = "other"
-	if _, err := newLayout(req, env.gitDir); err == nil {
+	if _, err := newLayout(req); err == nil {
 		t.Error("unknown kind accepted")
 	}
 }
 
-// The copy must be a real path: cmd.Dir would follow a link and Codex
+// The workspace must be a real path: cmd.Dir would follow a link and Codex
 // makes the working directory writable.
-func TestCopySymlinkRefused(t *testing.T) {
+func TestWorkspaceSymlinkRefused(t *testing.T) {
 	env := newTestEnv(t, executor.WorkspacePlain)
 	f := newFake(t, "0.174.0")
 	link := filepath.Join(env.root, "link")
-	if err := os.Symlink(env.copy, link); err != nil {
+	if err := os.Symlink(env.workspace, link); err != nil {
 		t.Fatal(err)
 	}
 	req := env.request("")
-	req.CopyPath = link
+	req.Workspace = link
 	if _, err := env.executor(f.bin).Run(t.Context(), req, executor.Callbacks{}); err == nil {
-		t.Fatal("symlinked copy accepted")
+		t.Fatal("symlinked workspace accepted")
 	}
 }
 

@@ -47,9 +47,7 @@ type Config struct {
 	Notifier scheduler.Notifier
 	// Settings returns the current setup settings; nil means no push.
 	Settings func() Settings
-	// AppData is the application data directory, its real path: the same
-	// one the scheduler uses, because a copied Kiro session goes under the
-	// hash of its task's copy (worktrees/<n> or copies/<n>/files).
+	// AppData is the application data directory, its real path.
 	AppData string
 	// KiroHome is AgentRelay's own KIRO_HOME; empty is <AppData>/kiro-home.
 	KiroHome string
@@ -86,6 +84,7 @@ type Service struct {
 var (
 	_ scheduler.Sessions       = (*Service)(nil)
 	_ scheduler.SessionPrompts = (*Service)(nil)
+	_ scheduler.TaskCleaner    = (*Service)(nil)
 )
 
 // New checks cfg and returns a Service.
@@ -133,22 +132,12 @@ func (s *Service) logf(format string, args ...any) {
 }
 
 // importDir is the working directory of a Codex fork until its first run
-// resumes it in the task's copy (the copy does not exist yet when /use
-// forks): an existing directory that is no workspace, so the fork never
+// resumes it in the task's workspace: an existing directory that is no workspace, so the fork never
 // shows up among the owner's sessions of a workspace.
 func (s *Service) importDir() string { return filepath.Join(s.cfg.AppData, "ide-import") }
 
 // stagingRoot holds Kiro session copies until their task has a number.
 func (s *Service) stagingRoot() string { return filepath.Join(s.importDir(), "staging") }
-
-// copyPath is where the scheduler makes task #number's copy (copies.go):
-// worktrees/<n> for git, copies/<n>/files for plain.
-func (s *Service) copyPath(number int64, kind string) string {
-	if kind == task.KindGit {
-		return filepath.Join(s.cfg.AppData, "worktrees", fmt.Sprint(number))
-	}
-	return filepath.Join(s.cfg.AppData, "copies", fmt.Sprint(number), "files")
-}
 
 // liveWorkspace returns the added workspace whose real path is one of
 // paths, trying them in order (design: the first one that matches).

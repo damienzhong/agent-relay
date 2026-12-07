@@ -112,7 +112,7 @@ func (e *env) submit(t *testing.T, in MessageInput) Intake {
 // workspace: workspace 1, git).
 func (e *env) newTask(t *testing.T, exec Executor) Intake {
 	t.Helper()
-	return e.submit(t, MessageInput{BindingID: bindingFor(exec), ForceNew: true, Slug: "fix-login"})
+	return e.submit(t, MessageInput{BindingID: bindingFor(exec), ForceNew: true})
 }
 
 func (e *env) claim(t *testing.T, runID int64) {

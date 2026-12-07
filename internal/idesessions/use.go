@@ -142,8 +142,9 @@ func (s *Service) once(ctx context.Context, dedupKey, text string) (string, erro
 
 // importKiro imports Kiro session ks for a line on exec. On a Kiro line the
 // session directory is copied first into a staging directory, and once
-// the task has its number moved to KIRO_HOME/sessions/<hash of the copy's
-// path>/<ID> (P35). It is not copied, and the first round starts a new
+// the task has its number moved to KIRO_HOME/sessions/<hash of the
+// workspace's real path>/<ID> (P35), where kiro-cli running in the
+// workspace finds it. It is not copied, and the first round starts a new
 // session, when the copy fails, when exec is not Kiro, or when AgentRelay's
 // KIRO_HOME already has a session with that ID (an earlier import): two
 // copies with one ID would leave it to Kiro which one --resume-id finds.
@@ -235,15 +236,19 @@ func (s *Service) stage(ks KiroSession) (string, error) {
 	return dir, nil
 }
 
-// place moves a staged copy to KIRO_HOME/sessions/<hash of the task's copy
-// path>/<ID>.
+// place moves a staged copy to KIRO_HOME/sessions/<hash of the task's
+// workspace>/<ID>.
 func (s *Service) place(ctx context.Context, taskID int64, id, staged string) error {
 	defer os.RemoveAll(staged)
 	t, err := s.store.Task(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(s.own.Root, HashDir(s.copyPath(t.Number, t.Kind)))
+	w, err := s.store.Workspace(ctx, t.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.own.Root, HashDir(w.RealPath))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -295,27 +300,24 @@ func (s *Service) importCodex(ctx context.Context, bindingID int64, item cacheIt
 	return res, nil
 }
 
-// Prompt implements scheduler.SessionPrompts. The first round of an
-// imported session is told that it works in the copy; when its task has
-// no session to resume (the copy or fork failed, or the executor could
-// not resume it and the scheduler started over), the original's last
-// turns go first, and the card says so.
-func (s *Service) Prompt(ctx context.Context, info task.RunInfo, copyPath, prompt string) (string, []string) {
-	if info.Task.Source != sourceSessionImport || info.RoundSeq != 1 || info.Kind == task.RunKindApprovalContinue {
+// Prompt implements scheduler.SessionPrompts. When the first round of an
+// imported session's task has no session to resume (the copy or fork
+// failed, or the executor could not resume it and the scheduler started
+// over), the original's last turns go first, and the card says so. The
+// round works in the same workspace as the original session.
+func (s *Service) Prompt(ctx context.Context, info task.RunInfo, _, prompt string) (string, []string) {
+	if info.Task.Source != sourceSessionImport || info.RoundSeq != 1 || info.Kind == task.RunKindApprovalContinue ||
+		info.Task.SessionID != "" {
 		return prompt, nil
-	}
-	head := "你现在在副本 " + copyPath + " 里工作，不要改原来的目录"
-	if info.Task.SessionID != "" {
-		return head + "\n\n" + prompt, nil
 	}
 	turns, err := s.sourceTurns(ctx, info.Task.ID)
 	if err != nil {
 		s.logf("idesessions: last turns for #%d: %v", info.Task.Number, err)
 	}
 	if len(turns) == 0 {
-		return head + "\n\n" + prompt, []string{scheduler.NoteResumeLost}
+		return prompt, []string{scheduler.NoteResumeLost}
 	}
-	return head + "\n\n" + summaryText(turns) + "\n\n" + prompt, []string{scheduler.NoteSessionSummary}
+	return summaryText(turns) + "\n\n" + prompt, []string{scheduler.NoteSessionSummary}
 }
 
 // sourceTurns reads the last turns of the session task taskID was
@@ -374,12 +376,13 @@ func clip(s string) string {
 	return string([]rune(s)[:maxSummaryPart]) + "…"
 }
 
-// CopyCleaned is for the copy cleanup (design「两种副本共用的规则」): when
-// task taskID's copy is deleted, the Codex fork /use made for it is
+// TaskCleaned is scheduler.TaskCleaner (design「附件」收件目录清理): when
+// task taskID has been idle for 7 days, the Codex fork /use made for it is
 // deleted with thread/delete, because while a fork exists the owner cannot
-// delete the original thread (P37). Other tasks have nothing to clean
-// here; Kiro copies are AgentRelay's own data in KIRO_HOME.
-func (s *Service) CopyCleaned(ctx context.Context, taskID int64) error {
+// delete the original thread (P37), and forgotten, so the next daily
+// cleanup has nothing left to do. Other tasks have nothing to clean here;
+// Kiro copies are AgentRelay's own data in KIRO_HOME.
+func (s *Service) TaskCleaned(ctx context.Context, taskID int64) error {
 	var exec string
 	var fork sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT executor, copied_session_id FROM session_import WHERE task_id=?`, taskID).Scan(&exec, &fork)
@@ -395,5 +398,9 @@ func (s *Service) CopyCleaned(ctx context.Context, taskID int64) error {
 	if s.cfg.Codex == nil {
 		return errors.New("idesessions: no Codex client to delete the fork with")
 	}
-	return s.cfg.Codex.Delete(ctx, fork.String)
+	if err := s.cfg.Codex.Delete(ctx, fork.String); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE session_import SET copied_session_id=NULL WHERE task_id=?`, taskID)
+	return err
 }

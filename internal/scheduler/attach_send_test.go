@@ -31,7 +31,7 @@ func TestSendFilesTheReplyNames(t *testing.T) {
 	f.writeTo(secret, "synthetic-credential\n")
 	f.send(f.text(chatA, "/ws 2"))
 	f.exec[task.Codex].then(func(l *live) executor.Result {
-		c := l.req.CopyPath
+		c := l.req.Workspace
 		write := func(name, content string) string {
 			p := filepath.Join(c, name)
 			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {

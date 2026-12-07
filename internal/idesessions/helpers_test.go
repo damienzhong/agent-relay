@@ -186,7 +186,7 @@ func (f *fakeKiro) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	cb.OnOutput()
 	session := req.SessionID
 	if session != "" && f.id == "kiro" {
-		path := filepath.Join(f.kiroHome, "sessions", HashDir(req.CopyPath), session, messagesFile)
+		path := filepath.Join(f.kiroHome, "sessions", HashDir(req.Workspace), session, messagesFile)
 		fh, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 		if err != nil {
 			f.mu.Lock()

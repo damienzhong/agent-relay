@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// Limits of the copy checks; a copy over them is refused, since it cannot
-// be checked.
+// Limits of the workspace checks; a workspace over them is refused, since
+// it cannot be checked.
 const (
 	maxCheckEntries   = 10000
 	maxAgentFileBytes = 1 << 20
@@ -20,10 +20,16 @@ const (
 // errOverLimit marks a tree too big to check.
 var errOverLimit = errors.New("kiro: too many entries to check")
 
-// checkCopy returns "" when kiro-cli may start in copy, otherwise the
-// ErrorCode of why not (design「Kiro 执行器」):
+// IDEHookFile is the IDE completion hook AgentRelay itself writes into a
+// workspace when the owner turns on IDE completion pushes (R9.3). The check
+// below skips it, so it never keeps kiro-cli from starting.
+const IDEHookFile = ".kiro/hooks/agentrelay-ide-done.json"
+
+// checkWorkspace returns "" when kiro-cli may start in workspace, otherwise
+// the ErrorCode of why not (design「Kiro 执行器」):
 //
-//   - ErrConfigInCopy: .kiro/hooks/ or .kiro/settings/ holds any file. A
+//   - ErrConfigInWorkspace: .kiro/hooks/ or .kiro/settings/ holds any file
+//     other than IDEHookFile. A
 //     non-interactive run loads them whatever the agent says and runs the
 //     hooks and MCP servers outside the sandbox (verification/task-1-v4.md
 //     P6). A symlink in their place counts as a file.
@@ -31,25 +37,25 @@ var errOverLimit = errors.New("kiro: too many entries to check")
 //     declared agent name, starts with "agentrelay" (any case): it would
 //     replace the dedicated agent and its hook (task-1-v3.md).
 //
-// .kiro itself being a symlink counts as ErrConfigInCopy: kiro-cli would
+// .kiro itself being a symlink counts as ErrConfigInWorkspace: kiro-cli would
 // follow it to configuration this check never sees.
-func checkCopy(copy string) string {
-	kiroDir := filepath.Join(copy, ".kiro")
+func checkWorkspace(workspace string) string {
+	kiroDir := filepath.Join(workspace, ".kiro")
 	fi, err := os.Lstat(kiroDir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return ""
 	case err != nil:
-		return ErrConfigInCopy
+		return ErrConfigInWorkspace
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return ErrConfigInCopy
+		return ErrConfigInWorkspace
 	case !fi.IsDir():
 		return ""
 	}
 	for _, sub := range []string{"hooks", "settings"} {
-		has, err := hasFiles(filepath.Join(kiroDir, sub))
+		has, err := hasFiles(filepath.Join(kiroDir, sub), filepath.Join(workspace, IDEHookFile))
 		if err != nil || has {
-			return ErrConfigInCopy
+			return ErrConfigInWorkspace
 		}
 	}
 	if override, err := agentOverride(filepath.Join(kiroDir, "agents")); err != nil || override {
@@ -59,8 +65,8 @@ func checkCopy(copy string) string {
 }
 
 // hasFiles reports whether dir (not followed if it is a symlink) holds
-// anything but directories.
-func hasFiles(dir string) (bool, error) {
+// anything but directories and the regular file skip.
+func hasFiles(dir, skip string) (bool, error) {
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -80,11 +86,11 @@ func hasFiles(dir string) (bool, error) {
 		if n++; n > maxCheckEntries {
 			return errOverLimit
 		}
-		if !d.IsDir() {
-			found = true
-			return fs.SkipAll
+		if d.IsDir() || (path == skip && d.Type().IsRegular()) {
+			return nil
 		}
-		return nil
+		found = true
+		return fs.SkipAll
 	})
 	return found, err
 }

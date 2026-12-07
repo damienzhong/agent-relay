@@ -24,9 +24,6 @@ type Env struct {
 	// is GitConfigPath(DataDir) and the cache variables point into
 	// CacheDir(DataDir).
 	DataDir string
-	// ObjectDir is the task's own git object directory objects/<n>,
-	// exported as GIT_OBJECT_DIRECTORY. Set it for git workspaces only.
-	ObjectDir string
 }
 
 // DefaultLang is LANG when none was recorded. launchd starts the backend
@@ -92,7 +89,6 @@ func (e Env) shared() map[string]string {
 			set(vars, c.name, filepath.Join(CacheDir(e.DataDir), c.dir))
 		}
 	}
-	set(vars, "GIT_OBJECT_DIRECTORY", e.ObjectDir)
 	return vars
 }
 

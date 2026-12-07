@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"agentrelay/internal/store"
 )
 
-// TestE2EPlain: a plain folder's put-back, the conflict choice and the
-// undo, with buttons (Lark style) and with replies quoting the cards
-// (DingTalk style).
+// TestE2EPlain: in a plain folder the AI's changes go straight into the
+// folder; the done card offers nothing to put back, and the owner's own
+// edit of another file stays. Lark style and DingTalk style.
 func TestE2EPlain(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -38,59 +39,35 @@ func (b *backend) file(path string) string {
 func plainFlow(b *backend) {
 	report := filepath.Join(b.notes, "周报.md")
 	var n int64
-	b.step("put_back", func() {
+	b.step("direct", func() {
 		s := b.seq()
 		b.send("/ws notes")
 		b.waitText(s, "notes")
 		b.send("写 周报.md 第二版")
 		n = b.lastTask()
 		c := b.taskCard(n, "done")
-		if b.file(report) != "第一版\n" {
-			b.t.Fatalf("the folder changed before the put-back")
-		}
-		if b.lark() {
-			b.click(c.ID, "放回我的文件夹")
-		} else {
-			b.send("放回", sendOpts{quote: c.ID})
-		}
-		b.taskCard(n, "put")
 		if got := b.file(report); got != "第二版\n" {
-			b.t.Errorf("周报.md after the put-back %q", got)
+			b.t.Errorf("周报.md after the round %q", got)
+		}
+		if strings.Contains(c.Card.Body, "放回") {
+			b.t.Errorf("the done card offers a put-back:\n%s", c.Card.Body)
 		}
 		if got := b.file(filepath.Join(b.notes, "keep.txt")); got != "keep\n" {
 			b.t.Errorf("keep.txt %q", got)
 		}
 	})
-	b.step("conflict", func() {
+	b.step("owner_edits_meanwhile", func() {
+		b.write(filepath.Join(b.notes, "keep.txt"), "我自己改的\n")
 		b.send("写 周报.md 第三版")
-		c := b.taskCard(n, "done")
-		b.write(report, "我自己改的\n") // the owner edits the folder meanwhile
-		if b.lark() {
-			b.click(c.ID, "放回我的文件夹")
-		} else {
-			b.send("放回", sendOpts{quote: c.ID})
+		b.eventually("2 done rounds", func() bool {
+			return b.n(`SELECT COUNT(*) FROM round r JOIN task t ON t.id=r.task_id WHERE t.number=? AND r.state='done'`, n) == 2
+		})
+		if got := b.file(report); got != "第三版\n" {
+			b.t.Errorf("周报.md after the follow-up %q", got)
 		}
-		cc := b.waitCard(n, "conflict", "conflict")
-		if got := b.file(report); got != "我自己改的\n" {
-			b.t.Fatalf("a conflicting file was overwritten before the choice: %q", got)
+		if got := b.file(filepath.Join(b.notes, "keep.txt")); got != "我自己改的\n" {
+			b.t.Errorf("the owner's edit was lost: %q", got)
 		}
-		if b.lark() {
-			b.click(cc.ID, "都用 AI 改的")
-		} else {
-			b.send("都用 AI 的", sendOpts{quote: cc.ID})
-		}
-		b.eventually("the AI's version written", func() bool { return b.file(report) == "第三版\n" })
-	})
-	b.step("undo", func() {
-		c := b.cardMsg(n, "task")
-		s := b.seq()
-		if b.lark() {
-			b.send("撤回", sendOpts{quote: c.ID})
-		} else {
-			b.send("#" + itoa(n) + " 撤回")
-		}
-		b.waitText(s, "")
-		b.eventually("the undo", func() bool { return b.file(report) == "我自己改的\n" })
 	})
 }
 

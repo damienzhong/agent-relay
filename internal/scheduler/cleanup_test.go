@@ -2,125 +2,109 @@ package scheduler
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
-	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/task"
-	"agentrelay/internal/worktree"
 )
 
-// TestDailyCleanupRemovesOnlyIdleCleanCopies: the daily cleanup removes,
-// with their inboxes, only the copies idle for more than 7 days without a
-// round in progress or queued and without changes (git: uncommitted;
-// plain: not put back); the task branches stay. The kept ones are listed
-// for doctor with the reason; a copy idle for 6 days is not looked at. A
-// removed copy is rebuilt by the task's next round.
-func TestDailyCleanupRemovesOnlyIdleCleanCopies(t *testing.T) {
+// tree lists every path under dir with its contents, for "unchanged".
+func tree(t *testing.T, dir string) string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if d.IsDir() {
+			out = append(out, rel+"/")
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out = append(out, rel+"="+string(b))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
+
+// TestDailyCleanupRemovesIdleInboxes (design「数据模型」: 收件目录按
+// task.last_activity_at 7 天清理): of two tasks whose last round was 8 and
+// 6 days ago, only the first loses its inbox inbox/<n>/ and its dedicated
+// Kiro agent configuration; a task with a queued round keeps both; the
+// workspace is not touched. The cleaned task's next round makes its inbox
+// again.
+func TestDailyCleanupRemovesIdleInboxes(t *testing.T) {
 	f := newFixture(t, "lark", task.Kiro)
-	kiro := f.exec[task.Kiro]
+	kiroEx := f.exec[task.Kiro]
 	newTask := func(text string, p play) task.TaskInfo {
 		t.Helper()
-		kiro.then(p)
+		kiroEx.then(p)
 		f.send(f.text(chatA, "/new "+text))
 		f.started(task.Kiro)
 		return f.taskOf(f.lastRound(chatA))
 	}
-	ended := func(tk task.TaskInfo) {
-		t.Helper()
-		f.eventually(fmt.Sprintf("#%d ended", tk.Number), func() bool {
-			return f.str(`SELECT state FROM round WHERE id=?`, f.lastRoundOf(tk.ID)) != task.RoundRunning
-		})
-	}
-	clean := newTask("clean git task", done("做完了"))
-	dirty := newTask("dirty git task", writeFile("wip.txt", "半成品\n", func(*live) executor.Result {
-		return executor.Result{Outcome: executor.Failed, ErrorCode: "synthetic"}
-	}))
+	old := newTask("old task", writeFile("old.txt", "AI 写的\n", done("做完了")))
+	f.waitRound(old.LatestRoundID, task.RoundDone)
+	recent := newTask("recent task", done("做完了"))
+	f.waitRound(recent.LatestRoundID, task.RoundDone)
 	release := make(chan struct{})
-	busy := newTask("busy git task", hold(release))
-	f.send(f.text(chatA, "/ws 2"))
-	changed := newTask("plain with changes", writeFile("新.md", "AI 写的\n", done("写好了")))
-	plainClean := newTask("plain clean", done("看过了"))
-	f.send(f.text(chatA, "/ws 1"))
-	recent := newTask("recent git task", done("做完了"))
-	for _, tk := range []task.TaskInfo{clean, dirty, changed, plainClean, recent} {
-		ended(tk)
+	busy := newTask("busy task", hold(release))
+	queued := f.followUp(busy, "排队的一轮", true)
+	if got := f.roundState(queued); got != task.RoundQueued {
+		t.Fatalf("follow-up %s", got)
 	}
-	f.waitRound(f.lastRoundOf(busy.ID), task.RoundRunning)
-	f.eventually("only the busy run executing", func() bool {
-		f.s.mu.Lock()
-		defer f.s.mu.Unlock()
-		return len(f.s.runs) == 1
-	})
-	tasks := []task.TaskInfo{clean, dirty, busy, changed, plainClean, recent}
-	for _, tk := range tasks {
+	kiroHome := f.s.cfg.KiroHome
+	for _, tk := range []task.TaskInfo{old, recent, busy} {
 		f.writeTo(filepath.Join(f.inbox(tk), "1-1-附件.txt"), "附件\n")
+		f.writeTo(kiro.AgentFile(kiroHome, tk.Number), "{}")
 	}
+	before := tree(t, f.repo)
 	f.clock.Advance(8 * 24 * time.Hour)
 	f.sql(`UPDATE task SET last_activity_at=? WHERE id=?`, f.clock.Now().Add(-6*24*time.Hour).UnixMilli(), recent.ID)
 
 	f.s.Daily(f.ctx)
 
 	gone := func(p string) bool { _, err := os.Lstat(p); return os.IsNotExist(err) }
-	wt := func(tk task.TaskInfo) string { return worktree.Path(filepath.Join(f.app, "worktrees"), int(tk.Number)) }
-	if !gone(wt(clean)) || !gone(f.inbox(clean)) || !gone(filepath.Join(f.app, "objects", fmt.Sprint(clean.Number))) ||
-		!gone(filepath.Join(f.repo, ".git", "worktrees", fmt.Sprint(clean.Number))) {
-		t.Errorf("the clean git copy, its inbox, objects or worktree record are still there")
+	if !gone(f.inbox(old)) || !gone(kiro.AgentFile(kiroHome, old.Number)) {
+		t.Errorf("#%d idle for 8 days kept its inbox or agent configuration", old.Number)
 	}
-	if !gone(f.s.plainDir(plainClean.Number)) || !gone(f.inbox(plainClean)) {
-		t.Errorf("the clean plain copy or its inbox is still there")
-	}
-	for _, tk := range []task.TaskInfo{dirty, busy, recent} {
-		if gone(wt(tk)) || gone(f.inbox(tk)) {
-			t.Errorf("#%d lost its copy or inbox", tk.Number)
+	for _, tk := range []task.TaskInfo{recent, busy} {
+		if gone(f.inbox(tk)) || gone(kiro.AgentFile(kiroHome, tk.Number)) {
+			t.Errorf("#%d lost its inbox or agent configuration", tk.Number)
 		}
 	}
-	if gone(f.s.plainDir(changed.Number)) || gone(f.inbox(changed)) {
-		t.Errorf("the plain copy with changes was removed")
+	if after := tree(t, f.repo); after != before {
+		t.Errorf("the workspace changed:\n%s\nwant\n%s", after, before)
 	}
-	for _, tk := range []task.TaskInfo{clean, dirty, busy} {
-		if f.git(f.repo, "rev-parse", "--verify", "refs/heads/"+tk.Branch) == "" {
-			t.Errorf("branch of #%d gone", tk.Number)
-		}
-	}
-	for tk, want := range map[task.TaskInfo]string{clean: "cleaned", plainClean: "cleaned", dirty: "ready", busy: "ready",
-		changed: "ready", recent: "ready"} {
-		if got := f.str(`SELECT copy_state FROM task WHERE id=?`, tk.ID); got != want {
-			t.Errorf("#%d copy_state %s, want %s", tk.Number, got, want)
-		}
-	}
-	kept := map[int64]string{}
-	for _, k := range f.s.KeptCopies() {
-		kept[k.Number] = k.Reason
-		if k.Path == "" || k.LastActivity.IsZero() {
-			t.Errorf("kept %+v", k)
-		}
-	}
-	want := map[int64]string{dirty.Number: KeptChanges, busy.Number: KeptBusy, changed.Number: KeptChanges}
-	if fmt.Sprint(kept) != fmt.Sprint(want) {
-		t.Errorf("kept %v, want %v", kept, want)
-	}
+	f.readIs(filepath.Join(f.repo, "old.txt"), "AI 写的\n")
 
-	// The next round of a cleaned task rebuilds its copy.
 	close(release)
-	f.waitRound(f.lastRoundOf(busy.ID), task.RoundDone)
-	r := f.followUp(clean, "接着做", true)
+	f.started(task.Kiro) // the queued round of the busy task
+	f.waitRound(queued, task.RoundDone)
+	r := f.followUp(old, "接着做", true)
 	l := f.started(task.Kiro)
-	if l.req.CopyPath != wt(clean) {
-		t.Errorf("copy %s", l.req.CopyPath)
+	if l.req.Workspace != f.repo || l.req.Inbox != f.inbox(old) {
+		t.Errorf("request %+v", l.req)
 	}
 	f.waitRound(r, task.RoundDone)
-	if gone(filepath.Join(wt(clean), "a.txt")) {
-		t.Error("the rebuilt worktree lacks the branch's files")
+	if gone(f.inbox(old)) {
+		t.Errorf("inbox of #%d not made again", old.Number)
 	}
-	f.send(f.text(chatA, fmt.Sprintf("#%d 再看看", plainClean.Number)))
-	f.started(task.Kiro)
-	r = f.lastRoundOf(plainClean.ID)
-	f.waitRound(r, task.RoundDone)
-	end := f.endCard(r)
-	if len(end.Notes) == 0 || end.Notes[0] != NoteCopyRebuilt {
-		t.Errorf("rebuilt plain copy notes %v", end.Notes)
+	if n := fmt.Sprint(old.Number); filepath.Base(f.inbox(old)) != n {
+		t.Errorf("inbox %s", f.inbox(old))
 	}
 }

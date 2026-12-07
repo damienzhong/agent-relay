@@ -42,7 +42,7 @@ func TestResolveFollowsLinks(t *testing.T) {
 	}
 }
 
-// The process runs in the copy with CodexEnv as its whole environment and
+// The process runs in the workspace with CodexEnv as its whole environment and
 // gets the overrides; the prompt never goes into argv.
 func TestProcessCwdEnvAndArgs(t *testing.T) {
 	h := newHarness(t, executor.WorkspaceGit)
@@ -50,8 +50,8 @@ func TestProcessCwdEnvAndArgs(t *testing.T) {
 	p := h.f.next()
 	h.begin(p)
 	finish(t, h, p)
-	if p.hello.Cwd != h.env.copy {
-		t.Errorf("cwd %s, want %s", p.hello.Cwd, h.env.copy)
+	if p.hello.Cwd != h.env.workspace {
+		t.Errorf("cwd %s, want %s", p.hello.Cwd, h.env.workspace)
 	}
 	got := map[string]bool{}
 	for _, kv := range p.hello.Env {
@@ -81,8 +81,8 @@ func TestProcessCwdEnvAndArgs(t *testing.T) {
 		"features.hooks=false", "features.plugins=false", "features.apps=false", "features.browser_use=false",
 		"features.computer_use=false", "features.image_generation=false", "features.memories=false",
 		"features.view_image=false", "allow_login_shell=false", `web_search="disabled"`,
-		`"` + h.env.copy + `/.codex"="read"`, `"` + h.env.inbox + `"="read"`, `"` + h.env.data + `"="deny"`,
-		`"` + h.env.home + `/.ssh"="deny"`, `"` + h.env.gitDir + `/refs/heads/ar/1"="write"`} {
+		`"` + h.env.workspace + `/.codex"="read"`, `"` + h.env.inbox + `"="read"`, `"` + h.env.data + `"="deny"`,
+		`"` + h.env.home + `/.ssh"="deny"`, `"` + h.env.workspace + `"="write"`} {
 		if !strings.Contains(o, want) {
 			t.Errorf("overrides lack %s", want)
 		}
@@ -108,7 +108,7 @@ func TestThreadAndTurnParams(t *testing.T) {
 		finish(t, h, p)
 		var tp map[string]any
 		json.Unmarshal(ts.Params, &tp)
-		want := map[string]any{"cwd": h.env.copy, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": false, "serviceName": "agentrelay",
+		want := map[string]any{"cwd": h.env.workspace, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": false, "serviceName": "agentrelay",
 			"developerInstructions": executor.FileReturnInstructions}
 		if !sameJSON(mustJSON(tp), mustJSON(want)) {
 			t.Errorf("thread/start params %s", ts.Params)
@@ -185,7 +185,7 @@ func TestResume(t *testing.T) {
 	rs := p.expect("thread/resume")
 	var rp map[string]any
 	json.Unmarshal(rs.Params, &rp)
-	want := map[string]any{"threadId": "00000000-0000-0000-0000-000000000001", "cwd": h.env.copy, "approvalPolicy": "untrusted",
+	want := map[string]any{"threadId": "00000000-0000-0000-0000-000000000001", "cwd": h.env.workspace, "approvalPolicy": "untrusted",
 		"approvalsReviewer": "user", "excludeTurns": true, "developerInstructions": executor.FileReturnInstructions}
 	if !sameJSON(mustJSON(rp), mustJSON(want)) {
 		t.Errorf("thread/resume params %s", rs.Params)

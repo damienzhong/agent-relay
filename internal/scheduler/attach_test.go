@@ -14,7 +14,6 @@ import (
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
-	"agentrelay/internal/plaincopy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -101,8 +100,7 @@ func (f *fixture) incoming() []string {
 // TestAttachmentsReachTheAIReadOnly: a new task's image and file are
 // fetched before the task exists, moved into inbox/<n>/ before its first
 // run, named in the prompt (the image also as Codex localImage input),
-// readable but not writable for the AI, and not in the task branch's
-// automatic commit or on the card's file list.
+// readable but not writable for the AI, and never in the workspace.
 func TestAttachmentsReachTheAIReadOnly(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
 	files := f.withFiles()
@@ -154,13 +152,8 @@ func TestAttachmentsReachTheAIReadOnly(t *testing.T) {
 	if left := f.incoming(); len(left) != 0 {
 		t.Errorf("staging left: %v", left)
 	}
-	tree := f.git(f.repo, "ls-tree", "-r", "--name-only", t1.Branch)
-	if !strings.Contains(tree, "summary.md") || strings.Contains(tree, "白板") || strings.Contains(tree, "纪要") {
-		t.Errorf("task branch tree:\n%s", tree)
-	}
-	end := f.endCard(r)
-	if len(end.Files) != 1 || end.Files[0].Path != "summary.md" {
-		t.Errorf("card files %+v", end.Files)
+	if status := f.git(f.repo, "status", "--porcelain", "--untracked-files=all"); status != "?? summary.md" {
+		t.Errorf("workspace status:\n%s", status)
 	}
 	if got := f.count(`SELECT COUNT(*) FROM attachment WHERE round_id=? AND direction='in' AND state='saved'`, r); got != 2 {
 		t.Errorf("%d saved attachment rows", got)
@@ -170,9 +163,9 @@ func TestAttachmentsReachTheAIReadOnly(t *testing.T) {
 	}
 }
 
-// TestAttachmentsNotPutBack: in a plain folder task the owner's file stays
-// in the inbox; the changes to put back are the AI's only.
-func TestAttachmentsNotPutBack(t *testing.T) {
+// TestAttachmentsStayInTheInbox: in a plain folder task the owner's file
+// stays in the inbox; the workspace gets the AI's change only.
+func TestAttachmentsStayInTheInbox(t *testing.T) {
 	f := newFixture(t, "dingtalk", task.Kiro)
 	files := f.withFiles()
 	files.content["k"] = []byte("附件内容\n")
@@ -188,18 +181,9 @@ func TestAttachmentsNotPutBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.inbox(t1), fmt.Sprintf("%d-1-附件.md", r))); err != nil {
 		t.Fatalf("inbox file: %v", err)
 	}
-	end := f.endCard(r)
-	if len(end.Files) != 1 || end.Files[0].Path != "周报/新.md" || end.PutBack != task.PutBackOffered {
-		t.Errorf("card files %+v put back %q", end.Files, end.PutBack)
-	}
-	entries, err := plaincopy.Diff(f.s.plainDir(t1.Number))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.Contains(e.Path, "附件") {
-			t.Errorf("the attachment is among the changes to put back: %+v", e)
-		}
+	f.readIs(filepath.Join(f.plain, "周报", "新.md"), "AI 写的\n")
+	if _, err := os.Stat(filepath.Join(f.plain, "附件.md")); err == nil {
+		t.Error("the attachment is in the workspace")
 	}
 }
 

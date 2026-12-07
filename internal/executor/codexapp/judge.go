@@ -53,7 +53,7 @@ func (r *run) newApproval(m message) (*approval, error) {
 			return nil, err
 		}
 		a.threadID, a.turnID, a.itemID = p.ThreadID, p.TurnID, p.ItemID
-		a.req = commandRequest(p, r.l.copy)
+		a.req = commandRequest(p, r.l.workspace)
 	case methodFileChangeApproval:
 		var p fileChangeParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -63,8 +63,8 @@ func (r *run) newApproval(m message) (*approval, error) {
 		r.mu.Lock()
 		changes := r.changes[itemKey(p.ThreadID, p.ItemID)]
 		r.mu.Unlock()
-		a.req = fileChangeRequest(p, changes, r.l.copy)
-		a.outside = len(changes) == 0 || outsideWritable(r.entries, changes, r.l.copy)
+		a.req = fileChangeRequest(p, changes, r.l.workspace)
+		a.outside = len(changes) == 0 || outsideWritable(r.entries, changes, r.l.workspace)
 	case methodPermissions:
 		var p permissionsParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {

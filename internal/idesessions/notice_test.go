@@ -148,8 +148,7 @@ func TestReplyToPushImportsTheSession(t *testing.T) {
 	r := f.lastRound()
 	f.waitDone(r)
 	reqs := f.kiro.requests()
-	copyPath := filepath.Join(f.app, "copies", "1", "files")
-	if len(reqs) != 1 || reqs[0].SessionID != sessA || reqs[0].Prompt != "你现在在副本 "+copyPath+" 里工作，不要改原来的目录\n\n把按钮再调大一点" {
+	if len(reqs) != 1 || reqs[0].SessionID != sessA || reqs[0].Prompt != "把按钮再调大一点" || reqs[0].Workspace != f.notes {
 		t.Fatalf("runs %+v", reqs)
 	}
 	f.handle(ev) // redelivered: nothing new

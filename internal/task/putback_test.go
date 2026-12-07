@@ -221,7 +221,7 @@ func TestAuditAppendOnlyAndPurge(t *testing.T) {
 func TestAuditHasNoMessageText(t *testing.T) {
 	e := newEnv(t)
 	marker := fmt.Sprintf("SYNTHETIC-MARKER-%d", time.Now().UnixNano())
-	in := e.submit(t, MessageInput{BindingID: larkKiro, Prompt: "do " + marker, Slug: "do"})
+	in := e.submit(t, MessageInput{BindingID: larkKiro, Prompt: "do " + marker})
 	e.claim(t, in.RunID)
 	id := e.askNew(t, in.RunID)
 	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton}); err != nil {

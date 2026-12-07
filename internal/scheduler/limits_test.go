@@ -92,7 +92,7 @@ func TestResumeFailureStartsFreshSession(t *testing.T) {
 	r := f.followUp(t1, "第二轮", true)
 	resumed := f.started(task.Codex)
 	fresh := f.started(task.Codex)
-	if resumed.req.SessionID == "" || fresh.req.SessionID != "" || fresh.req.Prompt != "第二轮" || fresh.req.CopyPath != first.req.CopyPath {
+	if resumed.req.SessionID == "" || fresh.req.SessionID != "" || fresh.req.Prompt != "第二轮" || fresh.req.Workspace != first.req.Workspace {
 		t.Errorf("resumed %+v, fresh %+v", resumed.req, fresh.req)
 	}
 	f.waitRound(r, task.RoundDone)
@@ -128,7 +128,7 @@ func TestKiroReplayResumeFailureStartsFresh(t *testing.T) {
 	if replay.req.SessionID == "" || !strings.HasPrefix(replay.req.Prompt, task.ReplayNote) {
 		t.Errorf("replay %+v", replay.req)
 	}
-	if fresh.req.SessionID != "" || fresh.req.Prompt != replay.req.Prompt || fresh.req.CopyPath != first.req.CopyPath {
+	if fresh.req.SessionID != "" || fresh.req.Prompt != replay.req.Prompt || fresh.req.Workspace != first.req.Workspace {
 		t.Errorf("fresh %+v after replay %+v", fresh.req, replay.req)
 	}
 	f.waitRound(r, task.RoundDone)

@@ -16,8 +16,8 @@ import (
 // The IDE push hook (design「IDE 完成推送」). P38 is not tested yet (does
 // Kiro IDE load ~/.kiro/hooks/?), so the hook takes design's fallback: one
 // file in every added workspace, written only after the setup page has
-// listed the files and the owner agreed. The plain copy leaves the file
-// out (scheduler copies.go) and git repositories exclude it locally.
+// listed the files and the owner agreed. Git repositories exclude it
+// locally; the Kiro executor's workspace check skips it (kiro.IDEHookFile).
 const (
 	HookName = "agentrelay-ide-done"
 	// HookFile is the hook's path in a workspace; it is also the line in
@@ -168,8 +168,7 @@ func plan(w hookWorkspace) HookPlan {
 // Write writes the hook file in the given workspaces (none: every added
 // one) and, in git repositories, adds HookFile to .git/info/exclude. A
 // workspace in conflict is skipped; the returned plans say what happened.
-// workspace.ide_hook_written is set before the file exists, so a plain
-// copy never picks the file up.
+// workspace.ide_hook_written is set before the file exists.
 func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	if !filepath.IsAbs(h.Executable) {
 		return nil, errors.New("idesessions: Hooks.Executable must be an absolute path")

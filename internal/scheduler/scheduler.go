@@ -1,6 +1,6 @@
 // Package scheduler runs tasks on top of internal/task: it starts every new
-// task at once (no concurrency limit), queues follow-ups, prepares each
-// task's copy, runs the executors and judges their actions (Policy, then
+// task at once (no concurrency limit), queues follow-ups, runs the
+// executors directly in each task's workspace (no copy), and judges their actions (Policy, then
 // approvals with the round grant, PushProxy for pushes and PRs), applies
 // the owner's decisions, stops, time limits and put-backs, recovers after a
 // restart, and tells a Notifier what the owner should see. Inbound events
@@ -56,20 +56,20 @@ type Sessions interface {
 }
 
 // SessionPrompts is implemented by a Sessions that prepares the runs of
-// an imported session's task (task 18): the first round is told it works
-// in the copy and, when the session could not be continued, gets the
-// original's last turns. Prompt returns the run's prompt (unchanged for
+// an imported session's task (task 18): when the session could not be
+// continued, the first round gets the original's last turns. Prompt returns the run's prompt (unchanged for
 // any other run) and the notes for the round's card. It is called just
 // before the executor starts, outside the sandbox.
 type SessionPrompts interface {
-	Prompt(ctx context.Context, info task.RunInfo, copyPath, prompt string) (string, []string)
+	Prompt(ctx context.Context, info task.RunInfo, workspace, prompt string) (string, []string)
 }
 
-// CopyCleaner is implemented by a Sessions that keeps something per task
-// copy outside it (task 18: the Codex fork of an imported thread). The
-// daily cleanup calls CopyCleaned after it removed a task's copy.
-type CopyCleaner interface {
-	CopyCleaned(ctx context.Context, taskID int64) error
+// TaskCleaner is implemented by a Sessions that keeps something per task
+// (task 18: the Codex fork of an imported thread). The daily cleanup calls
+// TaskCleaned for every task without a new round for IdlePeriod; it must
+// do nothing when there is nothing left to clean.
+type TaskCleaner interface {
+	TaskCleaned(ctx context.Context, taskID int64) error
 }
 
 // Attachments receives the owner's files and sends the files the AI's
@@ -103,9 +103,12 @@ type Config struct {
 	Sessions    Sessions    // nil until task 18: /list, /use answer ReplyUnavailable
 	Attachments Attachments // nil: files are neither received nor sent, the reply goes out as it is
 
-	// AppData is the application data directory (its real path). Copies,
-	// objects, inboxes and put-back backups live under it.
-	AppData   string
+	// AppData is the application data directory (its real path). Inboxes
+	// live under it.
+	AppData string
+	// KiroHome is the dedicated KIRO_HOME; the daily cleanup removes the
+	// agent configuration of idle tasks there. Empty skips that.
+	KiroHome  string
 	AppBundle string // the app's actual location, for Policy; may be empty
 	Home      string // the owner's home directory
 	User      string
@@ -145,10 +148,9 @@ type Scheduler struct {
 	rounds      map[int64]*roundMem // what cards show, by round ID
 	waiters     map[int64]chan struct{}
 	tasks       map[int64]*sync.Mutex // finishing a run versus stop and timeout
-	copies      map[int64]*sync.Mutex // preparing a task's copy versus the daily cleanup removing it
+	inboxes     map[int64]*sync.Mutex // preparing a task's run versus the daily cleanup removing its inbox
 	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
 	undelivered map[int64][]string    // messages Codex never got, by task ID
-	kept        []KeptCopy            // what the last daily cleanup kept, for doctor
 	gitConfig   sync.Once
 }
 
@@ -173,7 +175,7 @@ func New(cfg Config) (*Scheduler, error) {
 	return &Scheduler{
 		cfg: cfg, store: cfg.Store, now: cfg.Now, ctx: ctx, cancel: cancel, poll: 2 * time.Second,
 		runs: map[int64]*runState{}, rounds: map[int64]*roundMem{}, waiters: map[int64]chan struct{}{},
-		tasks: map[int64]*sync.Mutex{}, copies: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{},
+		tasks: map[int64]*sync.Mutex{}, inboxes: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{},
 		undelivered: map[int64][]string{},
 	}, nil
 }
@@ -258,17 +260,16 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	s.startPending(ctx)
 }
 
-// Daily deletes audit rows older than 90 days, removes the copies (and
-// their inboxes) idle for 7 days that may go (KeptCopies lists the others),
-// put-back backups past their undo window, and staged files whose round
-// never started.
+// Daily deletes audit rows older than 90 days, what AgentRelay keeps for
+// tasks idle for 7 days (cleanIdle), put-back backups past their undo
+// window, and staged files whose round never started.
 func (s *Scheduler) Daily(ctx context.Context) {
 	if n, err := s.store.PurgeAudit(ctx); err != nil {
 		s.logf("scheduler: purge audit: %v", err)
 	} else if n > 0 {
 		s.logf("scheduler: purged %d audit rows", n)
 	}
-	s.cleanCopies(ctx)
+	s.cleanIdle(ctx)
 	if s.cfg.PutBack != nil {
 		if _, err := s.cfg.PutBack.Cleanup(ctx); err != nil {
 			s.logf("scheduler: put-back cleanup: %v", err)
@@ -338,15 +339,15 @@ func (s *Scheduler) lockTask(id int64) func() {
 	return m.Unlock
 }
 
-// lockCopy serialises preparing a task's copy for a run with the daily
-// cleanup removing it: a round accepted after the cleanup looked at the
-// task waits, then finds the copy cleaned and rebuilds it.
-func (s *Scheduler) lockCopy(id int64) func() {
+// lockInbox serialises preparing a task's run with the daily cleanup
+// removing its inbox: a round accepted after the cleanup looked at the
+// task waits, then makes the inbox again.
+func (s *Scheduler) lockInbox(id int64) func() {
 	s.mu.Lock()
-	m := s.copies[id]
+	m := s.inboxes[id]
 	if m == nil {
 		m = &sync.Mutex{}
-		s.copies[id] = m
+		s.inboxes[id] = m
 	}
 	s.mu.Unlock()
 	m.Lock()

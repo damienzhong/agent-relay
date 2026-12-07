@@ -8,11 +8,11 @@
 // manifest stored on the round; Receive, just before the round's first run
 // starts, moves the files into inbox/<n>/ as <round>-<seq>-<name>, records
 // them and returns their paths for the prompt. The inbox is outside the
-// copy, so a received file is never put back or committed, and the AI may
-// only read it.
+// workspace, so a received file is never committed, and the AI may only
+// read it.
 //
 // Sending checks every path the reply names (absolute, inside the task's
-// copy or inbox, no symbolic link on the way down, a regular file within
+// workspace or inbox, no symbolic link on the way down, a regular file within
 // the platform's limit, not a credential by name or, for text, by
 // content), reads the file through an O_NOFOLLOW descriptor that is the
 // file it checked, and uploads those bytes.
@@ -88,7 +88,7 @@ const (
 	ReasonFailed            = "failed"             // the download or saving failed
 	ReasonLost              = "lost"               // the staged file was gone when the round started
 	ReasonNotAbsolute       = "not_absolute"       // the reply's path is not absolute
-	ReasonOutside           = "outside"            // not inside the task's copy or inbox
+	ReasonOutside           = "outside"            // not inside the task's workspace or inbox
 	ReasonSymlink           = "symlink"            // a component of the path is a symbolic link
 	ReasonNotRegular        = "not_regular"        // a directory, FIFO, device or socket
 	ReasonMissing           = "missing"            // no such file

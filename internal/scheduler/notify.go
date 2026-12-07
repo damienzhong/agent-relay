@@ -75,6 +75,8 @@ const (
 	ErrExecutorMissing = "executor_missing"  // the task's executor is not registered
 	ErrStartFailed     = "start_failed"      // the executor could not start the run
 	ErrKindUnsupported = "workspace_unknown" // the workspace kind is neither git nor plain
+	// ErrWorkspaceMissing: the task's workspace is not a directory any more.
+	ErrWorkspaceMissing = "workspace_missing"
 )
 
 // FileChange is one changed file of a copy.

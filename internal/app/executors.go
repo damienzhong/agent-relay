@@ -43,12 +43,11 @@ func cliOf(ctx context.Context, db *sql.DB, runID int64) (cli, home string, err 
 // dedicated KIRO_HOME), so a CLI the setup page picks later is used without
 // a restart.
 type profileKiro struct {
-	db         *sql.DB
-	home       string // the dedicated KIRO_HOME
-	guard      *guard.Server
-	repoGitDir func(int64) (string, error)
-	authSync   func(context.Context) error
-	logf       func(format string, args ...any)
+	db       *sql.DB
+	home     string // the dedicated KIRO_HOME
+	guard    *guard.Server
+	authSync func(context.Context) error
+	logf     func(format string, args ...any)
 
 	mu    sync.Mutex
 	byBin map[string]*kiro.Executor
@@ -67,7 +66,7 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 	}
 	e := p.byBin[bin]
 	if e == nil {
-		e = &kiro.Executor{Bin: bin, KiroHome: p.home, Guard: p.guard, RepoGitDir: p.repoGitDir, AuthSync: p.authSync}
+		e = &kiro.Executor{Bin: bin, KiroHome: p.home, Guard: p.guard, AuthSync: p.authSync}
 		p.byBin[bin] = e
 	}
 	p.mu.Unlock()
@@ -78,13 +77,11 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 // codex CLI and CODEX_HOME of its profile. codexapp.Executor holds no state
 // between runs, so one is made per run.
 type profileCodex struct {
-	db            *sql.DB
-	home          string // the owner's home: ~/.codex when the profile has none
-	gitDir        func(executor.Request) (string, error)
-	checkCodexDir func(context.Context, executor.Request) error
-	unjudged      func(executor.Request, executor.ActionRequest)
-	effort        string
-	logf          func(format string, args ...any)
+	db       *sql.DB
+	home     string // the owner's home: ~/.codex when the profile has none
+	unjudged func(executor.Request, executor.ActionRequest)
+	effort   string
+	logf     func(format string, args ...any)
 }
 
 func (p *profileCodex) ID() executor.ID { return codexapp.ID }
@@ -97,7 +94,7 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 	if codexHome == "" {
 		codexHome = filepath.Join(p.home, ".codex")
 	}
-	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome, GitDir: p.gitDir, CheckCodexDir: p.checkCodexDir,
+	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome,
 		Unjudged: p.unjudged, Effort: p.effort, Logf: p.logf}
 	return e.Run(ctx, req, cb)
 }

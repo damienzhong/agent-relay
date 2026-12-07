@@ -113,7 +113,7 @@ func (r *run) itemCompleted(n itemNotification) {
 	delete(r.changes, key)
 	r.mu.Unlock()
 	if actionItems[it.Type] && !asked && r.e.Unjudged != nil {
-		r.e.Unjudged(r.req, unjudgedAction(it, r.l.copy))
+		r.e.Unjudged(r.req, unjudgedAction(it, r.l.workspace))
 	}
 }
 

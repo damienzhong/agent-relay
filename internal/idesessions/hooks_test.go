@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/task"
 )
 
@@ -138,10 +139,13 @@ func TestHooksRefuseLinks(t *testing.T) {
 	}
 }
 
-// A plain copy made after the hook was written leaves it out, so Kiro's
-// check for hooks in the copy does not stop the round (scheduler
-// copies.go reads workspace.ide_hook_written).
-func TestPlainCopyLeavesHookOut(t *testing.T) {
+// The hook file AgentRelay writes is the one the Kiro executor's workspace
+// check skips, so a task in that workspace still starts; the run works in
+// the workspace and leaves the file where it is.
+func TestHookFileDoesNotStopKiro(t *testing.T) {
+	if HookFile != kiro.IDEHookFile {
+		t.Fatalf("hook file %s, Kiro skips %s", HookFile, kiro.IDEHookFile)
+	}
 	f := newFixture(t, task.Kiro)
 	if _, err := (Hooks{DB: f.db, Executable: appExe}).Write(f.ctx, 1); err != nil {
 		t.Fatal(err)
@@ -150,11 +154,8 @@ func TestPlainCopyLeavesHookOut(t *testing.T) {
 	r := f.lastRound()
 	f.waitDone(r)
 	reqs := f.kiro.requests()
-	if len(reqs) != 1 {
-		t.Fatalf("%d runs", len(reqs))
-	}
-	if _, err := os.Lstat(filepath.Join(reqs[0].CopyPath, HookFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("hook file in the copy: %v", err)
+	if len(reqs) != 1 || reqs[0].Workspace != f.notes {
+		t.Fatalf("runs %+v", reqs)
 	}
 	if _, err := os.Lstat(filepath.Join(f.notes, HookFile)); err != nil {
 		t.Fatalf("hook file gone from the workspace: %v", err)

@@ -16,7 +16,6 @@
 package codexapp
 
 import (
-	"context"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -36,7 +35,6 @@ const (
 	CodeSandbox         = "sandbox_mismatch"   // NeedsOwner ConfigCheckFailed: the thread's sandbox differs from the profile
 	CodeNotLoggedIn     = "not_logged_in"      // NeedsOwner LoginExpired: account/read has no account
 	CodeUnauthorized    = "unauthorized"       // NeedsOwner LoginExpired: the turn failed with HTTP 401
-	CodeCodexDir        = "codex_dir_changed"  // the copy's .codex/ differs from the task's baseline and Codex loads it
 	CodeResume          = "resume_failed"      // thread/resume failed; the session cannot be continued
 	CodeProtocol        = "protocol_error"     // app-server broke the protocol or answered with an error
 	CodeExited          = "app_server_exited"  // app-server ended before the turn completed
@@ -54,18 +52,6 @@ type Executor struct {
 	// CodexHome is the shared ~/.codex (CODEX_HOME). Empty means
 	// <Env.Home>/.codex.
 	CodexHome string
-	// GitDir returns the .git directory of a git task's repository, taken
-	// from the database and never through the worktree's .git file. The
-	// profile opens refs/heads/ar/<n>/, logs/refs/heads/ar/<n>/ and
-	// worktrees/<n>/ in it. Required for git tasks.
-	GitDir func(req executor.Request) (string, error)
-	// CheckCodexDir compares the copy's .codex/ with the task's baseline
-	// (git: the version in base_commit; plain: the one in base/) and
-	// returns an error when the AI created or changed it. It is called only
-	// when Codex loads the project configuration (config/read shows a
-	// project layer without disabledReason, or none). Without it such a
-	// run does not start.
-	CheckCodexDir func(ctx context.Context, req executor.Request) error
 	// Unjudged is called for an action item that completed without an
 	// approval request, for the audit record action_judged with decision
 	// source executor_auto. It runs on the protocol reader and must not

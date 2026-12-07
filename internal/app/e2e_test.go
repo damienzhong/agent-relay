@@ -40,18 +40,15 @@ func flows(t *testing.T, b *backend) {
 			b.t.Fatalf("task #%d, want #1", n)
 		}
 		c := b.taskCard(n, "done")
-		if !strings.Contains(c.Card.Body, "hello.txt") {
-			b.t.Errorf("done card does not list hello.txt:\n%s", c.Card.Body)
-		}
 		if b.lark() && c.ReplyTo == "" {
 			b.t.Errorf("task card is not a reply to the owner's message")
 		}
-		branch := b.one(`SELECT branch FROM task WHERE number=1`)
-		if got := b.gitRun(b.repo, "show", branch+":hello.txt"); got != "你好" {
-			b.t.Errorf("branch %s has hello.txt %q", branch, got)
+		// Straight into the workspace; AgentRelay commits nothing.
+		if got := strings.TrimSpace(b.file(filepath.Join(b.repo, "hello.txt"))); got != "你好" {
+			b.t.Errorf("hello.txt in the workspace %q", got)
 		}
-		if got := b.gitRun(b.repo, "status", "--porcelain"); got != "" {
-			b.t.Errorf("the owner's work tree changed: %q", got)
+		if got := b.gitRun(b.repo, "status", "--porcelain"); got != "?? hello.txt" {
+			b.t.Errorf("work tree status %q, want hello.txt untracked", got)
 		}
 	})
 
@@ -94,8 +91,8 @@ func flows(t *testing.T, b *backend) {
 			b.t.Fatalf("task #%d workspace kind %q, want plain", n, got)
 		}
 		b.taskCard(n, "done")
-		if _, err := os.Stat(filepath.Join(b.notes, "n.txt")); err == nil {
-			b.t.Errorf("the plain workspace changed before a put-back")
+		if _, err := os.Stat(filepath.Join(b.notes, "n.txt")); err != nil {
+			b.t.Errorf("the AI's file is not in the plain workspace: %v", err)
 		}
 		s = b.seq()
 		b.send("/ws repo")
@@ -179,10 +176,12 @@ func flows(t *testing.T, b *backend) {
 	})
 
 	b.step("push", func() {
+		// The owner works on a feature branch; the push is of that branch.
+		b.gitRun(b.repo, "checkout", "-q", "-b", "feature")
+		branch := "feature"
 		b.send("/new 写 p.txt 推送\n问 git push origin HEAD:other")
 		n := b.lastTask()
 		a := b.waitCard(n, "approval", "ask")
-		branch := b.one(`SELECT branch FROM task WHERE number=?`, n)
 		if !strings.Contains(a.Card.Body, branch) {
 			b.t.Errorf("approval card does not name the branch %s:\n%s", branch, a.Card.Body)
 		}

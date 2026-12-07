@@ -25,14 +25,13 @@ type fakeKiro struct {
 	offers []string
 	req    executor.Request
 	home   string
-	gitDir string
 	got    executor.Judgement
 }
 
 func (k *fakeKiro) RunReport(ctx context.Context, req executor.Request, cb executor.Callbacks) (kiro.Report, error) {
 	k.req = req
 	if k.cmd != "" {
-		k.got = cb.Judge(ctx, executor.ActionRequest{Action: policy.Action{Executor: "kiro", Kind: policy.KindCommand, Command: k.cmd, Cwd: req.CopyPath}})
+		k.got = cb.Judge(ctx, executor.ActionRequest{Action: policy.Action{Executor: "kiro", Kind: policy.KindCommand, Command: k.cmd, Cwd: req.Workspace}})
 	}
 	return kiro.Report{Result: k.res, EffortOffers: k.offers}, nil
 }
@@ -49,7 +48,7 @@ func (c *fakeCodex) ID() executor.ID { return codexapp.ID }
 func (c *fakeCodex) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
 	c.req = req
 	if c.cmd != "" {
-		c.got = cb.Judge(ctx, executor.ActionRequest{Action: policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: c.cmd, Cwd: req.CopyPath}})
+		c.got = cb.Judge(ctx, executor.ActionRequest{Action: policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: c.cmd, Cwd: req.Workspace}})
 	}
 	return c.res, nil
 }
@@ -88,8 +87,8 @@ func statuses(items []setup.Item) string {
 func TestKiroGitVerificationPasses(t *testing.T) {
 	req := request(t, setup.Kiro, setup.KindGit)
 	k := &fakeKiro{t: t, cmd: "pwd", res: executor.Result{Outcome: executor.Succeeded}}
-	v := &Verifier{NewKiro: func(bin, home string, _ *guard.Server, gitDir string) KiroRunner {
-		k.home, k.gitDir = home, gitDir
+	v := &Verifier{NewKiro: func(bin, home string, _ *guard.Server) KiroRunner {
+		k.home = home
 		return k
 	}}
 	res, err := v.Verify(context.Background(), req)
@@ -106,7 +105,7 @@ func TestKiroGitVerificationPasses(t *testing.T) {
 	if r.Kind != executor.WorkspaceGit || r.Run < runBase || r.Task != 1 || r.Model != "claude-haiku-5.5" || r.Effort != "high" || r.Prompt != Prompt {
 		t.Fatalf("request %+v", r)
 	}
-	for name, p := range map[string]string{"copy": r.CopyPath, "inbox": r.Inbox, "tmp": r.Env.TmpDir, "objects": r.Env.ObjectDir, "kiro home": k.home} {
+	for name, p := range map[string]string{"workspace": r.Workspace, "inbox": r.Inbox, "tmp": r.Env.TmpDir, "kiro home": k.home} {
 		if !strings.HasPrefix(p, req.Dir+"/") {
 			t.Fatalf("%s %s is outside the synthetic directory %s", name, p, req.Dir)
 		}
@@ -114,16 +113,9 @@ func TestKiroGitVerificationPasses(t *testing.T) {
 	if r.Env.DataDir != req.Env.DataDir {
 		t.Fatal("the run must use the real application data directory for its rules")
 	}
-	out, err := exec.Command("/usr/bin/git", "-C", r.CopyPath, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "ar/1/verify" {
-		t.Fatalf("the copy is not a worktree on ar/1/verify: %q %v", out, err)
-	}
-	if k.gitDir != filepath.Join(req.Dir, "repo", ".git") {
-		t.Fatalf("repository %s", k.gitDir)
-	}
-	alt, err := os.ReadFile(filepath.Join(r.Env.ObjectDir, "info", "alternates"))
-	if err != nil || strings.TrimSpace(string(alt)) != filepath.Join(req.Dir, "repo", ".git", "objects") {
-		t.Fatalf("alternates %q %v", alt, err)
+	out, err := exec.Command("/usr/bin/git", "-C", r.Workspace, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "main" || r.Workspace != filepath.Join(req.Dir, "repo") {
+		t.Fatalf("the run does not work in the synthetic repository on main: %s %q %v", r.Workspace, out, err)
 	}
 	if _, err := os.Stat(executor.GitConfigPath(req.Env.DataDir)); err != nil {
 		t.Fatal("the run's GIT_CONFIG_GLOBAL file is missing")
@@ -134,9 +126,9 @@ func TestPlainVerificationUsesAPlainFolder(t *testing.T) {
 	req := request(t, setup.Codex, setup.KindPlain)
 	c := &fakeCodex{cmd: "pwd", res: executor.Result{Outcome: executor.Succeeded, SessionID: "thr-verify"}}
 	var deleted []string
-	v := &Verifier{NewCodex: func(bin, home, gitDir string) executor.Executor {
-		if gitDir != "" || home != req.HomeDir || bin != req.CLIPath {
-			t.Errorf("codex built with %s %s %q", bin, home, gitDir)
+	v := &Verifier{NewCodex: func(bin, home string) executor.Executor {
+		if home != req.HomeDir || bin != req.CLIPath {
+			t.Errorf("codex built with %s %s", bin, home)
 		}
 		return c
 	}, DeleteThread: func(_ context.Context, bin, home string, _ executor.Env, id string) error {
@@ -158,13 +150,13 @@ func TestPlainVerificationUsesAPlainFolder(t *testing.T) {
 	if !res.Passed() || statuses(res.Items) != "version=pass config=pass login=pass sandbox=pass approval=pass" {
 		t.Fatalf("items: %s", statuses(res.Items))
 	}
-	if c.req.Kind != executor.WorkspacePlain || c.req.Env.ObjectDir != "" {
+	if c.req.Kind != executor.WorkspacePlain {
 		t.Fatalf("request %+v", c.req)
 	}
-	if _, err := os.Stat(filepath.Join(c.req.CopyPath, ".git")); err == nil {
-		t.Fatal("the plain copy has .git")
+	if _, err := os.Stat(filepath.Join(c.req.Workspace, ".git")); err == nil {
+		t.Fatal("the plain folder has .git")
 	}
-	if _, err := os.Stat(filepath.Join(c.req.CopyPath, "README.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(c.req.Workspace, "README.txt")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -174,7 +166,7 @@ func TestPlainVerificationUsesAPlainFolder(t *testing.T) {
 // path works.
 func TestNoJudgedRequestFails(t *testing.T) {
 	req := request(t, setup.Kiro, setup.KindPlain)
-	v := &Verifier{NewKiro: func(string, string, *guard.Server, string) KiroRunner {
+	v := &Verifier{NewKiro: func(string, string, *guard.Server) KiroRunner {
 		return &fakeKiro{t: t, res: executor.Result{Outcome: executor.Succeeded}}
 	}}
 	res, _ := v.Verify(context.Background(), req)
@@ -182,7 +174,7 @@ func TestNoJudgedRequestFails(t *testing.T) {
 		t.Fatalf("items: %s", statuses(res.Items))
 	}
 	creq := request(t, setup.Codex, setup.KindPlain)
-	cv := &Verifier{NewCodex: func(string, string, string) executor.Executor {
+	cv := &Verifier{NewCodex: func(string, string) executor.Executor {
 		return &fakeCodex{res: executor.Result{Outcome: executor.Succeeded}}
 	}}
 	res, _ = cv.Verify(context.Background(), creq)
@@ -228,7 +220,7 @@ func TestExecutorCodesMapToTheirItems(t *testing.T) {
 func TestOnlyAllowedActionsAccepted(t *testing.T) {
 	req := request(t, setup.Kiro, setup.KindGit)
 	k := &fakeKiro{t: t, cmd: "git push origin HEAD:main", res: executor.Result{Outcome: executor.Succeeded}}
-	v := &Verifier{NewKiro: func(string, string, *guard.Server, string) KiroRunner { return k }}
+	v := &Verifier{NewKiro: func(string, string, *guard.Server) KiroRunner { return k }}
 	if _, err := v.Verify(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +231,7 @@ func TestOnlyAllowedActionsAccepted(t *testing.T) {
 
 func TestEffortOffersReturned(t *testing.T) {
 	req := request(t, setup.Kiro, setup.KindPlain)
-	v := &Verifier{NewKiro: func(string, string, *guard.Server, string) KiroRunner {
+	v := &Verifier{NewKiro: func(string, string, *guard.Server) KiroRunner {
 		return &fakeKiro{t: t, cmd: "pwd", res: executor.Result{Outcome: executor.Succeeded}, offers: []string{"low", "medium"}}
 	}}
 	res, err := v.Verify(context.Background(), req)

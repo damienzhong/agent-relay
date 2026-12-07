@@ -25,7 +25,7 @@ import (
 // the placeholders of the same name.
 type recLayout struct {
 	Root      string `json:"root"`      // {{ROOT}}
-	Copy      string `json:"copy"`      // {{COPY}}
+	Workspace string `json:"workspace"` // {{WORKSPACE}}
 	Data      string `json:"data"`      // {{DATA}}
 	GitDir    string `json:"gitDir"`    // {{GITDIR}}
 	Tmp       string `json:"tmp"`       // {{TMP}}
@@ -44,7 +44,7 @@ func (l recLayout) pairs() [][2]string {
 			p = append(p, [2]string{strings.TrimPrefix(path, "/private"), "{{" + name + "}}"})
 		}
 	}
-	add(l.Copy, "COPY")
+	add(l.Workspace, "WORKSPACE")
 	add(l.GitDir, "GITDIR")
 	add(l.Tmp, "TMP")
 	add(l.Data, "DATA")
@@ -301,7 +301,7 @@ func TestFixturesAreSanitized(t *testing.T) {
 }
 
 func TestSanitize(t *testing.T) {
-	lay := recLayout{Root: "/private/var/folders/x/T/probe", Copy: "/private/var/folders/x/T/probe/data/worktrees/1",
+	lay := recLayout{Root: "/private/var/folders/x/T/probe", Workspace: "/private/var/folders/x/T/probe/repo",
 		Data: "/private/var/folders/x/T/probe/data", Home: "/Users/someone", CodexHome: "/Users/someone/.codex"}
 	raw := strings.Join([]string{
 		`C> {"id":1,"method":"initialize","params":{}}`,
@@ -309,7 +309,7 @@ func TestSanitize(t *testing.T) {
 		`C> {"id":2,"method":"account/read","params":{}}`,
 		`S> {"method":"remoteControl/status/changed","params":{"installationId":"x","serverName":"h.local"}}`,
 		`S> {"id":2,"result":{"account":{"type":"chatgpt","email":"a.b@gmail.com","planType":"prolite"},"userId":"user-5DiGM0RzA142ugHq"}}`,
-		`S> {"method":"thread/started","params":{"thread":{"id":"01a24cb6-e3c2-7cb0-99a0-546dfb313057","cwd":"/var/folders/x/T/probe/data/worktrees/1","path":"/Users/someone/.codex/sessions/r-01a24cb6-e3c2-7cb0-99a0-546dfb313057.jsonl"}}}`,
+		`S> {"method":"thread/started","params":{"thread":{"id":"01a24cb6-e3c2-7cb0-99a0-546dfb313057","cwd":"/var/folders/x/T/probe/repo","path":"/Users/someone/.codex/sessions/r-01a24cb6-e3c2-7cb0-99a0-546dfb313057.jsonl"}}}`,
 		`S> {"method":"item/completed","params":{"item":{"id":"msg_034ba854c7aba339016b15afdc667887d0","text":"cf-ray: a65d8aa78c1ba0ee-NRT"}}}`,
 	}, "\n")
 	out, err := sanitize([]byte(raw), lay, nil)
@@ -319,7 +319,7 @@ func TestSanitize(t *testing.T) {
 	if err := checkPrivate("sanitized", out, "someone", "5DiGM0RzA142ugHq", "NRT"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{`"codexHome":"{{CODEX_HOME}}"`, `"cwd":"{{COPY}}"`, `{{CODEX_HOME}}/sessions/r-00000000-0000-0000-0000-000000000001.jsonl`,
+	for _, want := range []string{`"codexHome":"{{CODEX_HOME}}"`, `"cwd":"{{WORKSPACE}}"`, `{{CODEX_HOME}}/sessions/r-00000000-0000-0000-0000-000000000001.jsonl`,
 		`"id":"00000000-0000-0000-0000-000000000001"`, `msg_000000000000000000000001`, `owner@example.invalid`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("missing %s in\n%s", want, out)

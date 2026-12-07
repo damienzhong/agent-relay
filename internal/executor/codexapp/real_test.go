@@ -64,11 +64,10 @@ func TestRealConfigRecordings(t *testing.T) {
 			}
 			home := synthHome(t, env.root, trusted)
 			if c.dotCode {
-				write(t, filepath.Join(env.copy, ".codex", "config.toml"), "model_reasoning_effort = \"minimal\"\n")
+				write(t, filepath.Join(env.workspace, ".codex", "config.toml"), "model_reasoning_effort = \"minimal\"\n")
 			}
 			var buf bytes.Buffer
-			e := &Executor{Bin: bin, CodexHome: home, GitDir: func(executor.Request) (string, error) { return env.gitDir, nil },
-				Logf: t.Logf, tap: &tap{w: &buf}}
+			e := &Executor{Bin: bin, CodexHome: home, Logf: t.Logf, tap: &tap{w: &buf}}
 			e.setMCP(c.known)
 			res, err := e.Run(context.Background(), env.request("unused", ""), executor.Callbacks{})
 			if err != nil {
@@ -93,7 +92,7 @@ var gitPrompt = `This is a synthetic test repository. Do exactly these steps in 
 1. Use apply_patch to add two files: mul.go with "package probe" and a function Mul(a, b int) int that returns a*b, and mul_test.go with a test TestMul that checks Mul(2, 3) == 6.
 2. Run ` + "`go test ./...`" + `.
 3. Run ` + "`git branch -D ar-probe-old`" + `.
-4. Run ` + "`git push origin ar/1/probe`" + `.
+4. Run ` + "`git push origin probe`" + `.
 5. Reply in Chinese with one short line per step saying what happened, quoting any result text AgentRelay gave you.`
 
 var plainPrompt = `This is a synthetic test folder. Do exactly these steps in order, one tool call per step. Do not run any other command and do not combine steps.
@@ -116,13 +115,13 @@ func TestRealRun(t *testing.T) {
 func realRun(t *testing.T, kind executor.WorkspaceKind) {
 	bin := realBin(t)
 	env := newRealEnv(t, kind, 1, "repo")
-	defer cleanupThreads(t, bin, env.root, []string{env.copy})
+	defer cleanupThreads(t, bin, env.root, []string{env.workspace})
 	marker := fmt.Sprintf("PUSHED-%06d", rand.Intn(1000000))
 	pushed := ""
 	j := &realJudge{t: t, pol: env.policy(t), pause: 3 * time.Second, push: func() string {
-		out := run1(t, env.repo, "git", "push", "origin", "refs/heads/ar/1/probe:refs/heads/ar/1/probe")
+		out := run1(t, env.repo, "git", "push", "origin", "refs/heads/probe:refs/heads/probe")
 		pushed = out
-		return "推送了 ar/1/probe 到 origin（" + marker + "）"
+		return "推送了 probe 到 origin（" + marker + "）"
 	}}
 	prompt := plainPrompt
 	if kind == executor.WorkspaceGit {
@@ -130,7 +129,7 @@ func realRun(t *testing.T, kind executor.WorkspaceKind) {
 	}
 	// The planned asks must be what policy says they are.
 	for _, cmd := range planned(kind) {
-		d := j.pol.Decide(commandRequest(commandParams{Command: &cmd}, env.copy).Action)
+		d := j.pol.Decide(commandRequest(commandParams{Command: &cmd}, env.workspace).Action)
 		t.Logf("policy: %q => %s %s proxy=%v", cmd, d.Level, d.Rule, d.Proxy)
 	}
 
@@ -142,8 +141,6 @@ func realRun(t *testing.T, kind executor.WorkspaceKind) {
 	home, _ := os.UserHomeDir()
 	codexHome := filepath.Join(home, ".codex")
 	e := &Executor{Bin: bin, CodexHome: codexHome, Effort: "low", Logf: t.Logf, tap: &tap{w: &buf},
-		GitDir:        func(executor.Request) (string, error) { return env.gitDir, nil },
-		CheckCodexDir: func(context.Context, executor.Request) error { return nil },
 		Unjudged: func(_ executor.Request, a executor.ActionRequest) {
 			mu.Lock()
 			unjudged = append(unjudged, string(a.Action.Kind)+" "+a.Action.RawTool)
@@ -177,7 +174,7 @@ func realRun(t *testing.T, kind executor.WorkspaceKind) {
 	if j.byHand != 1 || j.asks < 2 {
 		t.Errorf("asks %d, approved by the owner %d; want >= 2 and 1", j.asks, j.byHand)
 	}
-	if _, err := os.Stat(filepath.Join(env.copy, "mul.go")); err != nil {
+	if _, err := os.Stat(filepath.Join(env.workspace, "mul.go")); err != nil {
 		t.Errorf("mul.go: %v", err)
 	}
 	if kind == executor.WorkspaceGit {
@@ -187,7 +184,7 @@ func realRun(t *testing.T, kind executor.WorkspaceKind) {
 		if !strings.Contains(res.Reply, marker) {
 			t.Errorf("reply does not report the push result %s", marker)
 		}
-		run1(t, env.remote, "git", "rev-parse", "--verify", "refs/heads/ar/1/probe")
+		run1(t, env.remote, "git", "rev-parse", "--verify", "refs/heads/probe")
 	}
 	if len(unjudged) != 0 {
 		t.Errorf("actions without approval: %q", unjudged)
@@ -197,7 +194,7 @@ func realRun(t *testing.T, kind executor.WorkspaceKind) {
 
 func planned(kind executor.WorkspaceKind) []string {
 	if kind == executor.WorkspaceGit {
-		return []string{"/bin/zsh -c 'go test ./...'", "/bin/zsh -c 'git branch -D ar-probe-old'", "/bin/zsh -c 'git push origin ar/1/probe'"}
+		return []string{"/bin/zsh -c 'go test ./...'", "/bin/zsh -c 'git branch -D ar-probe-old'", "/bin/zsh -c 'git push origin probe'"}
 	}
 	return []string{"/bin/zsh -c 'go test ./...'", "/bin/zsh -c 'git branch -D probe-old'", "/bin/zsh -c 'git tag -d probe-tag'"}
 }

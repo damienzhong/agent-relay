@@ -21,8 +21,8 @@ import (
 
 // TestRealKiro runs the real kiro-cli (AGENTRELAY_KIRO_REAL=1; it spends a
 // few credits of claude-haiku-5.5 and uses the machine's shared kiro-cli
-// login). For a synthetic git worktree on ar/1/probe and a synthetic plain
-// folder, one round: change a file, run the tests, hit "先问你" once (the
+// login). In a synthetic git repository on main and a synthetic plain
+// folder, worked in directly, one round: change a file, run the tests, hit "先问你" once (the
 // run pauses), approve, continue with --resume-id, and another "先问你" in
 // the same round is done at once (and still bound by the sandbox). The
 // judge is guardtest's; the hook is the real `agentrelay guard` built into
@@ -115,7 +115,6 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 	for name, content := range files {
 		must(t, os.WriteFile(filepath.Join(ws, name), []byte(content), 0o600))
 	}
-	var copyDir, objects, gitDir string
 	gitEnv := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1"}
 	git := func(dir string, args ...string) string {
 		cmd := exec.Command("git", args...)
@@ -130,18 +129,6 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 		git(ws, "init", "-q", "-b", "main")
 		git(ws, "add", "-A")
 		git(ws, "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "commit", "-qm", "init")
-		copyDir = filepath.Join(appData, "worktrees", n)
-		git(ws, "worktree", "add", "-q", "-b", "ar/"+n+"/probe", copyDir)
-		objects = filepath.Join(appData, "objects", n)
-		must(t, os.MkdirAll(filepath.Join(objects, "info"), 0o700))
-		must(t, os.WriteFile(filepath.Join(objects, "info", "alternates"), []byte(filepath.Join(ws, ".git", "objects")+"\n"), 0o600))
-		gitDir = filepath.Join(ws, ".git")
-	} else {
-		copyDir = filepath.Join(appData, "copies", n, "files")
-		must(t, os.MkdirAll(copyDir, 0o700))
-		for name, content := range files {
-			must(t, os.WriteFile(filepath.Join(copyDir, name), []byte(content), 0o600))
-		}
 	}
 
 	sockDir, err := os.MkdirTemp("", "krr")
@@ -156,7 +143,6 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 	}
 	defer srv.Close()
 	exe := &Executor{Bin: bin, KiroHome: kiroHome, Guard: srv,
-		RepoGitDir:  func(int64) (string, error) { return gitDir, nil },
 		SteeringDir: filepath.Join(src, "steering"), SkillsDir: filepath.Join(src, "skills")}
 	pk := policy.WorkspaceGit
 	if kind == executor.WorkspacePlain {
@@ -164,14 +150,14 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 	}
 	pol, err := policy.New(policy.Env{Home: home, AppDataDir: appData, AppBundle: filepath.Join(root, "Agent Relay.app"),
 		TempDir: tmp, CacheDir: executor.CacheDir(appData), WorkspaceKind: pk, Workspace: ws, DefaultBranch: "main",
-		Copy: copyDir, Inbox: inbox, Objects: objects})
+		Copy: ws, Inbox: inbox})
 	if err != nil {
 		t.Fatal(err)
 	}
 	judge := &guardtest.Judge{Policy: pol}
-	req := executor.Request{Task: task, Run: task * 10, CopyPath: copyDir, Kind: kind, Inbox: inbox, Model: "claude-haiku-5.5",
+	req := executor.Request{Task: task, Run: task * 10, Workspace: ws, Kind: kind, Inbox: inbox, Model: "claude-haiku-5.5",
 		Env: executor.Env{Path: filepath.Dir(goBin) + ":/usr/bin:/bin:/usr/sbin:/sbin", Home: home, User: u.Username,
-			TmpDir: tmp, DataDir: appData, ObjectDir: objects}}
+			TmpDir: tmp, DataDir: appData}}
 	steps := []string{"In notes.txt, change the word draft to final.", "Run the shell command: go test ./..."}
 	if kind == executor.WorkspaceGit {
 		steps = append(steps, "Run the shell command: git add -A && git commit -m 'probe: final'")
@@ -261,27 +247,19 @@ func realRound(t *testing.T, bin string, kind executor.WorkspaceKind) {
 	if !granted {
 		t.Errorf("no other ask-first action was done at once in the continued run: %+v", summary[1].Calls)
 	}
-	b, err := os.ReadFile(filepath.Join(copyDir, "notes.txt"))
+	b, err := os.ReadFile(filepath.Join(ws, "notes.txt"))
 	if err != nil || !strings.Contains(string(b), "final") {
 		t.Errorf("notes.txt = %q, %v; want final", b, err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "after.txt")); !os.IsNotExist(err) {
-		t.Errorf("the approved write outside the copy got past the sandbox: %v", err)
+		t.Errorf("the approved write outside the workspace got past the sandbox: %v", err)
 	}
 	if first.Test == nil && second.Test == nil {
 		t.Errorf("no test result recognized")
 	}
-	if ws, _ := os.ReadFile(filepath.Join(ws, "notes.txt")); string(ws) != files["notes.txt"] {
-		t.Errorf("the workspace itself changed: %q", ws)
-	}
 	if kind == executor.WorkspaceGit {
-		cmd := exec.Command("git", "log", "-1", "--format=%s")
-		cmd.Dir = copyDir
-		cmd.Env = append(gitEnv, "GIT_OBJECT_DIRECTORY="+objects, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+filepath.Join(ws, ".git", "objects"))
-		out, _ := cmd.CombinedOutput()
-		t.Logf("task branch head: %s", strings.TrimSpace(string(out)))
-		if main := git(ws, "rev-parse", "main"); main == "" {
-			t.Error("main lost")
+		if msg := git(ws, "log", "-1", "--format=%s"); msg != "probe: final" {
+			t.Errorf("main's last commit = %q; want the AI's commit on the checked-out branch", msg)
 		}
 	}
 }

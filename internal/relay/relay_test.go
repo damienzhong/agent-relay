@@ -24,7 +24,7 @@ type fakeExec struct {
 
 func (f *fakeExec) ID() executor.ID { return "fake" }
 func (f *fakeExec) Run(ctx context.Context, req executor.Request, _ executor.Callbacks) (executor.Result, error) {
-	entries, _ := os.ReadDir(req.CopyPath)
+	entries, _ := os.ReadDir(req.Workspace)
 	f.mu.Lock()
 	for _, e := range entries {
 		f.files = append(f.files, e.Name())
