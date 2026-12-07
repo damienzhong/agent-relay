@@ -122,6 +122,8 @@ type Status struct {
 	// DevChat is the local simulated channel's address when the
 	// background runs with --dev, empty otherwise.
 	DevChat string `json:"dev_chat,omitempty"`
+	// Intake is the intake switch (R10.1): open or paused.
+	Intake string `json:"intake,omitempty"`
 	// Notes are redacted problems met while taking the snapshot.
 	Notes []string `json:"notes,omitempty"`
 }

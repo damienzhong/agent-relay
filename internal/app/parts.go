@@ -85,6 +85,16 @@ func (p schedulerPart) DevChat() string {
 	return p.sys.Dev.URL()
 }
 
+// Intake is the intake switch for status: open or paused, empty when it
+// cannot be read.
+func (p schedulerPart) Intake(ctx context.Context) string {
+	var state string
+	if err := p.sys.DB.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&state); err != nil {
+		return ""
+	}
+	return state
+}
+
 // channelsPart runs the card renderer and every channel's Receive. On
 // stop (after the scheduler's Shutdown) it lets the renderer deliver what
 // is queued for a moment, then stops it and the channels.

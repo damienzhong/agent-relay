@@ -404,6 +404,9 @@ func (a *daemon) status(ctx context.Context) (control.Status, error) {
 	if d, ok := c.Scheduler.(interface{ DevChat() string }); ok {
 		st.DevChat = d.DevChat()
 	}
+	if in, ok := c.Scheduler.(interface{ Intake(context.Context) string }); ok {
+		st.Intake = in.Intake(ctx)
+	}
 	return st, nil
 }
 

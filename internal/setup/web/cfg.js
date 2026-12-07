@@ -17,7 +17,7 @@
   }
 
   function line(l, c) {
-    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state === "active" ? pill("正在接单", "ok") : pill("已暂停：" + (l.reason_text || l.reason), "bad")}</div>`;
+    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
     if (l.state === "paused") {
       if (l.repair === "auto") h += `<div class="small muted">缺的程序回来后，这条线路会自动恢复。程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过。</div>`;
       else if (l.repair === "login") h += `<div class="row">${btn(l.repairing ? "正在检查…" : "我已重新登录，检查一下", { action: "line", args: { op: "repair", id: String(l.id) } }, "pri")}${btn("去重新登录", { action: "flow", value: "setup_executor", args: { executor: l.executor } })}</div>`;
