@@ -197,7 +197,7 @@ func TestGUIRoundTrip(t *testing.T) {
 		r, _ := call(t, s.Path(), control.Request{Op: control.OpGUINext, WaitMS: 10000})
 		polled <- r
 	}()
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, "the GUI poller to wait", func() bool { return q.Pollers() > 0 })
 	go func() {
 		raw, err := q.Submit(context.Background(), control.GUIMoveApp, nil)
 		done <- res{raw, err}

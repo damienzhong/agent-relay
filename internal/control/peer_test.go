@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"agentrelay/internal/control"
 	"agentrelay/internal/proc"
@@ -183,7 +182,7 @@ while :; do sleep 0.1; done`
 		defer g.Stop(proc.Grace)
 		grandchild := p.readPID(f)
 		// Let the tracker (300 ms scans) record it while its parent lives.
-		time.Sleep(2 * time.Second)
+		waitFor(t, "the tracker to record the grandchild", func() bool { return g.Recorded(grandchild) })
 		if err := os.WriteFile(releaseParent, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}

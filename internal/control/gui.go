@@ -121,6 +121,13 @@ func (q *GUIQueue) Submit(ctx context.Context, kind string, params any) (json.Ra
 	}
 }
 
+// Pollers is the number of GUI processes waiting in Next.
+func (q *GUIQueue) Pollers() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.pollers
+}
+
 // signal wakes the pollers; q.mu is held.
 func (q *GUIQueue) signal() {
 	close(q.wake)

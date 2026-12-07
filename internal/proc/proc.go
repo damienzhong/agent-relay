@@ -85,6 +85,15 @@ func (g *Group) Pid() int { return g.cmd.Process.Pid }
 // the PID it identifies the process across a restart of AgentRelay.
 func (g *Group) StartedAt() time.Time { return g.startedAt }
 
+// Recorded reports whether the group's tracker has recorded pid as a
+// descendant or a member of the group.
+func (g *Group) Recorded(pid int) bool {
+	g.tracker.mu.Lock()
+	defer g.tracker.mu.Unlock()
+	_, ok := g.tracker.seen[pid]
+	return ok
+}
+
 // Exited is closed when the leader has exited.
 func (g *Group) Exited() <-chan struct{} { return g.exited }
 
