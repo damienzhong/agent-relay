@@ -98,6 +98,8 @@ func main() {
 		fmt.Println("agentrelay", version)
 	case "dingtalk-setup":
 		err = setupDingTalk()
+	case "dingtalk-secret":
+		err = storeDingTalkSecret()
 	case "codex-login":
 		err = codexLogin(os.Args[2:])
 	case "run":
@@ -124,6 +126,7 @@ func usage() {
                               --dev 再用本机模拟渠道代替 Lark 和钉钉
                               以上命令都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
   agentrelay dingtalk-setup   录入钉钉应用凭据（存钥匙串）和工作区目录
+  agentrelay dingtalk-secret  重新录入已绑定钉钉应用的 Client Secret（钥匙串读不出时用）
   agentrelay codex-login [--private]
                               运行官方 codex login。默认登录本机 ~/.codex；
                               --private 改用 AgentRelay 专属的登录位置
@@ -155,6 +158,32 @@ func promptHidden(r *bufio.Reader, label string) (string, error) {
 	defer func() { echo(true); fmt.Println() }()
 	s, err := r.ReadString('\n')
 	return strings.TrimSpace(s), err
+}
+
+// storeDingTalkSecret stores a bound DingTalk app's Client Secret again
+// where the new path reads it (dingtalk.SecretRef), written by this
+// executable so the keychain lets it read the item. The background picks
+// it up at its next check (every 30 seconds). It is for a secret the
+// keychain no longer lets AgentRelay read (a rebuilt development package)
+// or a secret changed in the developer console; the setup page has no
+// entry for an active line's credentials.
+func storeDingTalkSecret() error {
+	r := bufio.NewReader(os.Stdin)
+	fmt.Println("在钉钉开发者后台：应用 →「凭证与基础信息」复制。")
+	id, err := prompt(r, "Client ID：")
+	if err != nil || !strings.HasPrefix(id, "ding") || strings.ContainsAny(id, " /") {
+		return errors.New("Client ID 不对：一般以 ding 开头")
+	}
+	sec, err := promptHidden(r, "Client Secret（输入不显示）：")
+	if err != nil || sec == "" {
+		return errors.New("没有读到 Client Secret")
+	}
+	service, account, _ := dingtalk.ParseSecretRef(dingtalk.SecretRef(id))
+	if err := secret.Set(service, account, sec); err != nil {
+		return fmt.Errorf("没能存进钥匙串：%w（先在「钥匙串访问」里删掉名称为 %s 的条目再试）", err, id)
+	}
+	fmt.Println("已存入钥匙串。后台 30 秒内会用它重新连上钉钉。")
+	return nil
 }
 
 func setupDingTalk() error {
