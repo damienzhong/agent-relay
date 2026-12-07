@@ -2,6 +2,7 @@ package lark
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -110,6 +111,11 @@ func ParseMessage(e *larkim.P2MessageReceiveV1) Inbound {
 	return in
 }
 
+// leadingMentions are the "@_user_1" placeholders the platform writes for
+// @-mentions at the start of a text (the owner @-ing the bot in the
+// private chat): dropped, so 「@AgentRelay 停止」 is the 停止 command.
+var leadingMentions = regexp.MustCompile(`^(\s*@_user_\d+)+\s*`)
+
 // content reads a received message's content (接收消息内容): the text of
 // text and rich text (post) messages, and the images and files to
 // download: an image message, the images and videos of a post, a file,
@@ -121,7 +127,7 @@ func content(kind, raw string) (string, []im.Attachment) {
 			Text string `json:"text"`
 		}
 		_ = json.Unmarshal([]byte(raw), &c)
-		return c.Text, nil
+		return leadingMentions.ReplaceAllString(c.Text, ""), nil
 	case "image":
 		var c struct {
 			ImageKey string `json:"image_key"`

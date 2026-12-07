@@ -106,6 +106,8 @@ func TestInboundContent(t *testing.T) {
 		files         []im.Attachment
 	}{
 		{"text", `{"text":"修一下 #12"}`, "修一下 #12", nil},
+		{"text", `{"text":"@_user_1 停止"}`, "停止", nil},
+		{"text", `{"text":"看看 @_user_2 写的"}`, "看看 @_user_2 写的", nil},
 		{"image", `{"image_key":"img_v2_synthetic"}`, "", []im.Attachment{{Kind: im.AttachmentImage, ResourceKey: "img_v2_synthetic"}}},
 		{"file", `{"file_key":"file_v2_synthetic","file_name":"合同.pdf"}`, "", []im.Attachment{{Kind: im.AttachmentFile, Name: "合同.pdf", ResourceKey: "file_v2_synthetic"}}},
 		{"audio", `{"file_key":"file_audio","duration":2000}`, "", []im.Attachment{{Kind: im.AttachmentFile, Name: "audio.opus", ResourceKey: "file_audio"}}},
