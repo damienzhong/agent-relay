@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentrelay/internal/task"
 )
@@ -97,6 +98,65 @@ func TestBindingCandidateConfirmAndReject(t *testing.T) {
 	}
 	if !f.step("lark/code").Done {
 		t.Fatal("the code step should pass once bound")
+	}
+}
+
+// Steps that wait for the phone watch on their own while they are the step
+// to do, as their text promises: the code step and 「试一下」 are checked as
+// soon as they show, without the check button; 「不是我」 drops the old
+// results so the step waits for the new code; once bound, the step shows no
+// code to send. The walkthrough found the page stuck after 「不是我」 (the
+// old ✓ results, no button, no refresh) and a fresh code shown after 「是我」.
+func TestPhoneStepsWatchWithoutAButton(t *testing.T) {
+	f := newFixture(t)
+	f.login(Kiro, true)
+	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(when string) {
+		t.Helper()
+		v := f.settled()
+		s := findStep(v, "lark/code")
+		if v.Resume != "lark/code" || !v.Waiting || s.Result == nil || !s.Result.Waiting() {
+			t.Fatalf("%s: the code step should be checked and waiting: resume %s, page refreshes %v, result %+v", when, v.Resume, v.Waiting, s.Result)
+		}
+	}
+	waiting("first shown")
+	f.ch.sendCode()
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step("lark/code"); s.Result == nil || !s.Result.Passed() || s.Data.(map[string]any)["candidate"] == nil {
+		t.Fatalf("the code arrived: %+v %+v", s.Result, s.Data)
+	}
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "no"})
+	waiting("after 「不是我」")
+	f.ch.sendCode()
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step("lark/code"); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the new code arrived: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "yes"})
+	if s := f.step("lark/code"); !s.Done || s.Data != nil || s.OK == "" {
+		t.Fatalf("bound: done %v, data %+v, ok %q", s.Done, s.Data, s.OK)
+	}
+	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
+	f.settled()
+	f.do(ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"model": "claude-haiku-5.5"}})
+	f.addFolder(f.plainFolder("notes"))
+	f.do(ActionRequest{Action: "ack", Step: stepRules})
+	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	v := f.settled()
+	if s := findStep(v, stepTest); v.Resume != stepTest || !v.Waiting || s.Result == nil || !s.Result.Waiting() {
+		t.Fatalf("「试一下」 should be checked and waiting: resume %s, page refreshes %v, result %+v", v.Resume, v.Waiting, s.Result)
+	}
+	f.ch.phoneVerify(4)
+	f.clock.Advance(4 * time.Second)
+	f.settled()
+	if s := f.step(stepTest); s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("the verification passed on the phone: %+v", s.Result)
 	}
 }
 

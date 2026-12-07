@@ -77,10 +77,17 @@ func (s *Service) View(ctx context.Context) (View, error) {
 			return v, err
 		}
 		sv := StageView{ID: st, Name: stageNames[st], Steps: steps, More: more, Done: !more}
-		for _, step := range steps {
+		for i := range steps {
+			step := &steps[i]
 			passed := step.Done || step.Skipped != ""
 			if !passed && step.Key != stepDone {
 				sv.Done = false
+			}
+			if v.Resume == "" && !passed {
+				v.Resume = step.Key
+				if s.watchPhone(step) {
+					v.Waiting = true
+				}
 			}
 			if step.Running {
 				v.Busy = true
@@ -88,10 +95,7 @@ func (s *Service) View(ctx context.Context) (View, error) {
 			if step.Result != nil && step.Result.Waiting() {
 				v.Waiting = true
 			}
-			if v.Resume == "" && !passed {
-				v.Resume = step.Key
-			}
-			s.liveRecheck(step)
+			s.liveRecheck(*step)
 		}
 		v.Stages = append(v.Stages, sv)
 		if more && v.Resume == "" && len(steps) > 0 {
@@ -189,3 +193,42 @@ func (s *Service) liveRecheck(v StepView) {
 }
 
 const liveRecheckMs = 3000
+
+// watchPhone keeps the step to do watching when it waits for the phone
+// (the code that binds the owner, 「试一下」), as its text promises
+// (「页面会自动发现，不用点任何按钮」): its first check starts as soon as it
+// shows, and after a failure the owner fixes by sending again (the right
+// account, the current code), so it is checked again without a button.
+// Failures with a fix button or a step to go back to wait for the owner.
+// It reports whether the page should keep refreshing.
+func (s *Service) watchPhone(v *StepView) bool {
+	if v.Done || v.Block != "" {
+		return false
+	}
+	if _, _, ok := splitChannelKey(v.Key); !(ok && v.Widget == WidgetBind) && v.Key != stepTest {
+		return false
+	}
+	switch {
+	case v.Running:
+		return true
+	case v.Result == nil:
+		if s.Check(v.Key) == nil {
+			v.Running = true
+		}
+		return true
+	case v.Result.Waiting():
+		return true // liveRecheck checks it again
+	}
+	for _, it := range v.Result.Items {
+		if it.Status == Fail && it.Fix != nil && (it.Fix.Action != "" || it.Fix.Jump != "") {
+			return false
+		}
+	}
+	if !v.Result.Passed() {
+		if s.nowMs()-v.Result.At >= liveRecheckMs {
+			_ = s.Check(v.Key)
+		}
+		return true
+	}
+	return false
+}

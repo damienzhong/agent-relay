@@ -195,7 +195,12 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		case "yes":
 			return s.confirmBinding(ctx, channel)
 		case "no":
-			return s.chans[channel].Reject(ctx)
+			if err := s.chans[channel].Reject(ctx); err != nil {
+				return err
+			}
+			// The rejected code's results are gone with it: the step waits
+			// for the new code (watchPhone checks it again).
+			return s.forget(a.Step)
 		}
 		return s.chans[channel].Act(ctx, id, a.Value)
 	}
