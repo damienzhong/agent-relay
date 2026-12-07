@@ -1,0 +1,194 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/guard"
+	"agentrelay/internal/idesessions"
+	"agentrelay/internal/setup"
+)
+
+// cliOf returns the CLI path and home directory a run uses: those of the
+// executor_profile on the task's line when the line still runs the task's
+// executor, otherwise the newest profile of that executor with the task's
+// config version, otherwise the newest of that executor (a task is never
+// moved to another executor; design「进度」: 切换完成前收到的新消息仍走生效配置).
+func cliOf(ctx context.Context, db *sql.DB, runID int64) (cli, home string, err error) {
+	err = db.QueryRowContext(ctx, `SELECT e.cli_path, e.home_dir FROM run x JOIN task t ON t.id = x.task_id
+		JOIN executor_profile e ON e.executor = t.executor
+		WHERE x.id = ?
+		ORDER BY EXISTS (SELECT 1 FROM setup_profile p WHERE p.binding_id = t.binding_id AND p.effective = 1
+			AND p.executor_profile_id = e.id) DESC,
+			(e.config_version = t.executor_config_version) DESC, e.id DESC LIMIT 1`, runID).Scan(&cli, &home)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", fmt.Errorf("app: run %d: no executor profile", runID)
+	}
+	return cli, home, err
+}
+
+// profileKiro is the Kiro executor of the registry: each run uses the
+// kiro-cli of its profile (one kiro.Executor per CLI path, all with the
+// dedicated KIRO_HOME), so a CLI the setup page picks later is used without
+// a restart.
+type profileKiro struct {
+	db         *sql.DB
+	home       string // the dedicated KIRO_HOME
+	guard      *guard.Server
+	repoGitDir func(int64) (string, error)
+	authSync   func(context.Context) error
+	logf       func(format string, args ...any)
+
+	mu    sync.Mutex
+	byBin map[string]*kiro.Executor
+}
+
+func (p *profileKiro) ID() executor.ID { return kiro.ID }
+
+func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+	bin, _, err := cliOf(ctx, p.db, req.Run)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	p.mu.Lock()
+	if p.byBin == nil {
+		p.byBin = map[string]*kiro.Executor{}
+	}
+	e := p.byBin[bin]
+	if e == nil {
+		e = &kiro.Executor{Bin: bin, KiroHome: p.home, Guard: p.guard, RepoGitDir: p.repoGitDir, AuthSync: p.authSync}
+		p.byBin[bin] = e
+	}
+	p.mu.Unlock()
+	return e.Run(ctx, req, cb)
+}
+
+// profileCodex is the Codex executor of the registry: each run uses the
+// codex CLI and CODEX_HOME of its profile. codexapp.Executor holds no state
+// between runs, so one is made per run.
+type profileCodex struct {
+	db            *sql.DB
+	home          string // the owner's home: ~/.codex when the profile has none
+	gitDir        func(executor.Request) (string, error)
+	checkCodexDir func(context.Context, executor.Request) error
+	unjudged      func(executor.Request, executor.ActionRequest)
+	logf          func(format string, args ...any)
+}
+
+func (p *profileCodex) ID() executor.ID { return codexapp.ID }
+
+func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+	bin, codexHome, err := cliOf(ctx, p.db, req.Run)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	if codexHome == "" {
+		codexHome = filepath.Join(p.home, ".codex")
+	}
+	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome, GitDir: p.gitDir, CheckCodexDir: p.checkCodexDir,
+		Unjudged: p.unjudged, Logf: p.logf}
+	return e.Run(ctx, req, cb)
+}
+
+// codexThreads is idesessions.Codex over the Codex CLI of the newest Codex
+// profile, with the login shell's environment of the moment.
+type codexThreads struct {
+	db       *sql.DB
+	home     string
+	user     string
+	tmp      string
+	dir      string // <app data>/ide-import
+	settings func() setup.Settings
+}
+
+func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, error) {
+	var bin, home string
+	err := c.db.QueryRowContext(ctx, `SELECT cli_path, home_dir FROM executor_profile WHERE executor = 'codex'
+		ORDER BY (git_run_check = 'passed' OR plain_run_check = 'passed') DESC, id DESC LIMIT 1`).Scan(&bin, &home)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("app: Codex is not set up")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if home == "" {
+		home = filepath.Join(c.home, ".codex")
+	}
+	st := c.settings()
+	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir,
+		Env: executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}}, nil
+}
+
+func (c *codexThreads) List(ctx context.Context, cwds []string) ([]idesessions.Thread, error) {
+	a, err := c.server(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.List(ctx, cwds)
+}
+
+func (c *codexThreads) Fork(ctx context.Context, id, cwd string) (string, error) {
+	a, err := c.server(ctx)
+	if err != nil {
+		return "", err
+	}
+	return a.Fork(ctx, id, cwd)
+}
+
+func (c *codexThreads) Delete(ctx context.Context, id string) error {
+	a, err := c.server(ctx)
+	if err != nil {
+		return err
+	}
+	return a.Delete(ctx, id)
+}
+
+func (c *codexThreads) Turns(ctx context.Context, id string, n int) ([]idesessions.Turn, error) {
+	a, err := c.server(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a.Turns(ctx, id, n)
+}
+
+// findGit returns the git for AgentRelay's own calls the way the setup page
+// detects it (design 第 4 步, never starting /usr/bin/git without the
+// command line developer tools, whose shim opens an install dialog):
+// /usr/bin/git when `xcode-select -p` names a developer directory,
+// otherwise a git in the recorded login PATH outside /usr/bin. With none
+// it is /usr/bin/git, which only runs for git workspaces (added only when
+// git was there) and which the dependency check reports when it is gone.
+func findGit(loginPath string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p")
+	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+	if out, err := cmd.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return "/usr/bin/git"
+	}
+	for _, dir := range filepath.SplitList(loginPath) {
+		if dir == "" || !filepath.IsAbs(dir) {
+			continue
+		}
+		p := filepath.Join(dir, "git")
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil || filepath.Dir(real) == "/usr/bin" {
+			continue
+		}
+		if fi, err := os.Stat(real); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return "/usr/bin/git"
+}
