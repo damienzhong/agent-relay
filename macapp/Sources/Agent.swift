@@ -93,7 +93,11 @@ enum Agent {
 
     /// Undoes the SMAppService registration of earlier versions, once per
     /// user, and unloads a service of this label that does not come from
-    /// the definition file.
+    /// the definition file. Once the registering bundle was replaced the
+    /// unregister fails (smd: "Item real path failed") and the old
+    /// background item stays in BTM; the definition file is filed under it
+    /// and loads all the same. The bundle has no Contents/Library/
+    /// LaunchAgents plist, so smd cannot submit the old job again.
     static func migrate() {
         let key = "MigratedFromSMAppService"
         if !UserDefaults.standard.bool(forKey: key) {
