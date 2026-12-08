@@ -197,17 +197,18 @@ func (s *Service) replaceLine(ctx context.Context, p ChannelProvider, rec Bindin
 // credentials or connection. "" when the connection is fine or has another
 // problem.
 func reconfigureText(channel, code string) string {
-	name, cred := channelName(channel), "App ID 和 App Secret"
+	// "Lark" takes spaces in Chinese text, "钉钉" none.
+	pre, post, cred := " Lark", "Lark ", "App ID 和 App Secret"
 	if channel == "dingtalk" {
-		cred = "Client ID 和 Client Secret"
+		pre, post, cred = "钉钉", "钉钉", "Client ID 和 Client Secret"
 	}
 	switch code {
 	case "secret_missing":
-		return "这台 Mac 上没有这条线路的应用密钥（可能是升级前存在钥匙串里、现在读不出来），连不上" + name + "。点「重新配置应用」，再贴一次 " + cred + "。"
+		return "这台 Mac 上没有这条线路的应用密钥（可能是升级前存在钥匙串里、现在读不出来），连不上" + pre + "。点「重新配置应用」，再贴一次 " + cred + "。"
 	case "bad_credentials":
-		return name + " 不认这个应用的凭据（密钥可能在开发者后台重置过）。点「重新配置应用」，贴上现在的 " + cred + "。"
+		return post + "不认这个应用的凭据（密钥可能在开发者后台重置过）。点「重新配置应用」，贴上现在的 " + cred + "。"
 	case "refused":
-		return name + " 拒绝了这个应用的连接。先在开发者后台看看应用状态；凭据换过的话，点「重新配置应用」重新贴。"
+		return post + "拒绝了这个应用的连接。先在开发者后台看看应用状态；凭据换过的话，点「重新配置应用」重新贴。"
 	}
 	return ""
 }

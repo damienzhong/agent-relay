@@ -17,7 +17,7 @@
   }
 
   function line(l, c) {
-    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : l.reconfigure_text ? pill("连不上" + l.channel_name, "bad") : l.no_workspace ? pill("还没有工作区，不接单", "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
+    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : l.reconfigure_text ? pill("连不上" + (l.channel === "lark" ? " " : "") + l.channel_name, "bad") : l.no_workspace ? pill("还没有工作区，不接单", "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
     const reconf = { action: "line", args: { op: "reconfigure", id: String(l.id) } };
     if (l.reconfigure_text) h += `<div class="fix"><b>要重新配置应用</b>${esc(l.reconfigure_text)}</div><div class="row">${btn("重新配置应用", reconf, "pri")}</div>`;
     if (l.reconfigure_result) h += itemsHTML(l.reconfigure_result);
