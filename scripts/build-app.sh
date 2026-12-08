@@ -103,7 +103,7 @@ open "$dest"
 for _ in $(seq 90); do
 	# Another copy of the app may answer; only the installed one, this build, counts.
 	st=$("$dest/Contents/MacOS/agentrelay" status 2>/dev/null || true)
-	if grep -qF "程序：$dest/Contents/MacOS/agentrelay" <<<"$st" && grep -qF "版本 $version，" <<<"$st"; then
+	if grep -qF "程序：$dest/Contents/MacOS/agentrelay" <<<"$st" && grep -qF "版本 ${version}，" <<<"$st"; then
 		echo "installed $dest ($version), background running"
 		exit 0
 	fi
