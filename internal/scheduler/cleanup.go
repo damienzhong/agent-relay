@@ -14,21 +14,6 @@ import (
 // cleanup removes what AgentRelay keeps for it (design「附件」收件目录).
 const IdlePeriod = 7 * 24 * time.Hour
 
-// KeptCopy is what doctor listed of the copy cleanup. There are no copies
-// any more (task 23); doctor stops asking in a later step.
-type KeptCopy struct {
-	TaskID       int64
-	Number       int64
-	Kind         string
-	Path         string
-	LastActivity time.Time
-	Reason       string
-	Err          string
-}
-
-// KeptCopies is always empty: tasks work in the workspace itself.
-func (s *Scheduler) KeptCopies() []KeptCopy { return nil }
-
 // cleanIdle is the daily cleanup of tasks without a new round for
 // IdlePeriod and without a round in progress or queued: their inbox
 // inbox/<n>/ and dedicated Kiro agent configuration are removed, and a

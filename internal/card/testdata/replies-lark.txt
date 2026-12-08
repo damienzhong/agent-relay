@@ -64,7 +64,7 @@
 AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。
 
 ## kind_unverified
-「工作资料」是普通文件夹，Codex 还没在普通文件夹上验证过，这条先不做。回到电脑后双击 AgentRelay，在引导页补做一次验证。
+Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。
 
 ## workspace_removed
 #9 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。

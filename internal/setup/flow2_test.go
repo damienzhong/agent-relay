@@ -212,30 +212,31 @@ func TestRepairResumesPausedLine(t *testing.T) {
 	}
 }
 
-// Adding a workspace of a kind the line's executor has not run on asks for
-// that kind's real run; tasks there are refused until it passes.
-func TestNewWorkspaceKindNeedsItsOwnRealRun(t *testing.T) {
+// One real-run verification covers both workspace kinds (task 23): after
+// the wizard verified with a plain folder, adding a git repository asks for
+// no new run, and the next verification, with git usable, runs in a
+// synthetic git repository.
+func TestNewWorkspaceKindNeedsNoNewRealRun(t *testing.T) {
 	f := newFixture(t, func(f *fixture) { f.cfg.XcodeSelect = filepath.Join(f.bin, "xcode-select-ok") })
 	f.walkToWorkspace()
 	f.finishWizard()
 	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	before := len(f.ver.requests())
 	repo := filepath.Join(f.root, "repo")
 	gitInit(t, repo, "main")
 	f.gui.set(func(g *fakeGUI) { g.folder = repo })
 	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
 	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "add", "name": "repo"}})
 	v := f.settled()
-	if len(v.Configured.Workspaces) != 2 || len(v.Configured.Missing) != 1 || v.Configured.Missing[0].Kind != KindGit {
+	if len(v.Configured.Workspaces) != 2 || len(v.Configured.Missing) != 0 {
 		t.Fatalf("configured after adding a git folder: workspaces %+v missing %+v", v.Configured.Workspaces, v.Configured.Missing)
 	}
-	m := v.Configured.Missing[0]
-	f.do(ActionRequest{Action: "line", Args: map[string]string{"op": "verify", "id": itoa(m.Profile)}})
-	if v := f.settled(); len(v.Configured.Missing) != 0 {
-		t.Fatalf("still missing: %+v", v.Configured.Missing)
-	}
 	reqs := f.ver.requests()
+	if len(reqs) != before {
+		t.Fatalf("%d new verifications", len(reqs)-before)
+	}
 	if last := reqs[len(reqs)-1]; last.Kind != KindGit || last.Git != "/usr/bin/git" {
-		t.Fatalf("git verification request: %+v", last)
+		t.Fatalf("the verification does not run in a synthetic git repository: %+v", last)
 	}
 }
 
@@ -271,7 +272,7 @@ func TestFailedRealRunKeepsStepOpen(t *testing.T) {
 	if s.Done || fl == nil || fl.Code != "sandbox_inactive" || fl.Fix == nil || v.Resume != stepRunCheck {
 		t.Fatalf("run check: %+v resume %s", s.Result, v.Resume)
 	}
-	if n := f.count(`SELECT COUNT(*) FROM executor_profile WHERE plain_run_check='failed'`); n != 1 {
+	if n := f.count(`SELECT COUNT(*) FROM executor_profile WHERE git_run_check='failed'`); n != 1 {
 		t.Fatal("the failure was not recorded on executor_profile")
 	}
 	if blk := findStep(v, stepTest).Block; blk == "" {

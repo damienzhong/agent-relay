@@ -34,11 +34,14 @@ var verifyLabels = map[string][][2]string{
 // for verifiers to fill in.
 func VerifyLabels(exec string) [][2]string { return verifyLabels[exec] }
 
-// verifyKind runs the real-run verification of a profile for one
-// workspace kind in a synthetic directory under the application data
-// directory, records the outcome on executor_profile and removes the
-// directory. An effort the model refuses is cleared (R2.3).
-func (s *Service) verifyKind(ctx context.Context, profileID int64, kind string) Result {
+// verifyRun runs the real-run verification of a profile (design「验通」):
+// once, in a synthetic directory under the application data directory
+// that the executor works in directly, as in a real task: a synthetic git
+// repository when this Mac has a usable git, a synthetic plain folder
+// otherwise. The outcome is recorded on executor_profile (git_run_check;
+// plain_run_check stays unused) and the directory removed. An effort the
+// model refuses is cleared (R2.3).
+func (s *Service) verifyRun(ctx context.Context, profileID int64) Result {
 	p, err := s.profile(ctx, profileID)
 	if err != nil {
 		return Result{At: s.nowMs(), Items: []Item{{ID: "version", Label: "找到 AI 助手", Status: Fail, Code: "profile_missing"}}}
@@ -50,20 +53,16 @@ func (s *Service) verifyKind(ctx context.Context, profileID int64, kind string) 
 	if s.cfg.Verifier == nil {
 		return fail("verifier_missing")
 	}
-	req := VerifyRequest{Executor: p.Executor, CLIPath: p.CLIPath, HomeDir: p.HomeDir, Model: p.Model, Effort: p.Effort, Kind: kind,
+	req := VerifyRequest{Executor: p.Executor, CLIPath: p.CLIPath, HomeDir: p.HomeDir, Model: p.Model, Effort: p.Effort, Kind: KindPlain,
 		Env: executor.Env{Path: s.loginPath(), Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir, Lang: s.lang(), DataDir: s.cfg.DataDir}}
-	if kind == KindGit {
-		git, ok := s.findGit(ctx)
-		if !ok {
-			return fail("git_missing")
-		}
-		req.Git = git
+	if git, ok := s.findGit(ctx); ok {
+		req.Kind, req.Git = KindGit, git
 	}
 	root := filepath.Join(s.cfg.DataDir, "verify")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return fail("verify_dir")
 	}
-	dir, err := os.MkdirTemp(root, kind+"-")
+	dir, err := os.MkdirTemp(root, req.Kind+"-")
 	if err != nil {
 		return fail("verify_dir")
 	}
@@ -71,12 +70,12 @@ func (s *Service) verifyKind(ctx context.Context, profileID int64, kind string) 
 	req.Dir = dir
 	vr, err := s.cfg.Verifier.Verify(ctx, req)
 	if err != nil {
-		s.logf("verify %s %s: %v", p.Executor, kind, err)
+		s.logf("verify %s in a %s folder: %v", p.Executor, req.Kind, err)
 		return fail("verify_failed")
 	}
 	r := Result{At: s.nowMs(), Items: vr.Items}
 	passed := vr.Passed()
-	if err := s.tasks.SetRunCheck(ctx, profileID, kind, passed); err != nil {
+	if err := s.tasks.SetRunCheck(ctx, profileID, KindGit, passed); err != nil {
 		s.logf("record run check: %v", err)
 	}
 	if len(vr.EffortOffers) > 0 && p.Effort != "" {
@@ -86,11 +85,21 @@ func (s *Service) verifyKind(ctx context.Context, profileID int64, kind string) 
 	return r
 }
 
-// verifyAll verifies every live workspace kind not yet passed for the
-// profile; it reports the results per kind and whether all passed. Paused
-// lines of the profile come back when all passed.
+// runKinds is the key the one real-run verification is kept under
+// (KindGit), once a workspace is added; nil before.
+func (s *Service) runKinds(ctx context.Context) ([]string, error) {
+	ws, err := s.Workspaces(ctx)
+	if err != nil || len(ws) == 0 {
+		return nil, err
+	}
+	return []string{KindGit}, nil
+}
+
+// verifyAll runs the profile's real-run verification unless it passed (or
+// force); it reports the result and whether it passed. Paused lines of the
+// profile come back when it passed.
 func (s *Service) verifyAll(ctx context.Context, profileID int64, force bool) (map[string]Result, bool) {
-	kinds, err := s.liveKinds(ctx)
+	kinds, err := s.runKinds(ctx)
 	out := map[string]Result{}
 	if err != nil || len(kinds) == 0 {
 		return out, false
@@ -104,7 +113,7 @@ func (s *Service) verifyAll(ctx context.Context, profileID int64, force bool) (m
 		if !force && p.Checks[k] == "passed" {
 			continue
 		}
-		r := s.verifyKind(ctx, profileID, k)
+		r := s.verifyRun(ctx, profileID)
 		out[k] = r
 		all = all && r.Passed()
 	}
@@ -115,10 +124,10 @@ func (s *Service) verifyAll(ctx context.Context, profileID int64, force bool) (m
 	return out, all
 }
 
-// kindsVerified reports whether the profile passed the real run for every
-// live workspace kind, and lists the ones missing.
+// kindsVerified reports whether the profile passed the real run, and
+// lists it as missing otherwise.
 func (s *Service) kindsVerified(ctx context.Context, profileID int64) (bool, []string) {
-	kinds, err := s.liveKinds(ctx)
+	kinds, err := s.runKinds(ctx)
 	if err != nil || len(kinds) == 0 {
 		return false, nil
 	}

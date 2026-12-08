@@ -176,8 +176,6 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		switch a.Value {
 		case "pick":
 			return s.pickFolder()
-		case "plain":
-			return s.reanalyse(a.Args["plain"] == "1")
 		case "add":
 			return s.addPending(ctx, a.Args["name"], a.Args["branch"])
 		case "cancel":
@@ -427,8 +425,6 @@ func (s *Service) workspaceAction(ctx context.Context, args map[string]string) e
 	switch args["op"] {
 	case "pick":
 		return s.pickFolder()
-	case "plain_pending":
-		return s.reanalyse(args["plain"] == "1")
 	case "add":
 		return s.addPending(ctx, args["name"], args["branch"])
 	case "cancel":
@@ -438,8 +434,6 @@ func (s *Service) workspaceAction(ctx context.Context, args map[string]string) e
 		return s.RenameWorkspace(ctx, id, args["name"])
 	case "remove":
 		return s.RemoveWorkspace(ctx, id)
-	case "plain":
-		return s.SetTreatAsPlain(ctx, id, args["plain"] == "1", args["branch"])
 	}
 	return ErrWorkspace{"不认识的操作"}
 }

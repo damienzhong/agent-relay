@@ -27,11 +27,6 @@ var lineFixes = map[string]string{
 	"dependency_missing":     "程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过；依赖恢复后会自动恢复接单",
 }
 
-var keptReasons = map[string]string{
-	"busy": "还有进行中或排队的轮次", "undo_window": "放回后 7 天内还能撤回", "changes": "里面有没提交（git）或没放回（普通文件夹）的改动",
-	"error": "检查或清理时出错",
-}
-
 // openReadOnly opens the database without migrating or writing it; nil
 // when there is none yet.
 func openReadOnly(dir string) (*sql.DB, error) {
@@ -58,7 +53,6 @@ func (c *cli) checkSetup(dir string, st *control.Status) []finding {
 	fs = append(fs, c.checkLines(ctx, db, st)...)
 	fs = append(fs, c.checkExecutors(ctx, db)...)
 	fs = append(fs, checkWorkspaces(ctx, db)...)
-	fs = append(fs, checkCopies(ctx, db, st)...)
 	if st != nil && st.DevChat != "" {
 		fs = append(fs, finding{level: "warn", name: "模拟渠道", text: "已启用（" + st.DevChat + "）：后台以 --dev 运行，真实的 Lark 和钉钉没有连接",
 			fix: "开发和走查结束后停掉这个后台，用 agentrelay start 或双击 AgentRelay.app 启动正式的后台"})
@@ -241,31 +235,4 @@ func checkWorkspaces(ctx context.Context, db *sql.DB) []finding {
 		fs = append(fs, finding{level: "warn", name: "工作区", text: "还没有添加", fix: "双击 AgentRelay.app，在引导页添加一个文件夹"})
 	}
 	return fs
-}
-
-// checkCopies lists the copies idle for 7 days that are still there: the
-// daily cleanup's reasons when the background runs, a count otherwise.
-func checkCopies(ctx context.Context, db *sql.DB, st *control.Status) []finding {
-	if st != nil {
-		if len(st.Kept) == 0 {
-			return []finding{{level: "ok", name: "副本", text: "没有 7 天没动、还没清理的副本"}}
-		}
-		var fs []finding
-		for _, k := range st.Kept {
-			fs = append(fs, finding{level: "warn", name: fmt.Sprintf("副本 #%d", k.Number),
-				text: fmt.Sprintf("%s 起没有活动，还留着：%s", k.LastActivity.Local().Format("01-02 15:04"), name(keptReasons, k.Reason)),
-				fix:  "回到电脑合并（git）或在手机上放回（普通文件夹）后，每天的清理会删掉它"})
-		}
-		return fs
-	}
-	var n int
-	cutoff := time.Now().Add(-7 * 24 * time.Hour).UnixMilli()
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task WHERE copy_state = 'ready' AND last_activity_at < ?`, cutoff).Scan(&n); err != nil {
-		return []finding{{level: "warn", name: "副本", text: "读不到：" + err.Error()}}
-	}
-	if n == 0 {
-		return []finding{{level: "ok", name: "副本", text: "没有 7 天没动、还没清理的副本"}}
-	}
-	return []finding{{level: "warn", name: "副本", text: fmt.Sprintf("%d 个副本 7 天没有活动，还没清理（后台没在运行，看不到原因）", n),
-		fix: "启动后台后再运行 agentrelay doctor；有改动的副本不会被自动删除"}}
 }

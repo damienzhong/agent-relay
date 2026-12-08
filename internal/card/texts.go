@@ -214,15 +214,11 @@ func replyText(r scheduler.Reply) string {
 	case scheduler.ReplyLinePaused:
 		return pauseText(r.Reason) + "，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。"
 	case scheduler.ReplyKindUnverified:
-		ws, kind := "这个文件夹", "这种文件夹"
-		if r.Workspace != nil {
-			ws, kind = "「"+r.Workspace.Name+"」", kindName(r.Workspace.Kind)
-		}
 		name := execName(string(r.Executor))
 		if name == "" {
 			name = "AI 助手"
 		}
-		return ws + "是" + kind + "，" + name + " 还没在" + kind + "上验证过，这条先不做。回到电脑后双击 AgentRelay，在引导页补做一次验证。"
+		return name + " 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。"
 	case scheduler.ReplyWorkspaceRemoved:
 		return fmt.Sprintf("#%d 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。", n)
 	case scheduler.ReplyNoWorkspace:

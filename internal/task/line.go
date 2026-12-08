@@ -74,21 +74,19 @@ func lineActive(ctx context.Context, tx *sql.Tx, bindingID int64) (bool, error) 
 }
 
 // verifiedExecutor returns the executor and config version of the profile
-// when its real-run verification for kind passed, else ErrKindUnverified.
-func verifiedExecutor(ctx context.Context, tx *sql.Tx, profileID int64, kind string) (Executor, int64, error) {
-	var exec, gitCheck, plainCheck string
+// when its real-run verification passed, else ErrKindUnverified. There is
+// one verification for both workspace kinds (task 23), kept in
+// git_run_check; plain_run_check stays unused.
+func verifiedExecutor(ctx context.Context, tx *sql.Tx, profileID int64, _ string) (Executor, int64, error) {
+	var exec, check string
 	var version int64
-	err := tx.QueryRowContext(ctx, `SELECT executor, config_version, git_run_check, plain_run_check FROM executor_profile WHERE id=?`,
-		profileID).Scan(&exec, &version, &gitCheck, &plainCheck)
+	err := tx.QueryRowContext(ctx, `SELECT executor, config_version, git_run_check FROM executor_profile WHERE id=?`,
+		profileID).Scan(&exec, &version, &check)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, ErrKindUnverified
 	}
 	if err != nil {
 		return "", 0, err
-	}
-	check := plainCheck
-	if kind == KindGit {
-		check = gitCheck
 	}
 	if check != "passed" {
 		return "", 0, ErrKindUnverified

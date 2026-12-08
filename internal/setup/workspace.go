@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,8 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"agentrelay/internal/executor"
-	"agentrelay/internal/plaincopy"
-	"agentrelay/internal/worktree"
+	"agentrelay/internal/gitrepo"
 )
 
 // FolderInfo is a folder the owner picked, analysed before 「用这个文件夹」
@@ -31,28 +29,19 @@ type FolderInfo struct {
 	GitMissing    bool     `json:"git_missing,omitempty"`
 	Branches      []string `json:"branches,omitempty"`
 	DefaultBranch string   `json:"default_branch,omitempty"` // "" means the owner chooses
-	TreatAsPlain  bool     `json:"treat_as_plain"`
-	Measured      bool     `json:"measured"`
-	Files         int      `json:"files"`
-	Bytes         int64    `json:"bytes"`
-	TooBig        bool     `json:"too_big"`
 	ICloud        bool     `json:"icloud"`
 	Duplicate     bool     `json:"duplicate"` // already added
 	Result        Result   `json:"result"`
 }
 
-// Kind is the kind the folder would be added as.
-func (f FolderInfo) Kind() string {
-	if f.Detected == KindGit && !f.TreatAsPlain {
-		return KindGit
-	}
-	return KindPlain
-}
+// Kind is the kind the folder would be added as: git when it is a git
+// work tree with a usable git and a local branch, plain otherwise.
+func (f FolderInfo) Kind() string { return f.Detected }
 
 var folderLabels = [][2]string{
 	{"rw", "文件夹可以读写"},
 	{"access", "后台运行时也能访问"},
-	{"record", "准备好改动记录"},
+	{"record", "看清是 git 仓库还是普通文件夹"},
 }
 
 // run runs a program for setup's own checks; tests observe every program
@@ -90,13 +79,13 @@ func (s *Service) findGit(ctx context.Context) (string, bool) {
 }
 
 // gitBranches reports whether dir is the root of a non-bare git work tree
-// and lists its local branches. All calls are hardened like the worktree
-// package's (GIT_DIR=<dir>/.git, no fsmonitor, no hooks).
+// and lists its local branches. All calls are hardened (internal/gitrepo:
+// GIT_DIR=<dir>/.git, no fsmonitor, no hooks).
 func (s *Service) gitBranches(ctx context.Context, git, dir string) ([]string, bool) {
 	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.IsDir() {
 		return nil, false
 	}
-	repo := worktree.Repo{Dir: dir, Git: git}
+	repo := gitrepo.Repo{Dir: dir, Git: git}
 	out := func(args ...string) (string, bool) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -201,9 +190,10 @@ func (s *Service) nameTaken(ctx context.Context, name string, except int64) (boo
 }
 
 // AnalyseFolder checks a picked folder: real path, read and write access,
-// a real read from the background, git or plain (default branch, size
-// limit), iCloud, and the name.
-func (s *Service) AnalyseFolder(ctx context.Context, picked string, treatAsPlain bool) (FolderInfo, error) {
+// a real read from the background, git or plain (default branch), iCloud,
+// and the name. Tasks work in the folder itself, so there is no size
+// limit.
+func (s *Service) AnalyseFolder(ctx context.Context, picked string) (FolderInfo, error) {
 	real, err := filepath.EvalSymlinks(picked)
 	if err != nil {
 		return FolderInfo{}, err
@@ -216,8 +206,7 @@ func (s *Service) AnalyseFolder(ctx context.Context, picked string, treatAsPlain
 	if !fi.IsDir() {
 		return FolderInfo{}, errors.New("setup: not a folder")
 	}
-	f := FolderInfo{Path: real, Name: filepath.Base(real), Detected: KindPlain, TreatAsPlain: treatAsPlain,
-		ICloud: inICloud(s.cfg.Home, real)}
+	f := FolderInfo{Path: real, Name: filepath.Base(real), Detected: KindPlain, ICloud: inICloud(s.cfg.Home, real)}
 	if !validName(f.Name) {
 		f.Name = "folder"
 	}
@@ -254,39 +243,13 @@ func (s *Service) AnalyseFolder(ctx context.Context, picked string, treatAsPlain
 			f.Detected, f.Branches, f.DefaultBranch = KindGit, branches, defaultBranch(branches)
 		}
 	}
-	if f.Kind() == KindPlain {
-		st, err := plaincopy.Measure(real)
-		if err != nil {
-			f.Result = res(2, Fail, "folder_unreadable")
-			return f, nil
-		}
-		f.Measured, f.Files, f.Bytes, f.TooBig = true, st.Files, st.Bytes, st.OverLimit()
-		if f.TooBig {
-			f.Result = res(2, Fail, "folder_too_large")
-			f.Result.Items[2].Detail = fmt.Sprintf("%d 个文件，%s；上限 %d 个文件、%s", st.Files, humanBytes(st.Bytes),
-				plaincopy.MaxFiles, humanBytes(plaincopy.MaxBytes))
-			return f, nil
-		}
-	}
 	f.Result = res(len(folderLabels), Pass, "")
 	if f.Kind() == KindGit {
-		f.Result.Items[2].Detail = "git 仓库：任务在单独的分支上做"
+		f.Result.Items[2].Detail = "git 仓库：AI 直接在当前检出的分支上改"
 	} else {
-		f.Result.Items[2].Detail = fmt.Sprintf("普通文件夹：%d 个文件，%s", f.Files, humanBytes(f.Bytes))
+		f.Result.Items[2].Detail = "普通文件夹：AI 直接改这里的文件"
 	}
 	return f, nil
-}
-
-func humanBytes(n int64) string {
-	switch {
-	case n >= 1e9:
-		return fmt.Sprintf("%.1f GB", float64(n)/1e9)
-	case n >= 1e6:
-		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
-	case n >= 1e3:
-		return fmt.Sprintf("%.1f KB", float64(n)/1e3)
-	}
-	return fmt.Sprintf("%d 字节", n)
 }
 
 // Workspace is a live workspace row.
@@ -295,16 +258,13 @@ type Workspace struct {
 	Name          string `json:"name"`
 	Path          string `json:"path"`
 	Detected      string `json:"detected"`
-	TreatAsPlain  bool   `json:"treat_as_plain"`
 	Kind          string `json:"kind"`
 	DefaultBranch string `json:"default_branch,omitempty"`
-	Files         int64  `json:"files,omitempty"`
-	Bytes         int64  `json:"bytes,omitempty"`
 	ICloud        bool   `json:"icloud"`
 }
 
 // ErrWorkspace is a workspace change the owner has to correct (a taken
-// name, a folder added twice, a folder over the size limit).
+// name, a folder added twice).
 type ErrWorkspace struct{ Reason string }
 
 func (e ErrWorkspace) Error() string { return "setup: " + e.Reason }
@@ -336,10 +296,6 @@ func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch stri
 		def = sql.NullString{String: branch, Valid: branch != ""}
 	}
 	path, _ := s.recordLoginShell(ctx)
-	var files, bytes sql.NullInt64
-	if kind == KindPlain && f.Measured {
-		files, bytes = sql.NullInt64{Int64: int64(f.Files), Valid: true}, sql.NullInt64{Int64: f.Bytes, Valid: true}
-	}
 	var id int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var n int
@@ -349,10 +305,11 @@ func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch stri
 		if n > 0 {
 			return ErrWorkspace{"已经有一个叫「" + name + "」的工作文件夹，换个名字"}
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO workspace (name, real_path, detected_kind, treat_as_plain, kind, default_branch,
-			copy_root, login_path, build_cache_dir, plain_file_count, plain_total_bytes, added_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, name, f.Path, f.Detected, boolInt(f.TreatAsPlain && f.Detected == KindGit), kind, def,
-			s.cfg.DataDir, path, executor.CacheDir(s.cfg.DataDir), files, bytes, s.nowMs())
+		// copy_root is a column of the copy era, kept and unused (task 23).
+		res, err := tx.ExecContext(ctx, `INSERT INTO workspace (name, real_path, detected_kind, kind, default_branch,
+			copy_root, login_path, build_cache_dir, added_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, name, f.Path, f.Detected, kind, def,
+			s.cfg.DataDir, path, executor.CacheDir(s.cfg.DataDir), s.nowMs())
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return ErrWorkspace{"这个文件夹已经添加过了"}
@@ -367,8 +324,8 @@ func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch stri
 
 // Workspaces lists the live workspaces in the order they were added.
 func (s *Service) Workspaces(ctx context.Context) ([]Workspace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, real_path, detected_kind, treat_as_plain, kind, COALESCE(default_branch, ''),
-		COALESCE(plain_file_count, 0), COALESCE(plain_total_bytes, 0) FROM workspace WHERE removed_at IS NULL ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, real_path, detected_kind, kind, COALESCE(default_branch, '')
+		FROM workspace WHERE removed_at IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -376,36 +333,13 @@ func (s *Service) Workspaces(ctx context.Context) ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		var plain int
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Detected, &plain, &w.Kind, &w.DefaultBranch, &w.Files, &w.Bytes); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Detected, &w.Kind, &w.DefaultBranch); err != nil {
 			return nil, err
 		}
-		w.TreatAsPlain = plain == 1
 		w.ICloud = inICloud(s.cfg.Home, w.Path)
 		out = append(out, w)
 	}
 	return out, rows.Err()
-}
-
-// liveKinds are the kinds of the live workspaces.
-func (s *Service) liveKinds(ctx context.Context) ([]string, error) {
-	ws, err := s.Workspaces(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var git, plain bool
-	for _, w := range ws {
-		git = git || w.Kind == KindGit
-		plain = plain || w.Kind == KindPlain
-	}
-	var out []string
-	if git {
-		out = append(out, KindGit)
-	}
-	if plain {
-		out = append(out, KindPlain)
-	}
-	return out, nil
 }
 
 // RenameWorkspace gives a live workspace another name.
@@ -427,8 +361,8 @@ func (s *Service) RenameWorkspace(ctx context.Context, id int64, name string) er
 	})
 }
 
-// RemoveWorkspace marks a workspace removed; copies and branches stay, and
-// its tasks can no longer continue or put back (task.Store.RemoveWorkspace).
+// RemoveWorkspace marks a workspace removed; the folder is not touched,
+// and its tasks can no longer continue (task.Store.RemoveWorkspace).
 func (s *Service) RemoveWorkspace(ctx context.Context, id int64) error {
 	if err := s.tasks.RemoveWorkspace(ctx, id); err != nil {
 		return err
@@ -441,54 +375,6 @@ func (s *Service) RemoveWorkspace(ctx context.Context, id int64) error {
 	return nil
 }
 
-// SetTreatAsPlain switches a git workspace between git and 「按普通文件夹
-// 处理」. To plain the folder is measured against the limit; back to git it
-// needs a default branch.
-func (s *Service) SetTreatAsPlain(ctx context.Context, id int64, plain bool, branch string) error {
-	var path, detected string
-	var def sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT real_path, detected_kind, default_branch FROM workspace WHERE id=? AND removed_at IS NULL`, id).
-		Scan(&path, &detected, &def)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrWorkspace{"没有这个工作文件夹"}
-	}
-	if err != nil {
-		return err
-	}
-	if detected != KindGit {
-		return ErrWorkspace{"这个文件夹本来就按普通文件夹处理"}
-	}
-	if plain {
-		st, err := plaincopy.Measure(path)
-		if err != nil {
-			return err
-		}
-		if st.OverLimit() {
-			return ErrWorkspace{fmt.Sprintf("这个文件夹太大了（%d 个文件，%s），按普通文件夹处理的上限是 %d 个文件、%s",
-				st.Files, humanBytes(st.Bytes), plaincopy.MaxFiles, humanBytes(plaincopy.MaxBytes))}
-		}
-		res, err := s.db.ExecContext(ctx, `UPDATE workspace SET treat_as_plain=1, kind='plain', plain_file_count=?, plain_total_bytes=?
-			WHERE id=? AND removed_at IS NULL`, st.Files, st.Bytes, id)
-		return oneRow(res, err)
-	}
-	if branch == "" {
-		branch = def.String
-	}
-	if branch == "" {
-		git, ok := s.findGit(ctx)
-		if !ok {
-			return ErrWorkspace{"这台 Mac 上没有可用的 git"}
-		}
-		branches, _ := s.gitBranches(ctx, git, path)
-		if branch = defaultBranch(branches); branch == "" {
-			return ErrWorkspace{"请选一个默认分支"}
-		}
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE workspace SET treat_as_plain=0, kind='git', default_branch=?,
-		plain_file_count=NULL, plain_total_bytes=NULL WHERE id=? AND removed_at IS NULL`, branch, id)
-	return oneRow(res, err)
-}
-
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {
@@ -496,13 +382,6 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func oneRow(res sql.Result, err error) error {

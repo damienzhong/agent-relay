@@ -101,11 +101,11 @@ func (f *fixture) idleRuns(t task.TaskInfo) {
 	})
 }
 
-// TestUnverifiedKindTakesNoTask: a workspace kind the line's executor was
-// never verified on takes no task; once verified it does.
+// TestUnverifiedKindTakesNoTask: without the one real-run verification the
+// line takes no task, in a plain folder either; once verified it does.
 func TestUnverifiedKindTakesNoTask(t *testing.T) {
 	f := newFixture(t, "dingtalk", task.Kiro)
-	f.sql(`UPDATE executor_profile SET plain_run_check='unverified' WHERE id=1`)
+	f.sql(`UPDATE executor_profile SET git_run_check='unverified' WHERE id=1`)
 	f.send(f.text(chatA, "/ws notes"))
 	if r := f.lastReply(); r.Kind != ReplyWorkspaceSwitched || r.Workspace == nil || r.Workspace.ID != 2 {
 		t.Fatalf("/ws: %+v", r)
@@ -118,7 +118,7 @@ func TestUnverifiedKindTakesNoTask(t *testing.T) {
 	if f.tasks() != 0 {
 		t.Fatalf("tasks = %d", f.tasks())
 	}
-	if err := f.store.SetRunCheck(f.ctx, 1, task.KindPlain, true); err != nil {
+	if err := f.store.SetRunCheck(f.ctx, 1, task.KindGit, true); err != nil {
 		t.Fatal(err)
 	}
 	f.send(f.text(chatA, "改一下周报"))

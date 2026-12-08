@@ -68,13 +68,13 @@
   function folderCard(f, ctx) {
     if (!f) return "";
     const n = ctx === "cfg" ? "c" : "f";
-    let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected === "git" && !f.treat_as_plain ? "git" : "plain"))}${f.detected === "git" && !f.treat_as_plain && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}${f.measured ? ` · ${f.files} 个文件 · ${bytes(f.bytes)}` : ""}</div></div></div>`;
+    let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected))}${f.detected === "git" && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}</div></div></div>`;
+    h += `<div class="banner">AI 的改动直接写进这个文件夹，没有副本，也不能一键撤回。${f.detected === "git" ? "AI 在当前检出的分支上改，可以提交到这个分支；建议先提交手头的改动。" : ""}同一个文件夹上的几件事同时改同一个文件时，后写的会覆盖先写的。</div>`;
     if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经添加过了</b>换一个文件夹。</div>`;
     if (f.icloud) h += `<div class="banner">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到；同步中的改动可能和 AI 的改动冲突。</div>`;
-    if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，先按普通文件夹处理。装上命令行开发者工具后，可以在「已配置」页面改回来。</div>`;
+    if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，按普通文件夹处理：推送和开 PR 不做。</div>`;
     if (f.detected === "git") {
-      h += `<label class="switch"><input type="checkbox" data-a="${ctx === "cfg" ? "cfgplain" : "plain"}" ${f.treat_as_plain ? "checked" : ""}> 按普通文件夹处理（例如用 git 同步的笔记库）：任务在副本里做，你同意后放回，不建分支</label>`;
-      if (!f.treat_as_plain && !f.default_branch) h += `<div class="fld"><label>默认分支（本地同时有或都没有 main、master，请选一个）</label><select id="${n}-branch">${(f.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></div>`;
+      if (!f.default_branch) h += `<div class="fld"><label>默认分支（本地同时有或都没有 main、master，请选一个）</label><select id="${n}-branch">${(f.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></div>`;
     }
     h += `<div class="fld"><label>名字${f.name_taken ? "（已经有一个同名的工作文件夹，换个名字）" : ""}</label><input id="${n}-name" value="${esc(f.name)}" maxlength="64"></div>`;
     const ok = f.result && !(f.result.items || []).some((i) => i.status === "fail") && !f.duplicate;
@@ -96,7 +96,7 @@
 
   function rules(s, st) {
     const acked = (s.data && s.data.acked) || st.local.ack;
-    return `<div class="tier"><div class="t1"><b>直接做</b><ul><li>看文件、改文件、新建和删除文件（都在副本里）</li><li>运行文件夹里自带的检查，比如程序的测试</li><li>在副本里保存改动</li></ul></div><div class="t2"><b>先问你</b><ul><li>把改动放回你的文件夹（「做完了」卡片上的按钮）</li><li>安装新的软件组件</li><li>上传到网上、发布，连服务器</li><li>改这个文件夹以外的文件</li></ul></div><div class="t3"><b>不做</b><ul><li>读写密码、密钥、登录信息</li><li>改 AgentRelay 自己的设置和规则</li><li>关掉安全限制</li></ul></div></div>
+    return `<div class="tier"><div class="t1"><b>直接做</b><ul><li>看文件、改文件、新建和删除文件（直接在这个文件夹里）</li><li>运行文件夹里自带的检查，比如程序的测试</li><li>git 仓库：在当前分支上提交</li></ul></div><div class="t2"><b>先问你</b><ul><li>推送和开 PR（同意后由 AgentRelay 代为执行）</li><li>丢掉没提交的改动、改写提交历史、切换分支</li><li>安装新的软件组件</li><li>上传到网上、发布，连服务器</li><li>改这个文件夹以外的文件</li></ul></div><div class="t3"><b>不做</b><ul><li>读写密码、密钥、登录信息</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex 和 git 配置、钩子</li><li>推送到默认分支</li><li>关掉安全限制</li></ul></div></div>
 <label class="switch"><input type="checkbox" data-a="local:ack" ${acked ? "checked" : ""}> 我知道了。只有我本人发的消息会被处理，确认只认第一次点击。</label>`;
   }
 

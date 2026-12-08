@@ -121,11 +121,11 @@ func TestLinePausedQueuedRoundsWaitForResume(t *testing.T) {
 	}
 }
 
-// Guard: a workspace kind the executor never passed a real run on takes no
-// tasks until it is verified.
+// One real-run verification covers both kinds (task 23): without it no
+// task is taken, in a plain workspace either; plain_run_check is unused.
 func TestUnverifiedKindTakesNoTask(t *testing.T) {
 	e := newEnv(t)
-	e.exec(t, `UPDATE executor_profile SET plain_run_check='unverified' WHERE id=?`, profileKiro)
+	e.exec(t, `UPDATE executor_profile SET git_run_check='unverified', plain_run_check='passed' WHERE id=?`, profileKiro)
 	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, wsPlain); err != nil {
 		t.Fatal(err)
 	}
@@ -140,18 +140,11 @@ func TestUnverifiedKindTakesNoTask(t *testing.T) {
 	if n := e.count(t, `SELECT new_task_next FROM chat_state WHERE binding_id=?`, larkKiro); n != 1 {
 		t.Fatal("refused message consumed the /ws flag")
 	}
-	if err := e.s.SetRunCheck(e.ctx, profileKiro, KindPlain, true); err != nil {
+	if err := e.s.SetRunCheck(e.ctx, profileKiro, KindGit, true); err != nil {
 		t.Fatal(err)
 	}
 	if out := e.submit(t, MessageInput{BindingID: larkKiro}); !out.NewTask || out.WorkspaceID != wsPlain {
 		t.Fatalf("after verification: %+v", out)
-	}
-	// A git workspace verification failure does not affect plain.
-	if err := e.s.SetRunCheck(e.ctx, profileKiro, KindGit, false); err != nil {
-		t.Fatal(err)
-	}
-	if out := e.submit(t, MessageInput{BindingID: larkKiro, ForceNew: true}); !out.NewTask {
-		t.Fatalf("plain after git failed: %+v", out)
 	}
 }
 

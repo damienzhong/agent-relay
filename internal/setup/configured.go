@@ -140,7 +140,7 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 		seen[l.ProfileID] = true
 		if _, missing := s.kindsVerified(ctx, l.ProfileID); len(missing) > 0 {
 			for _, k := range missing {
-				m := MissingKind{Profile: l.ProfileID, Executor: l.Executor, Name: displayName(l.Executor), Kind: k, Label: kindLabel(k),
+				m := MissingKind{Profile: l.ProfileID, Executor: l.Executor, Name: displayName(l.Executor), Kind: k, Label: runLabel,
 					Running: s.isRunning(kindKey(l.ProfileID))}
 				if r, ok := s.lastResult(kindKey(l.ProfileID)); ok {
 					r = withFixes(r, l.Executor)

@@ -68,15 +68,6 @@ func (p schedulerPart) Tasks(ctx context.Context) ([]control.Task, error) {
 	return out, rows.Err()
 }
 
-// Kept lists the copies the last daily cleanup kept, for doctor.
-func (p schedulerPart) Kept() []control.Kept {
-	var out []control.Kept
-	for _, k := range p.sys.Scheduler.KeptCopies() {
-		out = append(out, control.Kept{Number: k.Number, Kind: k.Kind, LastActivity: k.LastActivity, Reason: k.Reason})
-	}
-	return out
-}
-
 // DevChat is the simulated channel's address, empty without --dev.
 func (p schedulerPart) DevChat() string {
 	if p.sys.Dev == nil {

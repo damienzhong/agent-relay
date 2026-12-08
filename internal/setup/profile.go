@@ -312,21 +312,21 @@ type profile struct {
 	Effort     string
 	HomeDir    string
 	Login      string
-	Checks     map[string]string // kind → unverified, passed, failed
+	Checks     map[string]string // KindGit → unverified, passed, failed: the one real-run verification
 }
 
 func (s *Service) profile(ctx context.Context, id int64) (*profile, error) {
 	p := &profile{ID: id, Checks: map[string]string{}}
-	var git, plain string
-	err := s.db.QueryRowContext(ctx, `SELECT executor, cli_path, cli_version, model, effort, home_dir, login_state, git_run_check, plain_run_check
-		FROM executor_profile WHERE id=?`, id).Scan(&p.Executor, &p.CLIPath, &p.CLIVersion, &p.Model, &p.Effort, &p.HomeDir, &p.Login, &git, &plain)
+	var git string
+	err := s.db.QueryRowContext(ctx, `SELECT executor, cli_path, cli_version, model, effort, home_dir, login_state, git_run_check
+		FROM executor_profile WHERE id=?`, id).Scan(&p.Executor, &p.CLIPath, &p.CLIVersion, &p.Model, &p.Effort, &p.HomeDir, &p.Login, &git)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("setup: no executor profile %d", id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	p.Checks[KindGit], p.Checks[KindPlain] = git, plain
+	p.Checks[KindGit] = git
 	return p, nil
 }
 

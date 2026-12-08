@@ -36,7 +36,7 @@ func (s *Service) pickFolder() error {
 			s.logf("pick folder: %v", err)
 			return
 		}
-		s.analyse(ctx, path, false)
+		s.analyse(ctx, path)
 	}) {
 		return ErrWorkspace{"正在选文件夹"}
 	}
@@ -44,8 +44,8 @@ func (s *Service) pickFolder() error {
 }
 
 // analyse replaces the pending folder with a fresh analysis.
-func (s *Service) analyse(ctx context.Context, path string, plain bool) {
-	f, err := s.AnalyseFolder(ctx, path, plain)
+func (s *Service) analyse(ctx context.Context, path string) {
+	f, err := s.AnalyseFolder(ctx, path)
 	if err != nil {
 		s.logf("analyse folder: %v", err)
 		f = FolderInfo{Path: path, Result: Result{At: s.nowMs(), Items: chain(folderLabels, 0, Fail, "folder_unreadable")}}
@@ -53,20 +53,6 @@ func (s *Service) analyse(ctx context.Context, path string, plain bool) {
 	s.mu.Lock()
 	s.folder = &f
 	s.mu.Unlock()
-}
-
-// reanalyse is the 「按普通文件夹处理」 box on the pending folder.
-func (s *Service) reanalyse(plain bool) error {
-	s.mu.Lock()
-	f := s.folder
-	s.mu.Unlock()
-	if f == nil {
-		return ErrWorkspace{"先选一个文件夹"}
-	}
-	if !s.goCheck(stepPick, func(ctx context.Context) { s.analyse(ctx, f.Path, plain) }) {
-		return ErrWorkspace{"正在检查文件夹"}
-	}
-	return nil
 }
 
 // addPending is 「用这个文件夹」.
@@ -104,12 +90,10 @@ func (s *Service) viewRules() StepView {
 	return v
 }
 
-func kindLabel(kind string) string {
-	if kind == KindGit {
-		return "git 仓库"
-	}
-	return "普通文件夹"
-}
+// runLabel names the one real-run verification (design「验通」): a run in
+// a synthetic repository in the application data directory, never in the
+// owner's folders.
+const runLabel = "在合成的临时仓库里试跑"
 
 func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 	v := s.base(stepRunCheck, StageWS)
@@ -118,7 +102,7 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 		return finish(v)
 	}
 	v.OK = displayName(p.Executor) + " 可以干活了。"
-	kinds, _ := s.liveKinds(ctx)
+	kinds, _ := s.runKinds(ctx)
 	type kindState struct {
 		Kind  string `json:"kind"`
 		Label string `json:"label"`
@@ -126,7 +110,7 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 	}
 	var ks []kindState
 	for _, k := range kinds {
-		ks = append(ks, kindState{Kind: k, Label: kindLabel(k), State: p.Checks[k]})
+		ks = append(ks, kindState{Kind: k, Label: runLabel, State: p.Checks[k]})
 	}
 	v.Data = map[string]any{"executor": p.Executor, "name": displayName(p.Executor), "kinds": ks}
 	if len(kinds) == 0 {
@@ -135,15 +119,15 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 	}
 	v.Done, _ = s.kindsVerified(ctx, p.ID)
 	if !v.Done && v.Result != nil && v.Result.Passed() {
-		// A pass of another executor (or of kinds since added): this one
-		// still has to run, so the step offers 试跑一次 again.
+		// A pass of another executor: this one still has to run, so the
+		// step offers 试跑一次 again.
 		v.Result = nil
 	}
 	return finish(v)
 }
 
-// checkRunCheck runs the real-run verification for every live workspace
-// kind the wizard's executor has not passed, and combines the results.
+// checkRunCheck runs the real-run verification of the wizard's executor
+// unless it passed.
 func (s *Service) checkRunCheck(ctx context.Context) Result {
 	p, err := s.wizardProfile(ctx)
 	if err != nil || p == nil {
@@ -153,21 +137,16 @@ func (s *Service) checkRunCheck(ctx context.Context) Result {
 	return combineKinds(results)
 }
 
-// combineKinds merges per-kind results; with two kinds the labels say
-// which.
+// combineKinds is the result of verifyAll's one run, or 已经试跑过 when it
+// had passed before.
 func combineKinds(results map[string]Result) Result {
 	var out Result
-	for _, k := range []string{KindGit, KindPlain} {
+	for _, k := range []string{KindGit} {
 		r, ok := results[k]
 		if !ok {
 			continue
 		}
-		for _, it := range r.Items {
-			if len(results) > 1 {
-				it.ID, it.Label = k+"/"+it.ID, kindLabel(k)+"："+it.Label
-			}
-			out.Items = append(out.Items, it)
-		}
+		out.Items = append(out.Items, r.Items...)
 		if r.Note != "" {
 			out.Note = r.Note
 		}

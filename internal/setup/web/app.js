@@ -231,8 +231,6 @@
     const a = el.dataset.a || "";
     const s = st.view && st.view.mode === "wizard" ? find(st.cur) : null;
     if (a === "local:ack") { st.local.ack = el.checked; return render(); }
-    if (a === "plain") return act({ action: "act", step: s.key, value: "plain", args: { plain: el.checked ? "1" : "0" } });
-    if (a === "cfgplain") return act({ action: "workspace", args: { op: "plain_pending", plain: el.checked ? "1" : "0" } });
     if (el.dataset.c === "req") {
       const body = JSON.parse(el.dataset.req);
       const value = el.type === "checkbox" ? (el.checked ? el.dataset.on : el.dataset.off) : el.value;

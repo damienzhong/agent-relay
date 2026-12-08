@@ -64,7 +64,7 @@ func TestGitDetectionNeverStartsUsrBinGit(t *testing.T) {
 	if _, err := f.svc.recordLoginShell(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	info, err := f.svc.AnalyseFolder(context.Background(), repo, false)
+	info, err := f.svc.AnalyseFolder(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,13 +89,13 @@ func TestGitWorkspaceAndDefaultBranch(t *testing.T) {
 	ctx := context.Background()
 	one := filepath.Join(f.root, "one")
 	gitInit(t, one, "master", "feature")
-	info, err := f.svc.AnalyseFolder(ctx, one, false)
+	info, err := f.svc.AnalyseFolder(ctx, one)
 	if err != nil || info.Detected != KindGit || info.DefaultBranch != "master" || !info.Result.Passed() {
 		t.Fatalf("master only: %+v %v", info, err)
 	}
 	both := filepath.Join(f.root, "both")
 	gitInit(t, both, "main", "master")
-	info, _ = f.svc.AnalyseFolder(ctx, both, false)
+	info, _ = f.svc.AnalyseFolder(ctx, both)
 	if info.Detected != KindGit || info.DefaultBranch != "" || len(info.Branches) != 2 {
 		t.Fatalf("main and master: %+v", info)
 	}
@@ -106,27 +106,14 @@ func TestGitWorkspaceAndDefaultBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 「按普通文件夹处理」 and back.
-	if err := f.svc.SetTreatAsPlain(ctx, id, true, ""); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE id=? AND kind='plain' AND treat_as_plain=1 AND plain_file_count IS NOT NULL`, id); n != 1 {
-		t.Fatal("treat as plain was not recorded")
-	}
-	if err := f.svc.SetTreatAsPlain(ctx, id, false, ""); err != nil {
-		t.Fatal(err)
-	}
 	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE id=? AND kind='git' AND default_branch='main'`, id); n != 1 {
-		t.Fatal("back to git lost the branch")
-	}
-	// A git folder the owner wants as a plain one is measured and added as plain.
-	info, _ = f.svc.AnalyseFolder(ctx, one, true)
-	if info.Kind() != KindPlain || !info.Measured {
-		t.Fatalf("treat as plain at add: %+v", info)
+		t.Fatal("the git workspace was not recorded")
 	}
 }
 
-func TestPlainFolderOverLimitRefused(t *testing.T) {
+// Tasks work in the folder itself, so a big folder is fine: there is no
+// size limit and nothing is measured (task 23).
+func TestBigFolderAccepted(t *testing.T) {
 	f := newFixture(t)
 	big := filepath.Join(f.root, "big")
 	mustDir(t, big)
@@ -139,15 +126,12 @@ func TestPlainFolderOverLimitRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	fh.Close()
-	info, err := f.svc.AnalyseFolder(context.Background(), big, false)
-	if err != nil {
+	info, err := f.svc.AnalyseFolder(context.Background(), big)
+	if err != nil || !info.Result.Passed() {
+		t.Fatalf("a big folder: %+v %v", info.Result, err)
+	}
+	if _, err := f.svc.AddFolder(context.Background(), info, "big", ""); err != nil {
 		t.Fatal(err)
-	}
-	if !info.TooBig || info.Result.Failure() == nil || info.Result.Failure().Code != "folder_too_large" {
-		t.Fatalf("over the limit: %+v", info.Result)
-	}
-	if _, err := f.svc.AddFolder(context.Background(), info, "big", ""); err == nil {
-		t.Fatal("a folder over the limit must not be added")
 	}
 }
 
@@ -156,17 +140,17 @@ func TestFolderChecksAndNames(t *testing.T) {
 	ctx := context.Background()
 	icloud := filepath.Join(f.home, "Library", "Mobile Documents", "com~apple~CloudDocs", "notes")
 	mustDir(t, icloud)
-	info, err := f.svc.AnalyseFolder(ctx, icloud, false)
+	info, err := f.svc.AnalyseFolder(ctx, icloud)
 	if err != nil || !info.ICloud || !info.Result.Passed() {
 		t.Fatalf("iCloud folder: %+v %v", info, err)
 	}
 	a := f.plainFolder("dup/notes")
 	b := f.plainFolder("other/notes")
-	ia, _ := f.svc.AnalyseFolder(ctx, a, false)
+	ia, _ := f.svc.AnalyseFolder(ctx, a)
 	if _, err := f.svc.AddFolder(ctx, ia, "notes", ""); err != nil {
 		t.Fatal(err)
 	}
-	ib, _ := f.svc.AnalyseFolder(ctx, b, false)
+	ib, _ := f.svc.AnalyseFolder(ctx, b)
 	if !ib.Taken {
 		t.Fatal("the same name must be reported as taken")
 	}
@@ -177,7 +161,7 @@ func TestFolderChecksAndNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := f.svc.AnalyseFolder(ctx, a, false)
+	again, _ := f.svc.AnalyseFolder(ctx, a)
 	if !again.Duplicate {
 		t.Fatal("a folder added twice must be reported")
 	}
@@ -220,7 +204,7 @@ func TestUnreadableFolderSaysItCannotBeOpened(t *testing.T) {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
-		info, err := f.svc.AnalyseFolder(context.Background(), dir, false)
+		info, err := f.svc.AnalyseFolder(context.Background(), dir)
 		os.Chmod(dir, 0o700)
 		if err != nil {
 			t.Fatal(err)
@@ -245,7 +229,7 @@ func TestFolderBackgroundAccessDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(secret, 0o600)
-	info, err := f.svc.AnalyseFolder(context.Background(), dir, false)
+	info, err := f.svc.AnalyseFolder(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
