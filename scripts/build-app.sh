@@ -89,6 +89,13 @@ pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
 if [ "$(/usr/libexec/PlistBuddy -c 'Print :AgentRelayUnregisterLoginItem' "$dest/Contents/Info.plist" 2>/dev/null)" = true ]; then
 	"$dest/Contents/MacOS/AgentRelayApp" --unregister-login-item || true
 fi
+# Registering again before launchd has dropped the old job keeps the old
+# registration ("found existing item"), which launchd cannot start.
+for _ in $(seq 30); do
+	launchctl print "gui/$(id -u)/com.agentrelay.agent" >/dev/null 2>&1 || break
+	sleep 1
+done
+sleep 3
 if [ -e "$dest" ]; then
 	rm -r "$dest"
 fi
