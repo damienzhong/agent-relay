@@ -104,15 +104,29 @@ func checkDatabase(dir string) finding {
 func (c *cli) checkLoginItem() finding {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	loaded, err := launchd.Loaded(ctx, c.launchctl, c.uid)
+	svc, loaded, err := launchd.Lookup(ctx, c.launchctl, c.uid)
 	switch {
 	case err != nil:
 		return finding{level: "warn", name: "登录项", text: "查不到：" + err.Error()}
+	case !loaded && !fileExists(c.agentPlist):
+		return finding{level: "fail", name: "登录项", text: "后台还没有添加为后台项目，开机后不会自动启动",
+			fix: "双击 AgentRelay.app，它会添加后台项目并启动后台"}
 	case !loaded:
-		return finding{level: "fail", name: "登录项", text: "后台没有注册为登录项，或在「系统设置 → 通用 → 登录项」里被关掉了，开机后不会自动启动",
-			fix: "双击 AgentRelay.app 重新注册；如果是被关掉的，打开「系统设置 → 通用 → 登录项」，把 AgentRelay 打开"}
+		return finding{level: "fail", name: "登录项", text: "后台项目没有加载，可能在「系统设置 → 通用 → 登录项」里被关掉了，开机后不会自动启动",
+			fix: "打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，再双击 AgentRelay.app"}
+	case svc.Path != c.agentPlist:
+		return finding{level: "warn", name: "登录项", text: "后台还是旧版本的注册方式（" + svc.Path + "），覆盖安装后可能启动不了",
+			fix: "双击 AgentRelay.app，它会改用 " + c.agentPlist}
 	}
-	return finding{level: "ok", name: "登录项", text: "已注册（" + launchd.Label + "）"}
+	if exe, err := c.executable(); err == nil {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil {
+			if _, inApp := app.AppBundle(exe); inApp && svc.Program != exe {
+				return finding{level: "warn", name: "登录项", text: "后台项目启动的是 " + svc.Program + "，不是这个应用里的 agentrelay",
+					fix: "双击要用的那个 AgentRelay.app，它会把后台项目改到自己的位置"}
+			}
+		}
+	}
+	return finding{level: "ok", name: "登录项", text: "已加载（" + launchd.Label + "，" + svc.Program + "）"}
 }
 
 func (c *cli) checkLocation() finding {

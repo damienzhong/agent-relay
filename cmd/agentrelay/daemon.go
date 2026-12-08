@@ -29,6 +29,9 @@ type cli struct {
 	getenv         func(string) string
 	launchctl      launchd.Runner
 	uid            int
+	// agentPlist is the LaunchAgent definition the GUI process writes
+	// (launchd.PlistPath).
+	agentPlist string
 	// open opens a URL in the default browser.
 	open func(url string) error
 	// executable is this program's path.
@@ -45,7 +48,7 @@ type cli struct {
 func newCLI() *cli {
 	return &cli{
 		stdout: os.Stdout, stderr: os.Stderr, stdin: os.Stdin, getenv: os.Getenv,
-		launchctl: launchd.Exec, uid: os.Getuid(),
+		launchctl: launchd.Exec, uid: os.Getuid(), agentPlist: agentPlist(),
 		open:       func(url string) error { return exec.Command("/usr/bin/open", url).Run() },
 		executable: os.Executable,
 		serve:      app.Run,
@@ -55,6 +58,16 @@ func newCLI() *cli {
 		startWait: 30 * time.Second,
 		stopWait:  app.DefaultStopTimeout + 15*time.Second,
 	}
+}
+
+func agentPlist() string {
+	home, _ := os.UserHomeDir()
+	return launchd.PlistPath(home)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // background is the subcommand table; main dispatches these names here.
@@ -197,19 +210,27 @@ func (c *cli) ensureRunning(dir string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	loaded, err := launchd.Loaded(ctx, c.launchctl, c.uid)
+	_, loaded, err := launchd.Lookup(ctx, c.launchctl, c.uid)
 	if err != nil {
 		c.errorf("查不到登录项：%v\n", err)
 		return false
 	}
-	if !loaded {
-		c.errorf("后台还没有注册为登录项，或在「系统设置 → 通用 → 登录项」里被关掉了。\n" +
-			"双击 AgentRelay.app 完成注册；如果是被关掉的，在那里重新打开 AgentRelay。\n")
+	switch {
+	case loaded:
+		if err := launchd.Kickstart(ctx, c.launchctl, c.uid); err != nil {
+			c.errorf("启动后台失败：%v\n", err)
+			return false
+		}
+	case !fileExists(c.agentPlist):
+		c.errorf("后台还没有添加为后台项目。双击 AgentRelay.app，它会添加并启动后台。\n")
 		return false
-	}
-	if err := launchd.Kickstart(ctx, c.launchctl, c.uid); err != nil {
-		c.errorf("启动后台失败：%v\n", err)
-		return false
+	default:
+		// Loading the definition starts the background (RunAtLoad).
+		if err := launchd.Bootstrap(ctx, c.launchctl, c.uid, c.agentPlist); err != nil {
+			c.errorf("launchd 没有加载后台：%v\n"+
+				"可能在「系统设置 → 通用 → 登录项」里被关掉了：在「允许在后台」里打开 AgentRelay，再双击 AgentRelay.app。\n", err)
+			return false
+		}
 	}
 	if r, err = c.waitReady(dir); err != nil {
 		c.errorf("%v。运行 agentrelay doctor 查看原因。\n", err)

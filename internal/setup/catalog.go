@@ -55,7 +55,7 @@ var builtin = map[string]Step{
 		How: []string{"第一次打开 AgentRelay 时已经添加了后台项目，右上角的「已添加后台项目」通知不用管它",
 			"不要在「系统设置 → 通用 → 登录项」里关掉 AgentRelay，关掉就收不到任务了"},
 		OK:  "后台运行已开启。关掉这个页面也没关系。",
-		Adv: "用 `SMAppService` 注册登录项（macOS 13 起）。在「登录项」里被关掉时，`agentrelay doctor` 也会提示。"},
+		Adv: "后台是当前用户的 LaunchAgent：AgentRelay 把 `~/Library/LaunchAgents/com.agentrelay.agent.plist` 写成应用的实际位置，用 `launchctl` 加载。覆盖安装或移动应用之后，再双击一次 AgentRelay 就会改过来。在「登录项」里被关掉时，`agentrelay doctor` 也会提示。"},
 	stepIM: {ID: stepIM, Title: "选聊天工具", Heading: "你用哪个聊天工具？", Widget: "channels", Demo: "imCompare",
 		Why: "AI 助手会在这个聊天工具里和你私聊。以后可以在「已配置」页面再加另一个。",
 		How: []string{"选你手机上常用的那个", "Lark 扫一次码就能建好机器人；钉钉要在电脑浏览器里做几步，还需要组织给你开发者权限",

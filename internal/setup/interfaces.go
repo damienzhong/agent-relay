@@ -23,7 +23,7 @@ type GUI interface {
 	// when needed, ~/Applications without one) and relaunches it from
 	// there.
 	MoveApp(ctx context.Context) (MoveResult, error)
-	// LoginItem reports the SMAppService status of the LaunchAgent.
+	// LoginItem reports whether the LaunchAgent is written and loaded.
 	LoginItem(ctx context.Context) (LoginItemState, error)
 	// OpenSettings opens a System Settings pane.
 	OpenSettings(ctx context.Context, pane SettingsPane) error
@@ -57,14 +57,14 @@ type MoveResult struct {
 	Code       string `json:"code,omitempty"`
 }
 
-// LoginItemState is SMAppService.status of the LaunchAgent.
+// LoginItemState is the GUI process's login_item status of the
+// LaunchAgent (control.LoginItemResult).
 type LoginItemState string
 
 const (
-	LoginItemEnabled          LoginItemState = "enabled"
-	LoginItemRequiresApproval LoginItemState = "requires_approval" // turned off in 登录项
-	LoginItemNotRegistered    LoginItemState = "not_registered"
-	LoginItemNotFound         LoginItemState = "not_found"
+	LoginItemEnabled          LoginItemState = "enabled"           // written and loaded
+	LoginItemRequiresApproval LoginItemState = "requires_approval" // written, not loaded: turned off in 登录项
+	LoginItemNotRegistered    LoginItemState = "not_registered"    // no definition file
 )
 
 // SettingsPane names a System Settings location.

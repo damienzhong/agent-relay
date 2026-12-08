@@ -59,23 +59,38 @@ func (s *syncBuf) Reset() {
 }
 
 // fakeLaunchctl stands in for /bin/launchctl: print says whether the agent
-// is loaded, kickstart runs onKickstart the way launchd would start the
-// background.
+// is loaded and from which definition and program, kickstart runs
+// onKickstart the way launchd would start the background, and bootstrap
+// loads it (and starts it: RunAtLoad) unless refuse is set.
 type fakeLaunchctl struct {
-	mu          sync.Mutex
-	loaded      bool
-	calls       [][]string
-	onKickstart func()
+	mu            sync.Mutex
+	loaded        bool
+	path, program string
+	refuse        bool
+	calls         [][]string
+	onKickstart   func()
 }
 
 func (f *fakeLaunchctl) run(_ context.Context, args ...string) ([]byte, int, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, args)
-	loaded, kick := f.loaded, f.onKickstart
+	if args[0] == "bootstrap" && !f.loaded && !f.refuse {
+		f.loaded = true
+		f.mu.Unlock()
+		if f.onKickstart != nil {
+			f.onKickstart()
+		}
+		return nil, 0, nil
+	}
+	loaded, kick, out := f.loaded, f.onKickstart, "\tpath = "+f.path+"\n\tprogram = "+f.program+"\n"
 	f.mu.Unlock()
 	switch {
+	case args[0] == "bootstrap":
+		return []byte("Bootstrap failed: 5: Input/output error"), 5, nil
 	case !loaded:
 		return []byte("Could not find service \"" + launchd.Label + "\" in domain for user gui: 501"), 113, nil
+	case args[0] == "print":
+		return []byte(out), 0, nil
 	case args[0] == "kickstart" && kick != nil:
 		kick()
 	}
@@ -103,6 +118,7 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	h := &harness{out: &syncBuf{}, err: &syncBuf{}, lc: &fakeLaunchctl{}, dir: shortDir(t)}
+	h.lc.path = filepath.Join(filepath.Dir(h.dir), launchd.PlistName)
 	h.c = &cli{
 		stdout: h.out, stderr: h.err, stdin: strings.NewReader(""),
 		getenv: func(k string) string {
@@ -111,7 +127,7 @@ func newHarness(t *testing.T) *harness {
 			}
 			return ""
 		},
-		launchctl: h.lc.run, uid: os.Getuid(),
+		launchctl: h.lc.run, uid: os.Getuid(), agentPlist: h.lc.path,
 		open: func(url string) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -207,8 +223,8 @@ func TestStartStopAreIdempotent(t *testing.T) {
 		t.Fatalf("stop called launchctl: %s", h.lc.log())
 	}
 
-	// Not registered (or turned off in Login Items): start says to open
-	// the app and does not kickstart.
+	// No definition yet: start says to open the app and does not call
+	// launchctl again.
 	h.lc.mu.Lock()
 	h.lc.loaded, h.lc.calls = false, nil
 	h.lc.mu.Unlock()
@@ -218,6 +234,33 @@ func TestStartStopAreIdempotent(t *testing.T) {
 	}
 	if got := h.lc.log(); got != "print "+target {
 		t.Fatalf("launchctl calls when not registered: %s", got)
+	}
+	// The definition is there but not loaded: start loads it, which
+	// starts the background.
+	if err := os.WriteFile(h.lc.path, []byte("plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.lc.mu.Lock()
+	h.lc.calls = nil
+	h.lc.mu.Unlock()
+	h.out.Reset()
+	if code := h.c.run("start", nil); code != 0 || !strings.Contains(h.out.String(), "后台已启动") {
+		t.Fatalf("start with an unloaded definition = %d: %q %q", code, h.out, h.err)
+	}
+	if got, want := h.lc.log(), "print "+target+"\nbootstrap gui/"+strconv.Itoa(os.Getuid())+" "+h.lc.path; got != want {
+		t.Fatalf("launchctl calls:\n%s\nwant:\n%s", got, want)
+	}
+	if code := h.c.run("stop", nil); code != 0 {
+		t.Fatalf("stop = %d: %q", code, h.err)
+	}
+	// launchd refuses it (turned off in Login Items): start says where to
+	// turn it on.
+	h.lc.mu.Lock()
+	h.lc.loaded, h.lc.refuse = false, true
+	h.lc.mu.Unlock()
+	h.err.Reset()
+	if code := h.c.run("start", nil); code != 1 || !strings.Contains(h.err.String(), "登录项") || !strings.Contains(h.err.String(), "Input/output error") {
+		t.Fatalf("start when refused = %d: %q", code, h.err)
 	}
 }
 
@@ -274,7 +317,7 @@ func TestDoctor(t *testing.T) {
 	<-ready
 	code := h.c.run("doctor", nil)
 	out := h.out.String()
-	for _, want := range []string{"✓ 后台：正在运行", "✓ 数据库：能打开", "✗ 登录项：后台没有注册为登录项", "! 应用位置：这个 agentrelay 不在 AgentRelay.app 里", "✓ 文件权限：数据目录 0700"} {
+	for _, want := range []string{"✓ 后台：正在运行", "✓ 数据库：能打开", "✗ 登录项：后台还没有添加为后台项目", "! 应用位置：这个 agentrelay 不在 AgentRelay.app 里", "✓ 文件权限：数据目录 0700"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, out)
 		}
@@ -282,11 +325,44 @@ func TestDoctor(t *testing.T) {
 	if code != 1 {
 		t.Errorf("doctor = %d; want 1 (login item missing)", code)
 	}
-	h.lc.loaded = true
+	// The definition is written but launchd does not load it.
+	if err := os.WriteFile(h.lc.path, []byte("plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	h.out.Reset()
-	if code := h.c.run("doctor", nil); code != 0 || !strings.Contains(h.out.String(), "✓ 登录项：已注册") {
+	if code := h.c.run("doctor", nil); code != 1 || !strings.Contains(h.out.String(), "✗ 登录项：后台项目没有加载，可能在「系统设置 → 通用 → 登录项」里被关掉了") {
+		t.Errorf("doctor with an unloaded definition = %d:\n%s", code, h.out)
+	}
+	// Still the SMAppService job of an earlier version.
+	h.lc.mu.Lock()
+	h.lc.loaded, h.lc.path = true, "(submitted by smd.76006)"
+	h.lc.mu.Unlock()
+	h.out.Reset()
+	if code := h.c.run("doctor", nil); code != 0 || !strings.Contains(h.out.String(), "! 登录项：后台还是旧版本的注册方式") {
+		t.Errorf("doctor with an SMAppService job = %d:\n%s", code, h.out)
+	}
+	h.lc.mu.Lock()
+	h.lc.path, h.lc.program = h.c.agentPlist, "/Applications/AgentRelay.app/Contents/MacOS/agentrelay"
+	h.lc.mu.Unlock()
+	h.out.Reset()
+	if code := h.c.run("doctor", nil); code != 0 || !strings.Contains(h.out.String(), "✓ 登录项：已加载（"+launchd.Label+"，/Applications/AgentRelay.app/Contents/MacOS/agentrelay）") {
 		t.Errorf("doctor with the login item = %d:\n%s", code, h.out)
 	}
+	// Loaded for another copy of the app than the one doctor runs from.
+	bundle := filepath.Join(filepath.Dir(h.dir), "AgentRelay.app")
+	exe := filepath.Join(bundle, "Contents", "MacOS", "agentrelay")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.c.executable = func() (string, error) { return exe, nil }
+	h.out.Reset()
+	if code := h.c.run("doctor", nil); code != 0 || !strings.Contains(h.out.String(), "! 登录项：后台项目启动的是 /Applications/AgentRelay.app/Contents/MacOS/agentrelay，不是这个应用里的 agentrelay") {
+		t.Errorf("doctor for another copy = %d:\n%s", code, h.out)
+	}
+	h.c.executable = os.Executable
 	// A widened socket is reported.
 	if err := os.Chmod(app.ControlSocket(h.dir), 0o666); err != nil {
 		t.Fatal(err)

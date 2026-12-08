@@ -191,14 +191,14 @@ const (
 	// GUIMoveApp: move the app to /Applications (admin users directly,
 	// other users after an administrator authorization), or to
 	// ~/Applications when that is refused, then relaunch it from there.
-	// No params → MoveAppResult. The GUI unregisters the login item
-	// before moving, which stops the background, and the moved copy
-	// registers it again and opens a new setup page; so on success the
-	// answer usually finds no background and the page just loses its
-	// connection. GUITargetExists (an AgentRelay.app is already in
-	// /Applications) comes while the background still runs; after a
-	// failed move (GUIFailed) the GUI registers the login item again,
-	// shows an alert and reopens the setup page.
+	// No params → MoveAppResult. The GUI unloads the LaunchAgent before
+	// moving, which stops the background, rewrites its definition for the
+	// new location, and the moved copy loads it and opens a new setup
+	// page; so on success the answer usually finds no background and the
+	// page just loses its connection. GUITargetExists (an AgentRelay.app
+	// is already in /Applications) comes while the background still
+	// runs; after a failed move (GUIFailed) the GUI loads the LaunchAgent
+	// again, shows an alert and reopens the setup page.
 	GUIMoveApp = "move_app"
 	// GUINotificationPermission: ask for notification permission. No
 	// params → NotificationPermissionResult.
@@ -206,7 +206,8 @@ const (
 	// GUINotify: post a notification; clicking it opens the setup page.
 	// NotifyParams → NotifyResult.
 	GUINotify = "notify"
-	// GUILoginItem: the login item (SMAppService agent). LoginItemParams →
+	// GUILoginItem: the login item, the LaunchAgent
+	// ~/Library/LaunchAgents/com.agentrelay.agent.plist. LoginItemParams →
 	// LoginItemResult.
 	GUILoginItem = "login_item"
 )
@@ -261,12 +262,15 @@ type NotifyResult struct {
 }
 
 type LoginItemParams struct {
-	Action string `json:"action"` // status, register, unregister
+	// status; register (write the definition and load it); unregister
+	// (unload it and delete the definition).
+	Action string `json:"action"`
 }
 
 type LoginItemResult struct {
-	// Status is SMAppService.Status: enabled, requires_approval (the user
+	// Status: enabled (the definition is written and loaded),
+	// requires_approval (written but launchd did not load it: the user
 	// turned it off in System Settings → General → Login Items),
-	// not_registered, not_found.
+	// not_registered (no definition).
 	Status string `json:"status"`
 }
