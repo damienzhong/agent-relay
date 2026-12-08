@@ -13,22 +13,21 @@ import (
 // Recovery is what Recover found, for the "恢复在线" notice (R10.2) and
 // doctor.
 type Recovery struct {
-	Reaped         int // leftover executor processes stopped
-	Requeued       int // rounds back in the queue for their one replay
-	NotDone        int // rounds interrupted a second time, or with a stop in progress
-	InvalidConfig  int // pending runs whose line configuration changed
-	Expired        int // approvals that waited across the restart
-	UnknownPushes  int // pushes whose outcome is unknown
-	PutBacksUndone int // put-backs and undos rolled back
-	Started        int // runs started
+	Reaped        int // leftover executor processes stopped
+	Requeued      int // rounds back in the queue for their one replay
+	NotDone       int // rounds interrupted a second time, or with a stop in progress
+	InvalidConfig int // pending runs whose line configuration changed
+	Expired       int // approvals that waited across the restart
+	UnknownPushes int // pushes whose outcome is unknown
+	Started       int // runs started
 }
 
 // Recover runs once at startup, before Handle and Run: it stops leftover
 // executor processes of the previous instance (the PID and start time on
 // their runs), lets internal/task settle the database (task.Recover:
 // interrupted runs, one replay per round with the original session,
-// approvals expired, pushes unknown), rolls back put-backs a restart
-// interrupted, shows all of it on the cards and starts the pending runs.
+// approvals expired, pushes unknown), shows all of it on the cards and
+// starts the pending runs.
 func (s *Scheduler) Recover(ctx context.Context) (Recovery, error) {
 	var out Recovery
 	live, err := s.store.RunningRuns(ctx)
@@ -55,23 +54,6 @@ func (s *Scheduler) Recover(ctx context.Context) (Recovery, error) {
 	}
 	out.Requeued, out.NotDone, out.InvalidConfig = len(rec.Requeued), len(rec.NotDone)+len(rec.Stopped), len(rec.InvalidConfig)
 	out.Expired, out.UnknownPushes = len(rec.ExpiredApprovals), len(rec.UnknownProxies)
-	if s.cfg.PutBack != nil {
-		outs, err := s.cfg.PutBack.Recover(ctx)
-		if err != nil {
-			s.logf("scheduler: put-back recovery: %v", err)
-		}
-		for _, o := range outs {
-			out.PutBacksUndone++
-			t, err := s.store.Task(ctx, o.TaskID)
-			if err != nil {
-				continue
-			}
-			if chat, err := s.chat(ctx, t.BindingID); err == nil {
-				s.notify(ctx, TaskPutBack{Chat: chat, CardID: t.LatestCardID, TaskID: t.ID, Number: t.Number,
-					Undo: o.Kind == task.RecordUndo, State: o.State, TaskState: o.TaskState, At: s.now()})
-			}
-		}
-	}
 	for _, id := range rec.ExpiredApprovals {
 		if a, err := s.store.Approval(ctx, id); err == nil {
 			s.approvalCard(ctx, a)

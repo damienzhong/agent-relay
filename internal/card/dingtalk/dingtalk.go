@@ -87,7 +87,7 @@ func CardData(c im.Card) ([]byte, error) {
 
 // marks stand in for the advanced card's header colors: the StandardCard's
 // header has one color, so its title starts with the card's state.
-var marks = map[string]string{"running": "⏳ ", "ask": "🟠 ", "conflict": "🟠 ", "done": "✅ ", "put": "✅ ",
+var marks = map[string]string{"running": "⏳ ", "ask": "🟠 ", "done": "✅ ",
 	"verified": "✅ ", "not_done": "⚠️ ", "needs_owner": "⚠️ "}
 
 func mark(status string) string { return marks[status] }

@@ -10,8 +10,8 @@ import (
 
 func TestCardIsJSON2SharedCard(t *testing.T) {
 	c := im.Card{Title: "做完了", Status: "done", Body: "**好了**", Footer: "#12 · 40 秒", Buttons: []im.Button{
-		{Text: "放回我的文件夹", Primary: true, Callback: im.Callback{Object: im.CallbackTask, ID: "3", Round: "7", Option: im.OptionPutBack}},
-		{Text: "先不放", Disabled: true, Callback: im.Callback{Object: im.CallbackTask, ID: "3", Round: "7", Option: im.OptionNotNow}},
+		{Text: "同意", Primary: true, Callback: im.Callback{Object: im.CallbackApproval, ID: "3", Option: im.OptionApprove}},
+		{Text: "不同意", Disabled: true, Callback: im.Callback{Object: im.CallbackApproval, ID: "3", Option: im.OptionDecline}},
 	}}
 	raw, err := Card(c)
 	if err != nil {
@@ -102,13 +102,7 @@ func TestValues(t *testing.T) {
 	}{
 		{im.Callback{Object: im.CallbackApproval, ID: "7", Option: im.OptionApprove}, map[string]string{"approval_id": "7", "decision": "approve"}},
 		{im.Callback{Object: im.CallbackApproval, ID: "7", Option: im.OptionDecline}, map[string]string{"approval_id": "7", "decision": "decline"}},
-		{im.Callback{Object: im.CallbackTask, ID: "3", Round: "9", Option: im.OptionPutBack},
-			map[string]string{"task_id": "3", "round_id": "9", "action": "put_back"}},
-		{im.Callback{Object: im.CallbackTask, ID: "3", Round: "9", Option: im.OptionNotNow},
-			map[string]string{"task_id": "3", "round_id": "9", "action": "not_now"}},
-		{im.Callback{Object: im.CallbackTask, ID: "3", Round: "9", Option: im.OptionStop}, map[string]string{"task_id": "3", "action": "stop"}},
-		{im.Callback{Object: im.CallbackPutBack, ID: "5", Option: im.OptionAI}, map[string]string{"put_back_id": "5", "choice": "ai"}},
-		{im.Callback{Object: im.CallbackPutBack, ID: "5", Option: im.OptionMine}, map[string]string{"put_back_id": "5", "choice": "mine"}},
+		{im.Callback{Object: im.CallbackTask, ID: "3", Option: im.OptionStop}, map[string]string{"task_id": "3", "action": "stop"}},
 		{im.Callback{Object: im.CallbackVerify, ID: "v-1"}, map[string]string{"verify_id": "v-1"}},
 	}
 	for _, c := range cases {
@@ -138,6 +132,8 @@ func TestValues(t *testing.T) {
 		{"approval_id": "7", "decision": "approve", "extra": "x"},
 		{"approval_id": "7", "decision": "maybe"},
 		{"task_id": "3", "action": "put_back"},
+		{"task_id": "3", "round_id": "9", "action": "put_back"}, // the put-back buttons of cards sent before task 23
+		{"put_back_id": "5", "choice": "mine"},
 		{"task_id": "3", "round_id": "9", "action": "stop", "x": "1"},
 		{"put_back_id": "5"},
 		{"verify_id": ""},
@@ -150,8 +146,8 @@ func TestValues(t *testing.T) {
 	if v, err := ParseValue(map[string]any{"approval_id": float64(7), "decision": "approve"}); err != nil || v.ID != "7" {
 		t.Errorf("a numeric ID: %+v %v", v, err)
 	}
-	if _, err := Value(im.Callback{Object: im.CallbackTask, ID: "3", Option: im.OptionPutBack}); err == nil {
-		t.Error("a put-back value without its round")
+	if _, err := Value(im.Callback{Object: im.CallbackTask, ID: "3", Option: "put_back"}); err == nil {
+		t.Error("a put-back value")
 	}
 }
 

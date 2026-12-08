@@ -206,11 +206,10 @@ func TestParamsAndWithoutButtons(t *testing.T) {
 	if w.Buttons != nil || !strings.HasSuffix(w.Body, "长按这张卡片回复「同意」或「不同意」或「停止」") {
 		t.Fatalf("without buttons %+v", w)
 	}
-	c.Buttons = []im.Button{{Text: "都恢复", Callback: im.Callback{Object: im.CallbackPutBack, ID: "2", Option: im.OptionAI}},
-		{Text: "都保留现在的", Callback: im.Callback{Object: im.CallbackPutBack, ID: "2", Option: im.OptionMine}},
-		{Text: "已放回", Disabled: true, Callback: im.Callback{Object: im.CallbackTask, ID: "1", Option: im.OptionPutBack}}}
-	if w := carddingtalk.WithoutButtons(c); !strings.HasSuffix(w.Body, "长按这张卡片回复「都恢复」或「都保留现在的」") {
-		t.Fatalf("undo choice %q", w.Body)
+	c.Buttons = []im.Button{{Text: "停止", Callback: im.Callback{Object: im.CallbackTask, ID: "1", Option: im.OptionStop}},
+		{Text: "已同意", Disabled: true, Callback: im.Callback{Object: im.CallbackApproval, ID: "2", Option: im.OptionApprove}}}
+	if w := carddingtalk.WithoutButtons(c); !strings.HasSuffix(w.Body, "长按这张卡片回复「停止」") {
+		t.Fatalf("stop only %q", w.Body)
 	}
 	for in, want := range map[any]int{"1": 1, "2": 2, "3": 0, "x": 0, float64(2): 2, nil: 0} {
 		if got := carddingtalk.Slot(map[string]any{"slot": in}); got != want {

@@ -19,7 +19,6 @@ import (
 	"agentrelay/internal/kiroauth"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/pushproxy"
-	"agentrelay/internal/putback"
 	"agentrelay/internal/redact"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/secret"
@@ -239,13 +238,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		return nil, err
 	}
 	sys.closers = append(sys.closers, sys.Sessions.Close)
-	pb, err := putback.New(store, putback.Config{Copies: filepath.Join(appData, "copies"), PutBacks: filepath.Join(appData, "putbacks")})
-	if err != nil {
-		return nil, err
-	}
 	bundle, _ := AppBundle(d.Executable)
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
-		PushProxy: &pushproxy.Proxy{Store: store}, PutBack: pb, Sessions: sys.Sessions, Attachments: att,
+		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		TickInterval: a.TickInterval, Logf: logf})
 	if err != nil {

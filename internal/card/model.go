@@ -6,9 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"agentrelay/internal/putback"
 	"agentrelay/internal/scheduler"
-	"agentrelay/internal/task"
 )
 
 // envelope is a card row's content (card.content): what the card shows,
@@ -39,7 +37,6 @@ type envelope struct {
 	Task     *taskView     `json:"task,omitempty"`
 	Page     *pageView     `json:"page,omitempty"`
 	Approval *approvalView `json:"approval,omitempty"`
-	Conflict *conflictView `json:"conflict,omitempty"`
 	Verify   *verifyView   `json:"verify,omitempty"`
 	Notice   *noticeView   `json:"notice,omitempty"`
 	Line     *lineView     `json:"line,omitempty"`
@@ -79,31 +76,24 @@ type taskView struct {
 	Unsent    []Unsent  `json:"unsent,omitempty"` // shown as 没有发送
 	// Files lists the first maxListed changes, deletions first; the counts
 	// cover all of them.
-	Files     []fileView   `json:"files,omitempty"`
-	Added     int          `json:"added,omitempty"`
-	Modified  int          `json:"modified,omitempty"`
-	Deleted   int          `json:"deleted,omitempty"`
-	Git       *gitView     `json:"git,omitempty"`
-	Test      *testView    `json:"test,omitempty"`
-	Proxies   []proxyView  `json:"proxies,omitempty"`
-	Skipped   []string     `json:"skipped,omitempty"`
-	PutBack   string       `json:"put_back,omitempty"`
-	Reason    string       `json:"reason,omitempty"`
-	ErrorCode string       `json:"error_code,omitempty"`
-	Notes     []string     `json:"notes,omitempty"`
-	ElapsedMs int64        `json:"elapsed_ms,omitempty"`
-	Credits   float64      `json:"credits,omitempty"`
-	Outcome   *outcomeView `json:"outcome,omitempty"`
-	Super     bool         `json:"superseded,omitempty"`
-	Total     int          `json:"total,omitempty"`
+	Files     []fileView  `json:"files,omitempty"`
+	Added     int         `json:"added,omitempty"`
+	Modified  int         `json:"modified,omitempty"`
+	Deleted   int         `json:"deleted,omitempty"`
+	Git       *gitView    `json:"git,omitempty"`
+	Test      *testView   `json:"test,omitempty"`
+	Proxies   []proxyView `json:"proxies,omitempty"`
+	Skipped   []string    `json:"skipped,omitempty"`
+	Reason    string      `json:"reason,omitempty"`
+	ErrorCode string      `json:"error_code,omitempty"`
+	Notes     []string    `json:"notes,omitempty"`
+	ElapsedMs int64       `json:"elapsed_ms,omitempty"`
+	Credits   float64     `json:"credits,omitempty"`
+	Total     int         `json:"total,omitempty"`
 }
 
 type gitView struct {
-	Branch       string `json:"branch"`
-	Commits      int    `json:"commits"`
-	Insertions   int    `json:"insertions"`
-	Deletions    int    `json:"deletions"`
-	MergeCommand string `json:"merge,omitempty"`
+	Branch string `json:"branch"` // checked out at the end of the round; "" when detached
 }
 
 type testView struct {
@@ -117,23 +107,6 @@ type proxyView struct {
 	Branch string `json:"branch,omitempty"`
 	State  string `json:"state"`
 	Result string `json:"result,omitempty"`
-}
-
-// outcomeView is the task's latest put-back or undo, or 先不放.
-type outcomeView struct {
-	State     string     `json:"state"` // done, failed, rolled_back, waiting_choice; not_now
-	TaskState string     `json:"task_state,omitempty"`
-	Undo      bool       `json:"undo,omitempty"`
-	AtMs      int64      `json:"at"`
-	Written   int        `json:"written,omitempty"`
-	Kept      int        `json:"kept,omitempty"`
-	Held      []heldView `json:"held,omitempty"` // the first maxListed
-	HeldTotal int        `json:"held_total,omitempty"`
-}
-
-type heldView struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
 }
 
 type pageView struct {
@@ -162,23 +135,6 @@ type approvalView struct {
 	RuleID      string    `json:"rule,omitempty"`
 	Push        *pushView `json:"push,omitempty"`
 	ExpiresAtMs int64     `json:"expires_at,omitempty"`
-}
-
-type conflictFile struct {
-	Path    string `json:"path"`
-	Exists  bool   `json:"exists"`
-	ModTime int64  `json:"mtime,omitempty"`
-}
-
-type conflictView struct {
-	PutBackID  int64          `json:"put_back_id"`
-	TaskID     int64          `json:"task_id"`
-	Number     int64          `json:"number"`
-	Undo       bool           `json:"undo,omitempty"`
-	Files      []conflictFile `json:"files,omitempty"`
-	Total      int            `json:"total,omitempty"`
-	Choice     string         `json:"choice,omitempty"`
-	ChosenAtMs int64          `json:"chosen_at,omitempty"`
 }
 
 type verifyView struct {
@@ -249,7 +205,7 @@ func (v *taskView) files(all []scheduler.FileChange, screen func(string) string)
 
 // mergeTask applies a TaskCard: it carries the round's whole state, so it
 // replaces what the card shows, except what only this package knows (the
-// reply's pages, the files not sent) and the put-back outcome shown since.
+// reply's pages, the files not sent).
 func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) {
 	v.TaskID, v.Number, v.RoundID = in.TaskID, in.Number, in.RoundID
 	v.Executor, v.Kind, v.State, v.FollowUp = string(in.Executor), in.Kind, string(in.State), in.FollowUp
@@ -264,8 +220,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.files(in.Files, screen)
 	v.Git = nil
 	if g := in.Git; g != nil {
-		v.Git = &gitView{Branch: screen(g.Branch), Commits: g.Commits, Insertions: g.Insertions, Deletions: g.Deletions,
-			MergeCommand: screen(g.MergeCommand)}
+		v.Git = &gitView{Branch: screen(g.Branch)}
 	}
 	v.Test = nil
 	if t := in.Test; t != nil && t.Command != "" {
@@ -280,33 +235,9 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	for _, s := range in.Skipped {
 		v.Skipped = append(v.Skipped, oneLine(screen(s), 120))
 	}
-	v.PutBack, v.Reason, v.ErrorCode = in.PutBack, in.Reason, in.ErrorCode
+	v.Reason, v.ErrorCode = in.Reason, in.ErrorCode
 	v.Notes = append([]string(nil), in.Notes...)
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
-}
-
-func (v *taskView) mergePutBack(in scheduler.TaskPutBack, screen func(string) string) {
-	o := &outcomeView{State: in.State, TaskState: in.TaskState, Undo: in.Undo, AtMs: ms(in.At), Written: len(in.Written),
-		Kept: len(in.Kept), HeldTotal: len(in.Held)}
-	for _, h := range in.Held {
-		if len(o.Held) == maxListed {
-			break
-		}
-		o.Held = append(o.Held, heldView{Path: shortPath(screen(h.Path)), Reason: h.Reason})
-	}
-	v.Outcome = o
-}
-
-// putBackState is the task's put-back state as the card knows it: the
-// latest outcome's, otherwise the one the round ended with.
-func (v *taskView) putBackState() string {
-	if v.Outcome != nil && v.Outcome.TaskState != "" {
-		return v.Outcome.TaskState
-	}
-	if v.Outcome != nil && v.Outcome.State == task.PutBackNotNow {
-		return task.PutBackNotNow
-	}
-	return v.PutBack
 }
 
 func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) string) {
@@ -328,28 +259,6 @@ func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) stri
 	if !in.ExpiresAt.IsZero() {
 		v.ExpiresAtMs = ms(in.ExpiresAt)
 	}
-}
-
-func (v *conflictView) merge(in scheduler.ConflictCard, now time.Time, screen func(string) string) {
-	v.PutBackID, v.TaskID, v.Number, v.Undo = in.PutBackID, in.TaskID, in.Number, in.Undo
-	if len(in.Conflicts) > 0 {
-		v.Files, v.Total = nil, len(in.Conflicts)
-		for _, c := range sortedConflicts(in.Conflicts) {
-			if len(v.Files) == maxListed {
-				break
-			}
-			v.Files = append(v.Files, conflictFile{Path: shortPath(screen(c.Path)), Exists: c.Exists, ModTime: ms(c.ModTime)})
-		}
-	}
-	if in.Choice != "" && v.Choice == "" {
-		v.Choice, v.ChosenAtMs = in.Choice, ms(now)
-	}
-}
-
-func sortedConflicts(cs []putback.Conflict) []putback.Conflict {
-	out := append([]putback.Conflict(nil), cs...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out
 }
 
 // oneLine joins lines with spaces and keeps at most n characters.

@@ -156,8 +156,6 @@ func (n *Notifier) fallbackText(s *slot) string {
 		number = e.Task.Number
 	case e.Approval != nil:
 		number = e.Approval.Number
-	case e.Conflict != nil:
-		number = e.Conflict.Number
 	case e.Page != nil:
 		number = e.Page.Number
 	}

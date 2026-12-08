@@ -53,14 +53,6 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.decide(ctx, a)
 	case router.Stop:
 		return h.stop(ctx, a)
-	case router.PutBack:
-		return h.putBack(ctx, a)
-	case router.NotNow:
-		return h.notNow(ctx, a)
-	case router.Undo:
-		return h.undo(ctx, a)
-	case router.Choose:
-		return h.choose(ctx, a)
 	case router.ListSessions, router.UseSession, router.IDEReply:
 		return h.sessions(ctx, a)
 	}
@@ -83,7 +75,7 @@ func (s *Scheduler) quote(ctx context.Context, chat Chat, ev im.Event) *router.Q
 	if c.TaskID != 0 && c.BindingID != chat.BindingID || c.Channel != string(chat.Channel) || c.ChatID != chat.ChatID {
 		return nil
 	}
-	return &router.Quote{Kind: c.Kind, TaskID: c.TaskID, RoundID: c.RoundID, ApprovalID: c.ApprovalID, PutBackID: c.PutBackID,
+	return &router.Quote{Kind: c.Kind, TaskID: c.TaskID, RoundID: c.RoundID, ApprovalID: c.ApprovalID,
 		IDESession: c.IDESession}
 }
 
@@ -220,11 +212,6 @@ func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo string, out
 		s.logf("scheduler: task card of #%d: %v", t.Number, err)
 	}
 	s.editRound(out.RoundID, func(m *roundMem) { m.cardID, m.replyTo = card, replyTo })
-	if !out.NewTask {
-		if prev, err := s.store.CardBefore(ctx, t.ID, out.RoundID); err == nil && prev != 0 {
-			s.notify(ctx, Superseded{Chat: chat, CardID: prev, TaskID: t.ID, Number: t.Number})
-		}
-	}
 	state := CardRunning
 	if out.RoundState == task.RoundQueued {
 		state = CardQueued

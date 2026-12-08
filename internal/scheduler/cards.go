@@ -84,7 +84,6 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		}
 	})
 	files, git := s.roundFiles(ctx, t, r)
-	putBack := t.PutBackState
 	reason := r.Reason
 	if reason == "" {
 		reason = e.reason
@@ -109,7 +108,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 	}
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, TaskID: t.ID, Number: t.Number, RoundID: roundID, Executor: t.Executor,
 		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
-		Proxies: r.Proxies, Skipped: r.Declined, PutBack: putBack, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
+		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
 		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits})
 	if spent <= reminderAfter || r.Reason == task.ReasonCancelled {
 		return

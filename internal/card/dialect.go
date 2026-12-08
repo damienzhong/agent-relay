@@ -112,7 +112,7 @@ func blocks(bs ...string) string {
 }
 
 // fallback is the DingTalk text fallback of a long-press reply: "（拿不到
-// 被回复的消息时，发「#12 放回」）".
+// 被回复的消息时，发「#12 内容」）".
 func (d dialect) fallback(format string, n int64) string {
 	if d.ch != DingTalk {
 		return ""

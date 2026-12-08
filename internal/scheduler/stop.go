@@ -110,10 +110,6 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 		return err
 	}
 	h.s.stopped(ctx, res)
-	t, err := h.s.store.Task(ctx, taskID)
-	if err != nil {
-		return err
-	}
 	busy, err := h.s.store.BusyTasks(ctx, h.chat.BindingID)
 	if err != nil {
 		return err
@@ -124,8 +120,7 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 			running = append(running, n)
 		}
 	}
-	return h.reply(ctx, Reply{Kind: ReplyStopped, Number: res.Number, WorkspaceKind: t.Kind, Branch: res.Branch,
-		CancelledQueued: res.CancelledQueued, Running: running})
+	return h.reply(ctx, Reply{Kind: ReplyStopped, Number: res.Number, CancelledQueued: res.CancelledQueued, Running: running})
 }
 
 // stopped carries out a stop or timeout the store applied: running runs

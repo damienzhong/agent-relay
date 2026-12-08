@@ -414,7 +414,7 @@ func (f *fixture) row(id int64) cardRow {
 func (c call) texts() []string {
 	out := []string{c.text, c.card.Title, c.card.Body, c.card.Footer}
 	for _, b := range c.card.Buttons {
-		out = append(out, b.Text, b.Callback.ID, b.Callback.Round, b.Callback.Option)
+		out = append(out, b.Text, b.Callback.ID, b.Callback.Option)
 	}
 	return out
 }

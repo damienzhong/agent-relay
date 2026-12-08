@@ -126,8 +126,6 @@ func (n *Notifier) render(s *slot) im.Card {
 		c = p.page(e.Page)
 	case e.Approval != nil:
 		c = p.approval(e.Approval)
-	case e.Conflict != nil:
-		c = p.conflict(e.Conflict)
 	case e.Verify != nil:
 		c = p.verify(e.Verify)
 	case e.Notice != nil:

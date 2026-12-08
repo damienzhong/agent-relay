@@ -27,8 +27,7 @@ func TestPagesAndReminderFollowTheirCard(t *testing.T) {
 	}
 	reply := strings.Repeat("一行说明文字，用来把回复撑到好几页。\n", 700)
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 21, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: reply, PutBack: task.PutBackOffered,
-		Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: 3 * time.Minute})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: reply, Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: 3 * time.Minute})
 	reminder := f.card(1, task.CardReminder, taskID)
 	f.notify(scheduler.Reminder{Chat: chatFor(1), CardID: reminder, TaskID: taskID, Number: 21, RoundID: roundID, Done: true,
 		Conclusion: "**一行说明文字**，用来把回复撑到好几页。"})
@@ -59,7 +58,7 @@ func TestPagesAndReminderFollowTheirCard(t *testing.T) {
 		}
 	}
 	last := calls[len(calls)-1]
-	if last.op != "send_text" || last.replyTo != "om_1" || last.text != "#21 做完了：一行说明文字，用来把回复撑到好几页。，等你决定放不放回" {
+	if last.op != "send_text" || last.replyTo != "om_1" || last.text != "#21 做完了：一行说明文字，用来把回复撑到好几页。" {
 		t.Fatalf("the reminder is not last or reads %q (under %q)", last.text, last.replyTo)
 	}
 	for _, c := range append(pages, last) {
@@ -101,13 +100,14 @@ func TestRestartResumesUndeliveredCard(t *testing.T) {
 	if r := f.row(cardID); r.sent != r.desired || r.state != StateSent {
 		t.Fatalf("after the restart %+v", r)
 	}
-	// The put-back outcome arrives after the restart: the card is drawn
-	// from what the card table kept.
-	f.notify(scheduler.TaskPutBack{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, State: task.RecordDone,
-		TaskState: task.PutBackDone, At: f.clock.Now(), Written: []string{"a.md"}})
+	// A later update arrives after the restart: the card is drawn from
+	// what the card table kept.
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "好了。", Notes: []string{scheduler.NotePushUnknown}, Elapsed: time.Minute})
 	calls = f.outs[Lark].ok()
-	if last := calls[len(calls)-1]; !strings.HasPrefix(last.card.Title, "已放回") || !strings.Contains(last.card.Body, "好了。") {
-		t.Fatalf("put-back after restart: %q\n%s", last.card.Title, last.card.Body)
+	if last := calls[len(calls)-1]; last.card.Title != "做完了" || !strings.Contains(last.card.Body, "好了。") ||
+		!strings.Contains(last.card.Body, "推送结果不明") {
+		t.Fatalf("update after restart: %q\n%s", last.card.Title, last.card.Body)
 	}
 }
 

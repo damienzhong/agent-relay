@@ -29,8 +29,8 @@ const (
 // colors): queued grey, running blue, asking orange, done green, not done
 // red. Decided cards, pages, notices and verification cards have none.
 var tags = map[string][2]string{
-	"queued": {"排队", "gray"}, "running": {"进行中", "blue"}, "ask": {"待确认", "orange"}, "conflict": {"待选择", "orange"},
-	"done": {"完成", "green"}, "put": {"已放回", "green"}, "verified": {"已验通", "green"},
+	"queued": {"排队", "gray"}, "running": {"进行中", "blue"}, "ask": {"待确认", "orange"},
+	"done": {"完成", "green"}, "verified": {"已验通", "green"},
 	"not_done": {"未完成", "red"}, "needs_owner": {"需处理", "red"},
 }
 
@@ -173,19 +173,8 @@ func replyWord(b im.Button) string {
 		return "同意"
 	case im.OptionDecline:
 		return "不同意"
-	case im.OptionPutBack:
-		return "放回"
-	case im.OptionNotNow:
-		return "先不放"
 	case im.OptionStop:
 		return "停止"
-	case im.OptionAI:
-		if b.Text == "都恢复" {
-			return b.Text
-		}
-		return "都用 AI 的"
-	case im.OptionMine:
-		return b.Text
 	}
 	return ""
 }

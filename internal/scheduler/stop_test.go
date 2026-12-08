@@ -129,7 +129,7 @@ func TestStopCancelsQueuedAndStartsNothing(t *testing.T) {
 	f.send(f.text(chatA, "再跑一遍测试"))
 	rounds := []int64{t1.LatestRoundID, f.lastRound(chatA) - 1, f.lastRound(chatA)}
 	f.send(f.text(chatA, "停止"))
-	if r := f.lastReply(); r.Kind != ReplyStopped || r.CancelledQueued != 2 || r.Branch != t1.Branch || r.WorkspaceKind != task.KindGit {
+	if r := f.lastReply(); r.Kind != ReplyStopped || r.CancelledQueued != 2 {
 		t.Errorf("reply %+v", r)
 	}
 	for _, id := range rounds {

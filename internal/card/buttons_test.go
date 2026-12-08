@@ -10,7 +10,6 @@ import (
 
 	"agentrelay/internal/card/lark"
 	"agentrelay/internal/im"
-	"agentrelay/internal/putback"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
@@ -57,9 +56,8 @@ func larkValues(t *testing.T, c im.Card) []map[string]string {
 }
 
 // Guard test (design「按钮回调」): every Lark button carries only the
-// object ID and the option: approval_id and decision; task_id, round_id
-// and put_back or not_now; task_id and stop; put_back_id and ai or mine;
-// verify_id.
+// object ID and the option: approval_id and decision; task_id and stop;
+// verify_id. A done card has no buttons (nothing to put back).
 func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 12, 1, "kiro")
@@ -69,11 +67,7 @@ func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 	f.notify(scheduler.ApprovalCard{Chat: ch, CardID: approval, ApprovalID: 31, TaskID: taskID, Number: 12, State: "pending",
 		Summary: "新增依赖（npm install）", RuleID: "ask.dependency", ExpiresAt: f.clock.Now().Add(30 * time.Minute)})
 	f.notify(scheduler.TaskCard{Chat: ch, CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "周报写好了。", PutBack: task.PutBackOffered,
-		Files: []scheduler.FileChange{{Path: "周报.md", Change: "added"}}, Elapsed: time.Minute})
-	conflict := f.card(1, task.CardConflict, taskID)
-	f.notify(scheduler.ConflictCard{Chat: ch, CardID: conflict, PutBackID: 41, TaskID: taskID, Number: 12,
-		Conflicts: []putback.Conflict{{Path: "报价汇总.xlsx", Change: "modified", Exists: true, ModTime: f.clock.Now()}}})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "周报写好了。", Files: []scheduler.FileChange{{Path: "周报.md", Change: "added"}}, Elapsed: time.Minute})
 	v, err := f.n.Verify(context.Background(), VerifyCard{Chat: ch, VerifyID: "v-7", State: VerifyUpdated, At: f.clock.Now()})
 	if err != nil {
 		t.Fatal(err)
@@ -81,9 +75,7 @@ func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 	want := map[string][]map[string]string{
 		"running":  {{"task_id": itoa(taskID), "action": "stop"}},
 		"approval": {{"approval_id": "31", "decision": "approve"}, {"approval_id": "31", "decision": "decline"}},
-		"done": {{"task_id": itoa(taskID), "round_id": itoa(roundID), "action": "put_back"},
-			{"task_id": itoa(taskID), "round_id": itoa(roundID), "action": "not_now"}},
-		"conflict": {{"put_back_id": "41", "choice": "ai"}, {"put_back_id": "41", "choice": "mine"}},
+		"done":     nil,
 		"verify":   {{"verify_id": "v-7"}},
 	}
 	got := map[string][]map[string]string{}
@@ -96,8 +88,6 @@ func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 			name = "approval"
 		case c.card.Title == "做完了":
 			name = "done"
-		case c.card.Title == "放回前要你选":
-			name = "conflict"
 		case strings.HasPrefix(c.card.Title, "验通"):
 			name = "verify"
 		}
@@ -143,7 +133,7 @@ func TestFileListDeletesFirstAndCount(t *testing.T) {
 		f := newFixture(t)
 		taskID, roundID, cardID := f.newTask(b, 13, 1, "kiro")
 		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 13, RoundID: roundID, Executor: task.Kiro,
-			Kind: task.KindPlain, State: scheduler.CardDone, Reply: "找到 7 组重复文件。", PutBack: task.PutBackOffered, Files: files,
+			Kind: task.KindPlain, State: scheduler.CardDone, Reply: "找到 7 组重复文件。", Files: files,
 			Elapsed: 40 * time.Second})
 		body := f.outs[chatFor(b).Channel].ok()[0].card.Body
 		var list []string
@@ -171,7 +161,7 @@ func TestFileListDeletesFirstAndCount(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 14, 1, "kiro")
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 14, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "好了。", PutBack: task.PutBackOffered, Files: files[:5]})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "好了。", Files: files[:5]})
 	if body := f.outs[Lark].ok()[0].card.Body; strings.Contains(body, "…还有") {
 		t.Fatalf("a count for five files:\n%s", body)
 	}

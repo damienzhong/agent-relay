@@ -30,22 +30,19 @@ func (p pen) task(v *taskView) im.Card {
 	return p.notDone(v)
 }
 
-// where is the card's first line: the work happens in a copy.
+// where is the card's first line: the work happens in the folder itself.
 func (v *taskView) where() string {
-	switch {
-	case v.Workspace == "":
-		return "在副本里做"
-	case v.Kind == task.KindGit:
-		return "在「" + v.Workspace + "」的副本里做"
+	if v.Workspace == "" {
+		return "直接在文件夹里做"
 	}
-	return "复制了一份「" + v.Workspace + "」，在副本里做"
+	return "直接在「" + v.Workspace + "」里做"
 }
 
 func (p pen) context(v *taskView) string {
 	if !v.FollowUp {
 		return ""
 	}
-	return p.d.grey(fmt.Sprintf("接着 #%d 做 · 同一份副本", v.Number))
+	return p.d.grey(fmt.Sprintf("接着 #%d 做", v.Number))
 }
 
 func (p pen) queued(v *taskView) im.Card {
@@ -125,13 +122,17 @@ func (p pen) replyBlock(v *taskView) string {
 	return blocks(first, more)
 }
 
-// filesBlock lists the changes, deletions first and red, and counts them
-// when there are more than maxListed.
+// commandFiles is the note under every done card's file list (design
+// 「工作区」文件清单): the list has the executors' file tools only.
+const commandFiles = "命令改动的文件没有列出"
+
+// filesBlock lists the round's file changes, deletions first and red, and
+// counts them when there are more than maxListed.
 func (p pen) filesBlock(v *taskView) string {
 	d := p.d
 	if v.Total == 0 {
 		if v.State == "done" {
-			return "这一轮没有改文件。"
+			return "这一轮没有用文件工具改文件（" + commandFiles + "）。"
 		}
 		return ""
 	}
@@ -160,6 +161,9 @@ func (p pen) filesBlock(v *taskView) string {
 			}
 		}
 		ls = append(ls, d.grey(fmt.Sprintf("…还有 %d 个（共 %d 个：%s）", v.Total-len(v.Files), v.Total, strings.Join(n, "、"))))
+	}
+	if v.State == "done" {
+		ls = append(ls, d.grey(commandFiles))
 	}
 	return d.lines(ls...)
 }
@@ -190,105 +194,17 @@ func (p pen) notes(v *taskView) string {
 	return p.d.lines(ls...)
 }
 
-// plainBlock is what a plain task's card says about putting back: the
-// changes wait in the copy, the latest put-back or undo, and on DingTalk
-// the long-press reply hints instead of the buttons.
-func (p pen) plainBlock(v *taskView) string {
-	d, o, st := p.d, v.Outcome, v.putBackState()
-	var ls []string
-	switch {
-	case o != nil && o.State == task.PutBackNotNow && st == task.PutBackNotNow:
-		ls = append(ls, fmt.Sprintf("先不放（%s）：改动留在副本里，想放回时再放。", clockOf(o.AtMs, p.loc)))
-	case o != nil && o.State == task.RecordDone && !o.Undo:
-		ls = append(ls, fmt.Sprintf("放回了 %d 个文件。", o.Written))
-		if o.Kept > 0 {
-			ls = append(ls, fmt.Sprintf("%d 个文件保留了你的版本，AI 改的版本留在副本里。", o.Kept))
-		}
-	case o != nil && o.State == task.RecordDone:
-		ls = append(ls, fmt.Sprintf("已撤回（%s）：恢复了 %d 个文件，这些改动回到了副本里，可以重新放回。", clockOf(o.AtMs, p.loc), o.Written))
-		if o.Kept > 0 {
-			ls = append(ls, fmt.Sprintf("%d 个文件保留了现在的版本。", o.Kept))
-		}
-	case o != nil && o.State == task.RecordWaitingChoice && o.Undo:
-		ls = append(ls, fmt.Sprintf("已恢复 %d 个文件；之后又改过的文件，等你在冲突卡片上选。", o.Written))
-	case o != nil && o.State == task.RecordWaitingChoice:
-		ls = append(ls, fmt.Sprintf("已放回 %d 个文件；你在电脑上也改过的文件，等你在冲突卡片上选。", o.Written))
-	case o != nil && o.Undo:
-		ls = append(ls, "撤回没完成，已恢复原样，可以再撤回一次。")
-	case o != nil:
-		ls = append(ls, "放回没完成，已恢复原样，可以重新放回。")
-	case st == task.PutBackOffered:
-		ls = append(ls, "现在还在副本里，你的文件夹没变。")
-		if v.Deleted > 0 {
-			ls = append(ls, "删除也只在副本里，放回时才会真正删掉。")
-		}
-	}
-	if o != nil {
-		for _, h := range o.Held {
-			ls = append(ls, "没有放回："+d.esc(h.Path)+"（"+heldText(h.Reason)+"）")
-		}
-		if o.HeldTotal > len(o.Held) {
-			ls = append(ls, fmt.Sprintf("…还有 %d 个没有放回", o.HeldTotal-len(o.Held)))
-		}
-	}
-	if o != nil && o.State == task.RecordDone && !o.Undo {
-		ls = append(ls, "想撤回，长按这张卡片回复「撤回」"+d.fallback("#%d 撤回", v.Number)+"。")
-	}
-	if !d.buttons && !d.plain {
-		switch {
-		case v.Super && (st == task.PutBackOffered || st == task.PutBackNotNow):
-			ls = append(ls, "到最新的卡片上放回。")
-		case st == task.PutBackOffered:
-			ls = append(ls, "长按这张卡片回复「放回」或「先不放」"+d.fallback("#%d 放回", v.Number))
-		case st == task.PutBackNotNow:
-			ls = append(ls, "想放回时，长按这张卡片回复「放回」"+d.fallback("#%d 放回", v.Number))
-		}
-	}
-	return d.lines(ls...)
-}
-
-// putBackButtons are the Lark buttons of a plain task's done card.
-func (p pen) putBackButtons(v *taskView) []im.Button {
-	if !p.d.buttons || v.Kind != task.KindPlain || v.State != "done" {
-		return nil
-	}
-	id, round := itoa(v.TaskID), itoa(v.RoundID)
-	put := im.Button{Text: "放回我的文件夹", Primary: true,
-		Callback: im.Callback{Object: im.CallbackTask, ID: id, Round: round, Option: im.OptionPutBack}}
-	notNow := im.Button{Text: "先不放", Callback: im.Callback{Object: im.CallbackTask, ID: id, Round: round, Option: im.OptionNotNow}}
-	o, st := v.Outcome, v.putBackState()
-	off := func(b im.Button, text string) im.Button {
-		b.Text, b.Disabled = text, true
-		return b
-	}
-	switch {
-	case o != nil && o.State == task.RecordDone && !o.Undo:
-		return []im.Button{off(put, "已放回 · "+clockOf(o.AtMs, p.loc))}
-	case o != nil && o.State == task.RecordWaitingChoice:
-		return []im.Button{off(put, "先在冲突卡片上选一下")}
-	case st == task.PutBackRequested:
-		return []im.Button{off(put, "正在放回…")}
-	case v.Super && (st == task.PutBackOffered || st == task.PutBackNotNow):
-		return []im.Button{off(put, "到最新的卡片上放回")}
-	case st == task.PutBackOffered:
-		return []im.Button{put, notNow}
-	case st == task.PutBackNotNow && o != nil:
-		return []im.Button{put, off(notNow, "先不放 · "+clockOf(o.AtMs, p.loc))}
-	case st == task.PutBackNotNow:
-		return []im.Button{put, off(notNow, "先不放")}
-	}
-	return nil
-}
-
-// gitBlock is the technical small print of a git task (R5.8): branch,
-// local commits, lines, tests, pushes and PRs, and the merge command. A
-// round not done names its branch elsewhere and has nothing to merge.
+// gitBlock is the technical small print of a git task (R5.8): the branch
+// checked out at the end of the round, tests, pushes and PRs.
 func (p pen) gitBlock(v *taskView) string {
 	d := p.d
 	var ls []string
 	if g := v.Git; g != nil && v.State == "done" {
-		ls = append(ls, d.grey(d.esc(joinDot("分支 "+g.Branch, fmt.Sprintf("本地提交 %d 个", g.Commits),
-			fmt.Sprintf("+%d −%d 行", g.Insertions, g.Deletions)))))
+		branch := "分支 " + g.Branch
+		if g.Branch == "" {
+			branch = "不在任何分支上（detached HEAD）"
+		}
+		ls = append(ls, d.grey(d.esc(branch)))
 	}
 	if v.Test != nil {
 		ls = append(ls, d.grey(d.esc(testLine(v.Test))))
@@ -301,37 +217,30 @@ func (p pen) gitBlock(v *taskView) string {
 		}
 		ls = append(ls, line)
 	}
-	tech := d.lines(ls...)
-	if v.Git == nil || v.Git.MergeCommand == "" || v.State != "done" {
-		return tech
-	}
-	ws := "这个仓库"
-	if v.Workspace != "" {
-		ws = "「" + d.esc(v.Workspace) + "」"
-	}
-	merge := "回到电脑合并：在" + ws + "的默认分支上运行" + "\n" + d.code(v.Git.MergeCommand)
-	if d.ch == DingTalk {
-		merge = "回到电脑合并：在" + ws + "的默认分支上运行 " + d.code(v.Git.MergeCommand)
-	}
-	return blocks(tech, merge)
+	return d.lines(ls...)
 }
 
 func (p pen) done(v *taskView) im.Card {
-	title, status := "做完了", "done"
-	if o := v.Outcome; o != nil && o.State == task.RecordDone && v.Kind == task.KindPlain {
-		title, status = "已放回 · "+clockOf(o.AtMs, p.loc), "put"
-		if o.Undo {
-			title, status = "已撤回 · "+clockOf(o.AtMs, p.loc), "done"
-		}
-	}
-	tail := p.plainBlock(v)
+	tail := ""
 	if v.Kind == task.KindGit {
 		tail = p.gitBlock(v)
 	}
-	return im.Card{Title: title, Status: status,
-		Body:    blocks(p.replyBlock(v), p.filesBlock(v), p.unsentBlock(v), tail, p.skipped(v), p.notes(v)),
-		Footer:  p.footer(v),
-		Buttons: p.putBackButtons(v)}
+	return im.Card{Title: "做完了", Status: "done",
+		Body:   blocks(p.replyBlock(v), p.filesBlock(v), p.unsentBlock(v), tail, p.skipped(v), p.notes(v)),
+		Footer: p.footer(v)}
+}
+
+// kept says that what the round did stays in the workspace (design「工作区」:
+// 停止、失败、超时只结束执行进程，不回滚，不推送).
+func (p pen) kept(v *taskView) string {
+	s := "已做的改动留在工作区，没有推送。"
+	if v.Kind == task.KindGit && v.Git != nil && v.Git.Branch != "" {
+		s = "已做的改动留在工作区（分支 " + p.d.esc(v.Git.Branch) + "），没有推送。"
+	}
+	if v.Total > 0 {
+		s = strings.TrimSuffix(s, "。") + fmt.Sprintf("，记录到 %d 个文件。", v.Total)
+	}
+	return s
 }
 
 func (p pen) notDone(v *taskView) im.Card {
@@ -343,17 +252,7 @@ func (p pen) notDone(v *taskView) im.Card {
 	case v.Reason == task.ReasonInvalidConfig:
 		ls = append(ls, "可以长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
 	default:
-		kept := "已做的改动留在副本里，没有放回。"
-		if v.Kind == task.KindGit {
-			kept = "已做的改动留在副本里，没有提交，也没有推送。"
-			if v.Git != nil && v.Git.Branch != "" {
-				kept = "已做的改动留在副本里（分支 " + d.esc(v.Git.Branch) + "），没有提交，也没有推送。"
-			}
-		}
-		if v.Total > 0 {
-			kept = strings.TrimSuffix(kept, "。") + fmt.Sprintf("，涉及 %d 个文件。", v.Total)
-		}
-		ls = append(ls, kept, "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
+		ls = append(ls, p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	}
 	tech := ""
 	if v.Kind == task.KindGit {
@@ -372,7 +271,7 @@ func (p pen) needsOwner(v *taskView) im.Card {
 		ls = append(ls, isolation)
 	}
 	if v.Total > 0 {
-		ls = append(ls, "已做的改动留在副本里。")
+		ls = append(ls, "已做的改动留在工作区。")
 	}
 	return im.Card{Title: "需要你回到电脑前", Status: "needs_owner", Body: blocks(d.lines(ls...), p.notes(v)),
 		Footer: joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor))}

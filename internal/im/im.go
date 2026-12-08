@@ -48,26 +48,20 @@ type Attachment struct {
 // chosen option (design「按钮回调」). Values are strings as the platform
 // returns them; the router parses them.
 type Callback struct {
-	Object string // CallbackApproval, CallbackTask, CallbackPutBack or CallbackVerify
-	ID     string // approval_id, task_id, put_back_id or verify_id
-	Round  string // task cards: round_id of the card
-	Option string // OptionApprove, OptionDecline, OptionPutBack, OptionNotNow, OptionStop, OptionAI, OptionMine; empty for verify
+	Object string // CallbackApproval, CallbackTask or CallbackVerify
+	ID     string // approval_id, task_id or verify_id
+	Option string // OptionApprove, OptionDecline, OptionStop; empty for verify
 }
 
 // Callback objects and options.
 const (
 	CallbackApproval = "approval"
 	CallbackTask     = "task"
-	CallbackPutBack  = "put_back"
 	CallbackVerify   = "verify"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
-	OptionPutBack = "put_back"
-	OptionNotNow  = "not_now"
 	OptionStop    = "stop"
-	OptionAI      = "ai"
-	OptionMine    = "mine"
 )
 
 // Event is a normalized inbound event. The adapter fills the identity

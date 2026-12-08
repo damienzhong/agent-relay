@@ -30,8 +30,7 @@ func TestTerminalUpdateReplacesQueuedProgress(t *testing.T) {
 			t.Fatalf("%s: %d sends within the first second, want only the first", ch, got)
 		}
 		done := scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 5, RoundID: roundID, Executor: task.Kiro,
-			Kind: task.KindPlain, State: scheduler.CardDone, Reply: "周报写好了。", PutBack: task.PutBackOffered,
-			Files: []scheduler.FileChange{{Path: "周报/12月第1周.md", Change: "added"}}, Elapsed: 2*time.Minute + 40*time.Second}
+			Kind: task.KindPlain, State: scheduler.CardDone, Reply: "周报写好了。", Files: []scheduler.FileChange{{Path: "周报/12月第1周.md", Change: "added"}}, Elapsed: 2*time.Minute + 40*time.Second}
 		f.notify(done)
 		calls := f.outs[ch].ok()
 		if len(calls) != 2 || calls[1].op != "update_card" || !calls[1].at.Equal(calls[0].at) {
@@ -245,24 +244,19 @@ func TestLarkUnsureCreate(t *testing.T) {
 }
 
 // Guard test: a Lark card more than 14 days old gets a text reply instead
-// of the update, under the card; a change that only greys out buttons
-// sends nothing.
+// of the update, under the card.
 func TestLarkTooOldCardSendsText(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 12, 1, "kiro")
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做好了。", PutBack: task.PutBackOffered,
-		Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做好了。", Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
 	f.clock.Advance(15 * 24 * time.Hour)
-	f.notify(scheduler.Superseded{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12})
-	if n := len(f.outs[Lark].snapshot()); n != 1 {
-		t.Fatalf("%d calls: buttons greyed out on an old card should send nothing", n)
-	}
-	f.notify(scheduler.TaskPutBack{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, State: task.RecordDone,
-		TaskState: task.PutBackDone, At: f.clock.Now(), Written: []string{"a.md"}})
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做好了。", Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}},
+		Notes: []string{scheduler.NotePushUnknown}, Elapsed: time.Minute})
 	calls := f.outs[Lark].snapshot()
 	last := calls[len(calls)-1]
-	if last.op != "send_text" || last.replyTo != "om_1" || !strings.Contains(last.text, "#12 已放回") {
+	if last.op != "send_text" || last.replyTo != "om_1" || !strings.Contains(last.text, "#12 做完了") {
 		t.Fatalf("calls %v, last %+v", ops(calls), last)
 	}
 	if r := f.row(cardID); r.state != StateExpired || r.sent != r.desired {

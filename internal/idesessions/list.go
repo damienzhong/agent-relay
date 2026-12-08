@@ -80,7 +80,7 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error)
 	for i, it := range items {
 		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, s.when(it.updated))
 	}
-	b.WriteString("发 /use 编号 接手一个会话，在副本里接着做，原来的会话不会被改动。")
+	b.WriteString("发 /use 编号 接手一个会话，在同一个文件夹里接着做，原来的会话记录不会被改动。")
 	return b.String(), nil
 }
 

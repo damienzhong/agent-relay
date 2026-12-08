@@ -9,7 +9,7 @@ import (
 
 func TestCardDataAndBodies(t *testing.T) {
 	c := im.Card{Title: "做完了", Status: "done", Body: "**好了**", Footer: "#12 · 40 秒",
-		Buttons: []im.Button{{Text: "放回我的文件夹", Callback: im.Callback{Object: im.CallbackTask, ID: "1", Round: "2", Option: im.OptionPutBack}}}}
+		Buttons: []im.Button{{Text: "停止", Callback: im.Callback{Object: im.CallbackTask, ID: "1", Option: im.OptionStop}}}}
 	raw, err := CardData(c)
 	if err != nil {
 		t.Fatal(err)

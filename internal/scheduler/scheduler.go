@@ -1,8 +1,9 @@
 // Package scheduler runs tasks on top of internal/task: it starts every new
 // task at once (no concurrency limit), queues follow-ups, runs the
-// executors directly in each task's workspace (no copy), and judges their actions (Policy, then
-// approvals with the round grant, PushProxy for pushes and PRs), applies
-// the owner's decisions, stops, time limits and put-backs, recovers after a
+// executors directly in each task's workspace (no copy), judges their
+// actions (Policy, then approvals with the round grant, PushProxy for
+// pushes and PRs), applies the owner's decisions, stops and time limits,
+// recovers after a
 // restart, and tells a Notifier what the owner should see. Inbound events
 // come from the IM adapters through Handle; the router parses them.
 //
@@ -23,20 +24,12 @@ import (
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
 	"agentrelay/internal/pushproxy"
-	"agentrelay/internal/putback"
 	"agentrelay/internal/task"
 )
 
 // PushProxy performs approved pushes and PRs (*pushproxy.Proxy).
 type PushProxy interface {
 	Run(ctx context.Context, req pushproxy.Request) (pushproxy.Result, error)
-}
-
-// PutBack carries out put-back and undo records (*putback.Service).
-type PutBack interface {
-	Run(ctx context.Context, id int64) (putback.Outcome, error)
-	Recover(ctx context.Context) ([]putback.Outcome, error)
-	Cleanup(ctx context.Context) ([]int64, error)
 }
 
 // Sessions answers /list and /use and replies to IDE completion pushes
@@ -99,7 +92,6 @@ type Config struct {
 	Executors   *executor.Registry
 	Notifier    Notifier
 	PushProxy   PushProxy   // nil: approved pushes are reported as not performed
-	PutBack     PutBack     // nil: put-backs are recorded but not written
 	Sessions    Sessions    // nil until task 18: /list, /use answer ReplyUnavailable
 	Attachments Attachments // nil: files are neither received nor sent, the reply goes out as it is
 
@@ -261,8 +253,8 @@ func (s *Scheduler) Tick(ctx context.Context) {
 }
 
 // Daily deletes audit rows older than 90 days, what AgentRelay keeps for
-// tasks idle for 7 days (cleanIdle), put-back backups past their undo
-// window, and staged files whose round never started.
+// tasks idle for 7 days (cleanIdle), and staged files whose round never
+// started.
 func (s *Scheduler) Daily(ctx context.Context) {
 	if n, err := s.store.PurgeAudit(ctx); err != nil {
 		s.logf("scheduler: purge audit: %v", err)
@@ -270,11 +262,6 @@ func (s *Scheduler) Daily(ctx context.Context) {
 		s.logf("scheduler: purged %d audit rows", n)
 	}
 	s.cleanIdle(ctx)
-	if s.cfg.PutBack != nil {
-		if _, err := s.cfg.PutBack.Cleanup(ctx); err != nil {
-			s.logf("scheduler: put-back cleanup: %v", err)
-		}
-	}
 	if s.cfg.Attachments != nil {
 		if _, err := s.cfg.Attachments.CleanupStaging(s.now()); err != nil {
 			s.logf("scheduler: staging cleanup: %v", err)

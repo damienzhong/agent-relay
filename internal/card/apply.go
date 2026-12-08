@@ -33,16 +33,6 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 	switch in := it.intent.(type) {
 	case scheduler.TaskCard:
 		n.applyTask(ctx, in)
-	case scheduler.TaskPutBack:
-		if s := n.known(ctx, in.CardID); s != nil && s.env.Task != nil {
-			s.env.Task.mergePutBack(in, n.screen)
-			n.want(ctx, s, false, false)
-		}
-	case scheduler.Superseded:
-		if s := n.known(ctx, in.CardID); s != nil && s.env.Task != nil && !s.env.Task.Super {
-			s.env.Task.Super = true
-			n.want(ctx, s, false, true)
-		}
 	case scheduler.ApprovalCard:
 		s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
 			return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardApproval, TaskID: in.TaskID, ApprovalID: in.ApprovalID,
@@ -56,20 +46,6 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 			s.env.Approval = &approvalView{}
 		}
 		s.env.Approval.merge(in, n.screen)
-		n.want(ctx, s, false, false)
-	case scheduler.ConflictCard:
-		s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
-			return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardConflict, TaskID: in.TaskID, PutBackID: in.PutBackID,
-				Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
-		})
-		if err != nil {
-			n.logf("card: conflict of put-back %d: %v", in.PutBackID, err)
-			return
-		}
-		if s.env.Conflict == nil {
-			s.env.Conflict = &conflictView{}
-		}
-		s.env.Conflict.merge(in, n.clock.Now(), n.screen)
 		n.want(ctx, s, false, false)
 	case scheduler.Reminder:
 		n.applyReminder(ctx, in)
@@ -274,9 +250,6 @@ func (n *Notifier) applyReminder(ctx context.Context, in scheduler.Reminder) {
 		text = fmt.Sprintf("#%d 做完了", in.Number)
 		if c := plainLine(n.screen(in.Conclusion), 60); c != "" {
 			text += "：" + c
-		}
-		if tv != nil && tv.Kind == task.KindPlain && tv.putBackState() == task.PutBackOffered {
-			text += "，等你决定放不放回"
 		}
 	case isPause(in.Reason):
 		text = fmt.Sprintf("#%d 没做完：%s，回到电脑后双击 AgentRelay 处理", in.Number, ownerReason(in.Reason, in.ErrorCode, execOf(tv)))

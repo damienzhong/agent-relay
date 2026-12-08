@@ -8,7 +8,6 @@ import (
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/policy"
-	"agentrelay/internal/putback"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
@@ -16,10 +15,6 @@ import (
 // errorTexts are the everyday reasons of the scheduler's and Codex's error
 // codes; Kiro's come from kiro.Reason.
 var errorTexts = map[string]string{
-	scheduler.ErrCopyFailed:       "副本没能准备好",
-	scheduler.ErrNoSpace:          "磁盘空间不够，副本没能复制",
-	scheduler.ErrBranchGone:       "这项任务的分支已经被删掉了，没法接着做",
-	scheduler.ErrObjectsCorrupt:   "副本里的 git 数据没通过校验，这一轮的改动没有合并",
 	scheduler.ErrExecutorMissing:  "这项任务用的 AI 助手没有配置",
 	scheduler.ErrStartFailed:      "AI 助手没能启动",
 	scheduler.ErrKindUnsupported:  "这个文件夹的类型不对",
@@ -99,14 +94,10 @@ const isolation = "程序可能被安全软件隔离了，请先联系安全团�
 
 // noteTexts are the card notes the scheduler sends (scheduler.Note*).
 var noteTexts = map[string]string{
-	scheduler.NoteResumeLost:    "原会话无法恢复，已在同一份副本上重新开始。",
-	scheduler.NoteCopyRebuilt:   "副本之前被清理了，这次按文件夹现在的样子重新复制了一份。",
-	scheduler.NoteCopyNotCloned: "这次的副本是普通复制（不在同一个磁盘，或磁盘不支持克隆），会多占一些空间。",
-	scheduler.NoteCommitFailed:  "这一轮的改动没能提交到分支，还在副本里。",
-	scheduler.NotePushUnknown:   "推送结果不明，回到电脑看一下。",
-	scheduler.NotePushBehind:    "推送之后分支上又有了新的提交，远端还没有它们。要推上去，让 AI 再推送一次。",
-	scheduler.NoteRequeued:      "后台停止了，重启后接着做。",
-	scheduler.NoteReplyAgain:    "",
+	scheduler.NoteResumeLost:  "原会话无法恢复，已重新开始。",
+	scheduler.NotePushUnknown: "推送结果不明，回到电脑看一下。",
+	scheduler.NoteRequeued:    "后台停止了，重启后接着做。",
+	scheduler.NoteReplyAgain:  "",
 }
 
 // ruleTexts are an ask-first rule's impact and why it asks (R5.5: 影响多大、
@@ -116,9 +107,10 @@ var ruleTexts = map[string][2]string{
 	policy.RuleUpload:       {"文件会离开这台 Mac", "上传到网上要先问你"},
 	policy.RuleDeploy:       {"会改到服务器、集群或线上环境", "发布、部署、连服务器要先问你"},
 	policy.RuleDataWrite:    {"会改数据库里的数据", "写数据要先问你"},
-	policy.RuleDelete:       {"会删掉副本以外的数据或分支", "删副本以外的东西要先问你"},
+	policy.RuleDiscard:      {"会丢掉还没提交的改动、改写提交历史或切换分支，你和这个文件夹里的其他任务都会受影响", "丢弃改动、改写历史、切换分支要先问你"},
+	policy.RuleDelete:       {"会删掉分支或这个文件夹以外的数据", "删分支和文件夹以外的东西要先问你"},
 	policy.RuleDependency:   {"会从网上下载并装上新的软件组件", "安装新的软件组件要先问你"},
-	policy.RuleOutsideWrite: {"会改到副本以外的文件", "改这个文件夹以外的东西要先问你"},
+	policy.RuleOutsideWrite: {"会改到这个文件夹以外的文件", "改这个文件夹以外的东西要先问你"},
 	policy.RuleUndecidable:  {"看不出这一步具体会做什么", "看不出影响的动作要先问你"},
 	policy.RulePrivilege:    {"会用管理员权限运行", "用管理员权限要先问你"},
 }
@@ -128,21 +120,7 @@ func ruleImpact(rule string) string {
 	if t, ok := ruleTexts[rule]; ok {
 		return t[0]
 	}
-	return "可能影响到副本以外的东西"
-}
-
-// heldTexts explain why a change was not put back.
-var heldTexts = map[string]string{
-	putback.ReasonNotRegular: "符号链接或特殊文件",
-	putback.ReasonProtected:  "在 .git、.kiro、.codex 这类配置目录里",
-	putback.ReasonWorkspace:  "文件夹里这个位置不是普通文件",
-}
-
-func heldText(reason string) string {
-	if t, ok := heldTexts[reason]; ok {
-		return t
-	}
-	return "不是普通文件"
+	return "可能影响到这个文件夹以外的东西"
 }
 
 // testLine is a git card's test result: the last test command's exit code,

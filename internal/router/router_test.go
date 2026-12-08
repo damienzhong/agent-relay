@@ -9,14 +9,14 @@ import (
 func msg(text string) im.Event { return im.Event{Kind: im.EventMessage, Text: text} }
 
 func button(object, id, round, option string) im.Event {
-	return im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: object, ID: id, Round: round, Option: option}}
+	return im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: object, ID: id, Option: option}}
 }
 
 var (
 	taskCard     = &Quote{Kind: QuoteTask, TaskID: 5, RoundID: 9}
 	reminderCard = &Quote{Kind: "reminder", TaskID: 5}
 	approvalCard = &Quote{Kind: "approval", TaskID: 5, ApprovalID: 3}
-	conflictCard = &Quote{Kind: "conflict", TaskID: 5, PutBackID: 4}
+	conflictCard = &Quote{Kind: "conflict", TaskID: 5}
 	ideCard      = &Quote{Kind: QuoteIDENotice, IDESession: "sess-1"}
 	verifyCard   = &Quote{Kind: "verify"}
 )
@@ -56,13 +56,10 @@ func TestParseTable(t *testing.T) {
 		// Command words alone locate nothing: usage (停止 stops the default target).
 		{"同意 alone", msg("同意"), nil, Action{Kind: Usage, Word: "同意"}},
 		{"不同意 alone", msg("不同意"), nil, Action{Kind: Usage, Word: "不同意"}},
-		{"放回 alone", msg("放回"), nil, Action{Kind: Usage, Word: "放回"}},
-		{"先不放 alone", msg("先不放"), nil, Action{Kind: Usage, Word: "先不放"}},
-		{"撤回 alone", msg("撤回"), nil, Action{Kind: Usage, Word: "撤回"}},
-		{"都用 AI 的 alone", msg("都用 AI 的"), nil, Action{Kind: Usage, Word: "都用ai的"}},
-		{"都保留我的 alone", msg("都保留我的"), nil, Action{Kind: Usage, Word: "都保留我的"}},
-		{"都恢复 alone", msg("都恢复"), nil, Action{Kind: Usage, Word: "都恢复"}},
-		{"都保留现在的 alone", msg("都保留现在的"), nil, Action{Kind: Usage, Word: "都保留现在的"}},
+		{"放回 is a message now", msg("放回"), nil, Action{Kind: Message, Text: "放回"}},
+		{"先不放 is a message now", msg("先不放"), nil, Action{Kind: Message, Text: "先不放"}},
+		{"撤回 is a message now", msg("撤回"), nil, Action{Kind: Message, Text: "撤回"}},
+		{"都用 AI 的 is a message now", msg("都用 AI 的"), nil, Action{Kind: Message, Text: "都用 AI 的"}},
 		{"同意 on a verify card", msg("同意"), verifyCard, Action{Kind: Usage, Word: "同意"}},
 		{"停止 alone", msg("停止"), nil, Action{Kind: Stop, Source: SourceReply, Word: "停止"}},
 		{"停止。", msg("停止。"), nil, Action{Kind: Stop, Source: SourceReply, Word: "停止"}},
@@ -72,12 +69,8 @@ func TestParseTable(t *testing.T) {
 		{"同意 on the approval card", msg("同意"), approvalCard, Action{Kind: Decide, Approve: true, TaskID: 5, ApprovalID: 3, Source: SourceReply, Word: "同意"}},
 		{"不同意 on the approval card", msg("不同意"), approvalCard, Action{Kind: Decide, TaskID: 5, ApprovalID: 3, Source: SourceReply, Word: "不同意"}},
 		{"同意 on the task card", msg("同意"), taskCard, Action{Kind: Decide, Approve: true, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "同意"}},
-		{"放回 on the task card", msg("放回"), taskCard, Action{Kind: PutBack, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "放回"}},
-		{"放回 on a reminder", msg("放回"), reminderCard, Action{Kind: PutBack, TaskID: 5, Source: SourceReply, Word: "放回"}},
-		{"先不放 on the task card", msg("先不放"), taskCard, Action{Kind: NotNow, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "先不放"}},
-		{"撤回 on the task card", msg("撤回"), taskCard, Action{Kind: Undo, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "撤回"}},
-		{"都用 AI 改的 on the conflict card", msg("都用 AI 改的"), conflictCard, Action{Kind: Choose, Choice: ChoiceAI, TaskID: 5, PutBackID: 4, Source: SourceReply, Word: "都用ai改的"}},
-		{"都保留现在的 on the conflict card", msg("都保留现在的"), conflictCard, Action{Kind: Choose, Choice: ChoiceMine, TaskID: 5, PutBackID: 4, Source: SourceReply, Word: "都保留现在的"}},
+		{"放回 on the task card continues it", msg("放回"), taskCard, Action{Kind: Message, TaskID: 5, Text: "放回"}},
+		{"都保留现在的 on an old conflict card", msg("都保留现在的"), conflictCard, Action{Kind: Message, TaskID: 5, Text: "都保留现在的"}},
 		{"停止 on the task card", msg("停止"), taskCard, Action{Kind: Stop, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "停止"}},
 		{"other text on the task card", msg("再加一段下周计划"), taskCard, Action{Kind: Message, TaskID: 5, Text: "再加一段下周计划"}},
 		{"other text on a reminder", msg("再加一段"), reminderCard, Action{Kind: Message, TaskID: 5, Text: "再加一段"}},
@@ -89,11 +82,9 @@ func TestParseTable(t *testing.T) {
 		// "#n" text fallbacks.
 		{"同意 #n", msg("同意 #12"), nil, Action{Kind: Decide, Approve: true, Number: 12, Source: SourceReply, Word: "同意"}},
 		{"不同意 #n", msg("不同意#12"), nil, Action{Kind: Decide, Number: 12, Source: SourceReply, Word: "不同意"}},
-		{"#n 放回", msg("#12 放回"), nil, Action{Kind: PutBack, Number: 12, Source: SourceReply, Word: "放回"}},
-		{"#n 撤回", msg("＃12撤回"), nil, Action{Kind: Undo, Number: 12, Source: SourceReply, Word: "撤回"}},
+		{"#n 放回 continues #n", msg("#12 放回"), nil, Action{Kind: Message, Number: 12, Text: "放回"}},
 		{"停止 #n", msg("停止 #12"), nil, Action{Kind: Stop, Number: 12, Source: SourceReply, Word: "停止"}},
-		{"#n beats the quote", msg("#12 放回"), taskCard, Action{Kind: PutBack, Number: 12, Source: SourceReply, Word: "放回"}},
-		{"#n 都用 AI 的", msg("#12 都用 AI 的"), nil, Action{Kind: Choose, Choice: ChoiceAI, Number: 12, Source: SourceReply, Word: "都用ai的"}},
+		{"#n beats the quote", msg("#12 停止"), taskCard, Action{Kind: Stop, Number: 12, Source: SourceReply, Word: "停止"}},
 		{"#n content", msg("#12 再加一段"), nil, Action{Kind: Message, Number: 12, Text: "再加一段"}},
 		{"#n glued to ASCII is text", msg("#12abc"), nil, Action{Kind: Message, Text: "#12abc"}},
 		{"trailing #n in a sentence is text", msg("修一下 #12"), nil, Action{Kind: Message, Text: "修一下 #12"}},
@@ -109,12 +100,10 @@ func TestParseTable(t *testing.T) {
 		// Buttons.
 		{"approve button", button(im.CallbackApproval, "3", "", im.OptionApprove), nil, Action{Kind: Decide, Approve: true, ApprovalID: 3, Source: SourceButton}},
 		{"decline button", button(im.CallbackApproval, "3", "", im.OptionDecline), nil, Action{Kind: Decide, ApprovalID: 3, Source: SourceButton}},
-		{"put back button", button(im.CallbackTask, "5", "9", im.OptionPutBack), nil, Action{Kind: PutBack, TaskID: 5, RoundID: 9, Source: SourceButton}},
-		{"not now button", button(im.CallbackTask, "5", "9", im.OptionNotNow), nil, Action{Kind: NotNow, TaskID: 5, RoundID: 9, Source: SourceButton}},
-		{"put back button without round", button(im.CallbackTask, "5", "", im.OptionPutBack), nil, Action{Kind: Ignore}},
+		{"old put back button", button(im.CallbackTask, "5", "9", "put_back"), nil, Action{Kind: Ignore}},
+		{"old not now button", button(im.CallbackTask, "5", "9", "not_now"), nil, Action{Kind: Ignore}},
 		{"stop button", button(im.CallbackTask, "5", "", im.OptionStop), nil, Action{Kind: Stop, TaskID: 5, Source: SourceButton}},
-		{"conflict ai button", button(im.CallbackPutBack, "4", "", im.OptionAI), nil, Action{Kind: Choose, Choice: ChoiceAI, PutBackID: 4, Source: SourceButton}},
-		{"conflict mine button", button(im.CallbackPutBack, "4", "", im.OptionMine), nil, Action{Kind: Choose, Choice: ChoiceMine, PutBackID: 4, Source: SourceButton}},
+		{"old conflict button", button("put_back", "4", "", "ai"), nil, Action{Kind: Ignore}},
 		{"verify button", button(im.CallbackVerify, "v-1", "", ""), nil, Action{Kind: Verify, VerifyID: "v-1"}},
 		{"forged id", button(im.CallbackApproval, "3 OR 1", "", im.OptionApprove), nil, Action{Kind: Ignore}},
 		{"unknown option", button(im.CallbackApproval, "3", "", "maybe"), nil, Action{Kind: Ignore}},
@@ -134,14 +123,10 @@ func TestParseTable(t *testing.T) {
 		{"同意！ on the approval card", msg(" 同意！ "), approvalCard, Action{Kind: Decide, Approve: true, TaskID: 5, ApprovalID: 3, Source: SourceReply, Word: "同意"}},
 		{"不同意。 on the task card", msg("不同意。"), taskCard, Action{Kind: Decide, TaskID: 5, RoundID: 9, Source: SourceReply, Word: "不同意"}},
 		{"同意 #n。", msg("同意 #12。"), nil, Action{Kind: Decide, Approve: true, Number: 12, Source: SourceReply, Word: "同意"}},
-		{"#n 都保留我的", msg("#12 都保留我的"), nil, Action{Kind: Choose, Choice: ChoiceMine, Number: 12, Source: SourceReply, Word: "都保留我的"}},
-		{"#n 都恢复", msg("#12 都恢复！"), nil, Action{Kind: Choose, Choice: ChoiceAI, Number: 12, Source: SourceReply, Word: "都恢复"}},
-		{"#n 都保留现在的", msg("＃12都保留现在的"), nil, Action{Kind: Choose, Choice: ChoiceMine, Number: 12, Source: SourceReply, Word: "都保留现在的"}},
-		{"都用 AI 的 #n", msg("都用 AI 的 #12"), nil, Action{Kind: Choose, Choice: ChoiceAI, Number: 12, Source: SourceReply, Word: "都用ai的"}},
 		{"other text on the conflict card", msg("这两个文件我都改过"), conflictCard, Action{Kind: Message, TaskID: 5, Text: "这两个文件我都改过"}},
 		{"lone #n。", msg("#12。"), nil, Action{Kind: Usage, Word: "#"}},
 		{"lone full-width #n", msg("＃12"), nil, Action{Kind: Usage, Word: "#"}},
-		{"放回 on a page", msg("放回"), &Quote{Kind: "page", TaskID: 5}, Action{Kind: PutBack, TaskID: 5, Source: SourceReply, Word: "放回"}},
+		{"停止 on a page", msg("停止"), &Quote{Kind: "page", TaskID: 5}, Action{Kind: Stop, TaskID: 5, Source: SourceReply, Word: "停止"}},
 		// Menu.
 		{"menu list", im.Event{Kind: im.EventMenu, MenuKey: "list"}, nil, Action{Kind: ListSessions}},
 		{"menu status", im.Event{Kind: im.EventMenu, MenuKey: "status"}, nil, Action{Kind: Status}},

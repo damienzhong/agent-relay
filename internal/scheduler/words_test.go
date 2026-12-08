@@ -9,7 +9,8 @@ import (
 // TestLoneCommandWordsNeitherCreateNorContinue: a command word sent alone,
 // without a quoted card or #n, opens no task and adds no round to the
 // current task; every one gets its usage, and a redelivery no second
-// reply. A lone 停止 with nothing running says so.
+// reply. A lone 停止 with nothing running says so. The command words are
+// only 同意, 不同意 and 停止 (task 23); 放回 and the like are messages.
 func TestLoneCommandWordsNeitherCreateNorContinue(t *testing.T) {
 	f := newFixture(t, "dingtalk", task.Codex)
 	f.send(f.text(chatA, "整理一下 a.txt"))
@@ -17,7 +18,7 @@ func TestLoneCommandWordsNeitherCreateNorContinue(t *testing.T) {
 	first := f.lastRound(chatA)
 	f.waitRound(first, task.RoundDone)
 	tasks, rounds := f.tasks(), f.rounds()
-	for _, w := range []string{"同意", "不同意", "放回", "先不放", "撤回", "都用 AI 的", "都保留我的", "都恢复", "都保留现在的", "#1"} {
+	for _, w := range []string{"同意", "不同意", "#1"} {
 		f.send(f.text(chatA, w))
 		if r := f.lastReply(); r.Kind != ReplyUsage || r.Word == "" {
 			t.Errorf("%q: reply %+v", w, r)

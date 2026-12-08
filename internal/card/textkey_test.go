@@ -107,8 +107,7 @@ func TestTooOldFallbackTextKey(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 12, 1, "kiro")
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做好了。", PutBack: task.PutBackOffered,
-		Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做好了。", Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
 	cardKey := f.outs[Lark].snapshot()[0].key
 	f.clock.Advance(15 * 24 * time.Hour)
 	fails := 1
@@ -119,11 +118,14 @@ func TestTooOldFallbackTextKey(t *testing.T) {
 		}
 		return nil
 	}
-	f.notify(scheduler.TaskPutBack{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, State: task.RecordFailed,
-		TaskState: task.PutBackOffered, At: f.clock.Now()})
+	update := func(note string, state scheduler.CardState) {
+		f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
+			Kind: task.KindPlain, State: state, Reason: task.ReasonCancelled, Kept: true, Reply: "做好了。", Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}},
+			Notes: []string{note}, Elapsed: time.Minute})
+	}
+	update(scheduler.NoteRequeued, scheduler.CardNotDone)
 	f.advance(5*time.Second, 250*time.Millisecond)
-	f.notify(scheduler.TaskPutBack{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 12, State: task.RecordDone,
-		TaskState: task.PutBackDone, At: f.clock.Now(), Written: []string{"a.md"}})
+	update(scheduler.NotePushUnknown, scheduler.CardDone)
 	byRevision := map[string][]string{}
 	var order []string
 	for _, c := range f.outs[Lark].snapshot() {

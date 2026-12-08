@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "<font color='green'>✓</font> 复制了一份「工作资料」，在副本里做\n<font color='green'>✓</font> 读了 3 份会议记录\n<font color='blue'>●</font> 正在写周报"
+        "content": "<font color='green'>✓</font> 直接在「工作资料」里做\n<font color='green'>✓</font> 读了 3 份会议记录\n<font color='blue'>●</font> 正在写周报"
       },
       {
         "tag": "column_set",

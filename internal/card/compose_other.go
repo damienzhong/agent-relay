@@ -73,58 +73,6 @@ func trimStop(s string) string {
 	return oneLine(string(r), 40)
 }
 
-// conflict draws a conflict card: the files changed on the computer, one
-// choice for all of them, later the choice.
-func (p pen) conflict(v *conflictView) im.Card {
-	d := p.d
-	ai, mine := "都用 AI 改的", "都保留我的"
-	title, intro, rest := "放回前要你选", "这些文件在 AI 做事期间，你在电脑上也改过：", "没冲突的文件已经放回了。选「都保留我的」时，AI 改的版本留在副本里。"
-	if v.Undo {
-		ai, mine = "都恢复", "都保留现在的"
-		title, intro, rest = "撤回前要你选", "这些文件在放回之后，你在电脑上又改过：", "其余文件已经恢复了。"
-	}
-	ls := []string{intro}
-	for _, f := range v.Files {
-		when := "你在电脑上删掉了"
-		if f.Exists {
-			when = "你在 " + p.when(f.ModTime) + " 改过"
-		}
-		ls = append(ls, d.bold(d.esc(f.Path))+"（"+when+"）")
-	}
-	if v.Total > len(v.Files) {
-		ls = append(ls, d.grey(fmt.Sprintf("…还有 %d 个（共 %d 个）", v.Total-len(v.Files), v.Total)))
-	}
-	c := im.Card{Title: title, Status: "conflict", Footer: fmt.Sprintf("#%d", v.Number)}
-	id := itoa(v.PutBackID)
-	if v.Choice != "" {
-		chosen := ai
-		if v.Choice == task.ChoiceMine {
-			chosen = mine
-		}
-		c.Title, c.Status = "已选："+chosen+" · "+clockOf(v.ChosenAtMs, p.loc), "decided"
-		c.Body = blocks(d.lines(ls...), "已按你的选择处理。")
-		if d.buttons {
-			c.Buttons = []im.Button{{Text: "已选：" + chosen, Disabled: true,
-				Callback: im.Callback{Object: im.CallbackPutBack, ID: id, Option: v.Choice}}}
-		}
-		return c
-	}
-	c.Body = blocks(d.lines(ls...), rest)
-	if d.buttons {
-		c.Buttons = []im.Button{
-			{Text: ai, Primary: true, Callback: im.Callback{Object: im.CallbackPutBack, ID: id, Option: im.OptionAI}},
-			{Text: mine, Callback: im.Callback{Object: im.CallbackPutBack, ID: id, Option: im.OptionMine}},
-		}
-	} else {
-		reply := "都用 AI 的"
-		if v.Undo {
-			reply = "都恢复"
-		}
-		c.Body = blocks(c.Body, "长按这张卡片回复「"+reply+"」或「"+mine+"」"+d.fallback("#%d "+reply, v.Number))
-	}
-	return c
-}
-
 // when is a file's change time on the computer, with the date.
 func (p pen) when(msTime int64) string {
 	if msTime == 0 {

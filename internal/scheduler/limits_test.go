@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -185,8 +186,10 @@ func TestNeedsOwnerPausesLine(t *testing.T) {
 	f.started(task.Kiro)
 }
 
-// TestRemovedWorkspaceRefusals: a task whose workspace was removed can
-// neither continue nor put back.
+// TestRemovedWorkspaceRefusals (design「数据模型」: task.workspace_id 指向的
+// 工作区有 removed_at 时拒绝接着做): a task whose workspace was removed
+// cannot continue; the reply says why, no round is made, and the files in
+// the folder stay as they are.
 func TestRemovedWorkspaceRefusals(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
 	f.send(f.text(chatA, "/ws 2"))
@@ -203,11 +206,9 @@ func TestRemovedWorkspaceRefusals(t *testing.T) {
 	if r := f.lastReply(); r.Kind != ReplyWorkspaceRemoved || r.Number != t1.Number {
 		t.Errorf("follow-up: %+v", r)
 	}
-	f.send(f.text(chatA, fmt.Sprintf("#%d 放回", t1.Number)))
-	if r := f.lastReply(); r.Kind != ReplyPutBackRefused || r.Reason != RefuseWorkspaceRemoved {
-		t.Errorf("put back: %+v", r)
+	if f.rounds() != rounds {
+		t.Errorf("rounds %d -> %d", rounds, f.rounds())
 	}
-	if f.rounds() != rounds || f.count(`SELECT COUNT(*) FROM put_back`) != 0 {
-		t.Errorf("rounds %d -> %d, put backs %d", rounds, f.rounds(), f.count(`SELECT COUNT(*) FROM put_back`))
-	}
+	f.readIs(filepath.Join(f.plain, "新.md"), "x\n")
+	f.readIs(filepath.Join(f.plain, "notes.txt"), "keep\n")
 }

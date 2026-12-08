@@ -83,21 +83,6 @@ func TestQuotedCardRouting(t *testing.T) {
 	f.waitRound(queued, task.RoundDone)
 }
 
-func (f *fixture) lastConflict() ConflictCard {
-	f.t.Helper()
-	var c ConflictCard
-	found := false
-	for _, n := range f.rec.intents() {
-		if cc, ok := n.(ConflictCard); ok {
-			c, found = cc, true
-		}
-	}
-	if !found {
-		f.t.Fatalf("no conflict card:\n%s", f.rec.dump())
-	}
-	return c
-}
-
 func (f *fixture) readIs(path, want string) {
 	f.t.Helper()
 	if b, err := os.ReadFile(path); err != nil || string(b) != want {

@@ -167,10 +167,8 @@ func TestInboundCallbackChecks(t *testing.T) {
 		}
 	}
 	values := map[string]im.Callback{
-		`{"task_id":"3","action":"stop"}`:                    {Object: im.CallbackTask, ID: "3", Option: im.OptionStop},
-		`{"task_id":"3","round_id":"9","action":"put_back"}`: {Object: im.CallbackTask, ID: "3", Round: "9", Option: im.OptionPutBack},
-		`{"put_back_id":"5","choice":"mine"}`:                {Object: im.CallbackPutBack, ID: "5", Option: im.OptionMine},
-		`{"verify_id":"a1b2c3"}`:                             {Object: im.CallbackVerify, ID: "a1b2c3"},
+		`{"task_id":"3","action":"stop"}`: {Object: im.CallbackTask, ID: "3", Option: im.OptionStop},
+		`{"verify_id":"a1b2c3"}`:          {Object: im.CallbackVerify, ID: "a1b2c3"},
 	}
 	for raw, want := range values {
 		var v map[string]any

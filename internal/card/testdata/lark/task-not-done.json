@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**你让我停下了。**\n已做的改动留在副本里（分支 ar/18/contract-check），没有提交，也没有推送，涉及 1 个文件。\n长按这张卡片回复，可以接着做。"
+        "content": "**你让我停下了。**\n已做的改动留在工作区（分支 contract-check），没有推送，记录到 1 个文件。\n长按这张卡片回复，可以接着做。"
       },
       {
         "tag": "markdown",

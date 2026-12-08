@@ -56,10 +56,7 @@ const (
 	KeyApproval = "approval_id"
 	KeyDecision = "decision" // approve or decline
 	KeyTask     = "task_id"
-	KeyRound    = "round_id"
-	KeyAction   = "action" // put_back, not_now or stop
-	KeyPutBack  = "put_back_id"
-	KeyChoice   = "choice" // ai or mine
+	KeyAction   = "action" // stop
 	KeyVerify   = "verify_id"
 )
 
@@ -69,10 +66,8 @@ var templates = map[string]string{
 	"running":     "blue",
 	"ask":         "orange",
 	"done":        "green",
-	"put":         "grey",
 	"not_done":    "grey",
 	"needs_owner": "orange",
-	"conflict":    "orange",
 	"decided":     "grey",
 	"page":        "blue",
 	"notice":      "blue",
@@ -305,11 +300,10 @@ func TextCost(s string) int {
 
 // Value is the callback value of a button: only the object ID and the
 // option design「按钮回调」lists. An approval card's buttons carry
-// approval_id and decision (approve or decline); a task card's put-back
-// buttons task_id, round_id and action (put_back or not_now); the stop
-// button of a running card task_id and action stop; a conflict card's
-// buttons put_back_id and choice (ai or mine); a verification card's button
-// verify_id.
+// approval_id and decision (approve or decline); the stop button of a
+// running card task_id and action stop; a verification card's button
+// verify_id. The put-back and conflict buttons of cards sent before task 23
+// parse as no AgentRelay value.
 func Value(cb im.Callback) (map[string]string, error) {
 	bad := fmt.Errorf("lark: no button value for %+v", cb)
 	if cb.ID == "" {
@@ -322,18 +316,8 @@ func Value(cb im.Callback) (map[string]string, error) {
 		}
 		return map[string]string{KeyApproval: cb.ID, KeyDecision: cb.Option}, nil
 	case im.CallbackTask:
-		switch cb.Option {
-		case im.OptionStop:
+		if cb.Option == im.OptionStop {
 			return map[string]string{KeyTask: cb.ID, KeyAction: im.OptionStop}, nil
-		case im.OptionPutBack, im.OptionNotNow:
-			if cb.Round == "" {
-				return nil, bad
-			}
-			return map[string]string{KeyTask: cb.ID, KeyRound: cb.Round, KeyAction: cb.Option}, nil
-		}
-	case im.CallbackPutBack:
-		if cb.Option == im.OptionAI || cb.Option == im.OptionMine {
-			return map[string]string{KeyPutBack: cb.ID, KeyChoice: cb.Option}, nil
 		}
 	case im.CallbackVerify:
 		return map[string]string{KeyVerify: cb.ID}, nil
@@ -383,10 +367,6 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 		cb = im.Callback{Object: im.CallbackApproval, ID: s[KeyApproval], Option: s[KeyDecision]}
 	case has(KeyTask, KeyAction) && s[KeyAction] == im.OptionStop:
 		cb = im.Callback{Object: im.CallbackTask, ID: s[KeyTask], Option: im.OptionStop}
-	case has(KeyTask, KeyRound, KeyAction):
-		cb = im.Callback{Object: im.CallbackTask, ID: s[KeyTask], Round: s[KeyRound], Option: s[KeyAction]}
-	case has(KeyPutBack, KeyChoice):
-		cb = im.Callback{Object: im.CallbackPutBack, ID: s[KeyPutBack], Option: s[KeyChoice]}
 	case has(KeyVerify):
 		cb = im.Callback{Object: im.CallbackVerify, ID: s[KeyVerify]}
 	default:

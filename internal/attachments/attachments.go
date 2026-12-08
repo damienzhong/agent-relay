@@ -107,7 +107,7 @@ var reasonText = map[string]string{
 	ReasonFailed:            "下载没有成功",
 	ReasonLost:              "开始处理前附件丢失了，可以再发一次",
 	ReasonNotAbsolute:       "不是绝对路径",
-	ReasonOutside:           "不在这个任务的副本或收件目录里",
+	ReasonOutside:           "不在这个任务的文件夹或收件目录里",
 	ReasonSymlink:           "路径经过符号链接",
 	ReasonNotRegular:        "不是普通文件",
 	ReasonMissing:           "文件不存在",

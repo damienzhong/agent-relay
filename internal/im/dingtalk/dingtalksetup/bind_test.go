@@ -53,7 +53,7 @@ func TestCodeBindsTheOwner(t *testing.T) {
 	f.waitFor("the welcome text", func() bool { return len(f.srv.Messages()) == 1 })
 	m := f.srv.Messages()[0]
 	if m.MsgKey != "sampleText" || len(m.UserIDs) != 1 || m.UserIDs[0] != staffA || !strings.Contains(m.MsgParam, "绑定好了") ||
-		!strings.Contains(m.MsgParam, "my-service") || !strings.Contains(m.MsgParam, "合并") {
+		!strings.Contains(m.MsgParam, "my-service") || !strings.Contains(m.MsgParam, "当前的分支") {
 		t.Fatalf("welcome %+v", m)
 	}
 	if c, _ := f.p.Candidate(f.ctx); c != nil {

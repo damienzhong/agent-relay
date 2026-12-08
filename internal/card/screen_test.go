@@ -75,8 +75,7 @@ func TestRepliesNeverCarryCredentials(t *testing.T) {
 		f.notify(scheduler.ApprovalCard{Chat: chat, CardID: approval, ApprovalID: 1, TaskID: taskID, Number: 7, State: "pending",
 			Summary: "上传到网络服务（curl " + ghpToken + "）", RuleID: "ask.upload", ExpiresAt: f.clock.Now().Add(30 * time.Minute)})
 		f.notify(scheduler.TaskCard{Chat: chat, CardID: cardID, TaskID: taskID, Number: 7, RoundID: roundID, Executor: task.Kiro,
-			Kind: task.KindPlain, State: scheduler.CardDone, Reply: longReply(), PutBack: task.PutBackOffered,
-			Files:   []scheduler.FileChange{{Path: "keys/" + appSecret + ".pem", Change: "added"}, {Path: "notes.txt", Change: "modified"}},
+			Kind: task.KindPlain, State: scheduler.CardDone, Reply: longReply(), Files: []scheduler.FileChange{{Path: "keys/" + appSecret + ".pem", Change: "added"}, {Path: "notes.txt", Change: "modified"}},
 			Skipped: []string{"上传 " + ghpToken}, Elapsed: 3 * time.Minute, Credits: 1.5})
 		reminder := f.card(b, task.CardReminder, taskID)
 		f.notify(scheduler.Reminder{Chat: chat, CardID: reminder, TaskID: taskID, Number: 7, RoundID: roundID, Done: true,

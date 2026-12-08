@@ -17,66 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n\n现在还在副本里，你的文件夹没变。\n删除也只在副本里，放回时才会真正删掉。"
-      },
-      {
-        "tag": "column_set",
-        "flex_mode": "none",
-        "horizontal_spacing": "8px",
-        "columns": [
-          {
-            "tag": "column",
-            "width": "weighted",
-            "weight": 1,
-            "elements": [
-              {
-                "tag": "button",
-                "text": {
-                  "tag": "plain_text",
-                  "content": "放回我的文件夹"
-                },
-                "type": "primary_filled",
-                "width": "fill",
-                "behaviors": [
-                  {
-                    "type": "callback",
-                    "value": {
-                      "action": "put_back",
-                      "round_id": "1",
-                      "task_id": "1"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "tag": "column",
-            "width": "weighted",
-            "weight": 1,
-            "elements": [
-              {
-                "tag": "button",
-                "text": {
-                  "tag": "plain_text",
-                  "content": "先不放"
-                },
-                "type": "default",
-                "width": "fill",
-                "behaviors": [
-                  {
-                    "type": "callback",
-                    "value": {
-                      "action": "not_now",
-                      "round_id": "1",
-                      "task_id": "1"
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
+        "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n<font color='grey'>命令改动的文件没有列出</font>"
       },
       {
         "tag": "markdown",

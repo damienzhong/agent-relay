@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "<font color='grey'>接着 #12 做 · 同一份副本</font>\n排在 #12 正在做的那一轮之后，那一轮做完就开始。"
+        "content": "<font color='grey'>接着 #12 做</font>\n排在 #12 正在做的那一轮之后，那一轮做完就开始。"
       },
       {
         "tag": "markdown",

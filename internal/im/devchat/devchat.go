@@ -313,7 +313,6 @@ type ButtonView struct {
 	Disabled bool   `json:"disabled,omitempty"`
 	Object   string `json:"object"`
 	ID       string `json:"id"`
-	Round    string `json:"round,omitempty"`
 	Option   string `json:"option,omitempty"`
 }
 
@@ -328,7 +327,7 @@ func viewOf(c im.Card) *CardView {
 	v := &CardView{Title: c.Title, Status: c.Status, Body: c.Body, Footer: c.Footer}
 	for _, b := range c.Buttons {
 		v.Buttons = append(v.Buttons, ButtonView{Text: b.Text, Primary: b.Primary, Disabled: b.Disabled,
-			Object: b.Callback.Object, ID: b.Callback.ID, Round: b.Callback.Round, Option: b.Callback.Option})
+			Object: b.Callback.Object, ID: b.Callback.ID, Option: b.Callback.Option})
 	}
 	return v
 }

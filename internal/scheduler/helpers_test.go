@@ -18,7 +18,6 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/pushproxy"
-	"agentrelay/internal/putback"
 	"agentrelay/internal/store"
 	"agentrelay/internal/task"
 )
@@ -93,8 +92,6 @@ func (r *recorder) Notify(ctx context.Context, n Intent) {
 	case TaskCard:
 		card = c.CardID
 	case ApprovalCard:
-		card = c.CardID
-	case ConflictCard:
 		card = c.CardID
 	case Reminder:
 		card = c.CardID
@@ -416,11 +413,7 @@ func newFixture(t *testing.T, ch im.ID, ex task.Executor) *fixture {
 
 func (f *fixture) newScheduler() *Scheduler {
 	f.t.Helper()
-	pb, err := putback.New(f.store, putback.Config{Copies: filepath.Join(f.app, "copies"), PutBacks: filepath.Join(f.app, "putbacks")})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	s, err := New(Config{Store: f.store, Executors: f.reg, Notifier: f.rec, PushProxy: &pushproxy.Proxy{Store: f.store}, PutBack: pb,
+	s, err := New(Config{Store: f.store, Executors: f.reg, Notifier: f.rec, PushProxy: &pushproxy.Proxy{Store: f.store},
 		Attachments: f.att,
 		AppData:     f.app, KiroHome: filepath.Join(f.app, "kiro-home"), Home: testHome, User: "tester", TmpDir: filepath.Join(f.root, "tmp"), Now: f.clock.Now,
 		Reap: func(int, time.Time) error { f.reaped.Add(1); return nil }})

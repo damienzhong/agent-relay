@@ -46,7 +46,7 @@ func TestLongReplyPagesFitLarkLimits(t *testing.T) {
 	reply := heavyReply()
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, ReplyTo: "om_owner", TaskID: taskID, Number: 9, RoundID: roundID,
 		Executor: task.Codex, Kind: task.KindGit, State: scheduler.CardDone, Reply: reply,
-		Git:     &scheduler.GitStats{Branch: "ar/9/fix", Commits: 2, Insertions: 38, Deletions: 6, MergeCommand: "git merge ar/9/fix"},
+		Git:     &scheduler.GitStats{Branch: "ar/9/fix"},
 		Elapsed: 6*time.Minute + 12*time.Second})
 	f.advance(20*time.Second, 250*time.Millisecond)
 	calls := f.outs[Lark].ok()
@@ -114,7 +114,7 @@ func TestDingTalkPagesFitCardLimit(t *testing.T) {
 	taskID, roundID, cardID := f.newTask(2, 4, 1, "kiro")
 	f.notify(scheduler.TaskCard{Chat: chatFor(2), CardID: cardID, TaskID: taskID, Number: 4, RoundID: roundID, Executor: task.Kiro,
 		Kind: task.KindPlain, State: scheduler.CardDone, Reply: strings.Repeat("钉钉上每一页不超过两千字。\n", 600),
-		PutBack: task.PutBackOffered, Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
+		Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: time.Minute})
 	f.advance(30*time.Second, 250*time.Millisecond)
 	calls := f.outs[DingTalk].ok()
 	if len(calls) < 5 {
@@ -128,7 +128,7 @@ func TestDingTalkPagesFitCardLimit(t *testing.T) {
 			t.Fatalf("card %d has buttons on DingTalk", i)
 		}
 	}
-	if first := calls[0].card.Body; !strings.Contains(first, "长按这张卡片回复「放回」或「先不放」") || !strings.Contains(first, "#4 放回") {
-		t.Fatalf("no long-press hint or #n fallback on the DingTalk card:\n%s", first)
+	if first := calls[0].card.Body; strings.Contains(first, "放回") || !strings.Contains(first, "命令改动的文件没有列出") {
+		t.Fatalf("the DingTalk done card:\n%s", first)
 	}
 }

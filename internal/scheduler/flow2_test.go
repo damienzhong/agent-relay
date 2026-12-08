@@ -78,7 +78,7 @@ func flowStop(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	f.started(c.ex)
 	f.stopTask(c, t2)
 	rep := f.lastReply()
-	checkf(t, rep.Kind == ReplyStopped && rep.Number == t2.Number && rep.Branch == t2.Branch, "stop reply %+v", rep)
+	checkf(t, rep.Kind == ReplyStopped && rep.Number == t2.Number, "stop reply %+v", rep)
 	f.waitRound(r, task.RoundNotDone+"/"+task.ReasonCancelled)
 	end := f.endCard(r)
 	checkf(t, end.State == CardNotDone && end.Reason == task.ReasonCancelled && end.Kept, "stop card %+v", end)

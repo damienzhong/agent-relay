@@ -267,7 +267,7 @@ func (s *Server) postClick(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	ev := a.event(im.EventCallback, in.ID, req.Sender, m.ChatID, false)
 	ev.MessageID = m.ID // Lark: open_message_id is the card's message
-	ev.Callback = &im.Callback{Object: btn.Object, ID: btn.ID, Round: btn.Round, Option: btn.Option}
+	ev.Callback = &im.Callback{Object: btn.Object, ID: btn.ID, Option: btn.Option}
 	res := a.deliver(r.Context(), ev)
 	s.mu.Lock()
 	in.Result = res

@@ -112,7 +112,7 @@ func TestCallbackAnswersWithTheUpdatedCard(t *testing.T) {
 	// The owner taps again (repeated), and an old card's button (stale).
 	a = decodeAnswer(t, f.push(larktest.CallbackEvent(click)))
 	stale := click
-	stale.Value = map[string]any{"task_id": "3", "round_id": "1", "action": "put_back"}
+	stale.Value = map[string]any{"task_id": "3", "action": "stop"}
 	stale.MessageID = "om_unknown_card"
 	b := decodeAnswer(t, f.push(larktest.CallbackEvent(stale)))
 	if a.Card == nil || a.Card.Data.Header.Title.Content != "已同意 · 09:00" || b.Card != nil || b.Toast != nil {
