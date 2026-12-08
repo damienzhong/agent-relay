@@ -18,8 +18,11 @@
 # VERSION=<version> sets the version, as for build-app.sh.
 #
 # Both ZIPs hold one folder, AgentRelay/, with AgentRelay.app and the notes:
-# 先看我.txt (docs/先看我.txt), 使用说明.md (README.md) and 安全团队放行说明.md
-# (docs/EDR-allowlist.md). The ZIP is unpacked into dist/package/verify and
+# 先看我.txt (docs/先看我.txt), 使用说明.md (README.md), 详细说明.md
+# (docs/user-guide.md), 安全团队放行说明.md (docs/EDR-allowlist.md) and the
+# pictures the two guides show, images/ (docs/images). Links between them are
+# rewritten to the names in the package; README's link to docs/development.md
+# is dropped. The ZIP is unpacked into dist/package/verify and
 # checked there: codesign --verify --deep --strict, the files the package must
 # hold and, for the public package, xcrun stapler validate. dist/package is
 # removed after a successful run and kept after a failed one.
@@ -119,8 +122,13 @@ stage=$work/stage/AgentRelay
 mkdir -p "$stage"
 ditto "$app" "$stage/AgentRelay.app"
 cp docs/先看我.txt "$stage/先看我.txt"
-cp README.md "$stage/使用说明.md"
+sed -e 's#(docs/images/#(images/#g; s#"docs/images/#"images/#g' \
+	-e 's#(docs/user-guide\.md#(详细说明.md#g; s#(docs/EDR-allowlist\.md)#(安全团队放行说明.md)#g' \
+	-e '/(docs\/development\.md)/d' README.md >"$stage/使用说明.md"
+sed -e 's#(\.\./README\.md)#(使用说明.md)#g; s#(EDR-allowlist\.md)#(安全团队放行说明.md)#g' \
+	docs/user-guide.md >"$stage/详细说明.md"
 cp docs/EDR-allowlist.md "$stage/安全团队放行说明.md"
+ditto docs/images "$stage/images"
 ditto -c -k --norsrc --keepParent "$stage" "$zip"
 
 # Check what a user unpacks.
@@ -140,12 +148,18 @@ for f in AgentRelay.app/Contents/Info.plist \
 	AgentRelay.app/Contents/Resources/assets/agentrelay-preview.png \
 	AgentRelay.app/Contents/Resources/assets/dingtalk/agentrelay-card.md \
 	AgentRelay.app/Contents/Resources/assets/dingtalk/agentrelay-card.json \
-	先看我.txt 使用说明.md 安全团队放行说明.md; do
+	先看我.txt 使用说明.md 详细说明.md 安全团队放行说明.md images/overview.svg; do
 	[ -f "$unpacked/$f" ] || missing="$missing $f"
 done
 for f in AgentRelay.app/Contents/MacOS/AgentRelayApp AgentRelay.app/Contents/MacOS/agentrelay; do
 	[ -f "$unpacked/$f" ] && [ -x "$unpacked/$f" ] || missing="$missing $f"
 done
+for f in $(grep -ohE 'images/[A-Za-z0-9_-]+\.(png|svg)' "$unpacked/使用说明.md" "$unpacked/详细说明.md" | sort -u); do
+	[ -f "$unpacked/$f" ] || missing="$missing $f"
+done
+if grep -n '(docs/\|"docs/\|(\.\./' "$unpacked/使用说明.md" "$unpacked/详细说明.md" >&2; then
+	missing="$missing (links into the repository, above)"
+fi
 if [ -n "$missing" ]; then
 	echo "the package lacks:$missing" >&2
 	exit 1
