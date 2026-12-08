@@ -97,9 +97,9 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		b.t.Logf("card:\n%s\n%s", c.Card.Body, c.Card.Footer)
 	})
 	b.step("two_at_once", func() {
-		b.send("/new 新建文件 c1.txt，内容只有 one 这三个字母，别的文件不要动。")
+		b.send("/new 用写文件的工具（不要用命令）新建文件 c1.txt，内容是 one（末尾有没有换行都行），别的文件不要动。")
 		n1 := b.lastTask()
-		b.send("/new 新建文件 c2.txt，内容只有 two 这三个字母，别的文件不要动。")
+		b.send("/new 用写文件的工具（不要用命令）新建文件 c2.txt，内容是 two（末尾有没有换行都行），别的文件不要动。")
 		n2 := b.lastTask()
 		b.eventually("both running at once", func() bool {
 			return b.n(`SELECT COUNT(*) FROM round r JOIN task t ON t.id=r.task_id WHERE t.number IN (?, ?) AND r.state IN ('running', 'waiting_approval', 'done')`, n1, n2) == 2
@@ -115,6 +115,13 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 			b.t.Errorf("the cards mix their files:\n%s\n---\n%s", c1.Card.Body, c2.Card.Body)
 		}
 		b.t.Logf("concurrent cards:\n%s\n---\n%s", c1.Card.Body, c2.Card.Body)
+		// Written with the file tool, so the round's file list has it.
+		for n, name := range map[int64]string{n1: "c1.txt", n2: "c2.txt"} {
+			files := b.one(`SELECT coalesce(r.files, '') FROM round r JOIN task t ON t.id=r.task_id WHERE t.number=?`, n)
+			if !strings.Contains(files, name) {
+				b.t.Errorf("#%d file list %q, want %s", n, files, name)
+			}
+		}
 	})
 	b.step("ask_twice", func() {
 		b.send("/new 依次运行下面两条命令，原样运行、不要换写法，失败也没关系，运行完说一句结果：\n" +
