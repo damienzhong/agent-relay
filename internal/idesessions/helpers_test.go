@@ -317,9 +317,10 @@ func newFixture(t *testing.T, exec task.Executor) *fixture {
 	f.rec = &recorder{store: f.store}
 	f.sql(`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 		VALUES (1, 'lark', 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0)`)
-	f.sql(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, login_path, added_at)
-		VALUES (1, 'notes', ?, 'plain', 'plain', ?, '/usr/bin:/bin', 0), (2, 'draft', ?, 'plain', 'plain', ?, '/usr/bin:/bin', 0)`,
-		f.notes, f.app, f.draft, f.app)
+	f.sql(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (1, ?1, 'notes', '', 'plain', 'plain', '', 0), (2, ?1, 'draft', '', 'plain', 'plain', '', 0)`, string(exec))
+	f.sql(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, login_path, added_at)
+		VALUES (1, 0, ?, 'plain', '/usr/bin:/bin', 0), (2, 0, ?, 'plain', '/usr/bin:/bin', 0)`, f.notes, f.draft)
 	f.sql(`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, login_state, git_run_check, plain_run_check, updated_at)
 		VALUES (1, ?, '/synthetic/cli', 'v', '/synthetic/home', 'passed', 'passed', 'passed', 0)`, string(exec))
 	f.sql(`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, verify_state, line_state, updated_at)

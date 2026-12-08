@@ -212,7 +212,10 @@ func (s *Service) activate(ctx context.Context, lineID int64) error {
 			return errors.New("setup: the draft has no executor")
 		}
 		var hadLine int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM setup_profile WHERE binding_id=? AND effective=1`, bindingID).Scan(&hadLine); err != nil {
+		var oldExec sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), MAX(e.executor) FROM setup_profile p
+			LEFT JOIN executor_profile e ON e.id = p.executor_profile_id WHERE p.binding_id=? AND p.effective=1`, bindingID).
+			Scan(&hadLine, &oldExec); err != nil {
 			return err
 		}
 		// An executor switch replaces its binding's line; a channel draft
@@ -232,7 +235,14 @@ func (s *Service) activate(ctx context.Context, lineID int64) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("setup: the draft changed")
 		}
-		return nil
+		// R2.6: after an executor switch the chat's current workspace is
+		// the new executor's first one, and the next message opens a new
+		// task there.
+		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=(SELECT MIN(w.id) FROM workspace w
+			WHERE w.removed_at IS NULL AND w.executor=(SELECT executor FROM executor_profile WHERE id=?)),
+			new_task_next=1, workspace_moved=0, updated_at=? WHERE binding_id=? AND ? <> COALESCE((SELECT executor FROM executor_profile WHERE id=?), '')`,
+			profile.Int64, s.nowMs(), bindingID, oldExec.String, profile.Int64)
+		return err
 	})
 	if err != nil {
 		return err

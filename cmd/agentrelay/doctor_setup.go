@@ -203,7 +203,8 @@ func loggedIn(ctx context.Context, executor, cli, profileHome, home string) (boo
 // read and write (the background's access is checked the same way on the
 // setup page).
 func checkWorkspaces(ctx context.Context, db *sql.DB) []finding {
-	rows, err := db.QueryContext(ctx, `SELECT name, real_path, kind FROM workspace WHERE removed_at IS NULL ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT w.name, r.real_path, r.kind FROM workspace w
+		JOIN workspace_root r ON r.workspace_id = w.id WHERE w.removed_at IS NULL AND r.removed_at IS NULL ORDER BY w.id, r.ordinal`)
 	if err != nil {
 		return []finding{{level: "warn", name: "工作区", text: "读不到：" + err.Error()}}
 	}

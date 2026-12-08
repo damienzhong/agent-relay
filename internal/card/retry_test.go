@@ -35,7 +35,8 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "周报.md"), []byte("第一版\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.exec(`UPDATE workspace SET real_path=?, copy_root=? WHERE id=1`, ws, filepath.Join(root, "app"))
+	f.exec(`UPDATE workspace_root SET real_path=? WHERE workspace_id=1`, ws)
+	f.exec(`UPDATE workspace SET executor='codex' WHERE id=1`)
 	f.exec(`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, login_state, git_run_check, plain_run_check, updated_at)
 		VALUES (1, 'codex', '/synthetic/codex', 'v', '/synthetic/codex-home', 'passed', 'passed', 'passed', 0)`)
 	f.exec(`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, verify_state, line_state, updated_at)

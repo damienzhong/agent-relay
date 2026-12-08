@@ -76,6 +76,8 @@ func TestApprovalDecisions(t *testing.T) {
 func replyCases() []scheduler.Reply {
 	ws := task.WorkspaceInfo{ID: 1, Name: "工作资料", Kind: task.KindPlain}
 	repo := task.WorkspaceInfo{ID: 2, Name: "repo", Kind: task.KindGit, DefaultBranch: "main"}
+	app := task.WorkspaceInfo{ID: 3, Name: "app", Kind: task.KindGit, Folders: []task.FolderInfo{
+		{RealPath: "/Users/synthetic/api", Kind: task.KindGit}, {RealPath: "/Users/synthetic/web", Kind: task.KindPlain}}}
 	st := &task.Status{Workspace: ws, CurrentTask: 12, Tasks: []task.TaskStatus{{Number: 12, State: "running", Queued: 1},
 		{Number: 13, State: "waiting_approval"}}, Lines: []task.LineStatus{{Channel: "lark", Executor: task.Kiro, State: "active"},
 		{Channel: "dingtalk", Executor: task.Codex, State: "paused", Reason: task.PauseLoginExpired}}}
@@ -84,7 +86,7 @@ func replyCases() []scheduler.Reply {
 		{Kind: scheduler.ReplyUsage, Word: "同意"},
 		{Kind: scheduler.ReplyUsage, Word: "#"}, {Kind: scheduler.ReplyUsage, Word: "/use"},
 		{Kind: scheduler.ReplyNewNext},
-		{Kind: scheduler.ReplyWorkspaces, Workspaces: []task.WorkspaceInfo{ws, repo}, Current: 1},
+		{Kind: scheduler.ReplyWorkspaces, Workspaces: []task.WorkspaceInfo{ws, repo, app}, Current: 1},
 		{Kind: scheduler.ReplyWorkspaceSwitched, Workspace: &repo},
 		{Kind: scheduler.ReplyWorkspaceUnknown, Text: "资料", Workspaces: []task.WorkspaceInfo{ws, repo}, Current: 1},
 		{Kind: scheduler.ReplyStatus, Status: st},

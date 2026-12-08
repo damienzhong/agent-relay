@@ -72,7 +72,8 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 	db := context.WithoutCancel(ctx)
 	d := rs.policy.Decide(req.Action)
 	if d.Proxy {
-		branch, err := s.currentBranch(db, rs.info.Workspace)
+		w := rs.info.Workspace
+		branch, err := s.currentBranch(db, w, w.Folder(d.Folder))
 		if err != nil {
 			s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err) // "" refuses it
 		}
@@ -223,11 +224,13 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 		if remote == "" {
 			remote = "origin"
 		}
-		branch, err := s.currentBranch(ctx, rs.info.Workspace)
+		w := rs.info.Workspace
+		f := w.Folder(d.Folder)
+		branch, err := s.currentBranch(ctx, w, f)
 		if err != nil {
 			s.logf("scheduler: approval %d: %v", r.ApprovalID, err)
 		}
-		push = &PushPlan{Remote: remote, Branch: branch, PR: d.ProxyKind == policy.ProxyPR, Base: rs.info.Workspace.DefaultBranch}
+		push = &PushPlan{Remote: remote, Branch: branch, PR: d.ProxyKind == policy.ProxyPR, Base: f.DefaultBranch}
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
 		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt})
@@ -311,15 +314,16 @@ func (s *Scheduler) runProxy(ctx context.Context, rs *runState, approvalID int64
 // it ran, msg then being its redacted result (success or failure);
 // otherwise msg says why nothing ran.
 func (s *Scheduler) proxy(ctx context.Context, rs *runState, approvalID int64, plan proxyPlan) (msg string, done bool) {
-	if s.cfg.PushProxy == nil || rs.info.Workspace.Kind != task.KindGit {
+	f := rs.info.Workspace.Folder(plan.decision.Folder)
+	if s.cfg.PushProxy == nil || f.Kind != task.KindGit {
 		return "AgentRelay 的代为推送没有启用", false
 	}
 	conclusion := s.editRound(rs.info.RoundID, func(*roundMem) {}).reply
 	res, err := s.cfg.PushProxy.Run(ctx, pushproxy.Request{
 		ApprovalID: approvalID, Kind: plan.decision.ProxyKind, Remote: plan.decision.Remote,
-		Repo: s.repo(rs.info.Workspace), Number: rs.info.Task.Number,
-		DefaultBranch: rs.info.Workspace.DefaultBranch, Command: plan.command, Conclusion: conclusion,
-		PATH: rs.info.Workspace.LoginPath,
+		Repo: s.repo(f), Number: rs.info.Task.Number,
+		DefaultBranch: f.DefaultBranch, Command: plan.command, Conclusion: conclusion,
+		PATH: f.LoginPath,
 	})
 	switch {
 	case errors.Is(err, pushproxy.ErrNotGranted):

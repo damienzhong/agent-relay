@@ -240,9 +240,10 @@ func newFixture(t *testing.T) *fixture {
 	f.exec(`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 		VALUES (1, 'lark', 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0),
 		       (2, 'dingtalk', 'synthetic', 'app-b', 'kc-b', 'owner-b', 'chat-b', 0)`)
-	f.exec(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, added_at)
-		VALUES (1, '工作资料', '/synthetic/notes', 'plain', 'plain', NULL, '/synthetic/app', 0),
-		       (2, 'repo', '/synthetic/repo', 'git', 'git', 'main', '/synthetic/app', 0)`)
+	f.exec(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (1, 'kiro', '工作资料', '', 'plain', 'plain', '', 0), (2, 'kiro', 'repo', '', 'plain', 'plain', '', 0)`)
+	f.exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+		VALUES (1, 0, '/synthetic/notes', 'plain', NULL, 0), (2, 0, '/synthetic/repo', 'git', 'main', 0)`)
 	f.start()
 	return f
 }

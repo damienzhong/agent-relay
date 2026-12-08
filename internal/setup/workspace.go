@@ -18,11 +18,14 @@ import (
 )
 
 // FolderInfo is a folder the owner picked, analysed before 「用这个文件夹」
-// adds it (R2.4).
+// adds it (R2.4): as a new workspace of Executor, or (Into) as one more
+// folder of a Kiro workspace.
 type FolderInfo struct {
-	Path     string `json:"path"` // real path
+	Executor string `json:"executor"`       // kiro or codex
+	Into     int64  `json:"into,omitempty"` // the workspace it is added to; 0 for a new workspace
+	Path     string `json:"path"`           // real path
 	Name     string `json:"name"`
-	Taken    bool   `json:"name_taken"` // another live workspace has the name
+	Taken    bool   `json:"name_taken"` // another live workspace of Executor has the name
 	Detected string `json:"detected"`   // git or plain
 	// GitMissing: the folder is a git work tree but no usable git was found
 	// (or no branch to call default), so it counts as a plain folder.
@@ -30,7 +33,7 @@ type FolderInfo struct {
 	Branches      []string `json:"branches,omitempty"`
 	DefaultBranch string   `json:"default_branch,omitempty"` // "" means the owner chooses
 	ICloud        bool     `json:"icloud"`
-	Duplicate     bool     `json:"duplicate"` // already added
+	Duplicate     bool     `json:"duplicate"` // already in a workspace of Executor
 	Result        Result   `json:"result"`
 }
 
@@ -180,20 +183,38 @@ func validName(name string) bool {
 		!strings.ContainsAny(name, "/\x00\n\r\t") && strings.TrimSpace(name) == name
 }
 
-// nameTaken reports whether a live workspace other than except has name
-// (compared without case, as /ws reads it).
-func (s *Service) nameTaken(ctx context.Context, name string, except int64) (bool, error) {
+// querier is a database or a transaction.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// nameTaken reports whether a live workspace of exec other than except has
+// name (compared without case, as /ws reads it).
+func nameTaken(ctx context.Context, q querier, exec, name string, except int64) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL AND id<>? AND lower(name)=lower(?)`,
-		except, name).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL AND executor=? AND id<>? AND lower(name)=lower(?)`,
+		exec, except, name).Scan(&n)
 	return n > 0, err
 }
 
-// AnalyseFolder checks a picked folder: real path, read and write access,
+// folderTaken reports whether a live folder of a live workspace of exec has
+// the real path (design: 同一执行器里未移除的文件夹真实路径唯一; Kiro and
+// Codex may each add the same folder).
+func folderTaken(ctx context.Context, q querier, exec, real string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
+		WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND w.executor=? AND r.real_path=?`, exec, real).Scan(&n)
+	return n > 0, err
+}
+
+func validExecutor(exec string) bool { return exec == Kiro || exec == Codex }
+
+// AnalyseFolder checks a picked folder for a workspace of exec (into: one
+// more folder of that Kiro workspace): real path, read and write access,
 // a real read from the background, git or plain (default branch), iCloud,
 // and the name. Tasks work in the folder itself, so there is no size
 // limit.
-func (s *Service) AnalyseFolder(ctx context.Context, picked string) (FolderInfo, error) {
+func (s *Service) AnalyseFolder(ctx context.Context, picked, exec string, into int64) (FolderInfo, error) {
 	real, err := filepath.EvalSymlinks(picked)
 	if err != nil {
 		return FolderInfo{}, err
@@ -206,16 +227,15 @@ func (s *Service) AnalyseFolder(ctx context.Context, picked string) (FolderInfo,
 	if !fi.IsDir() {
 		return FolderInfo{}, errors.New("setup: not a folder")
 	}
-	f := FolderInfo{Path: real, Name: filepath.Base(real), Detected: KindPlain, ICloud: inICloud(s.cfg.Home, real)}
+	f := FolderInfo{Executor: exec, Into: into, Path: real, Name: filepath.Base(real), Detected: KindPlain,
+		ICloud: inICloud(s.cfg.Home, real)}
 	if !validName(f.Name) {
 		f.Name = "folder"
 	}
-	var dup int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL AND real_path=?`, real).Scan(&dup); err != nil {
+	if f.Duplicate, err = folderTaken(ctx, s.db, exec, real); err != nil {
 		return f, err
 	}
-	f.Duplicate = dup > 0
-	if f.Taken, err = s.nameTaken(ctx, f.Name, 0); err != nil {
+	if f.Taken, err = nameTaken(ctx, s.db, exec, f.Name, 0); err != nil {
 		return f, err
 	}
 	res := func(upTo int, st Status, code string) Result {
@@ -252,12 +272,18 @@ func (s *Service) AnalyseFolder(ctx context.Context, picked string) (FolderInfo,
 	return f, nil
 }
 
-// Workspace is a live workspace row.
+// Workspace is a live workspace of one executor.
 type Workspace struct {
+	ID       int64    `json:"id"`
+	Executor string   `json:"executor"`
+	Name     string   `json:"name"`
+	Folders  []Folder `json:"folders"` // in the order they were added; the first is the working directory
+}
+
+// Folder is a live folder of a workspace.
+type Folder struct {
 	ID            int64  `json:"id"`
-	Name          string `json:"name"`
 	Path          string `json:"path"`
-	Detected      string `json:"detected"`
 	Kind          string `json:"kind"`
 	DefaultBranch string `json:"default_branch,omitempty"`
 	ICloud        bool   `json:"icloud"`
@@ -269,63 +295,104 @@ type ErrWorkspace struct{ Reason string }
 
 func (e ErrWorkspace) Error() string { return "setup: " + e.Reason }
 
-// AddFolder adds the analysed folder with the owner's name and branch. The
-// login shell's PATH is recorded again and stored on the workspace.
-func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch string) (int64, error) {
+// folderBranch checks the owner's branch for an analysed folder and
+// returns the default branch to store (NULL for a plain folder).
+func folderBranch(f FolderInfo, branch string) (sql.NullString, error) {
 	if f.Result.Failure() != nil {
-		return 0, ErrWorkspace{"这个文件夹没通过检查"}
+		return sql.NullString{}, ErrWorkspace{"这个文件夹没通过检查"}
+	}
+	if f.Detected != KindGit {
+		return sql.NullString{}, nil
+	}
+	if branch == "" {
+		branch = f.DefaultBranch
+	}
+	if !contains(f.Branches, branch) {
+		return sql.NullString{}, ErrWorkspace{"请选一个默认分支"}
+	}
+	return sql.NullString{String: branch, Valid: true}, nil
+}
+
+// insertFolder adds f to workspace ws as its next folder. The login
+// shell's PATH (recorded just before) is stored on it.
+func (s *Service) insertFolder(ctx context.Context, tx *sql.Tx, ws int64, f FolderInfo, def sql.NullString, path string) (int64, error) {
+	if dup, err := folderTaken(ctx, tx, f.Executor, f.Path); err != nil {
+		return 0, err
+	} else if dup {
+		return 0, ErrWorkspace{"这个文件夹已经在 " + displayName(f.Executor) + " 的工作区里了"}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch,
+		login_path, build_cache_dir, added_at)
+		VALUES (?1, (SELECT COALESCE(MAX(ordinal) + 1, 0) FROM workspace_root WHERE workspace_id=?1), ?, ?, ?, ?, ?, ?)`,
+		ws, f.Path, f.Kind(), def, path, executor.CacheDir(s.cfg.DataDir), s.nowMs())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// AddFolder adds the analysed folder: as a new workspace of f.Executor
+// named name, or, with f.Into, as one more folder of that Kiro workspace
+// (name is not used then). It returns the workspace ID.
+func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch string) (int64, error) {
+	if !validExecutor(f.Executor) {
+		return 0, ErrWorkspace{"先选好给哪个 AI 助手用"}
 	}
 	if f.Duplicate {
-		return 0, ErrWorkspace{"这个文件夹已经添加过了"}
+		return 0, ErrWorkspace{"这个文件夹已经在 " + displayName(f.Executor) + " 的工作区里了"}
 	}
-	if !validName(name) {
+	def, err := folderBranch(f, branch)
+	if err != nil {
+		return 0, err
+	}
+	if f.Into == 0 && !validName(name) {
 		return 0, ErrWorkspace{"名字不能为空，也不能含有 / 或换行"}
 	}
-	kind := f.Kind()
-	var def sql.NullString
-	if f.Detected == KindGit {
-		if branch == "" {
-			branch = f.DefaultBranch
-		}
-		if !contains(f.Branches, branch) {
-			if kind == KindGit {
-				return 0, ErrWorkspace{"请选一个默认分支"}
-			}
-			branch = ""
-		}
-		def = sql.NullString{String: branch, Valid: branch != ""}
-	}
 	path, _ := s.recordLoginShell(ctx)
-	var id int64
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL AND lower(name)=lower(?)`, name).Scan(&n); err != nil {
-			return err
-		}
-		if n > 0 {
-			return ErrWorkspace{"已经有一个叫「" + name + "」的工作文件夹，换个名字"}
-		}
-		// copy_root is a column of the copy era, kept and unused (task 23).
-		res, err := tx.ExecContext(ctx, `INSERT INTO workspace (name, real_path, detected_kind, kind, default_branch,
-			copy_root, login_path, build_cache_dir, added_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, name, f.Path, f.Detected, kind, def,
-			s.cfg.DataDir, path, executor.CacheDir(s.cfg.DataDir), s.nowMs())
-		if err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				return ErrWorkspace{"这个文件夹已经添加过了"}
+	id := f.Into
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		if f.Into != 0 {
+			var exec string
+			err := tx.QueryRowContext(ctx, `SELECT COALESCE(executor, '') FROM workspace WHERE id=? AND removed_at IS NULL`, f.Into).Scan(&exec)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrWorkspace{"没有这个工作区"}
 			}
-			return err
+			if err != nil {
+				return err
+			}
+			if exec != Kiro || exec != f.Executor {
+				return ErrWorkspace{"Codex 的工作区只能有一个文件夹"}
+			}
+		} else {
+			if taken, err := nameTaken(ctx, tx, f.Executor, name, 0); err != nil {
+				return err
+			} else if taken {
+				return ErrWorkspace{"已经有一个叫「" + name + "」的工作区，换个名字"}
+			}
+			// The single-folder columns are kept from before migration
+			// 0004 and not written: placeholders fill the NOT NULL ones.
+			res, err := tx.ExecContext(ctx, `INSERT INTO workspace (executor, name, real_path, detected_kind, kind, copy_root, added_at)
+				VALUES (?, ?, '', 'plain', 'plain', '', ?)`, f.Executor, name, s.nowMs())
+			if err != nil {
+				return err
+			}
+			if id, err = res.LastInsertId(); err != nil {
+				return err
+			}
 		}
-		id, err = res.LastInsertId()
+		_, err := s.insertFolder(ctx, tx, id, f, def, path)
 		return err
 	})
 	return id, err
 }
 
-// Workspaces lists the live workspaces in the order they were added.
-func (s *Service) Workspaces(ctx context.Context) ([]Workspace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, real_path, detected_kind, kind, COALESCE(default_branch, '')
-		FROM workspace WHERE removed_at IS NULL ORDER BY id`)
+// Workspaces lists the live workspaces of exec ("" for both executors) in
+// the order they were added, each with its live folders.
+func (s *Service) Workspaces(ctx context.Context, exec string) ([]Workspace, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT w.id, w.executor, w.name, r.id, r.real_path, r.kind, COALESCE(r.default_branch, '')
+		FROM workspace w JOIN workspace_root r ON r.workspace_id = w.id
+		WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND w.executor IS NOT NULL AND (?1 = '' OR w.executor = ?1)
+		ORDER BY w.id, r.ordinal`, exec)
 	if err != nil {
 		return nil, err
 	}
@@ -333,46 +400,110 @@ func (s *Service) Workspaces(ctx context.Context) ([]Workspace, error) {
 	var out []Workspace
 	for rows.Next() {
 		var w Workspace
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &w.Detected, &w.Kind, &w.DefaultBranch); err != nil {
+		var f Folder
+		if err := rows.Scan(&w.ID, &w.Executor, &w.Name, &f.ID, &f.Path, &f.Kind, &f.DefaultBranch); err != nil {
 			return nil, err
 		}
-		w.ICloud = inICloud(s.cfg.Home, w.Path)
+		f.ICloud = inICloud(s.cfg.Home, f.Path)
+		if n := len(out); n > 0 && out[n-1].ID == w.ID {
+			out[n-1].Folders = append(out[n-1].Folders, f)
+			continue
+		}
+		w.Folders = []Folder{f}
 		out = append(out, w)
 	}
 	return out, rows.Err()
 }
 
-// RenameWorkspace gives a live workspace another name.
+// RenameWorkspace gives a live workspace another name, unique among its
+// executor's workspaces.
 func (s *Service) RenameWorkspace(ctx context.Context, id int64, name string) error {
 	if !validName(name) {
 		return ErrWorkspace{"名字不能为空，也不能含有 / 或换行"}
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL AND id<>? AND lower(name)=lower(?)`,
-			id, name).Scan(&n); err != nil {
+		var exec string
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(executor, '') FROM workspace WHERE id=? AND removed_at IS NULL`, id).Scan(&exec)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrWorkspace{"没有这个工作区"}
+		}
+		if err != nil {
 			return err
 		}
-		if n > 0 {
-			return ErrWorkspace{"已经有一个叫「" + name + "」的工作文件夹，换个名字"}
+		if taken, err := nameTaken(ctx, tx, exec, name, id); err != nil {
+			return err
+		} else if taken {
+			return ErrWorkspace{"已经有一个叫「" + name + "」的工作区，换个名字"}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE workspace SET name=? WHERE id=? AND removed_at IS NULL`, name, id)
 		return oneRow(res, err)
 	})
 }
 
-// RemoveWorkspace marks a workspace removed; the folder is not touched,
+// RemoveWorkspace marks a workspace removed; its folders are not touched,
 // and its tasks can no longer continue (task.Store.RemoveWorkspace).
 func (s *Service) RemoveWorkspace(ctx context.Context, id int64) error {
+	folders, err := s.folderIDs(ctx, `workspace_id=?`, id)
+	if err != nil {
+		return err
+	}
 	if err := s.tasks.RemoveWorkspace(ctx, id); err != nil {
 		return err
 	}
-	if s.cfg.Hooks != nil {
-		if err := s.cfg.Hooks.Remove(ctx, id); err != nil {
-			s.logf("remove hook file of workspace %d: %v", id, err)
-		}
-	}
+	s.removeHooks(ctx, folders)
 	return nil
+}
+
+// RemoveFolder takes a folder out of a Kiro workspace, which keeps at
+// least one; the folder's files are not touched. The workspace's tasks go
+// on in its other folders.
+func (s *Service) RemoveFolder(ctx context.Context, workspaceID, folderID int64) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
+			WHERE w.id=? AND w.removed_at IS NULL AND r.removed_at IS NULL`, workspaceID).Scan(&n); err != nil {
+			return err
+		}
+		if n <= 1 {
+			return ErrWorkspace{"工作区至少要留一个文件夹；不用这个工作区了，就移除整个工作区"}
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE workspace_root SET removed_at=? WHERE id=? AND workspace_id=? AND removed_at IS NULL`,
+			s.nowMs(), folderID, workspaceID)
+		return oneRow(res, err)
+	})
+	if err != nil {
+		return err
+	}
+	s.removeHooks(ctx, []int64{folderID})
+	return nil
+}
+
+func (s *Service) folderIDs(ctx context.Context, where string, args ...any) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM workspace_root WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// removeHooks removes the IDE completion hook files of folders that are
+// no longer added.
+func (s *Service) removeHooks(ctx context.Context, folders []int64) {
+	if s.cfg.Hooks == nil || len(folders) == 0 {
+		return
+	}
+	if err := s.cfg.Hooks.Remove(ctx, folders...); err != nil {
+		s.logf("remove hook files of folders %v: %v", folders, err)
+	}
 }
 
 func contains(list []string, s string) bool {
@@ -393,7 +524,7 @@ func oneRow(res sql.Result, err error) error {
 		return err
 	}
 	if n != 1 {
-		return ErrWorkspace{"没有这个工作文件夹"}
+		return ErrWorkspace{"没有这个工作区"}
 	}
 	return nil
 }

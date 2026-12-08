@@ -62,8 +62,12 @@ func TestIDENotifyThroughIDESessions(t *testing.T) {
 			VALUES (1, 'lark', 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0)`); err != nil {
 			return app.Components{}, err
 		}
-		if _, err := d.DB.Exec(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
-			VALUES (1, 'notes', ?, 'plain', 'plain', ?, 0)`, ws, d.DataDir); err != nil {
+		if _, err := d.DB.Exec(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, 'kiro', 'notes', '', 'plain', 'plain', '', 0)`); err != nil {
+			return app.Components{}, err
+		}
+		if _, err := d.DB.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at)
+			VALUES (1, 0, ?, 'plain', 0)`, ws); err != nil {
 			return app.Components{}, err
 		}
 		svc, err := idesessions.New(idesessions.Config{DB: d.DB, Store: task.New(d.DB, time.Now), Notifier: notifier,

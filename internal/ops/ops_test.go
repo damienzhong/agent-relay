@@ -127,8 +127,10 @@ func newFixture(t *testing.T) *fixture {
 	f.lines = &resumer{store: f.store}
 	f.sql(`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 		VALUES (1, 'lark', 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0), (2, 'dingtalk', 'synthetic', 'app-b', 'kc-b', 'owner-b', 'chat-b', 0)`)
-	f.sql(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, added_at)
-		VALUES (1, 'repo', '/synthetic/repo', 'git', 'git', 'main', '/synthetic/app', 0)`)
+	f.sql(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (1, 'kiro', 'repo', '', 'plain', 'plain', '', 0)`)
+	f.sql(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+		VALUES (1, 0, '/synthetic/repo', 'git', 'main', 0)`)
 	f.sql(`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, login_state, git_run_check, plain_run_check, updated_at)
 		VALUES (1, 'kiro', '/synthetic/kiro-cli', '3.8.2', '/synthetic/kiro-home', 'passed', 'passed', 'passed', 0),
 		       (2, 'codex', '/synthetic/codex', '0.174.0', '/synthetic/.codex', 'passed', 'passed', 'passed', 0)`)

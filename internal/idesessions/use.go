@@ -149,7 +149,7 @@ func (s *Service) once(ctx context.Context, dedupKey, text string) (string, erro
 // KIRO_HOME already has a session with that ID (an earlier import): two
 // copies with one ID would leave it to Kiro which one --resume-id finds.
 func (s *Service) importKiro(ctx context.Context, bindingID int64, ks KiroSession, exec task.Executor, dedupKey string) (imported, error) {
-	w, ok, err := s.liveWorkspace(ctx, ks.WorkspacePaths)
+	w, ok, err := s.liveWorkspace(ctx, exec, ks.WorkspacePaths)
 	if err != nil {
 		return imported{}, err
 	}
@@ -248,7 +248,7 @@ func (s *Service) place(ctx context.Context, taskID int64, id, staged string) er
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(s.own.Root, HashDir(w.RealPath))
+	dir := filepath.Join(s.own.Root, HashDir(w.RealPath)) // the primary folder: kiro-cli's working directory
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -259,7 +259,7 @@ func (s *Service) place(ctx context.Context, taskID int64, id, staged string) er
 // (P37) before the task exists; a fork that ends up with no task is
 // deleted again. When the fork fails the first round starts a new thread.
 func (s *Service) importCodex(ctx context.Context, bindingID int64, item cacheItem, dedupKey string) (imported, error) {
-	w, ok, err := s.liveWorkspace(ctx, []string{item.Cwd})
+	w, ok, err := s.liveWorkspace(ctx, task.Codex, []string{item.Cwd})
 	if err != nil {
 		return imported{}, err
 	}

@@ -47,9 +47,9 @@ type roots struct {
 	credential []root
 	appData    root
 	bundle     root
-	workspace  root
+	workspace  []root // the folders of the task's workspace, primary first
 	others     []root // other added workspaces
-	// wsInData: the workspace lies inside the application data directory
+	// wsInData: a workspace folder lies inside the application data directory
 	// (the setup page's synthetic verification repository); there the
 	// workspace is the more specific root and wins.
 	wsInData bool
@@ -92,19 +92,23 @@ func newRoot(name, p string) root {
 	return r
 }
 
-func newRoots(env Env) roots {
+func newRoots(folders []Folder, env Env) roots {
 	var r roots
 	for _, c := range credentialPaths {
 		r.credential = append(r.credential, newRoot(c.name, filepath.Join(env.Home, c.rel)))
 	}
 	r.appData = newRoot("agentrelay:data", env.AppDataDir)
 	r.bundle = newRoot("agentrelay:app", env.AppBundle)
-	r.workspace = newRoot("workspace", env.Workspace)
+	for _, f := range folders {
+		r.workspace = append(r.workspace, newRoot("workspace", f.Path))
+	}
 	for _, w := range env.OtherWorkspaces {
 		r.others = append(r.others, newRoot("other-workspace", w))
 	}
-	for _, w := range r.workspace.forms {
-		r.wsInData = r.wsInData || r.appData.contains(w)
+	for _, f := range r.workspace {
+		for _, w := range f.forms {
+			r.wsInData = r.wsInData || r.appData.contains(w)
+		}
 	}
 	r.inbox = newRoot("inbox", env.Inbox)
 	r.cache = newRoot("cache", env.CacheDir)
@@ -163,8 +167,8 @@ func (rs *roots) classify(p string) (class, string) {
 	if rs.cache.contains(p) {
 		return clsCache, rs.cache.name
 	}
-	if rs.wsInData && rs.workspace.contains(p) {
-		return clsWorkspace, rs.workspace.name
+	if rs.wsInData && rs.inWorkspace(p) {
+		return clsWorkspace, "workspace"
 	}
 	// The rest of AgentRelay's data, including other tasks' inboxes: the
 	// sandbox cannot read them either.
@@ -174,8 +178,8 @@ func (rs *roots) classify(p string) (class, string) {
 	if rs.bundle.contains(p) {
 		return clsSelfConfig, rs.bundle.name
 	}
-	if rs.workspace.contains(p) {
-		return clsWorkspace, rs.workspace.name
+	if rs.inWorkspace(p) {
+		return clsWorkspace, "workspace"
 	}
 	for _, w := range rs.others {
 		if w.contains(p) {
@@ -193,8 +197,28 @@ func (rs *roots) classify(p string) (class, string) {
 	return clsOutside, "outside"
 }
 
+// inWorkspace reports whether p is in a folder of the task's workspace.
+func (rs *roots) inWorkspace(p string) bool {
+	for _, r := range rs.workspace {
+		if r.contains(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// workspaceForms are the path forms of every folder of the task's
+// workspace.
+func (rs *roots) workspaceForms() []string {
+	var out []string
+	for _, r := range rs.workspace {
+		out = append(out, r.forms...)
+	}
+	return out
+}
+
 func (rs *roots) isWorkspaceConfig(p string) bool {
-	for _, f := range rs.workspace.forms {
+	for _, f := range rs.workspaceForms() {
 		for _, d := range WorkspaceConfig {
 			if under(p, f+"/"+d) {
 				return true
@@ -205,9 +229,9 @@ func (rs *roots) isWorkspaceConfig(p string) bool {
 }
 
 // parentOfWorkspaceConfig reports whether p strictly contains the
-// workspace's configuration (e.g. the workspace itself or its .git).
+// workspace's configuration (e.g. a workspace folder itself or its .git).
 func (rs *roots) parentOfWorkspaceConfig(p string) bool {
-	for _, f := range rs.workspace.forms {
+	for _, f := range rs.workspaceForms() {
 		for _, d := range WorkspaceConfig {
 			if x := f + "/" + d; under(x, p) && !strings.EqualFold(x, p) {
 				return true

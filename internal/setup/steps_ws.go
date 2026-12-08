@@ -8,11 +8,15 @@ import (
 func (s *Service) viewPick(ctx context.Context) StepView {
 	v := s.base(stepPick, StageWS)
 	v.Actions = []Action{{ID: "pick", Label: "选择文件夹…", Kind: "pri"}}
-	ws, _ := s.Workspaces(ctx)
+	exec := s.flow().Executor
+	var ws []Workspace
+	if exec != "" {
+		ws, _ = s.Workspaces(ctx, exec)
+	}
 	s.mu.Lock()
 	folder := s.folder
 	s.mu.Unlock()
-	v.Data = map[string]any{"workspaces": ws, "folder": folder}
+	v.Data = map[string]any{"workspaces": ws, "folder": folder, "executor": exec, "name": displayName(exec)}
 	if folder != nil {
 		r := withFixes(folder.Result, "")
 		v.Result = &r
@@ -22,10 +26,14 @@ func (s *Service) viewPick(ctx context.Context) StepView {
 }
 
 // pickFolder shows the folder panel through the GUI process and analyses
-// the answer in the background; the page shows the analysis.
-func (s *Service) pickFolder() error {
+// the answer in the background, for a new workspace of exec or (into) one
+// more folder of a Kiro workspace; the page shows the analysis.
+func (s *Service) pickFolder(exec string, into int64) error {
 	if s.cfg.GUI == nil {
 		return errNoGUI
+	}
+	if !validExecutor(exec) {
+		return ErrWorkspace{"先选好给哪个 AI 助手用"}
 	}
 	if !s.goCheck(stepPick, func(ctx context.Context) {
 		path, err := s.cfg.GUI.PickFolder(ctx)
@@ -36,7 +44,7 @@ func (s *Service) pickFolder() error {
 			s.logf("pick folder: %v", err)
 			return
 		}
-		s.analyse(ctx, path)
+		s.analyse(ctx, path, exec, into)
 	}) {
 		return ErrWorkspace{"正在选文件夹"}
 	}
@@ -44,11 +52,12 @@ func (s *Service) pickFolder() error {
 }
 
 // analyse replaces the pending folder with a fresh analysis.
-func (s *Service) analyse(ctx context.Context, path string) {
-	f, err := s.AnalyseFolder(ctx, path)
+func (s *Service) analyse(ctx context.Context, path, exec string, into int64) {
+	f, err := s.AnalyseFolder(ctx, path, exec, into)
 	if err != nil {
 		s.logf("analyse folder: %v", err)
-		f = FolderInfo{Path: path, Result: Result{At: s.nowMs(), Items: chain(folderLabels, 0, Fail, "folder_unreadable")}}
+		f = FolderInfo{Executor: exec, Into: into, Path: path,
+			Result: Result{At: s.nowMs(), Items: chain(folderLabels, 0, Fail, "folder_unreadable")}}
 	}
 	s.mu.Lock()
 	s.folder = &f

@@ -151,6 +151,11 @@ func validate(req executor.Request) error {
 	if fi, err := os.Stat(req.Workspace); err != nil || !fi.IsDir() {
 		return errors.New("kiro: the workspace is not a directory")
 	}
+	for _, p := range req.MoreFolders {
+		if p == "" || !filepath.IsAbs(p) {
+			return errors.New("kiro: MoreFolders must be absolute paths")
+		}
+	}
 	return nil
 }
 
@@ -206,6 +211,13 @@ func (e *Executor) realScope(req executor.Request, hookExec string) (scope, erro
 		if *f.dst, err = real(f.src); err != nil {
 			return s, err
 		}
+	}
+	for _, p := range req.MoreFolders {
+		r, err := real(p)
+		if err != nil {
+			return s, err
+		}
+		s.more = append(s.more, r)
 	}
 	return s, nil
 }

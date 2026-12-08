@@ -57,13 +57,14 @@ func Extract(reply string) (rest string, reqs []Request) {
 
 // SendJob is a done round's reply.
 type SendJob struct {
-	Channel   im.ID
-	ChatID    string
-	TaskID    int64
-	Number    int64
-	RoundID   int64
-	Workspace string // the task's own workspace
-	Inbox     string // inbox/<n>/
+	Channel     im.ID
+	ChatID      string
+	TaskID      int64
+	Number      int64
+	RoundID     int64
+	Workspace   string   // the task's own workspace (its primary folder)
+	MoreFolders []string // the workspace's other folders
+	Inbox       string   // inbox/<n>/
 	// ReplyTo is the platform message of the round's task card, so the
 	// files go under it; "" sends them as new messages.
 	ReplyTo string
@@ -91,7 +92,11 @@ func (s *Service) Send(ctx context.Context, job SendJob) (SendResult, error) {
 	limits := LimitsFor(job.Channel)
 	files := s.files(job.Channel)
 	var roots []root
-	for _, r := range []root{{dir: job.Workspace, label: "workspace"}, {dir: job.Inbox, label: "inbox"}} {
+	cands := []root{{dir: job.Workspace, label: "workspace"}}
+	for _, f := range job.MoreFolders {
+		cands = append(cands, root{dir: f, label: "workspace"})
+	}
+	for _, r := range append(cands, root{dir: job.Inbox, label: "inbox"}) {
 		if r.dir != "" && filepath.IsAbs(r.dir) && filepath.Clean(r.dir) == r.dir {
 			roots = append(roots, r)
 		}

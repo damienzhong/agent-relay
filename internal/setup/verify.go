@@ -86,9 +86,10 @@ func (s *Service) verifyRun(ctx context.Context, profileID int64) Result {
 }
 
 // runKinds is the key the one real-run verification is kept under
-// (KindGit), once a workspace is added; nil before.
+// (KindGit), once a workspace (of either executor: the run is in a
+// synthetic repository) is added; nil before.
 func (s *Service) runKinds(ctx context.Context) ([]string, error) {
-	ws, err := s.Workspaces(ctx)
+	ws, err := s.Workspaces(ctx, "")
 	if err != nil || len(ws) == 0 {
 		return nil, err
 	}

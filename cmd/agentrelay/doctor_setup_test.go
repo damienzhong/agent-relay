@@ -36,8 +36,10 @@ func TestDoctorSetupChecks(t *testing.T) {
 			VALUES (1, 'codex', '` + filepath.Join(root, "no-codex") + `', '0.174.0', '', 0)`,
 		`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, line_state, pause_reason, paused_at, updated_at)
 			VALUES (1, 1, 1, 1, 'paused', 'dependency_missing', 1, 0)`,
-		`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
-			VALUES (1, 'notes', '` + here + `', 'plain', 'plain', '/x', 0), (2, 'old ` + token + `', '` + gone + `', 'plain', 'plain', '/x', 0)`,
+		`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, 'codex', 'notes', '', 'plain', 'plain', '', 0), (2, 'kiro', 'old ` + token + `', '', 'plain', 'plain', '', 0)`,
+		`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at)
+			VALUES (1, 0, '` + here + `', 'plain', 0), (2, 0, '` + gone + `', 'plain', 0)`,
 		`UPDATE intake_state SET state='paused', source='command', updated_at=1 WHERE id=1`,
 	} {
 		if _, err := db.Exec(q); err != nil {

@@ -55,7 +55,7 @@ var gitMutating = set(`add commit checkout switch restore reset merge rebase che
 // may have no default branch. It only matters for pushes: the AI may change
 // the workspace's local branches, the default one included.
 func (e *eval) isDefaultRef(s string) bool {
-	d := e.p.env.DefaultBranch
+	d := e.fold.DefaultBranch
 	if d == "" {
 		return false
 	}
@@ -66,6 +66,7 @@ func (e *eval) isDefaultRef(s string) bool {
 func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	globals, sub, args := gitSplit(rest)
 	dir, loc := e.gitLocation(globals, cx)
+	e.fold = e.p.folderAt(dir)
 	if sub == "" {
 		if len(args) > 0 {
 			e.hit(Ask, RuleUndecidable, "git")
@@ -79,7 +80,7 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	}
 	if sub == "send-pack" || sub == "http-push" {
 		// Push plumbing: the target is always a URL or a path.
-		if e.p.env.WorkspaceKind == WorkspacePlain {
+		if e.fold.Kind == WorkspacePlain {
 			e.hit(Deny, RulePushPlain, t)
 		} else {
 			e.hit(Deny, RulePushTarget, t)
@@ -382,7 +383,7 @@ func localRepo(s string) bool {
 //   - everything else is Ask, proxied, with the remote named in the
 //     command ("origin" when none is written).
 func (e *eval) gitPush(args []arg, t string) {
-	if e.p.env.WorkspaceKind == WorkspacePlain {
+	if e.fold.Kind == WorkspacePlain {
 		e.hit(Deny, RulePushPlain, t)
 		return
 	}
@@ -433,7 +434,7 @@ func (e *eval) writesDefault(refspec string) bool {
 		return true
 	}
 	before, after, wild := strings.Cut(dst, "*")
-	if d := e.p.env.DefaultBranch; wild && d != "" {
+	if d := e.fold.DefaultBranch; wild && d != "" {
 		for _, full := range []string{d, "refs/heads/" + d, "heads/" + d} {
 			if len(full) >= len(before)+len(after) &&
 				strings.EqualFold(full[:len(before)], before) && strings.EqualFold(full[len(full)-len(after):], after) {

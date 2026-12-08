@@ -240,8 +240,17 @@ func (h handler) workspaces(ctx context.Context) error {
 	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID})
 }
 
+// workspaceList is /ws's list: the workspaces of the chat's line's
+// executor (R5.11).
 func (h handler) workspaceList(ctx context.Context) ([]task.WorkspaceInfo, task.ChatInfo, error) {
-	list, err := h.s.store.Workspaces(ctx)
+	exec, err := h.s.store.LineExecutor(ctx, h.chat.BindingID)
+	if err != nil {
+		return nil, task.ChatInfo{}, err
+	}
+	var list []task.WorkspaceInfo
+	if exec != "" {
+		list, err = h.s.store.Workspaces(ctx, exec)
+	}
 	if err != nil {
 		return nil, task.ChatInfo{}, err
 	}

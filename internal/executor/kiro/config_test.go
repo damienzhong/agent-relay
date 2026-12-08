@@ -135,6 +135,41 @@ func TestAgentConfigPlain(t *testing.T) {
 	}
 }
 
+// A workspace with several folders (design「工作区」多个文件夹): every
+// folder is writable with its configuration denied, and the agent prompt
+// lists every folder's real path.
+func TestAgentConfigMoreFolders(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	web := filepath.Join(e.root, "web")
+	if err := os.MkdirAll(web, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.req.MoreFolders = []string{web}
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	a := readAgent(t, e)
+	webReal, _ := filepath.EvalSymlinks(web)
+	all := ruleFor(a, "fs_write", "/**")
+	want := trees(e.ws, webReal, e.tmp, executor.CacheDir(e.appData))
+	if all == nil || !reflect.DeepEqual(all.Exclude, want) {
+		t.Fatalf("/** excludes %v; want %v", all.Exclude, want)
+	}
+	config := ruleFor(a, "fs_write", filepath.Join(e.ws, ".kiro"))
+	for _, c := range policy.WorkspaceConfig {
+		for _, f := range []string{e.ws, webReal} {
+			if p := filepath.Join(f, c); config == nil || !contains(config.Match, p) || !contains(config.Match, p+"/**") {
+				t.Fatalf("config rule does not deny %s", p)
+			}
+		}
+	}
+	if !strings.HasPrefix(a.Prompt, executor.FileReturnInstructions) || !strings.Contains(a.Prompt, e.ws+"（当前目录）") ||
+		!strings.Contains(a.Prompt, "\n- "+webReal) {
+		t.Fatalf("prompt %q", a.Prompt)
+	}
+}
+
 // Paths with Kiro pattern syntax cannot be written as literal rules: a
 // deny rule would not match and the round would run unprotected.
 func TestGlobCharactersRefused(t *testing.T) {

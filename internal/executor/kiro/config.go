@@ -49,10 +49,12 @@ type scope struct {
 	appData string
 	// workspace is the task's own workspace, the working directory.
 	workspace string
-	inbox     string
-	tmp       string
-	cache     string
-	gitconf   string
+	// more are the workspace's other folders: writable like workspace.
+	more    []string
+	inbox   string
+	tmp     string
+	cache   string
+	gitconf string
 	// hookCommand is the hook command, HookCommand of the app's agentrelay
 	// at its actual location.
 	hookCommand string
@@ -122,7 +124,7 @@ const globChars = `*?[]{}\`
 // rules are permissions.rules (design「Kiro 执行器」): they bind the
 // built-in file tools and the sandboxed shell commands alike.
 func (s scope) rules() ([]rule, error) {
-	for _, p := range []string{s.home, s.appData, s.workspace, s.inbox, s.tmp, s.cache, s.gitconf} {
+	for _, p := range append([]string{s.home, s.appData, s.workspace, s.inbox, s.tmp, s.cache, s.gitconf}, s.more...) {
 		if strings.ContainsAny(p, globChars) {
 			return nil, errors.New(ErrPathUnsupported)
 		}
@@ -135,12 +137,16 @@ func (s scope) rules() ([]rule, error) {
 	// the shared cache, and the GIT_CONFIG_GLOBAL file git reads in every
 	// command.
 	readable := append(trees(s.inbox, s.cache), s.gitconf)
-	// Writable at all: the workspace (with its .git), $TMPDIR, the cache.
-	writable := trees(s.workspace, s.tmp, s.cache)
-	// Inside the workspace: its executor and git configuration.
+	// Writable at all: the workspace's folders (with their .git), $TMPDIR,
+	// the cache.
+	folders := append([]string{s.workspace}, s.more...)
+	writable := trees(append(append([]string(nil), folders...), s.tmp, s.cache)...)
+	// Inside each folder: its executor and git configuration.
 	var config []string
-	for _, c := range policy.WorkspaceConfig {
-		config = append(config, tree(filepath.Join(s.workspace, c))...)
+	for _, f := range folders {
+		for _, c := range policy.WorkspaceConfig {
+			config = append(config, tree(filepath.Join(f, c))...)
+		}
 	}
 	return []rule{
 		{Capability: "fs_read", Match: creds, Effect: "deny"},
@@ -153,6 +159,23 @@ func (s scope) rules() ([]rule, error) {
 	}, nil
 }
 
+// prompt is the agent's prompt: the file return lines and, for a workspace
+// with several folders, every folder's real path (kiro-cli takes one
+// working directory; design「工作区」多个文件夹).
+func (s scope) prompt() string {
+	if len(s.more) == 0 {
+		return executor.FileReturnInstructions
+	}
+	var b strings.Builder
+	b.WriteString(executor.FileReturnInstructions)
+	b.WriteString("\n\n这个工作区有 " + strconv.Itoa(len(s.more)+1) + " 个文件夹，都可以直接读写，其他文件夹用绝对路径：")
+	b.WriteString("\n- " + s.workspace + "（当前目录）")
+	for _, f := range s.more {
+		b.WriteString("\n- " + f)
+	}
+	return b.String()
+}
+
 // agentJSON is the dedicated agent configuration of the task.
 func (s scope) agentJSON() ([]byte, error) {
 	rules, err := s.rules()
@@ -162,7 +185,7 @@ func (s scope) agentJSON() ([]byte, error) {
 	a := agentConfig{
 		Name:        AgentName(s.task),
 		Description: "AgentRelay task #" + strconv.FormatInt(s.task, 10),
-		Prompt:      executor.FileReturnInstructions,
+		Prompt:      s.prompt(),
 		Tools:       []string{"read", "write", "shell"},
 		MCPServers:  map[string]any{},
 		Hooks: []hook{{

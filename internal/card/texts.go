@@ -2,6 +2,7 @@ package card
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"agentrelay/internal/im"
@@ -69,10 +70,27 @@ func kindName(kind string) string {
 	return "普通文件夹"
 }
 
+// folderKinds is a workspace's folders and their kinds (R5.11): just the
+// kind when its one folder has the workspace's name, else every folder's
+// name with its kind.
+func folderKinds(w task.WorkspaceInfo) string {
+	if len(w.Folders) == 1 && filepath.Base(w.Folders[0].RealPath) == w.Name {
+		return kindName(w.Kind)
+	}
+	parts := make([]string, 0, len(w.Folders))
+	for _, f := range w.Folders {
+		parts = append(parts, filepath.Base(f.RealPath)+"："+kindName(f.Kind))
+	}
+	if len(parts) == 0 {
+		return kindName(w.Kind)
+	}
+	return strings.Join(parts, "、")
+}
+
 func workspaceList(list []task.WorkspaceInfo, current int64) string {
 	var b strings.Builder
 	for _, w := range list {
-		fmt.Fprintf(&b, "\n%d. %s（%s）", w.ID, w.Name, kindName(w.Kind))
+		fmt.Fprintf(&b, "\n%d. %s（%s）", w.ID, w.Name, folderKinds(w))
 		if w.ID == current {
 			b.WriteString(" ← 现在用的")
 		}
@@ -134,7 +152,7 @@ func status(st *task.Status) string {
 	}
 	var ls []string
 	if st.Workspace.ID != 0 {
-		ls = append(ls, "现在用的文件夹：「"+st.Workspace.Name+"」（"+kindName(st.Workspace.Kind)+"）")
+		ls = append(ls, "现在用的文件夹：「"+st.Workspace.Name+"」（"+folderKinds(st.Workspace)+"）")
 	} else {
 		ls = append(ls, "现在没有可用的文件夹。")
 	}
@@ -187,14 +205,14 @@ func replyText(r scheduler.Reply) string {
 		return "好，下一条消息开一件新的事。"
 	case scheduler.ReplyWorkspaces:
 		if len(r.Workspaces) == 0 {
-			return "还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+			return "现在用的 AI 助手还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
 		}
 		return "你添加的文件夹：" + workspaceList(r.Workspaces, r.Current) + "\n发「/ws 编号」换一个，下一条消息在那里开新的事。"
 	case scheduler.ReplyWorkspaceSwitched:
 		if r.Workspace == nil {
 			return "好，换好了。下一条消息开一件新的事。"
 		}
-		return "好，换到「" + r.Workspace.Name + "」（" + kindName(r.Workspace.Kind) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
+		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
 	case scheduler.ReplyWorkspaceUnknown:
 		return "没找到叫「" + r.Text + "」的文件夹，或者有重名。请用编号：" + workspaceList(r.Workspaces, r.Current)
 	case scheduler.ReplyStatus:

@@ -92,6 +92,10 @@ type Decision struct {
 	// written), set with Proxy. It is a syntactically valid remote name;
 	// PushProxy still has to check that the repository has it configured.
 	Remote string
+	// Folder is the folder of the task's workspace the push or PR is in
+	// (Env.Workspace or one of Env.MoreFolders, as given), set with Proxy:
+	// the one the command runs in, the primary folder when it runs in none.
+	Folder string
 }
 
 // ProxyKind is what PushProxy performs for an approved Proxy decision.
@@ -214,18 +218,32 @@ type Env struct {
 	TempDir    string // real path of $TMPDIR; writable
 	CacheDir   string // AgentRelay's build and dependency cache (AppDataDir/cache); writable
 
-	WorkspaceKind   WorkspaceKind // git or plain
-	Workspace       string        // the task's own workspace, its working directory
-	DefaultBranch   string        // its default branch, e.g. "main"; required for git
-	OtherWorkspaces []string      // the other added workspaces; writes are Ask
+	WorkspaceKind WorkspaceKind // git or plain
+	Workspace     string        // the task's own workspace (its primary folder), the working directory
+	DefaultBranch string        // its default branch, e.g. "main"; required for git
+	// MoreFolders are the other folders of the task's workspace (a Kiro
+	// workspace with several folders, design「工作区」): reads, writes and
+	// the denied configuration paths are the same as in Workspace; the git
+	// rules use the kind and default branch of the folder a command runs
+	// in.
+	MoreFolders     []Folder
+	OtherWorkspaces []string // the folders of the other workspaces, of both executors; writes are Ask
 
 	Inbox string // the task's inbox: reads are Allow, writes Deny
 }
 
+// Folder is one more folder of the task's workspace.
+type Folder struct {
+	Path          string
+	Kind          WorkspaceKind
+	DefaultBranch string // required for git
+}
+
 // Policy grades actions. It is immutable and safe for concurrent use.
 type Policy struct {
-	env   Env
-	roots roots
+	env     Env
+	folders []Folder // Workspace first, then MoreFolders; roots.workspace has the same order
+	roots   roots
 }
 
 // New validates env and prepares the path roots.
@@ -249,19 +267,25 @@ func New(env Env) (*Policy, error) {
 			return nil, fmt.Errorf("policy: Env.OtherWorkspaces entry %q must be an absolute path", p)
 		}
 	}
-	switch env.WorkspaceKind {
-	case WorkspaceGit:
-		if env.DefaultBranch == "" {
-			return nil, errors.New("policy: Env.DefaultBranch is required for a git workspace")
+	folders := append([]Folder{{Path: env.Workspace, Kind: env.WorkspaceKind, DefaultBranch: env.DefaultBranch}}, env.MoreFolders...)
+	for _, f := range folders {
+		if !filepath.IsAbs(f.Path) {
+			return nil, fmt.Errorf("policy: Env.MoreFolders entry %q must be an absolute path", f.Path)
 		}
-	case WorkspacePlain:
-	default:
-		return nil, fmt.Errorf("policy: Env.WorkspaceKind %q must be %q or %q", env.WorkspaceKind, WorkspaceGit, WorkspacePlain)
+		switch f.Kind {
+		case WorkspaceGit:
+			if f.DefaultBranch == "" {
+				return nil, errors.New("policy: Env.DefaultBranch is required for a git workspace")
+			}
+		case WorkspacePlain:
+		default:
+			return nil, fmt.Errorf("policy: Env.WorkspaceKind %q must be %q or %q", f.Kind, WorkspaceGit, WorkspacePlain)
+		}
+		if strings.ContainsAny(f.DefaultBranch, " \t\n:") {
+			return nil, fmt.Errorf("policy: Env.DefaultBranch %q is not a branch name", f.DefaultBranch)
+		}
 	}
-	if strings.ContainsAny(env.DefaultBranch, " \t\n:") {
-		return nil, fmt.Errorf("policy: Env.DefaultBranch %q is not a branch name", env.DefaultBranch)
-	}
-	return &Policy{env: env, roots: newRoots(env)}, nil
+	return &Policy{env: env, folders: folders, roots: newRoots(folders, env)}, nil
 }
 
 // OnBranch applies the checked-out branch to a decision of Decide (design
@@ -270,14 +294,42 @@ func New(env Env) (*Policy, error) {
 // default one, or "" for a detached HEAD, becomes Deny without an approval,
 // since PushProxy would push nothing; anything else is returned as it is.
 // The caller reads the branch outside the sandbox right before.
+//
+// The branch is the one checked out in d.Folder.
 func (p *Policy) OnBranch(d Decision, branch string) Decision {
-	if !d.Proxy || p.env.WorkspaceKind != WorkspaceGit {
+	f := p.folder(d.Folder)
+	if !d.Proxy || f.Kind != WorkspaceGit {
 		return d
 	}
-	if branch != "" && !strings.EqualFold(branch, p.env.DefaultBranch) {
+	if branch != "" && !strings.EqualFold(branch, f.DefaultBranch) {
 		return d
 	}
 	return Decision{Level: Deny, Rule: RulePushDefault, Target: d.Target}
+}
+
+// folder returns the folder of the task's workspace whose path is path,
+// the primary one when none is.
+func (p *Policy) folder(path string) Folder {
+	for _, f := range p.folders {
+		if f.Path == path {
+			return f
+		}
+	}
+	return p.folders[0]
+}
+
+// folderAt returns the folder of the task's workspace that contains dir
+// (an absolute path), the primary one when none does.
+func (p *Policy) folderAt(dir string) Folder {
+	if dir != "" {
+		real := realPath(dir)
+		for i, r := range p.roots.workspace {
+			if r.contains(filepath.Clean(dir)) || r.contains(real) {
+				return p.folders[i]
+			}
+		}
+	}
+	return p.folders[0]
 }
 
 // Decide grades a against the rule table.

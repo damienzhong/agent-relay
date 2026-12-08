@@ -71,7 +71,7 @@ func TestMigrateCreatesAllTablesAndIsIdempotent(t *testing.T) {
 	db, path := openTemp(t)
 	want := []string{"setup_profile", "executor_profile", "workspace", "binding", "chat_state", "inbound_event",
 		"task_counter", "task", "round", "run", "approval", "proxy_action", "put_back", "put_back_file", "attachment",
-		"session_import", "ide_notice", "intake_state", "ops_state", "card", "audit_event", "dingtalk_card"}
+		"session_import", "ide_notice", "intake_state", "ops_state", "card", "audit_event", "dingtalk_card", "workspace_root"}
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestMigrateCreatesAllTablesAndIsIdempotent(t *testing.T) {
 		t.Errorf("unexpected tables %v (control_action is gone)", got)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Fatalf("user_version=%d err=%v", version, err)
 	}
 	if err := Migrate(context.Background(), db); err != nil {
@@ -177,24 +177,92 @@ func TestPutBackOneLivePerTask(t *testing.T) {
 	expectConstraint(t, err, "duplicate put_back_file path")
 }
 
-// Guard: a live workspace path is unique; a removed one can be added again.
-func TestWorkspaceLivePathUnique(t *testing.T) {
+// Guard (migration 0004): the old workspace columns keep their checks;
+// a folder row of a git kind needs a default branch and folder ordinals
+// are unique within a workspace.
+func TestWorkspaceColumnsAndFolders(t *testing.T) {
 	db, _ := openTemp(t)
-	insert := `INSERT INTO workspace (name, real_path, detected_kind, kind, default_branch, copy_root, added_at)
-		VALUES ('notes', '/synthetic/notes', 'plain', 'plain', NULL, '/synthetic/data', 0)`
-	first := lastID(t, mustExec(t, db, insert))
-	_, err := db.Exec(insert)
-	expectConstraint(t, err, "second live workspace on the same path")
-	mustExec(t, db, `UPDATE workspace SET removed_at=1 WHERE id=?`, first)
-	mustExec(t, db, insert)
-	_, err = db.Exec(`INSERT INTO workspace (name, real_path, detected_kind, treat_as_plain, kind, default_branch, copy_root, added_at)
+	_, err := db.Exec(`INSERT INTO workspace (name, real_path, detected_kind, treat_as_plain, kind, default_branch, copy_root, added_at)
 		VALUES ('x', '/synthetic/x', 'git', 1, 'git', 'main', '/d', 0)`)
 	expectConstraint(t, err, "kind ignores treat_as_plain")
 	_, err = db.Exec(`INSERT INTO workspace (name, real_path, detected_kind, kind, copy_root, added_at)
 		VALUES ('y', '/synthetic/y', 'git', 'git', '/d', 0)`)
 	expectConstraint(t, err, "git workspace without default branch")
-	mustExec(t, db, `INSERT INTO workspace (name, real_path, detected_kind, treat_as_plain, kind, copy_root, added_at)
-		VALUES ('z', '/synthetic/z', 'git', 1, 'plain', '/d', 0)`)
+	_, err = db.Exec(`INSERT INTO workspace (executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES ('other', 'y', '', 'plain', 'plain', '', 0)`)
+	expectConstraint(t, err, "unknown executor")
+	ws := lastID(t, mustExec(t, db, `INSERT INTO workspace (executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES ('kiro', 'pair', '', 'plain', 'plain', '', 0)`))
+	// Kiro and Codex each have a workspace on the same (empty) old path:
+	// the old live-path index is gone.
+	mustExec(t, db, `INSERT INTO workspace (executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES ('codex', 'pair', '', 'plain', 'plain', '', 0)`)
+	mustExec(t, db, `INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+		VALUES (?, 0, '/synthetic/a', 'git', 'main', 0)`, ws)
+	_, err = db.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at) VALUES (?, 0, '/synthetic/b', 'plain', 0)`, ws)
+	expectConstraint(t, err, "second folder with ordinal 0")
+	_, err = db.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at) VALUES (?, 1, '/synthetic/b', 'git', 0)`, ws)
+	expectConstraint(t, err, "git folder without default branch")
+	mustExec(t, db, `INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at) VALUES (?, 1, '/synthetic/b', 'plain', 0)`, ws)
+}
+
+// Guard (design「数据模型」迁移 0004): the workspaces from before 0004 are
+// marked removed with their columns kept, chats lose their current
+// workspace and open a new task next, and the old tasks still point at
+// their workspace.
+func TestMigration0004RemovesOldWorkspaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := migrate(ctx, db, 3); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, created_at)
+		VALUES (1, 'lark', 'larksuite', 'cli_x', 'kc', 'ou_x', 0)`)
+	mustExec(t, db, `INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, ide_hook_written, added_at)
+		VALUES (1, 'repo', '/synthetic/repo', 'git', 'git', 'main', '/synthetic/data', 1, 0),
+		       (2, 'gone', '/synthetic/gone', 'plain', 'plain', NULL, '/synthetic/data', 0, 0)`)
+	mustExec(t, db, `UPDATE workspace SET removed_at=5 WHERE id=2`)
+	mustExec(t, db, `INSERT INTO task (id, number, channel, binding_id, binding_version, executor, executor_config_version,
+		workspace_id, source, last_activity_at, created_at) VALUES (1, 1, 'lark', 1, 1, 'kiro', 1, 1, 'message', 0, 0)`)
+	mustExec(t, db, `INSERT INTO chat_state (binding_id, current_task_id, current_workspace_id, updated_at) VALUES (1, 1, 1, 0)`)
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var live, removedAt2 int
+	var exec sql.NullString
+	var real, kind, branch string
+	var hook int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM workspace WHERE removed_at IS NULL`).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("live workspaces after 0004: %d %v", live, err)
+	}
+	if err := db.QueryRow(`SELECT executor, real_path, kind, default_branch, ide_hook_written FROM workspace WHERE id=1`).
+		Scan(&exec, &real, &kind, &branch, &hook); err != nil {
+		t.Fatal(err)
+	}
+	if exec.Valid || real != "/synthetic/repo" || kind != "git" || branch != "main" || hook != 1 {
+		t.Fatalf("old workspace columns changed: %v %s %s %s %d", exec, real, kind, branch, hook)
+	}
+	if err := db.QueryRow(`SELECT removed_at FROM workspace WHERE id=2`).Scan(&removedAt2); err != nil || removedAt2 != 5 {
+		t.Fatalf("a workspace removed before keeps its time: %d %v", removedAt2, err)
+	}
+	var cur sql.NullInt64
+	var next, task int
+	if err := db.QueryRow(`SELECT current_workspace_id, new_task_next, current_task_id FROM chat_state WHERE binding_id=1`).
+		Scan(&cur, &next, &task); err != nil {
+		t.Fatal(err)
+	}
+	if cur.Valid || next != 1 || task != 1 {
+		t.Fatalf("chat after 0004: workspace %v next %d task %d", cur, next, task)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.id=1`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("old task lost its workspace: %d %v", n, err)
+	}
 }
 
 func TestSetupProfileLineState(t *testing.T) {

@@ -64,7 +64,7 @@ func TestGitDetectionNeverStartsUsrBinGit(t *testing.T) {
 	if _, err := f.svc.recordLoginShell(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	info, err := f.svc.AnalyseFolder(context.Background(), repo)
+	info, err := f.svc.AnalyseFolder(context.Background(), repo, Kiro, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,13 +89,13 @@ func TestGitWorkspaceAndDefaultBranch(t *testing.T) {
 	ctx := context.Background()
 	one := filepath.Join(f.root, "one")
 	gitInit(t, one, "master", "feature")
-	info, err := f.svc.AnalyseFolder(ctx, one)
+	info, err := f.svc.AnalyseFolder(ctx, one, Kiro, 0)
 	if err != nil || info.Detected != KindGit || info.DefaultBranch != "master" || !info.Result.Passed() {
 		t.Fatalf("master only: %+v %v", info, err)
 	}
 	both := filepath.Join(f.root, "both")
 	gitInit(t, both, "main", "master")
-	info, _ = f.svc.AnalyseFolder(ctx, both)
+	info, _ = f.svc.AnalyseFolder(ctx, both, Kiro, 0)
 	if info.Detected != KindGit || info.DefaultBranch != "" || len(info.Branches) != 2 {
 		t.Fatalf("main and master: %+v", info)
 	}
@@ -106,7 +106,8 @@ func TestGitWorkspaceAndDefaultBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE id=? AND kind='git' AND default_branch='main'`, id); n != 1 {
+	if n := f.count(`SELECT COUNT(*) FROM workspace w JOIN workspace_root r ON r.workspace_id = w.id
+		WHERE w.id=? AND w.executor='kiro' AND r.ordinal=0 AND r.kind='git' AND r.default_branch='main'`, id); n != 1 {
 		t.Fatal("the git workspace was not recorded")
 	}
 }
@@ -126,7 +127,7 @@ func TestBigFolderAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	fh.Close()
-	info, err := f.svc.AnalyseFolder(context.Background(), big)
+	info, err := f.svc.AnalyseFolder(context.Background(), big, Kiro, 0)
 	if err != nil || !info.Result.Passed() {
 		t.Fatalf("a big folder: %+v %v", info.Result, err)
 	}
@@ -140,17 +141,17 @@ func TestFolderChecksAndNames(t *testing.T) {
 	ctx := context.Background()
 	icloud := filepath.Join(f.home, "Library", "Mobile Documents", "com~apple~CloudDocs", "notes")
 	mustDir(t, icloud)
-	info, err := f.svc.AnalyseFolder(ctx, icloud)
+	info, err := f.svc.AnalyseFolder(ctx, icloud, Kiro, 0)
 	if err != nil || !info.ICloud || !info.Result.Passed() {
 		t.Fatalf("iCloud folder: %+v %v", info, err)
 	}
 	a := f.plainFolder("dup/notes")
 	b := f.plainFolder("other/notes")
-	ia, _ := f.svc.AnalyseFolder(ctx, a)
+	ia, _ := f.svc.AnalyseFolder(ctx, a, Kiro, 0)
 	if _, err := f.svc.AddFolder(ctx, ia, "notes", ""); err != nil {
 		t.Fatal(err)
 	}
-	ib, _ := f.svc.AnalyseFolder(ctx, b)
+	ib, _ := f.svc.AnalyseFolder(ctx, b, Kiro, 0)
 	if !ib.Taken {
 		t.Fatal("the same name must be reported as taken")
 	}
@@ -161,7 +162,7 @@ func TestFolderChecksAndNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := f.svc.AnalyseFolder(ctx, a)
+	again, _ := f.svc.AnalyseFolder(ctx, a, Kiro, 0)
 	if !again.Duplicate {
 		t.Fatal("a folder added twice must be reported")
 	}
@@ -181,12 +182,12 @@ func TestFolderChecksAndNames(t *testing.T) {
 	if _, err := os.Stat(b); err != nil {
 		t.Fatal("remove touched the folder")
 	}
-	ws, _ := f.svc.Workspaces(ctx)
+	ws, _ := f.svc.Workspaces(ctx, Kiro)
 	if len(ws) != 1 || ws[0].Name != "notes" {
 		t.Fatalf("live workspaces: %+v", ws)
 	}
 	var lp string
-	if err := f.db.QueryRow(`SELECT login_path FROM workspace WHERE id=?`, ws[0].ID).Scan(&lp); err != nil || lp != f.bin+":/usr/bin:/bin" {
+	if err := f.db.QueryRow(`SELECT login_path FROM workspace_root WHERE workspace_id=?`, ws[0].ID).Scan(&lp); err != nil || lp != f.bin+":/usr/bin:/bin" {
 		t.Fatalf("login PATH on the workspace: %q %v", lp, err)
 	}
 }
@@ -204,7 +205,7 @@ func TestUnreadableFolderSaysItCannotBeOpened(t *testing.T) {
 		if err := os.Chmod(dir, mode); err != nil {
 			t.Fatal(err)
 		}
-		info, err := f.svc.AnalyseFolder(context.Background(), dir)
+		info, err := f.svc.AnalyseFolder(context.Background(), dir, Kiro, 0)
 		os.Chmod(dir, 0o700)
 		if err != nil {
 			t.Fatal(err)
@@ -229,7 +230,7 @@ func TestFolderBackgroundAccessDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(secret, 0o600)
-	info, err := f.svc.AnalyseFolder(context.Background(), dir)
+	info, err := f.svc.AnalyseFolder(context.Background(), dir, Kiro, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +242,80 @@ func TestFolderBackgroundAccessDenied(t *testing.T) {
 	f.do(ActionRequest{Action: "act", Step: stepPick, Value: "open_files_settings"})
 	if len(f.gui.panes) != 1 || f.gui.panes[0] != PaneFilesAndFolders {
 		t.Fatalf("panes opened: %v", f.gui.panes)
+	}
+}
+
+// R2.4: Kiro and Codex have separate workspace lists; each may add the
+// same folder once; a Kiro workspace takes more folders (each with its
+// own kind) and keeps at least one; a Codex workspace has exactly one.
+func TestWorkspacesPerExecutorAndFolders(t *testing.T) {
+	f := newFixture(t, func(f *fixture) { f.cfg.XcodeSelect = filepath.Join(f.bin, "xcode-select-ok") })
+	ctx := context.Background()
+	api := filepath.Join(f.root, "api")
+	gitInit(t, api, "main")
+	web := f.plainFolder("web")
+	add := func(path, exec string, into int64, name string) (int64, error) {
+		t.Helper()
+		info, err := f.svc.AnalyseFolder(ctx, path, exec, into)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.svc.AddFolder(ctx, info, name, "")
+	}
+	kiro, err := add(api, Kiro, 0, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(web, Kiro, kiro, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(web, Kiro, 0, "web"); err == nil {
+		t.Fatal("a folder already in a Kiro workspace was added to another Kiro workspace")
+	}
+	info, _ := f.svc.AnalyseFolder(ctx, web, Kiro, 0)
+	if !info.Duplicate {
+		t.Fatal("the duplicate is not reported")
+	}
+	codex, err := add(api, Codex, 0, "app") // the same folder and name for Codex
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(web, Codex, codex, ""); err == nil {
+		t.Fatal("a second folder in a Codex workspace")
+	}
+	ks, _ := f.svc.Workspaces(ctx, Kiro)
+	cs, _ := f.svc.Workspaces(ctx, Codex)
+	if len(ks) != 1 || len(ks[0].Folders) != 2 || ks[0].Folders[0].Path != api || ks[0].Folders[0].Kind != KindGit ||
+		ks[0].Folders[0].DefaultBranch != "main" || ks[0].Folders[1].Path != web || ks[0].Folders[1].Kind != KindPlain {
+		t.Fatalf("kiro workspaces %+v", ks)
+	}
+	if len(cs) != 1 || cs[0].ID != codex || len(cs[0].Folders) != 1 {
+		t.Fatalf("codex workspaces %+v", cs)
+	}
+	if err := f.svc.RemoveFolder(ctx, codex, cs[0].Folders[0].ID); err == nil {
+		t.Fatal("the last folder of a workspace was removed")
+	}
+	if err := f.svc.RemoveFolder(ctx, kiro, ks[0].Folders[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	ks, _ = f.svc.Workspaces(ctx, Kiro)
+	if len(ks[0].Folders) != 1 || ks[0].Folders[0].Path != web {
+		t.Fatalf("after removing the first folder %+v", ks)
+	}
+	if err := f.svc.RemoveFolder(ctx, kiro, ks[0].Folders[0].ID); err == nil {
+		t.Fatal("the last Kiro folder was removed")
+	}
+	if _, err := os.Stat(api); err != nil {
+		t.Fatal("removing a folder touched it")
+	}
+	// The removed folder can be added again, after the others.
+	if _, err := add(api, Kiro, kiro, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT MAX(ordinal) FROM workspace_root WHERE workspace_id=?`, kiro); n != 2 {
+		t.Fatalf("ordinal of the folder added again: %d", n)
+	}
+	if err := f.svc.RenameWorkspace(ctx, codex, "app"); err != nil {
+		t.Fatal(err) // its own name; the Kiro workspace of that name does not count
 	}
 }

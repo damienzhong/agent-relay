@@ -391,9 +391,15 @@ func newFixture(t *testing.T, ch im.ID, ex task.Executor) *fixture {
 	f.sql(`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 		VALUES (1, ?, 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0), (2, ?, 'synthetic', 'app-b', 'kc-b', 'owner-b', 'chat-b', 0)`,
 		string(ch), string(other(ch)))
-	f.sql(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, login_path, added_at)
-		VALUES (1, 'repo', ?, 'git', 'git', 'main', ?, ?, 0), (2, 'notes', ?, 'plain', 'plain', NULL, ?, ?, 0)`,
-		f.repo, f.app, path, f.plain, f.app, path)
+	// Workspaces 1 (repo) and 2 (notes) are chat A's executor's; 3 and 4
+	// are the same folders for the other executor (chat B).
+	f.sql(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (1, ?1, 'repo', '', 'plain', 'plain', '', 0), (2, ?1, 'notes', '', 'plain', 'plain', '', 0),
+		       (3, ?2, 'repo', '', 'plain', 'plain', '', 0), (4, ?2, 'notes', '', 'plain', 'plain', '', 0)`,
+		string(ex), string(otherExec(ex)))
+	f.sql(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, login_path, added_at)
+		VALUES (1, 0, ?1, 'git', 'main', ?3, 0), (2, 0, ?2, 'plain', NULL, ?3, 0),
+		       (3, 0, ?1, 'git', 'main', ?3, 0), (4, 0, ?2, 'plain', NULL, ?3, 0)`, f.repo, f.plain, path)
 	f.sql(`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, login_state, git_run_check, plain_run_check, updated_at)
 		VALUES (1, ?, '/synthetic/cli-1', 'v', '/synthetic/home-1', 'passed', 'passed', 'passed', 0),
 		       (2, ?, '/synthetic/cli-2', 'v', '/synthetic/home-2', 'passed', 'passed', 'passed', 0)`, string(ex), string(otherExec(ex)))

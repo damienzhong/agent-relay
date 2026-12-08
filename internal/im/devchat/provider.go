@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"math/big"
@@ -16,6 +15,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
+	"agentrelay/internal/task"
 )
 
 // Words of the setup messages, as on the real channels.
@@ -239,11 +239,7 @@ func (p *Provider) Bound(ctx context.Context, bindingID int64) error {
 	}
 	p.cand, p.tried = nil, ""
 	p.mu.Unlock()
-	var name, kind string
-	err := p.s.cfg.DB.QueryRowContext(ctx, `SELECT name, kind FROM workspace WHERE removed_at IS NULL ORDER BY id LIMIT 1`).Scan(&name, &kind)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
+	name, kind := task.WelcomeWorkspace(ctx, p.s.cfg.DB, bindingID)
 	var chat string
 	if err := p.s.cfg.DB.QueryRowContext(ctx, `SELECT owner_chat_id FROM binding WHERE id=?`, bindingID).Scan(&chat); err != nil {
 		return err

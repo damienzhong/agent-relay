@@ -268,7 +268,8 @@ func (o *Ops) problems(ctx context.Context, lines []line) (map[string]string, er
 		}
 	}
 	var git bool
-	if err := o.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace WHERE removed_at IS NULL AND kind='git')`).Scan(&git); err != nil {
+	if err := o.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
+		WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND r.kind='git')`).Scan(&git); err != nil {
 		return nil, err
 	}
 	if git {

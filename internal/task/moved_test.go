@@ -47,13 +47,14 @@ func TestWorkspaceMovedOnce(t *testing.T) {
 	if err := e.s.RemoveWorkspace(e.ctx, wsGit2); err != nil {
 		t.Fatal(err)
 	}
-	e.exec(t, `INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
-		VALUES (4, 'notes2', '/synthetic/notes2', 'plain', 'plain', '/synthetic/data', 0)`)
+	e.exec(t, `INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (6, 'kiro', 'notes2', '', 'plain', 'plain', '', 0)`)
+	e.exec(t, `INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at) VALUES (6, 0, '/synthetic/notes2', 'plain', 0)`)
 	e.exec(t, `UPDATE chat_state SET workspace_moved=1 WHERE binding_id=?`, larkKiro)
-	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, 4); err != nil {
+	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, 6); err != nil {
 		t.Fatal(err)
 	}
-	if after := e.submit(t, MessageInput{BindingID: larkKiro}); after.WorkspaceMoved || after.WorkspaceID != 4 {
+	if after := e.submit(t, MessageInput{BindingID: larkKiro}); after.WorkspaceMoved || after.WorkspaceID != 6 {
 		t.Fatalf("after /ws %+v", after)
 	}
 }

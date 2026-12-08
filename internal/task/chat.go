@@ -13,12 +13,37 @@ type chatState struct {
 	workspaceMoved bool // the current workspace was removed; the next message's reply says where the chat is now
 }
 
+// lineExecutorOf is the SQL for the executor of the effective line of the
+// binding whose ID is the expression binding.
+func lineExecutorOf(binding string) string {
+	return `(SELECT e.executor FROM setup_profile p JOIN executor_profile e ON e.id = p.executor_profile_id
+		WHERE p.binding_id = ` + binding + ` AND p.effective = 1)`
+}
+
+// firstWorkspaceOf is the SQL for the first live workspace of the executor
+// the expression exec names (R2.6: a chat chooses among its line's
+// executor's workspaces).
+func firstWorkspaceOf(exec string) string {
+	return `(SELECT MIN(id) FROM workspace WHERE removed_at IS NULL AND executor = ` + exec + `)`
+}
+
 // loadChat returns the chat's state, creating the row on first use with
-// the first live workspace as the current one.
+// the first live workspace of the line's executor as the current one. A
+// chat with no current workspace (none was added yet, or migration 0004
+// removed the old ones), or with one of another executor than its line's,
+// moves to that first workspace with the "next message opens a new task"
+// flag set.
 func loadChat(ctx context.Context, tx *sql.Tx, bindingID, now int64) (chatState, error) {
+	first := firstWorkspaceOf(lineExecutorOf("?"))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO chat_state (binding_id, current_workspace_id, updated_at)
-		VALUES (?, (SELECT MIN(id) FROM workspace WHERE removed_at IS NULL), ?) ON CONFLICT(binding_id) DO NOTHING`,
-		bindingID, now); err != nil {
+		VALUES (?, `+first+`, ?) ON CONFLICT(binding_id) DO NOTHING`,
+		bindingID, bindingID, now); err != nil {
+		return chatState{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id = `+first+`, new_task_next=1, updated_at=?
+		WHERE binding_id=? AND `+first+` IS NOT NULL AND (current_workspace_id IS NULL OR
+			(SELECT executor FROM workspace WHERE id = current_workspace_id) IS NOT `+lineExecutorOf("?")+`)`,
+		bindingID, now, bindingID, bindingID, bindingID); err != nil {
 		return chatState{}, err
 	}
 	var c chatState
@@ -42,15 +67,27 @@ func consumeWorkspaceMoved(ctx context.Context, tx *sql.Tx, bindingID, now int64
 }
 
 type workspaceRow struct {
-	id      int64
-	kind    string
-	removed bool
+	id       int64
+	executor Executor
+	kind     string // the primary folder's
+	removed  bool
 }
 
 func loadWorkspace(ctx context.Context, tx *sql.Tx, id int64) (workspaceRow, error) {
 	w := workspaceRow{id: id}
-	err := tx.QueryRowContext(ctx, `SELECT kind, removed_at IS NOT NULL FROM workspace WHERE id=?`, id).Scan(&w.kind, &w.removed)
+	var exec string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(w.executor, ''), `+primaryKind+`, w.removed_at IS NOT NULL FROM workspace w
+		WHERE w.id=?`, id).Scan(&exec, &w.kind, &w.removed)
+	w.executor = Executor(exec)
 	return w, notFound(err)
+}
+
+// lineExecutor is the executor of the binding's effective line, "" when
+// it has none.
+func lineExecutor(ctx context.Context, tx *sql.Tx, bindingID int64) (Executor, error) {
+	var exec sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT `+lineExecutorOf("?"), bindingID).Scan(&exec)
+	return Executor(exec.String), err
 }
 
 type taskRow struct {
@@ -65,7 +102,7 @@ type taskRow struct {
 
 func loadTask(ctx context.Context, tx *sql.Tx, id int64) (taskRow, error) {
 	t := taskRow{id: id}
-	err := tx.QueryRowContext(ctx, `SELECT t.number, t.binding_id, t.workspace_id, t.executor, w.kind,
+	err := tx.QueryRowContext(ctx, `SELECT t.number, t.binding_id, t.workspace_id, t.executor, `+primaryKind+`,
 		w.removed_at IS NOT NULL FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.id=?`, id).
 		Scan(&t.number, &t.bindingID, &t.workspaceID, &t.executor, &t.kind, &t.workspaceRemoved)
 	return t, notFound(err)
@@ -98,7 +135,8 @@ func (s *Store) MarkNewTask(ctx context.Context, in CommandInput) (CommandResult
 // SwitchWorkspace is /ws <id>: the chat's current workspace becomes
 // workspaceID and the next routed message opens a new task there. Running
 // and queued rounds keep their own task's workspace. Other chats are not
-// touched.
+// touched. A workspace of another executor than the chat's line's is
+// ErrNotFound (R5.11: /ws only knows the line's executor's workspaces).
 func (s *Store) SwitchWorkspace(ctx context.Context, in CommandInput, workspaceID int64) (CommandResult, error) {
 	return s.command(ctx, in.DedupKey, func(tx *sql.Tx, now int64) (string, error, error) {
 		ws, err := loadWorkspace(ctx, tx, workspaceID)
@@ -107,6 +145,11 @@ func (s *Store) SwitchWorkspace(ctx context.Context, in CommandInput, workspaceI
 		}
 		if err != nil {
 			return "", nil, err
+		}
+		if exec, err := lineExecutor(ctx, tx, in.BindingID); err != nil {
+			return "", nil, err
+		} else if ws.executor != exec {
+			return ResultRejected, ErrNotFound, nil
 		}
 		if ws.removed {
 			return ResultRejected, ErrWorkspaceRemoved, nil
@@ -149,9 +192,10 @@ func (s *Store) command(ctx context.Context, dedupKey string, fn func(tx *sql.Tx
 	return out, outcome
 }
 
-// RemoveWorkspace marks the workspace removed; the folder is not touched.
-// Its tasks can no longer continue. Chats whose current
-// workspace it was move to the first remaining workspace with the "next
+// RemoveWorkspace marks the workspace removed; its folders are not
+// touched. Its tasks can no longer continue. Chats whose current
+// workspace it was move to the first remaining workspace of the same
+// executor with the "next
 // message opens a new task" flag set, and marked so that the next
 // message's reply says the workspace changed (Intake.WorkspaceMoved).
 func (s *Store) RemoveWorkspace(ctx context.Context, workspaceID int64) error {
@@ -161,8 +205,8 @@ func (s *Store) RemoveWorkspace(ctx context.Context, workspaceID int64) error {
 		if err := notFoundIfNone(res, err); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=(SELECT MIN(id) FROM workspace WHERE removed_at IS NULL),
-			new_task_next=1, workspace_moved=1, updated_at=? WHERE current_workspace_id=?`, now, workspaceID)
+		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_workspace_id=`+firstWorkspaceOf("(SELECT executor FROM workspace WHERE id=?)")+`,
+			new_task_next=1, workspace_moved=1, updated_at=? WHERE current_workspace_id=?`, workspaceID, now, workspaceID)
 		return err
 	})
 }

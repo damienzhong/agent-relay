@@ -24,8 +24,8 @@ type listed struct {
 	updated   time.Time
 }
 
-// List implements scheduler.Sessions: the latest sessions of the added
-// workspaces, of the chat's executor (Kiro: Kiro's own records; Codex:
+// List implements scheduler.Sessions: the latest sessions in the folders
+// of the workspaces of the chat's executor (Kiro: Kiro's own records; Codex:
 // app-server's thread/list), numbered in the chat's /list cache.
 func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error) {
 	exec, err := s.lineExecutor(ctx, chat.BindingID)
@@ -35,7 +35,7 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error)
 	if exec == "" {
 		return textNoLine, nil
 	}
-	live, err := s.store.Workspaces(ctx)
+	live, err := s.store.Workspaces(ctx, exec)
 	if err != nil {
 		return "", err
 	}
@@ -104,8 +104,8 @@ func sameDay(a, b time.Time) bool {
 	return ay == by && am == bm && ad == bd
 }
 
-// kiroList reads the owner's Kiro sessions whose workspacePaths contain an
-// added workspace's real path, newest first (messages.jsonl's time, else
+// kiroList reads the owner's Kiro sessions whose workspacePaths contain
+// the real path of a folder of a Kiro workspace, newest first (messages.jsonl's time, else
 // session.json's).
 func (s *Service) kiroList(live []task.WorkspaceInfo) ([]listed, error) {
 	all, err := s.owner.All()
@@ -126,12 +126,15 @@ func (s *Service) kiroList(live []task.WorkspaceInfo) ([]listed, error) {
 	return out, nil
 }
 
-// codexList asks app-server for the threads of the added workspaces. The
-// title is the thread's name, else the start of its preview.
+// codexList asks app-server for the threads in the folders of the Codex
+// workspaces. The title is the thread's name, else the start of its
+// preview.
 func (s *Service) codexList(ctx context.Context, live []task.WorkspaceInfo) ([]listed, error) {
 	cwds := make([]string, 0, len(live))
 	for _, w := range live {
-		cwds = append(cwds, w.RealPath)
+		for _, f := range w.Folders {
+			cwds = append(cwds, f.RealPath)
+		}
 	}
 	threads, err := s.cfg.Codex.List(ctx, cwds)
 	if err != nil {

@@ -17,6 +17,14 @@ func (s *Store) LineOf(ctx context.Context, bindingID int64) (int64, error) {
 	return id, err
 }
 
+// LineExecutor returns the executor of the binding's line, "" when it has
+// none.
+func (s *Store) LineExecutor(ctx context.Context, bindingID int64) (Executor, error) {
+	var exec sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT `+lineExecutorOf("?"), bindingID).Scan(&exec)
+	return Executor(exec.String), err
+}
+
 // Configs are the binding identity versions and executor config versions
 // in effect, read before Recover so its validity callback needs no query.
 type Configs struct {

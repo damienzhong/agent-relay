@@ -2,13 +2,13 @@ package larksetup
 
 import (
 	"context"
-	"database/sql"
 
 	"agentrelay/internal/card"
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/lark"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
+	"agentrelay/internal/task"
 )
 
 // Candidate is the sender of the one-time code waiting for 「是我」: the
@@ -33,20 +33,9 @@ func (p *Provider) Bound(ctx context.Context, bindingID int64) error {
 	}
 	p.cand, p.tried = nil, nil
 	p.mu.Unlock()
-	name, kind := firstWorkspace(ctx, p.cfg.DB)
+	name, kind := task.WelcomeWorkspace(ctx, p.cfg.DB, bindingID)
 	p.cards.Text(scheduler.Chat{BindingID: b.ID, Channel: lark.ID, ChatID: b.ChatID}, "", card.Welcome(lark.ID, name, kind))
 	return nil
-}
-
-// firstWorkspace is the name and kind of the first workspace still added,
-// for the welcome text; empty when there is none yet (the binding comes
-// before the workspace in the wizard).
-func firstWorkspace(ctx context.Context, db *sql.DB) (name, kind string) {
-	err := db.QueryRowContext(ctx, `SELECT name, kind FROM workspace WHERE removed_at IS NULL ORDER BY id LIMIT 1`).Scan(&name, &kind)
-	if err != nil {
-		return "", ""
-	}
-	return name, kind
 }
 
 // Reject voids the candidate and its code (「不是我」); a new code is

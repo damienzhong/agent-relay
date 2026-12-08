@@ -51,8 +51,8 @@ func TestHooksWriteThenRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []HookPlan{
-		{WorkspaceID: 1, Workspace: "notes", Folder: f.notes, File: filepath.Join(f.notes, HookFile), Exclude: exclude, State: HookNew},
-		{WorkspaceID: 2, Workspace: "draft", Folder: f.draft, File: filepath.Join(f.draft, HookFile), State: HookNew},
+		{FolderID: 1, WorkspaceID: 1, Workspace: "notes", Folder: f.notes, File: filepath.Join(f.notes, HookFile), Exclude: exclude, State: HookNew},
+		{FolderID: 2, WorkspaceID: 2, Workspace: "draft", Folder: f.draft, File: filepath.Join(f.draft, HookFile), State: HookNew},
 	}
 	if !reflect.DeepEqual(plans, want) {
 		t.Fatalf("plan %+v", plans)
@@ -68,7 +68,7 @@ func TestHooksWriteThenRemove(t *testing.T) {
 	if b, _ := os.ReadFile(exclude); string(b) != original+HookFile+"\n" {
 		t.Fatalf("exclude after writing: %q", b)
 	}
-	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE ide_hook_written=1`); n != 2 {
+	if n := f.count(`SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`); n != 2 {
 		t.Fatalf("%d workspaces marked", n)
 	}
 	// Writing again (the app moved) changes nothing but the command.
@@ -96,7 +96,7 @@ func TestHooksWriteThenRemove(t *testing.T) {
 	if string(b) != original || fi.Mode().Perm() != 0o640 {
 		t.Fatalf("exclude after removing: %q %v", b, fi.Mode())
 	}
-	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE ide_hook_written=1`); n != 0 {
+	if n := f.count(`SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`); n != 0 {
 		t.Fatalf("%d workspaces still marked", n)
 	}
 
@@ -116,7 +116,7 @@ func TestHooksWriteThenRemove(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(f.draft, HookFile)); string(b) != mine {
 		t.Fatalf("the owner's file became %q", b)
 	}
-	if n := f.count(`SELECT COUNT(*) FROM workspace WHERE ide_hook_written=1`); n != 0 {
+	if n := f.count(`SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`); n != 0 {
 		t.Fatalf("%d workspaces marked after a conflict", n)
 	}
 }

@@ -161,7 +161,7 @@ func (s *Service) doneSummary(ctx context.Context, f Flow) map[string]any {
 	if l, _ := s.effectiveFor(ctx, f.Channel); l != nil {
 		out["line"] = s.lineView(ctx, *l)
 	}
-	ws, _ := s.Workspaces(ctx)
+	ws, _ := s.Workspaces(ctx, f.Executor)
 	out["workspaces"] = ws
 	return out
 }

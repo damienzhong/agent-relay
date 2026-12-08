@@ -40,11 +40,12 @@ func (h *fakeHooks) Remove(_ context.Context, ids ...int64) error {
 // lists the files; turning the push on without the confirmation writes
 // nothing and leaves it off; with it, every listed folder except a
 // conflicting one is written and the push is on; 关闭 removes the files;
-// removing a workspace removes its file.
+// removing a workspace removes the files of its folders, removing a
+// folder its file.
 func TestIDEPushWritesHookFilesOnlyAfterConfirmation(t *testing.T) {
 	hooks := &fakeHooks{plan: []HookFile{
-		{WorkspaceID: 1, Workspace: "repo", File: "/w/repo/.kiro/hooks/agentrelay-ide-done.json", Exclude: "/w/repo/.git/info/exclude", State: HookNew},
-		{WorkspaceID: 2, Workspace: "notes", File: "/w/notes/.kiro/hooks/agentrelay-ide-done.json", State: HookConflict},
+		{FolderID: 1, Workspace: "repo", File: "/w/repo/.kiro/hooks/agentrelay-ide-done.json", Exclude: "/w/repo/.git/info/exclude", State: HookNew},
+		{FolderID: 2, Workspace: "notes", File: "/w/notes/.kiro/hooks/agentrelay-ide-done.json", State: HookConflict},
 	}}
 	f := newFixture(t, func(f *fixture) { f.cfg.Hooks = hooks })
 	ctx := context.Background()
@@ -72,14 +73,26 @@ func TestIDEPushWritesHookFilesOnlyAfterConfirmation(t *testing.T) {
 	if f.svc.Settings().IDEPush || len(hooks.removed) != 1 || len(hooks.removed[0]) != 0 {
 		t.Fatalf("push %v, removed %v, want off and every file removed", f.svc.Settings().IDEPush, hooks.removed)
 	}
-	if _, err := f.db.Exec(`INSERT INTO workspace (id, name, real_path, detected_kind, kind, copy_root, added_at)
-		VALUES (7, 'gone', '/w/gone', 'plain', 'plain', '/w', 0)`); err != nil {
+	for _, q := range []string{
+		`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (7, 'kiro', 'gone', '', 'plain', 'plain', '', 0)`,
+		`INSERT INTO workspace_root (id, workspace_id, ordinal, real_path, kind, added_at)
+			VALUES (70, 7, 0, '/w/gone', 'plain', 0), (71, 7, 1, '/w/gone2', 'plain', 0), (72, 7, 2, '/w/gone3', 'plain', 0)`,
+	} {
+		if _, err := f.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.svc.RemoveFolder(ctx, 7, 72); err != nil {
 		t.Fatal(err)
+	}
+	if len(hooks.removed) != 2 || len(hooks.removed[1]) != 1 || hooks.removed[1][0] != 72 {
+		t.Fatalf("removed %v after removing folder 72", hooks.removed)
 	}
 	if err := f.svc.RemoveWorkspace(ctx, 7); err != nil {
 		t.Fatal(err)
 	}
-	if len(hooks.removed) != 2 || len(hooks.removed[1]) != 1 || hooks.removed[1][0] != 7 {
+	if len(hooks.removed) != 3 || len(hooks.removed[2]) != 3 || hooks.removed[2][0] != 70 {
 		t.Fatalf("removed %v after removing workspace 7", hooks.removed)
 	}
 }

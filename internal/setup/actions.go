@@ -175,7 +175,7 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 	case stepPick:
 		switch a.Value {
 		case "pick":
-			return s.pickFolder()
+			return s.pickFolder(s.flow().Executor, 0)
 		case "add":
 			return s.addPending(ctx, a.Args["name"], a.Args["branch"])
 		case "cancel":
@@ -404,7 +404,7 @@ func (s *Service) writeHooks(ctx context.Context, confirmed bool) error {
 	var ids []int64
 	for _, p := range plans {
 		if p.State != HookConflict {
-			ids = append(ids, p.WorkspaceID)
+			ids = append(ids, p.FolderID)
 		}
 	}
 	if len(ids) == 0 {
@@ -423,8 +423,8 @@ func (s *Service) writeHooks(ctx context.Context, confirmed bool) error {
 func (s *Service) workspaceAction(ctx context.Context, args map[string]string) error {
 	id, _ := strconv.ParseInt(args["id"], 10, 64)
 	switch args["op"] {
-	case "pick":
-		return s.pickFolder()
+	case "pick": // a new workspace of args executor, or (id) one more folder of a Kiro workspace
+		return s.pickFolder(args["executor"], id)
 	case "add":
 		return s.addPending(ctx, args["name"], args["branch"])
 	case "cancel":
@@ -434,6 +434,9 @@ func (s *Service) workspaceAction(ctx context.Context, args map[string]string) e
 		return s.RenameWorkspace(ctx, id, args["name"])
 	case "remove":
 		return s.RemoveWorkspace(ctx, id)
+	case "remove_folder":
+		folder, _ := strconv.ParseInt(args["folder"], 10, 64)
+		return s.RemoveFolder(ctx, id, folder)
 	}
 	return ErrWorkspace{"不认识的操作"}
 }

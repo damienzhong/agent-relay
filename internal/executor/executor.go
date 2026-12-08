@@ -48,6 +48,10 @@ type Request struct {
 	// (design「工作区」).
 	Workspace string
 	Kind      WorkspaceKind
+	// MoreFolders are the real paths of the workspace's other folders (a
+	// Kiro workspace with several folders): the AI changes them like
+	// Workspace, by absolute path. Codex workspaces have none.
+	MoreFolders []string
 	// Inbox is the task's inbox directory inbox/<n>/. The AI may read it
 	// but never write it.
 	Inbox string

@@ -114,7 +114,7 @@ type hookFiles struct{ h idesessions.Hooks }
 func hookViews(ps []idesessions.HookPlan) []setup.HookFile {
 	out := make([]setup.HookFile, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, setup.HookFile{WorkspaceID: p.WorkspaceID, Workspace: p.Workspace, File: p.File, Exclude: p.Exclude, State: p.State})
+		out = append(out, setup.HookFile{FolderID: p.FolderID, Workspace: p.Workspace, File: p.File, Exclude: p.Exclude, State: p.State})
 	}
 	return out
 }

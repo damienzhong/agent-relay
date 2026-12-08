@@ -119,7 +119,7 @@ func TestTwoChatsSwitchWorkspaceIndependently(t *testing.T) {
 	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, wsGit2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: dingCodex}, wsPlain); err != nil {
+	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: dingCodex}, cwsPlain); err != nil {
 		t.Fatal(err)
 	}
 	lark := e.submit(t, MessageInput{BindingID: larkKiro, Prompt: "p"})
@@ -127,7 +127,7 @@ func TestTwoChatsSwitchWorkspaceIndependently(t *testing.T) {
 	if !lark.NewTask || lark.WorkspaceID != wsGit2 {
 		t.Fatalf("lark %+v", lark)
 	}
-	if !ding.NewTask || ding.WorkspaceID != wsPlain {
+	if !ding.NewTask || ding.WorkspaceID != cwsPlain {
 		t.Fatalf("dingtalk %+v", ding)
 	}
 	if n := e.count(t, `SELECT workspace_id FROM task WHERE id=?`, oldLark.TaskID); int64(n) != wsGit {
@@ -148,10 +148,13 @@ func TestTwoChatsSwitchWorkspaceIndependently(t *testing.T) {
 	if _, err := e.s.SwitchWorkspace(e.ctx, CommandInput{DedupKey: newKey(), BindingID: larkKiro}, 99); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("switch to unknown: %v", err)
 	}
-	// The DingTalk chat was on the removed workspace: it moves to the first
-	// remaining one and opens a new task with the next message.
+	// The DingTalk chat's workspace is removed: it moves to the first
+	// remaining one of Codex and opens a new task with the next message.
+	if err := e.s.RemoveWorkspace(e.ctx, cwsPlain); err != nil {
+		t.Fatal(err)
+	}
 	row := e.str(t, `SELECT current_workspace_id || '/' || new_task_next FROM chat_state WHERE binding_id=?`, dingCodex)
-	if row != "1/1" {
+	if row != "4/1" {
 		t.Fatalf("dingtalk chat after removal: %s", row)
 	}
 }

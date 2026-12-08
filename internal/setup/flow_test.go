@@ -186,7 +186,9 @@ func TestSwitchExecutorReusesVerifiedBinding(t *testing.T) {
 }
 
 // Messages that arrive while the switch is being verified go to the line
-// in effect; once switched, new tasks use the new executor.
+// in effect; once switched, new tasks use the new executor, in its first
+// workspace (R2.6: the chat's current workspace moves there and the next
+// message opens a new task).
 func TestMessagesBeforeSwitchUseEffectiveLine(t *testing.T) {
 	f := newFixture(t)
 	f.walkToWorkspace()
@@ -194,6 +196,17 @@ func TestMessagesBeforeSwitchUseEffectiveLine(t *testing.T) {
 	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
 	lines, _ := f.svc.Lines(context.Background())
 	b := lines[0].BindingID
+	if v := f.settled(); len(v.Configured.Lines) != 1 || v.Configured.Lines[0].NoWorkspace {
+		t.Fatalf("the Kiro line has a workspace: %+v", v.Configured.Lines)
+	}
+	f.gui.set(func(g *fakeGUI) { g.folder = f.plainFolder("codex-notes") })
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick", "executor": Codex}})
+	f.settled()
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "add", "name": "codex-notes"}})
+	cws, _ := f.svc.Workspaces(context.Background(), Codex)
+	if len(cws) != 1 {
+		t.Fatalf("codex workspaces %+v", cws)
+	}
 	f.login(Codex, true)
 	f.do(ActionRequest{Action: "line", Args: map[string]string{"op": "detect"}})
 	hold := make(chan struct{})
@@ -216,12 +229,15 @@ func TestMessagesBeforeSwitchUseEffectiveLine(t *testing.T) {
 	}
 	close(hold)
 	f.wait()
-	second, err := f.tasks.Submit(ctx, task.MessageInput{DedupKey: "m2", BindingID: b, Prompt: "synthetic task two", ForceNew: true})
+	if got := f.count(`SELECT COUNT(*) FROM chat_state WHERE binding_id=? AND current_workspace_id=? AND new_task_next=1`, b, cws[0].ID); got != 1 {
+		t.Fatal("the chat did not move to the Codex workspace with a new task next")
+	}
+	second, err := f.tasks.Submit(ctx, task.MessageInput{DedupKey: "m2", BindingID: b, Prompt: "synthetic task two"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.taskExecutor(second.TaskID); got != Codex {
-		t.Fatalf("task after the switch ran on %s, want codex", got)
+	if got := f.taskExecutor(second.TaskID); got != Codex || !second.NewTask || second.WorkspaceID != cws[0].ID {
+		t.Fatalf("task after the switch ran on %s in %d (new %v), want codex in %d", got, second.WorkspaceID, second.NewTask, cws[0].ID)
 	}
 	if got := f.taskExecutor(first.TaskID); got != Kiro {
 		t.Fatalf("the old task moved to %s", got)

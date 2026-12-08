@@ -27,6 +27,7 @@
 你添加的文件夹：
 1. 工作资料（普通文件夹） ← 现在用的
 2. repo（git 仓库）
+3. app（api：git 仓库、web：普通文件夹）
 发「/ws 编号」换一个，下一条消息在那里开新的事。
 
 ## workspace_switched

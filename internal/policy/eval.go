@@ -11,6 +11,11 @@ type eval struct {
 
 	proxy         *Decision // the push or PR an Ask result is performed as
 	proxyExplicit bool      // proxy.Remote was written in the command
+
+	// fold is the folder of the task's workspace the git command or gh
+	// being graded runs in (Policy.folderAt): its kind and default branch
+	// decide the git rules.
+	fold Folder
 }
 
 func (p *Policy) newEval(cwd string) *eval {
@@ -23,6 +28,7 @@ func (p *Policy) newEval(cwd string) *eval {
 			e.cwd = filepath.Clean(abs)
 		}
 	}
+	e.fold = p.folderAt(e.cwd)
 	return e
 }
 
@@ -41,7 +47,8 @@ func (e *eval) hit(l Level, rule, target string) {
 func (e *eval) proxyHit(kind ProxyKind, remote string, explicit bool, target string) {
 	switch {
 	case e.proxy == nil:
-		e.proxy = &Decision{Level: Ask, Rule: RulePush, Target: target, Proxy: true, ProxyKind: kind, Remote: remote}
+		e.proxy = &Decision{Level: Ask, Rule: RulePush, Target: target, Proxy: true, ProxyKind: kind, Remote: remote,
+			Folder: e.fold.Path}
 		e.proxyExplicit = explicit
 	default:
 		if kind == ProxyPR && e.proxy.ProxyKind != ProxyPR {

@@ -225,7 +225,7 @@ func TestNewWorkspaceKindNeedsNoNewRealRun(t *testing.T) {
 	repo := filepath.Join(f.root, "repo")
 	gitInit(t, repo, "main")
 	f.gui.set(func(g *fakeGUI) { g.folder = repo })
-	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick", "executor": Kiro}})
 	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "add", "name": "repo"}})
 	v := f.settled()
 	if len(v.Configured.Workspaces) != 2 || len(v.Configured.Missing) != 0 {
@@ -295,7 +295,7 @@ func TestConfiguredFolderFailureSaysWhy(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o700) })
 	f.gui.set(func(g *fakeGUI) { g.folder = locked })
-	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick"}})
+	f.do(ActionRequest{Action: "workspace", Args: map[string]string{"op": "pick", "executor": Kiro}})
 	v := f.settled()
 	if v.Mode != "configured" || v.Configured.Folder == nil {
 		t.Fatalf("no pending folder: %+v", v.Configured)

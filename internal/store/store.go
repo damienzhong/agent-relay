@@ -48,11 +48,19 @@ func Open(path string) (*sql.DB, error) {
 // each in its own transaction together with the version bump. Running it
 // again is a no-op.
 func Migrate(ctx context.Context, db *sql.DB) error {
+	return migrate(ctx, db, 0)
+}
+
+// migrate applies the migrations up to version upTo (0: all of them).
+func migrate(ctx context.Context, db *sql.DB, upTo int) error {
 	names, err := fs.Glob(migrationFS, "migrations/*.sql")
 	if err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
 	sort.Strings(names)
+	if upTo > 0 && upTo < len(names) {
+		names = names[:upTo]
+	}
 	for i, name := range names {
 		version := i + 1
 		body, err := migrationFS.ReadFile(name)

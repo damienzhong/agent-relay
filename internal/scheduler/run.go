@@ -146,7 +146,7 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	prompt, images := s.prompt(ctx, rs)
 	req := executor.Request{
 		Task: info.Task.Number, Run: rs.id, Workspace: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
-		Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: prompt, Images: images,
+		MoreFolders: moreFolders(info.Workspace), Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: prompt, Images: images,
 		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
 			Lang: s.cfg.Lang, DataDir: s.cfg.AppData},
 		Model: info.Model, Effort: info.Effort,

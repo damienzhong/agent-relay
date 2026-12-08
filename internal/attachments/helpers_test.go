@@ -114,8 +114,10 @@ func newTenv(t *testing.T) *tenv {
 	for _, q := range []string{
 		`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 			VALUES (1, 'lark', 'synthetic', 'app-a', 'kc-a', 'owner-a', 'chat-a', 0)`,
-		`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, added_at)
-			VALUES (1, 'repo', '/synthetic/repo', 'git', 'git', 'main', '/synthetic/app', 0)`,
+		`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, 'codex', 'repo', '', 'plain', 'plain', '', 0)`,
+		`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+			VALUES (1, 0, '/synthetic/repo', 'git', 'main', 0)`,
 		`INSERT INTO task (id, number, channel, binding_id, binding_version, executor, executor_config_version, workspace_id, source,
 			branch, last_activity_at, created_at) VALUES (1, 4, 'lark', 1, 1, 'codex', 1, 1, 'message', 'ar/4/task', 0, 0)`,
 		`INSERT INTO round (id, task_id, kind, prompt, state, created_at) VALUES (9, 1, 'initial', 'p', 'accepted', 0)`,

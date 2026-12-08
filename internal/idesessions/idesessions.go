@@ -139,11 +139,12 @@ func (s *Service) importDir() string { return filepath.Join(s.cfg.AppData, "ide-
 // stagingRoot holds Kiro session copies until their task has a number.
 func (s *Service) stagingRoot() string { return filepath.Join(s.importDir(), "staging") }
 
-// liveWorkspace returns the added workspace whose real path is one of
-// paths, trying them in order (design: the first one that matches).
-func (s *Service) liveWorkspace(ctx context.Context, paths []string) (task.WorkspaceInfo, bool, error) {
-	live, err := s.store.Workspaces(ctx)
-	if err != nil {
+// liveWorkspace returns the workspace of exec with a folder whose real
+// path is one of paths, trying them in order (design: the first one that
+// matches).
+func (s *Service) liveWorkspace(ctx context.Context, exec task.Executor, paths []string) (task.WorkspaceInfo, bool, error) {
+	live, err := s.store.Workspaces(ctx, exec)
+	if err != nil || exec == "" {
 		return task.WorkspaceInfo{}, false, err
 	}
 	w, ok := matchWorkspace(live, paths)
@@ -151,8 +152,8 @@ func (s *Service) liveWorkspace(ctx context.Context, paths []string) (task.Works
 }
 
 // matchWorkspace compares the paths of a session record, in order, with
-// the workspaces' real paths: equal as recorded, or once the record's
-// symbolic links are resolved.
+// the real paths of the workspaces' folders: equal as recorded, or once
+// the record's symbolic links are resolved.
 func matchWorkspace(live []task.WorkspaceInfo, paths []string) (task.WorkspaceInfo, bool) {
 	for _, p := range paths {
 		cands := []string{p}
@@ -160,9 +161,11 @@ func matchWorkspace(live []task.WorkspaceInfo, paths []string) (task.WorkspaceIn
 			cands = append(cands, r)
 		}
 		for _, w := range live {
-			for _, c := range cands {
-				if c == w.RealPath {
-					return w, true
+			for _, f := range w.Folders {
+				for _, c := range cands {
+					if c == f.RealPath {
+						return w, true
+					}
 				}
 			}
 		}
@@ -203,15 +206,16 @@ type cacheItem struct {
 }
 
 // saveCache replaces the chat's /list cache, creating its chat_state row
-// the way internal/task does (current workspace: the first live one).
+// without a current workspace (internal/task fills in the first one of the
+// line's executor when the chat is next used).
 func (s *Service) saveCache(ctx context.Context, bindingID int64, c listCache) error {
 	b, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
 	now := s.now().UnixMilli()
-	_, err = s.db.ExecContext(ctx, `INSERT INTO chat_state (binding_id, current_workspace_id, list_cache, list_cached_at, updated_at)
-		VALUES (?, (SELECT MIN(id) FROM workspace WHERE removed_at IS NULL), ?, ?, ?)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO chat_state (binding_id, list_cache, list_cached_at, updated_at)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT(binding_id) DO UPDATE SET list_cache=excluded.list_cache, list_cached_at=excluded.list_cached_at,
 		updated_at=excluded.updated_at`, bindingID, string(b), now, now)
 	return err

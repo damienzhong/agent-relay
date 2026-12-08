@@ -135,7 +135,7 @@ func (s *Scheduler) sendFiles(ctx context.Context, t task.TaskInfo, chat Chat, r
 		return reply, nil
 	}
 	res, err := s.cfg.Attachments.Send(ctx, attachments.SendJob{Channel: chat.Channel, ChatID: chat.ChatID, TaskID: t.ID,
-		Number: t.Number, RoundID: roundID, Workspace: w.RealPath, Inbox: s.inboxDir(t.Number),
+		Number: t.Number, RoundID: roundID, Workspace: w.RealPath, MoreFolders: moreFolders(w), Inbox: s.inboxDir(t.Number),
 		ReplyTo: replyTo, Reply: reply})
 	if err != nil {
 		s.logf("scheduler: files of #%d: %v", t.Number, err)
@@ -206,7 +206,7 @@ func (s *Scheduler) roundFiles(ctx context.Context, t task.TaskInfo, r task.Roun
 		s.logf("scheduler: workspace of #%d: %v", t.Number, err)
 		return files, nil
 	}
-	branch, err := s.currentBranch(ctx, w)
+	branch, err := s.currentBranch(ctx, w, w.Folder(w.RealPath)) // the card's branch line: the primary folder
 	if err != nil {
 		s.logf("scheduler: branch of #%d: %v", t.Number, err)
 	}

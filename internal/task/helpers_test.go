@@ -39,14 +39,17 @@ type env struct {
 }
 
 // Synthetic fixture: two bound chats, binding 1 (Lark, line 1 on Kiro) and
-// binding 2 (DingTalk, line 2 on Codex); workspace 1 is git, 2 is plain,
-// 3 is another git repo. Both executors passed both kinds.
+// binding 2 (DingTalk, line 2 on Codex). Kiro's workspace 1 is git, 2 is
+// plain, 3 is another git repo; Codex's workspace 4 is the same git folder
+// as 1 and 5 the same plain folder as 2. Both executors passed both kinds.
 const (
 	larkKiro    int64 = 1
 	dingCodex   int64 = 2
 	wsGit       int64 = 1
 	wsPlain     int64 = 2
 	wsGit2      int64 = 3
+	cwsGit      int64 = 4
+	cwsPlain    int64 = 5
 	lineKiro    int64 = 1
 	lineCodex   int64 = 2
 	profileKiro int64 = 1
@@ -65,10 +68,14 @@ func newEnv(t *testing.T) *env {
 		`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at)
 			VALUES (1, 'lark', 'larksuite', 'cli_test', 'kc-lark', 'ou_test', 'oc_test', 0),
 			       (2, 'dingtalk', 'dingtalk', 'ding_test', 'kc-ding', 'staff_test', 'cid_test', 0)`,
-		`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, added_at)
-			VALUES (1, 'repo', '/synthetic/repo', 'git', 'git', 'main', '/synthetic/data', 0),
-			       (2, 'notes', '/synthetic/notes', 'plain', 'plain', NULL, '/synthetic/data', 0),
-			       (3, 'repo2', '/synthetic/repo2', 'git', 'git', 'master', '/synthetic/data', 0)`,
+		`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, 'kiro', 'repo', '', 'plain', 'plain', '', 0), (2, 'kiro', 'notes', '', 'plain', 'plain', '', 0),
+			       (3, 'kiro', 'repo2', '', 'plain', 'plain', '', 0), (4, 'codex', 'repo', '', 'plain', 'plain', '', 0),
+			       (5, 'codex', 'notes', '', 'plain', 'plain', '', 0)`,
+		`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+			VALUES (1, 0, '/synthetic/repo', 'git', 'main', 0), (2, 0, '/synthetic/notes', 'plain', NULL, 0),
+			       (3, 0, '/synthetic/repo2', 'git', 'master', 0), (4, 0, '/synthetic/repo', 'git', 'main', 0),
+			       (5, 0, '/synthetic/notes', 'plain', NULL, 0)`,
 		`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, login_state, git_run_check, plain_run_check, updated_at)
 			VALUES (1, 'kiro', '/synthetic/kiro-cli', '3.8.2', '/synthetic/kiro-home', 'passed', 'passed', 'passed', 0),
 			       (2, 'codex', '/synthetic/codex', '0.174.0', '/synthetic/codex-home', 'passed', 'passed', 'passed', 0)`,

@@ -15,7 +15,8 @@ import (
 
 // The IDE push hook (design「IDE 完成推送」). P38 is not tested yet (does
 // Kiro IDE load ~/.kiro/hooks/?), so the hook takes design's fallback: one
-// file in every added workspace, written only after the setup page has
+// file in every folder of every Kiro workspace (only Kiro IDE runs it),
+// written only after the setup page has
 // listed the files and the owner agreed. Git repositories exclude it
 // locally; the Kiro executor's workspace check skips it (kiro.IDEHookFile).
 const (
@@ -69,9 +70,12 @@ const (
 	HookConflict = "conflict" // another file or link has that name: left alone, nothing written
 )
 
-// HookPlan is one workspace in what the setup page shows before writing
+// HookPlan is one folder in what the setup page shows before writing
 // (R9.3: which folder gets which file).
 type HookPlan struct {
+	// FolderID is the workspace_root row; 0 for the folder of a workspace
+	// from before migration 0004, whose hook can only be removed.
+	FolderID    int64
 	WorkspaceID int64
 	Workspace   string // its name
 	Folder      string // its real path
@@ -82,10 +86,11 @@ type HookPlan struct {
 	State   string // HookNew, HookOurs or HookConflict
 }
 
-// Hooks writes and removes the hook files. It is for the setup page (task
-// 15): Plan before 开启 to list the files, Write after the owner agreed
-// (also for a workspace added while the push is on, and again when the
-// app moved), Remove on 关闭 and when a workspace is removed.
+// Hooks writes and removes the hook files, by folder (workspace_root ID).
+// It is for the setup page (task 15): Plan before 开启 to list the files,
+// Write after the owner agreed (also for a folder added while the push is
+// on, and again when the app moved), Remove on 关闭 and when a workspace
+// or a folder is removed.
 type Hooks struct {
 	DB *sql.DB
 	// Executable is agentrelay at the app's actual location (app.Deps).
@@ -93,19 +98,23 @@ type Hooks struct {
 }
 
 type hookWorkspace struct {
-	id     int64
-	name   string
-	folder string
+	folderID int64
+	id       int64
+	name     string
+	folder   string
 }
 
-// workspaces returns the workspaces with the given IDs, or every live one
-// (all: also removed ones that still have the hook written).
+// workspaces returns the folders with the given IDs, or every folder of a
+// live Kiro workspace (written: also removed folders and workspaces that
+// still have the hook written, and the folders of workspaces from before
+// migration 0004 with it, whose mark is never cleared).
 func (h Hooks) workspaces(ctx context.Context, ids []int64, written bool) ([]hookWorkspace, error) {
-	query := `SELECT id, name, real_path FROM workspace WHERE removed_at IS NULL ORDER BY id`
-	if written {
-		query = `SELECT id, name, real_path FROM workspace WHERE removed_at IS NULL OR ide_hook_written=1 ORDER BY id`
-	}
-	rows, err := h.DB.QueryContext(ctx, query)
+	query := `SELECT r.id, w.id, w.name, r.real_path FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
+		WHERE w.executor = 'kiro' AND ((w.removed_at IS NULL AND r.removed_at IS NULL) OR (?1 AND r.ide_hook_written = 1))
+		UNION ALL SELECT 0, w.id, w.name, w.real_path FROM workspace w WHERE ?1 AND w.ide_hook_written = 1
+			AND NOT EXISTS (SELECT 1 FROM workspace_root r WHERE r.workspace_id = w.id)
+		ORDER BY 2, 1`
+	rows, err := h.DB.QueryContext(ctx, query, written)
 	if err != nil {
 		return nil, err
 	}
@@ -117,18 +126,18 @@ func (h Hooks) workspaces(ctx context.Context, ids []int64, written bool) ([]hoo
 	var out []hookWorkspace
 	for rows.Next() {
 		var w hookWorkspace
-		if err := rows.Scan(&w.id, &w.name, &w.folder); err != nil {
+		if err := rows.Scan(&w.folderID, &w.id, &w.name, &w.folder); err != nil {
 			return nil, err
 		}
-		if len(ids) == 0 || want[w.id] {
+		if len(ids) == 0 || (w.folderID != 0 && want[w.folderID]) {
 			out = append(out, w)
 		}
 	}
 	return out, rows.Err()
 }
 
-// Plan lists what Write would do for the given workspaces (none: every
-// added one).
+// Plan lists what Write would do for the given folders (none: every
+// folder of the Kiro workspaces).
 func (h Hooks) Plan(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	ws, err := h.workspaces(ctx, ids, false)
 	if err != nil {
@@ -142,7 +151,7 @@ func (h Hooks) Plan(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 }
 
 func plan(w hookWorkspace) HookPlan {
-	p := HookPlan{WorkspaceID: w.id, Workspace: w.name, Folder: w.folder, File: filepath.Join(w.folder, HookFile), State: HookNew}
+	p := HookPlan{FolderID: w.folderID, WorkspaceID: w.id, Workspace: w.name, Folder: w.folder, File: filepath.Join(w.folder, HookFile), State: HookNew}
 	if fi, err := os.Lstat(filepath.Join(w.folder, ".git")); err == nil && fi.IsDir() {
 		p.Exclude = filepath.Join(w.folder, ".git", "info", "exclude")
 	}
@@ -165,10 +174,11 @@ func plan(w hookWorkspace) HookPlan {
 	return p
 }
 
-// Write writes the hook file in the given workspaces (none: every added
-// one) and, in git repositories, adds HookFile to .git/info/exclude. A
-// workspace in conflict is skipped; the returned plans say what happened.
-// workspace.ide_hook_written is set before the file exists.
+// Write writes the hook file in the given folders (none: every folder of
+// the Kiro workspaces) and, in git repositories, adds HookFile to
+// .git/info/exclude. A folder in conflict is skipped; the returned plans
+// say what happened. workspace_root.ide_hook_written is set before the
+// file exists.
 func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	if !filepath.IsAbs(h.Executable) {
 		return nil, errors.New("idesessions: Hooks.Executable must be an absolute path")
@@ -185,7 +195,7 @@ func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 		if p.State == HookConflict {
 			continue
 		}
-		if _, err := h.DB.ExecContext(ctx, `UPDATE workspace SET ide_hook_written=1 WHERE id=?`, w.id); err != nil {
+		if _, err := h.DB.ExecContext(ctx, `UPDATE workspace_root SET ide_hook_written=1 WHERE id=?`, w.folderID); err != nil {
 			return out, err
 		}
 		if err := writeHook(p.File, HookContent(h.Executable)); err != nil {
@@ -204,12 +214,13 @@ func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 // Refresh rewrites AgentRelay's hook files that point to another location
 // of agentrelay (the app was moved).
 func (h Hooks) Refresh(ctx context.Context) error {
-	rows, err := h.DB.QueryContext(ctx, `SELECT id FROM workspace WHERE removed_at IS NULL AND ide_hook_written=1`)
+	rows, err := h.DB.QueryContext(ctx, `SELECT r.id FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
+		WHERE w.executor = 'kiro' AND w.removed_at IS NULL AND r.removed_at IS NULL AND r.ide_hook_written=1`)
 	if err != nil {
 		return err
 	}
 	ids, err := scanIDs(rows)
-	if err != nil || len(ids) == 0 { // no IDs would mean every workspace below
+	if err != nil || len(ids) == 0 { // no IDs would mean every folder below
 		return err
 	}
 	ws, err := h.workspaces(ctx, ids, false)
@@ -220,7 +231,7 @@ func (h Hooks) Refresh(ctx context.Context) error {
 	var stale []int64
 	for _, w := range ws {
 		if data, err := os.ReadFile(filepath.Join(w.folder, HookFile)); err != nil || !bytes.Equal(data, want) {
-			stale = append(stale, w.id)
+			stale = append(stale, w.folderID)
 		}
 	}
 	if len(stale) == 0 {
@@ -231,8 +242,8 @@ func (h Hooks) Refresh(ctx context.Context) error {
 }
 
 // Remove deletes AgentRelay's hook files and the exclude line it added in
-// the given workspaces (none: every workspace that has the hook, removed
-// ones too). Everything else in the folder and in .git/info/exclude stays
+// the given folders (none: every folder that has the hook, removed ones
+// too). Everything else in the folder and in .git/info/exclude stays
 // as it is; a hook file the owner changed is left alone.
 func (h Hooks) Remove(ctx context.Context, ids ...int64) error {
 	ws, err := h.workspaces(ctx, ids, true)
@@ -253,7 +264,10 @@ func (h Hooks) Remove(ctx context.Context, ids ...int64) error {
 				errs = append(errs, fmt.Errorf("%s: .git/info/exclude: %w", w.name, err))
 			}
 		}
-		if _, err := h.DB.ExecContext(ctx, `UPDATE workspace SET ide_hook_written=0 WHERE id=?`, w.id); err != nil {
+		if w.folderID == 0 {
+			continue // the old columns are not written: the next Remove looks again, and finds nothing to do
+		}
+		if _, err := h.DB.ExecContext(ctx, `UPDATE workspace_root SET ide_hook_written=0 WHERE id=?`, w.folderID); err != nil {
 			return err
 		}
 	}

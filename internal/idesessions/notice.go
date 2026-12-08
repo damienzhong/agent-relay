@@ -61,7 +61,7 @@ func (s *Service) Push(ctx context.Context, event []byte) error {
 	if err != nil {
 		return err
 	}
-	w, ok, err := s.liveWorkspace(ctx, ks.WorkspacePaths)
+	w, ok, err := s.liveWorkspace(ctx, task.Kiro, ks.WorkspacePaths) // the hook files are in Kiro workspaces
 	if err != nil {
 		return err
 	}

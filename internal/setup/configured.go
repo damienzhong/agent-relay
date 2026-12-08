@@ -18,8 +18,9 @@ type Configured struct {
 	Kiro       *ModelView  `json:"kiro,omitempty"`
 	NotifyChat int64       `json:"notify_chat"`
 	Features   Features    `json:"features"`
-	// Hooks are the IDE completion push's hook files, one per workspace:
-	// listed before 开启, and while it is on for workspaces still to write.
+	// Hooks are the IDE completion push's hook files, one per folder of a
+	// Kiro workspace: listed before 开启, and while it is on for folders
+	// still to write.
 	Hooks     []HookFile    `json:"hooks,omitempty"`
 	Missing   []MissingKind `json:"missing,omitempty"`
 	Channels  []ChannelOpt  `json:"add_channels,omitempty"`
@@ -37,6 +38,9 @@ type LineView struct {
 	RepairResult *Result    `json:"repair_result,omitempty"`
 	Repairing    bool       `json:"repairing,omitempty"`
 	Switch       *SwitchRun `json:"switch,omitempty"`
+	// NoWorkspace: the line's executor has no workspace, so the line takes
+	// no task (R2.4).
+	NoWorkspace bool `json:"no_workspace,omitempty"`
 }
 
 // SwitchRun is an executor switch in progress or failed.
@@ -119,6 +123,9 @@ func (s *Service) lineView(ctx context.Context, l Line) LineView {
 		}
 		v.Switch = sr
 	}
+	if ws, err := s.Workspaces(ctx, l.Executor); err == nil && len(ws) == 0 {
+		v.NoWorkspace = true
+	}
 	return v
 }
 
@@ -161,7 +168,7 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 		}
 	}
 	var err error
-	if c.Workspaces, err = s.Workspaces(ctx); err != nil {
+	if c.Workspaces, err = s.Workspaces(ctx, ""); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

@@ -9,7 +9,7 @@ import (
 var readVerbs = set("list ls view diff checks status download watch search browse checkout get show describe logs help version")
 
 // forge handles gh and glab.
-func (e *eval) forge(prog string, rest []arg, _ cmdCtx) {
+func (e *eval) forge(prog string, rest []arg, cx cmdCtx) {
 	p := parseArgs(rest, "-R --repo -H --hostname -X --method -f -F --field --raw-field --input -q --jq -t --template -b --body -B --base --head -T --title")
 	s1, ok := p.word(0)
 	if !ok {
@@ -53,7 +53,8 @@ func (e *eval) forge(prog string, rest []arg, _ cmdCtx) {
 	case "pr", "mr":
 		switch {
 		case s2 == "create" || s2 == "new":
-			if e.p.env.WorkspaceKind == WorkspacePlain {
+			e.fold = e.p.folderAt(cx.st.cwd)
+			if e.fold.Kind == WorkspacePlain {
 				e.hit(Deny, RulePushPlain, t)
 				return
 			}

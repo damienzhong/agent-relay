@@ -48,7 +48,8 @@ func TestCodeBindsTheOwner(t *testing.T) {
 	if c.Binding != want {
 		t.Fatalf("binding %+v\nwant %+v", c.Binding, want)
 	}
-	f.exec(`INSERT INTO workspace (name, real_path, detected_kind, kind, default_branch, copy_root, added_at) VALUES ('my-service', '/synthetic/ws', 'git', 'git', 'main', '/synthetic/copies', 0)`)
+	f.exec(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at) VALUES (1, 'kiro', 'my-service', '', 'plain', 'plain', '', 0)`)
+	f.exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at) VALUES (1, 0, '/synthetic/ws', 'git', 'main', 0)`)
 	f.bind()
 	f.waitFor("the welcome text", func() bool { return len(f.srv.Messages()) == 1 })
 	m := f.srv.Messages()[0]

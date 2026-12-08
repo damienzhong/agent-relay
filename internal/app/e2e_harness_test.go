@@ -233,9 +233,10 @@ func (b *backend) seed() {
 			[]any{kiroCLI, filepath.Join(b.root, "kiro-home"), codexCLI, filepath.Join(b.home, ".codex")}},
 		{`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, verify_state, line_state, updated_at)
 			VALUES (1, 1, ?, 1, 'verified', 'active', 0)`, []any{map[executor.ID]int{"kiro": 1, "codex": 2}[b.exec]}},
-		{`INSERT INTO workspace (id, name, real_path, detected_kind, kind, default_branch, copy_root, login_path, added_at)
-			VALUES (1, 'repo', ?, 'git', 'git', 'main', ?, ?, 0), (2, 'notes', ?, 'plain', 'plain', NULL, ?, ?, 1)`,
-			[]any{b.repo, b.dir, b.bin, b.notes, b.dir, b.bin}},
+		{`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (1, ?1, 'repo', '', 'plain', 'plain', '', 0), (2, ?1, 'notes', '', 'plain', 'plain', '', 1)`, []any{string(b.exec)}},
+		{`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, login_path, added_at)
+			VALUES (1, 0, ?1, 'git', 'main', ?3, 0), (2, 0, ?2, 'plain', NULL, ?3, 1)`, []any{b.repo, b.notes, b.bin}},
 	} {
 		if _, err := db.Exec(q.sql, q.args...); err != nil {
 			b.t.Fatalf("%s: %v", q.sql, err)
