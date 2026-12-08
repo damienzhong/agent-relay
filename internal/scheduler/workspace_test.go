@@ -64,8 +64,12 @@ func TestSameWorkspaceRunsAtOnce(t *testing.T) {
 					t.Errorf("#%d works in %s, want %s", l.req.Task, l.req.Workspace, f.repo)
 				}
 			}
+			// A run is running before its fake executor has written the file.
 			for _, name := range []string{"one.txt", "two.txt", "three.txt"} {
-				f.readIs(filepath.Join(f.repo, name), name+"\n")
+				f.eventually(name+" written", func() bool {
+					b, err := os.ReadFile(filepath.Join(f.repo, name))
+					return err == nil && string(b) == name+"\n"
+				})
 			}
 			close(release)
 			for _, l := range lives {
