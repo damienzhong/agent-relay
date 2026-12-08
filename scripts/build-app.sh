@@ -11,17 +11,21 @@
 #                                  (dingtalksetup.Assets is relative to
 #                                  Contents/Resources; drawn by
 #                                  scripts/make-assets.sh)
-# signed ad hoc. scripts/package.sh wraps it in the ZIP and, with a
+# signed. scripts/package.sh wraps it in the ZIP and, with a
 # Developer ID, signs it again and has it notarized.
+#
+# Signed with "AgentRelay Local" when scripts/make-dev-cert.sh made it, ad hoc
+# otherwise.
 #
 # --install then moves it to /Applications/AgentRelay.app and starts it. Every
 # copy shares the bundle identifier, and launchd starts the login item from
 # whichever copy Launch Services resolves, so the install stops the running
 # background (its running tasks end), replaces the installed copy, removes
 # dist/AgentRelay.app, drops every other AgentRelay.app from Launch Services
-# and opens the installed copy. A new ad hoc build still needs the login item
-# turned off and on again in System Settings before launchd starts it (seen
-# every time; the registration appears to pin the replaced build).
+# and opens the installed copy. An ad hoc build still needs the login item
+# turned off and on again in System Settings before launchd starts it (its
+# designated requirement is the build's cdhash); a build signed with
+# "AgentRelay Local" does once, after switching from ad hoc.
 set -euo pipefail
 install=
 case "${1:-}" in
@@ -56,10 +60,21 @@ plutil -lint "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/com.
 
 # Nested code first, then the bundle (which signs AgentRelayApp and seals
 # the rest).
-codesign --force --sign - --identifier com.agentrelay.agentrelay "$app/Contents/MacOS/agentrelay"
-codesign --force --sign - "$app"
+# The local identity of scripts/make-dev-cert.sh when this Mac has it:
+# its designated requirement survives rebuilds, so launchd keeps starting
+# the login item and the keychain keeps handing out the secrets. Otherwise
+# ad hoc (SIGN_IDENTITY=- forces it).
+identity=${SIGN_IDENTITY:-}
+if [ -z "$identity" ]; then
+	identity=-
+	if security find-identity -v -p codesigning | grep -qF '"AgentRelay Local"'; then
+		identity="AgentRelay Local"
+	fi
+fi
+codesign --force --sign "$identity" --identifier com.agentrelay.agentrelay "$app/Contents/MacOS/agentrelay"
+codesign --force --sign "$identity" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
-echo "built $app ($version)"
+echo "built $app ($version, signed: $identity)"
 if [ -z "$install" ]; then
 	exit 0
 fi

@@ -84,7 +84,8 @@ if [ -e "$zip" ]; then
 fi
 mkdir -p "$work"
 
-scripts/build-app.sh
+# Packages for other Macs: never the local identity of make-dev-cert.sh.
+SIGN_IDENTITY=- scripts/build-app.sh
 
 if [ -n "$identity" ]; then
 	# Nested code first, then the bundle, as in build-app.sh. No
@@ -151,7 +152,15 @@ if [ -n "$missing" ]; then
 fi
 echo "unpacked and checked: signature, the two executables, Info.plist, LaunchAgent plist, images, notes"
 
-rm -r "$work"
+# The ZIP is the result. A second AgentRelay.app on this Mac (same bundle
+# identifier as the installed one) can become the copy launchd starts the
+# login item from, so drop the built and unpacked apps from Launch Services
+# and from disk.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for p in "$app" "$stage/AgentRelay.app" "$unpacked/AgentRelay.app"; do
+	"$lsregister" -u "$PWD/$p" 2>/dev/null || true
+done
+rm -r "$work" "$app"
 if [ -n "$identity" ]; then
 	echo "公开分发包：${zip}（Developer ID 签名，已公证，票据已装订）"
 else
