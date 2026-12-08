@@ -97,3 +97,36 @@ func (p *Provider) onMenu(ctx context.Context, in lark.Inbound) bool {
 	}
 	return false
 }
+
+var _ setup.Reconfigurable = (*Provider)(nil)
+
+// Reconfigure is 「重新配置应用」: the existing-app path with no app yet, so
+// 「填写 App ID 和 Secret」 takes the line's app (a new secret) or another
+// app. The line keeps its connection (an effective line's app is connected
+// without Hold).
+func (p *Provider) Reconfigure(context.Context) error {
+	p.mu.Lock()
+	p.cancelScanLocked()
+	old := p.st.AppID
+	p.setApp(ModeExisting, "", "", "")
+	p.mu.Unlock()
+	if old != "" {
+		p.ch.Release(old)
+	}
+	return nil
+}
+
+// Entered reports whether credentials were accepted since Reconfigure,
+// and whether they are bindingApp's.
+func (p *Provider) Entered(bindingApp string) (entered, same bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.st.AppID != "", p.st.AppID != "" && p.st.AppID == bindingApp
+}
+
+// Connection is the app's long connection: online, or the reason it is
+// not (lark.ConnNoSecret and the other connection codes).
+func (p *Provider) Connection(app string) (bool, string) {
+	st := p.ch.Status(app)
+	return st.Online(), st.Code
+}

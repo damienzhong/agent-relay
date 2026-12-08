@@ -9,7 +9,7 @@ import (
 // 「连接聊天工具」, their check functions, the credential inputs, the
 // one-time-code binding and the verification in 「试一下」 (design「平台接入与
 // 验通」). Task 16 implements it for DingTalk and task 17 for Lark; the
-// setup service owns the page, the keychain writes, the binding row and the
+// setup service owns the page, the secret writes, the binding row and the
 // line states.
 //
 // Methods are called from HTTP handlers and the 30-second poller, possibly
@@ -52,6 +52,25 @@ type ChannelProvider interface {
 	// and on Lark the button callback arrived. Items still to come are
 	// Waiting.
 	VerifyStatus(ctx context.Context, bindingID int64) (Result, error)
+}
+
+// Reconfigurable is a provider that offers 「重新配置应用」 on a line (R3.5):
+// its credential step (the step whose form has a secret field) is done
+// again for the line's app, with the step's own checks.
+type Reconfigurable interface {
+	// Reconfigure makes the credential step take credentials again: the
+	// step shows empty and no app is being configured until the owner
+	// saves it (Lark switches to the existing-app path). A bound line keeps
+	// its connection meanwhile.
+	Reconfigure(ctx context.Context) error
+	// Entered reports whether the credential step accepted an app since
+	// Reconfigure (its secret is in the secret file), and whether it is
+	// the bound app bindingApp (binding.app_id).
+	Entered(bindingApp string) (entered, same bool)
+	// Connection reports a bound app's connection: online, or the
+	// channel's reason it is not (for example secret_missing,
+	// bad_credentials, refused).
+	Connection(appID string) (online bool, code string)
 }
 
 // Choice describes a channel on 「选聊天工具」.

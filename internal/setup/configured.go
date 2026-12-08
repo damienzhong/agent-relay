@@ -41,6 +41,17 @@ type LineView struct {
 	// NoWorkspace: the line's executor has no workspace, so the line takes
 	// no task (R2.4).
 	NoWorkspace bool `json:"no_workspace,omitempty"`
+	// CanReconfigure: the channel offers 「重新配置应用」 (R3.5).
+	CanReconfigure bool `json:"can_reconfigure,omitempty"`
+	// Offline is why the app's connection is not online, when the channel
+	// says (secret_missing, bad_credentials, refused, …).
+	Offline string `json:"offline,omitempty"`
+	// ReconfigureText: the secret is missing or the platform refuses the
+	// app, so the card shows 「重新配置应用」 at once, with this reason.
+	ReconfigureText string `json:"reconfigure_text,omitempty"`
+	// ReconfigureResult is the credential check of the last same-app
+	// 「重新配置应用」.
+	ReconfigureResult *Result `json:"reconfigure_result,omitempty"`
 }
 
 // SwitchRun is an executor switch in progress or failed.
@@ -125,6 +136,16 @@ func (s *Service) lineView(ctx context.Context, l Line) LineView {
 	}
 	if ws, err := s.Workspaces(ctx, l.Executor); err == nil && len(ws) == 0 {
 		v.NoWorkspace = true
+	}
+	if r, ok := s.chans[l.Channel].(Reconfigurable); ok {
+		v.CanReconfigure = true
+		if online, code := r.Connection(s.bindingApp(ctx, l.BindingID)); !online {
+			v.Offline = code
+			v.ReconfigureText = reconfigureText(l.Channel, code)
+		}
+		if res, ok := s.lastResult(reconfKey(l.ID)); ok {
+			v.ReconfigureResult = &res
+		}
 	}
 	return v
 }

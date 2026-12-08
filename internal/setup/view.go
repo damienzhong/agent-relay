@@ -71,12 +71,18 @@ func (s *Service) View(ctx context.Context) (View, error) {
 	if f.ExecutorOnly {
 		order = []string{StageAI}
 	}
+	if f.Reconfigure != 0 {
+		order = []string{StageChat}
+	}
 	for _, st := range order {
 		steps, more, err := s.stageSteps(ctx, st, f)
 		if err != nil {
 			return v, err
 		}
 		sv := StageView{ID: st, Name: stageNames[st], Steps: steps, More: more, Done: !more}
+		if f.Reconfigure != 0 {
+			sv.Name = "重新配置应用"
+		}
 		for i := range steps {
 			step := &steps[i]
 			passed := step.Done || step.Skipped != ""
@@ -118,6 +124,10 @@ func (s *Service) stageSteps(ctx context.Context, stage string, f Flow) ([]StepV
 	case StageWelcome:
 		return []StepView{s.viewWelcome(), s.viewMove(ctx), s.viewBG(ctx)}, false, nil
 	case StageChat:
+		if f.Reconfigure != 0 {
+			steps, err := s.viewReconfigure(ctx, f)
+			return steps, false, err
+		}
 		out := []StepView{s.viewIM(ctx, f)}
 		if f.Channel == "" {
 			return out, true, nil

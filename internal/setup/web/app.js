@@ -78,7 +78,7 @@
     const demo = `<div class="demo"><div class="demo-h"><span class="gif">演示</span><span>操作演示</span><span class="sp"></span></div><div class="cap"><span class="k" id="dk">1</span><span id="dcap">${s.how && s.how.length ? rich(s.how[0]) : esc(s.why)}</span></div><div class="note">正式版在这里放真实页面录制的动图。</div></div>`;
     const isFirst = all()[0].key === s.key, last = s.key === "t-done";
     const canNext = s.can_next && !(s.key === "ws-rule" && !s.done && !st.local.ack);
-    const back = v.flow && v.flow.executor_only ? `<button class="b" data-a="req" data-req="${W.req({ action: "flow", value: "back" })}">回到「已配置」</button>` : "";
+    const back = v.flow && (v.flow.executor_only || v.flow.reconfigure) ? `<button class="b" data-a="req" data-req="${W.req({ action: "flow", value: "back" })}">${v.flow.reconfigure ? "不改了，" : ""}回到「已配置」</button>` : "";
     const foot = `${isFirst ? "" : `<button class="b" data-a="prev">← 上一步</button>`}${back}<span class="help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span>${last ? "" : `<button class="b ${canNext ? "pri" : ""}" data-a="next" ${canNext ? "" : "disabled"}>${esc(s.next || (s.stage === "welcome" && i === 0 ? "开始" : "继续"))} →</button>`}`;
     $("#app").innerHTML = `<div class="wz"><div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages">${head}</div><div class="save">✓ 进度已自动保存</div></div><div class="wz-b"><div class="rail">${rail}</div><div class="stepv"><div class="split"><div class="col">${left}</div>${demo}</div></div></div><div class="wz-f">${foot}</div></div>`;
     if (s.how && s.how.length > 1) {

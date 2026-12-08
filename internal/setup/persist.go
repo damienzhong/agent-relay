@@ -25,6 +25,10 @@ type Flow struct {
 	// Adding: 「添加另一个聊天工具」 from the configured view; the wizard
 	// starts at 「选聊天工具」 even though a line is active.
 	Adding bool `json:"adding,omitempty"`
+	// Reconfigure: 「重新配置应用」 on this line (its setup_profile ID) of
+	// Channel; only that channel's credential step is shown, and the rest
+	// of its steps when another app was entered (R3.5).
+	Reconfigure int64 `json:"reconfigure,omitempty"`
 }
 
 // persisted is the setup state file. It holds what the database has no

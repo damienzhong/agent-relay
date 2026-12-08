@@ -138,7 +138,7 @@ type Link struct {
 	URL   string `json:"url"`
 }
 
-// Field is a form input. Secret fields go to the keychain at Keychain and
+// Field is a form input. Secret fields go to the secret file at Keychain and
 // come back only as their last 4 characters.
 type Field struct {
 	Name        string       `json:"name"`

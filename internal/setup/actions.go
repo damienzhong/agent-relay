@@ -74,6 +74,7 @@ func (s *Service) Check(key string) error {
 		if err := record(key, r); err != nil {
 			s.logf("record %s: %v", key, err)
 		}
+		s.reconfigured(ctx, key, r)
 		if had && prev.Waiting() && !r.same(prev) {
 			s.notifyChange(ctx, key, r)
 		}
@@ -455,6 +456,8 @@ func (s *Service) lineAction(ctx context.Context, args map[string]string) error 
 		return s.CancelDraft(ctx, d.ID)
 	case "repair":
 		return s.repairLine(ctx, id)
+	case "reconfigure":
+		return s.startReconfigure(ctx, id)
 	case "verify":
 		s.verifyMissing(id)
 		return nil

@@ -84,8 +84,8 @@ type Notification struct {
 	Step  string // the step to open when clicked
 }
 
-// SecretStore is the keychain (internal/secret, rewritten by task 14 to go
-// through Security.framework). Setup only writes; channels read.
+// SecretStore is the secret file (internal/secret.File). Setup only
+// writes; channels read.
 type SecretStore interface {
 	Set(service, account, value string) error
 }

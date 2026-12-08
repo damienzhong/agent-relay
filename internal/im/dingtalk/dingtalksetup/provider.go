@@ -188,3 +188,36 @@ func (p *Provider) logf(format string, args ...any) {
 		p.cfg.Logf(format, args...)
 	}
 }
+
+var _ setup.Reconfigurable = (*Provider)(nil)
+
+// Reconfigure is 「重新配置应用」: no app is being configured, so 「贴凭据」
+// takes the line's app (a new Client Secret) or another app. The line
+// keeps its connection (an effective line's app is connected without
+// Hold).
+func (p *Provider) Reconfigure(context.Context) error {
+	p.mu.Lock()
+	old := p.st.AppID
+	p.setApp("")
+	p.mu.Unlock()
+	if old != "" {
+		p.ch.Release(old)
+	}
+	return nil
+}
+
+// Entered reports whether credentials were accepted since Reconfigure,
+// and whether they are those of bindingApp (a binding's app_id, the
+// Client ID and the robot's chatbotUserId).
+func (p *Provider) Entered(bindingApp string) (entered, same bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.st.AppID != "", p.st.AppID != "" && p.st.AppID == dingtalk.ClientOf(bindingApp)
+}
+
+// Connection is the app's Stream connection: online, or the reason it is
+// not (dingtalk.ConnNoSecret and the other connection codes).
+func (p *Provider) Connection(app string) (bool, string) {
+	st := p.ch.Status(dingtalk.ClientOf(app))
+	return st.Online(), st.Code
+}

@@ -21,7 +21,8 @@ func (s *Service) viewChannel(ctx context.Context, channel string) ([]StepView, 
 	if err != nil {
 		return nil, err
 	}
-	bound := s.channelBound(ctx, channel)
+	// 「重新配置应用」 binds a new app even though the channel has a line.
+	bound := s.flow().Reconfigure == 0 && s.channelBound(ctx, channel)
 	var out []StepView
 	for _, cs := range steps {
 		v := StepView{Step: cs.Step, Key: channelKey(channel, cs.ID), Stage: StageChat, Done: cs.Done, Skipped: cs.Skipped, Data: cs.Data}
@@ -45,7 +46,7 @@ func (s *Service) viewChannel(ctx context.Context, channel string) ([]StepView, 
 	return out, nil
 }
 
-// maskForm drops the keychain references from the page's copy of a form.
+// maskForm drops the secret references from the page's copy of a form.
 func maskForm(fs []Field, saved map[string]string) []Field {
 	out := make([]Field, len(fs))
 	for i, f := range fs {
@@ -77,6 +78,9 @@ func (s *Service) confirmBinding(ctx context.Context, channel string) error {
 	if c == nil {
 		return errors.New("setup: no binding candidate")
 	}
+	if f := s.flow(); f.Reconfigure != 0 && f.Channel == channel {
+		return s.replaceLine(ctx, p, c.Binding, f.Reconfigure)
+	}
 	var profileID int64
 	if prof, _ := s.wizardProfile(ctx); prof != nil {
 		profileID = prof.ID
@@ -92,7 +96,7 @@ func (s *Service) confirmBinding(ctx context.Context, channel string) error {
 }
 
 // Credentials receives a channel step's form (POST only). Secret fields go
-// to the keychain at the field's KeychainRef and only their last 4
+// to the secret file at the field's KeychainRef and only their last 4
 // characters are kept; the provider gets the masked values.
 func (s *Service) Credentials(ctx context.Context, key string, values map[string]string) error {
 	channel, id, ok := splitChannelKey(key)
@@ -133,11 +137,11 @@ func (s *Service) Credentials(ctx context.Context, key string, values map[string
 			continue
 		}
 		if f.Keychain == nil || s.cfg.Secrets == nil {
-			return errors.New("setup: no keychain for a secret field")
+			return errors.New("setup: no secret store for a secret field")
 		}
 		if err := s.cfg.Secrets.Set(f.Keychain.Service, f.Keychain.Account, v); err != nil {
-			s.logf("keychain write for %s failed", key)
-			return ErrWorkspace{"存进钥匙串失败，再试一次"}
+			s.logf("secret write for %s failed", key)
+			return ErrWorkspace{"密钥没能保存，再试一次"}
 		}
 		masked[f.Name] = mask(v)
 	}
@@ -156,7 +160,11 @@ func (s *Service) Credentials(ctx context.Context, key string, values map[string
 		return err
 	}
 	r.At = s.nowMs()
-	return s.record(key, r)
+	if err := s.record(key, r); err != nil {
+		return err
+	}
+	s.reconfigured(ctx, key, r)
+	return nil
 }
 
 // mask keeps the last 4 characters of a secret of 8 or more characters

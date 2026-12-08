@@ -18,7 +18,47 @@ type fakeChannel struct {
 	rejected    int
 	bound       []int64
 	verifyStart int
-	phone       int // verification progress: 0 nothing, 1 message, 2 card sent, 3 updated, 4 button
+	phone       int               // verification progress: 0 nothing, 1 message, 2 card sent, 3 updated, 4 button
+	app         string            // the App ID Submit accepted ("" after Reconfigure)
+	conn        map[string]string // app → why it is not online; online when absent
+	reconf      int               // Reconfigure calls
+}
+
+var _ Reconfigurable = (*fakeChannel)(nil)
+
+func (f *fakeChannel) Reconfigure(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.app, f.credOK = "", false
+	f.reconf++
+	return nil
+}
+
+func (f *fakeChannel) Entered(bindingApp string) (bool, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.app != "", f.app != "" && f.app == bindingApp
+}
+
+func (f *fakeChannel) Connection(app string) (bool, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	code, down := f.conn[app]
+	return !down, code
+}
+
+// setConn sets app's connection: "" online, else the reason it is not.
+func (f *fakeChannel) setConn(app, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.conn == nil {
+		f.conn = map[string]string{}
+	}
+	if code == "" {
+		delete(f.conn, app)
+		return
+	}
+	f.conn[app] = code
 }
 
 func newFakeChannel(id string) *fakeChannel {
@@ -75,6 +115,9 @@ func (f *fakeChannel) Submit(_ context.Context, step string, values, secrets map
 		f.submitted[k] = v
 	}
 	f.credOK = values["app_id"] != ""
+	if f.credOK {
+		f.app = values["app_id"]
+	}
 	return Result{Items: []Item{{ID: "cred", Label: "凭据有效", Status: Pass}, {ID: "conn", Label: "连接在线", Status: Pass}}}, nil
 }
 
@@ -86,8 +129,12 @@ func (f *fakeChannel) Candidate(context.Context) (*Candidate, error) {
 	if !f.codeSent {
 		return nil, nil
 	}
+	app := f.app
+	if app == "" {
+		app = "app_synthetic"
+	}
 	return &Candidate{Summary: "09:01 收到单聊消息，发送人末 6 位 abc123",
-		Binding: BindingRecord{Platform: "synthetic", AppID: "app_synthetic", KeychainRef: "agentrelay." + f.id,
+		Binding: BindingRecord{Platform: "synthetic", AppID: app, KeychainRef: "agentrelay." + f.id + "/" + app,
 			TenantID: "tenant_synthetic", OwnerUserID: "owner_abc123", OwnerChatID: "chat_synthetic"}}, nil
 }
 
