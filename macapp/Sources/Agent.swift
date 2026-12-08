@@ -92,9 +92,8 @@ enum Agent {
     }
 
     /// Undoes the SMAppService registration of earlier versions, once per
-    /// user (it needs the old plist in Contents/Library/LaunchAgents, which
-    /// is why the bundle still has it), and unloads a service of this label
-    /// that does not come from the definition file.
+    /// user, and unloads a service of this label that does not come from
+    /// the definition file.
     static func migrate() {
         let key = "MigratedFromSMAppService"
         if !UserDefaults.standard.bool(forKey: key) {
