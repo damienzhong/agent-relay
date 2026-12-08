@@ -70,15 +70,15 @@
     const n = ctx === "cfg" ? "c" : "f";
     let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected))}${f.detected === "git" && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}</div></div></div>`;
     h += `<div class="banner">AI 的改动直接写进这个文件夹，没有副本，也不能一键撤回。${f.detected === "git" ? "AI 在当前检出的分支上改，可以提交到这个分支；建议先提交手头的改动。" : ""}同一个文件夹上的几件事同时改同一个文件时，后写的会覆盖先写的。</div>`;
-    if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经添加过了</b>换一个文件夹。</div>`;
+    if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经在 ${f.executor === "codex" ? "Codex" : "Kiro"} 的工作区里了</b>换一个文件夹。</div>`;
     if (f.icloud) h += `<div class="banner">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到；同步中的改动可能和 AI 的改动冲突。</div>`;
     if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，按普通文件夹处理：推送和开 PR 不做。</div>`;
     if (f.detected === "git") {
       if (!f.default_branch) h += `<div class="fld"><label>默认分支（本地同时有或都没有 main、master，请选一个）</label><select id="${n}-branch">${(f.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></div>`;
     }
-    h += `<div class="fld"><label>名字${f.name_taken ? "（已经有一个同名的工作文件夹，换个名字）" : ""}</label><input id="${n}-name" value="${esc(f.name)}" maxlength="64"></div>`;
+    if (!f.into) h += `<div class="fld"><label>工作区的名字${f.name_taken ? "（已经有一个同名的工作区，换个名字）" : ""}</label><input id="${n}-name" value="${esc(f.name)}" maxlength="64"></div>`;
     const ok = f.result && !(f.result.items || []).some((i) => i.status === "fail") && !f.duplicate;
-    if (ok) h += `<div class="btnrow"><button class="b pri" data-a="${ctx === "cfg" ? "cfgadd" : "act:add"}">用这个文件夹</button><button class="b" data-a="${ctx === "cfg" ? "cfgpick" : "act:pick"}">换一个</button><button class="b link" data-a="${ctx === "cfg" ? "cfgcancel" : "act:cancel"}">取消</button></div>`;
+    if (ok) h += `<div class="btnrow"><button class="b pri" data-a="${ctx === "cfg" ? "cfgadd" : "act:add"}">${f.into ? "加进这个工作区" : "用这个文件夹"}</button><button class="b" data-a="${ctx === "cfg" ? "cfgpick" : "act:pick"}">换一个</button><button class="b link" data-a="${ctx === "cfg" ? "cfgcancel" : "act:cancel"}">取消</button></div>`;
     return h;
   }
 
@@ -90,7 +90,8 @@
     } else {
       h += folderCard(d.folder, "wizard");
     }
-    if ((d.workspaces || []).length) h += `<div class="good">已添加：${d.workspaces.map((w) => esc(w.name) + "（" + kindText(w.kind) + "）").join("、")}。以后可以在「已配置」页面再添加或移除。</div>`;
+    if (d.name) h += `<div class="small muted">这个文件夹给 ${esc(d.name)} 用。Kiro 和 Codex 的工作区分开配置，以后换 AI 助手时再给它添加。</div>`;
+    if ((d.workspaces || []).length) h += `<div class="good">已添加：${d.workspaces.map((w) => esc(w.name) + "（" + w.folders.map((f) => kindText(f.kind)).join("、") + "）").join("、")}。以后可以在「已配置」页面再添加、改名或移除。</div>`;
     return h;
   }
 
@@ -121,7 +122,7 @@
   function done(s) {
     const d = s.data || {};
     const l = d.line;
-    return `<div class="chk">${l ? `<div class="ci ok"><span class="ic">✓</span><div>${esc(l.channel_name)} → ${esc(l.executor_name)}<small>已绑定本人，正在接任务</small></div></div>` : ""}${(d.workspaces || []).map((w) => `<div class="ci ok"><span class="ic">✓</span><div>工作文件夹 ${esc(w.name)}<small>${w.kind === "git" ? "任务在单独的分支上做，做完你回到电脑合并" : "任务在单独的副本里做，你同意后才放回这个文件夹"}</small></div></div>`).join("")}</div>
+    return `<div class="chk">${l ? `<div class="ci ok"><span class="ic">✓</span><div>${esc(l.channel_name)} → ${esc(l.executor_name)}<small>已绑定本人，正在接任务</small></div></div>` : ""}${(d.workspaces || []).map((w) => `<div class="ci ok"><span class="ic">✓</span><div>工作区 ${esc(w.name)}<small>${w.folders.some((f) => f.kind === "git") ? "AI 直接在当前分支上改，推送和开 PR 先问你" : "AI 直接改这个文件夹里的文件"}</small></div></div>`).join("")}</div>
 <div class="btnrow"><button class="b pri lg" data-a="act:finish">去「已配置」页面</button></div>`;
   }
 

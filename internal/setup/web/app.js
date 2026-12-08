@@ -221,7 +221,7 @@
         return send("/api/credentials", { step: s.key, values });
       }
       case "cfgadd": return act({ action: "workspace", args: { op: "add", name: ($("#c-name") || {}).value || "", branch: ($("#c-branch") || {}).value || "" } });
-      case "cfgpick": return act({ action: "workspace", args: { op: "pick" } });
+      case "cfgpick": { const f = (st.view && st.view.configured && st.view.configured.folder) || {}; return act({ action: "workspace", args: { op: "pick", executor: f.executor || "", id: String(f.into || 0) } }); }
       case "cfgcancel": return act({ action: "workspace", args: { op: "cancel" } });
     }
   });

@@ -17,7 +17,8 @@
   }
 
   function line(l, c) {
-    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
+    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : l.no_workspace ? pill("还没有工作区，不接单", "bad") : c.intake === "open" ? pill("正在接单", "ok") : pill("线路正常，接单已暂停")}</div>`;
+    if (l.no_workspace) h += `<div class="small muted">在下面给 ${esc(l.executor_name)} 添加一个工作区，这条线路就开始接单。</div>`;
     if (l.state === "paused") {
       if (l.repair === "auto") h += `<div class="small muted">缺的程序回来后，这条线路会自动恢复。程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过。</div>`;
       else if (l.repair === "login") h += `<div class="row">${btn(l.repairing ? "正在检查…" : "我已重新登录，检查一下", { action: "line", args: { op: "repair", id: String(l.id) } }, "pri")}${btn("去重新登录", { action: "flow", value: "setup_executor", args: { executor: l.executor } })}</div>`;
@@ -34,20 +35,31 @@
     return h + `</div>`;
   }
 
-  function workspaces(c) {
-    let h = `<div class="card"><div class="ct"><span>工作文件夹</span>${btn(c.picking ? "正在打开…" : "添加文件夹…", { action: "workspace", args: { op: "pick" } })}</div>`;
-    h += (c.workspaces || []).map((w) => `<div class="ws"><span class="fic"></span><div class="grow"><b>${esc(w.name)}</b> ${pill(kindText(w.kind))}${w.default_branch && w.kind === "git" ? " " + pill("默认分支 " + w.default_branch) : ""}<div class="small muted mono">${esc(w.path)}</div>${w.icloud ? `<div class="small muted">在 iCloud 云盘里：只在云端的文件 AI 可能看不到</div>` : ""}</div>
-<input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
-${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>`).join("");
-    if (c.folder) {
-      h += W.folderCard(c.folder, "cfg");
-      const failed = ((c.folder.result || {}).items || []).some((i) => i.status === "fail");
-      if (failed) h += itemsHTML(c.folder.result);
-      if (failed || c.folder.duplicate) h += `<div class="row"><button class="b" data-a="cfgpick">换一个</button><button class="b link" data-a="cfgcancel">取消</button></div>`;
-    }
-    return h + `<div class="small muted">移除只是不再接这个文件夹的任务，文件夹里的文件不动；它的任务不能再接着做。</div></div>`;
+  function folderRow(w, f, many) {
+    return `<div class="ws"><span class="fic"></span><div class="grow"><span class="small mono">${esc(f.path)}</span> ${pill(kindText(f.kind))}${f.default_branch && f.kind === "git" ? " " + pill("默认分支 " + f.default_branch) : ""}${f.icloud ? `<div class="small muted">在 iCloud 云盘里：只在云端的文件 AI 可能看不到</div>` : ""}</div>${many ? btn("移除这个文件夹", { action: "workspace", args: { op: "remove_folder", id: String(w.id), folder: String(f.id) } }, "link") : ""}</div>`;
   }
-
+  function pending(c, ex, into) {
+    const f = c.folder;
+    if (!f || f.executor !== ex || (f.into || 0) !== into) return "";
+    let h = W.folderCard(f, "cfg");
+    const failed = ((f.result || {}).items || []).some((i) => i.status === "fail");
+    if (failed) h += itemsHTML(f.result);
+    if (failed || f.duplicate) h += `<div class="row"><button class="b" data-a="cfgpick">换一个</button><button class="b link" data-a="cfgcancel">取消</button></div>`;
+    return h;
+  }
+  function workspaces(c, ex, name) {
+    const list = (c.workspaces || []).filter((w) => w.executor === ex);
+    const kiro = ex === "kiro";
+    let h = `<div class="card"><div class="ct"><span>${esc(name)} 的工作区</span>${btn(c.picking ? "正在打开…" : "添加工作区…", { action: "workspace", args: { op: "pick", executor: ex } })}</div>`;
+    h += `<div class="small muted">${kiro ? "一个工作区可以有几个文件夹，和 Kiro IDE 里一个窗口打开几个文件夹一样：AI 在第一个文件夹里开工，其他文件夹也能直接改。" : "Codex 的一个工作区就是一个文件夹。"}${list.length ? "" : `还没有工作区，用 ${esc(name)} 的线路不接单。`}</div>`;
+    h += list.map((w) => {
+      const many = kiro && w.folders.length > 1;
+      return `<div class="card"><div class="ws"><div class="grow"><b>${esc(w.name)}</b></div><input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
+${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>${w.folders.map((f) => folderRow(w, f, many)).join("")}${kiro ? `<div class="row">${btn("添加文件夹…", { action: "workspace", args: { op: "pick", executor: ex, id: String(w.id) } }, "link")}</div>` : ""}${pending(c, ex, w.id)}</div>`;
+    }).join("");
+    h += pending(c, ex, 0);
+    return h + `<div class="small muted">移除只是不再接这个工作区的任务，文件夹里的文件不动；它的任务不能再接着做。</div></div>`;
+  }
   function configured(v) {
     const c = v.configured;
     let h = `<div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages"><div class="stg on"><span class="n">✓</span>已配置</div></div><div class="save">✓ 设置已自动保存</div></div><div class="cfgv">`;
@@ -57,7 +69,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
       h += `<div class="card"><div class="ct"><span>${esc(m.name)} 还没在${esc(m.label)}上试跑过</span>${btn(m.running ? "正在试跑…" : "试跑一次", { action: "line", args: { op: "verify", id: String(m.profile) } }, "pri")}</div><div class="small muted">试跑通过之前，${esc(m.label)}上的任务不会接。</div>${itemsHTML(m.result)}</div>`;
     }
     h += `<div class="card"><div class="ct"><span>接单</span><label class="switch"><input type="checkbox" data-c="req" data-req="${req({ action: "settings" })}" data-arg="intake" data-on="open" data-off="paused" ${c.intake === "open" ? "checked" : ""}> ${c.intake === "open" ? "正在接单" : "已暂停接单"}</label></div><div class="small muted">关掉后，新任务和接着做只回一句「已暂停接单，发 /resume 恢复」；停止、确认、放回照常。两个聊天工具同时生效。</div></div>`;
-    h += workspaces(c);
+    h += `<h4>工作区</h4>` + workspaces(c, "kiro", "Kiro") + workspaces(c, "codex", "Codex");
     if (c.kiro) {
       const k = c.kiro;
       h += `<div class="card"><div class="ct"><span>Kiro 的模型和 effort</span>${btn("刷新模型列表", { action: "settings", args: { refresh_models: String(k.profile) } }, "link")}</div><div class="fld-row"><div class="fld"><label>模型</label><select id="k-model"><option value="">默认（推荐）</option>${(k.models || []).map((m) => `<option value="${esc(m.id)}" ${m.id === k.model ? "selected" : ""}>${esc(m.name)}</option>`).join("")}${k.model && !(k.models || []).some((m) => m.id === k.model) ? `<option value="${esc(k.model)}" selected>${esc(k.model)}</option>` : ""}</select></div><div class="fld"><label>effort</label><select id="k-effort"><option value="">默认</option>${(k.efforts || []).map((e) => `<option ${e === k.effort ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></div>${btn("保存", { action: "settings", args: { profile: String(k.profile) } }, "pri", "model=#k-model,effort=#k-effort")}</div></div>`;
