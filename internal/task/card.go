@@ -12,7 +12,6 @@ const (
 	CardTask      = "task"       // one per round
 	CardPage      = "page"       // a continuation page of a long reply
 	CardApproval  = "approval"   // one per approval request
-	CardConflict  = "conflict"   // one per put-back or undo that waits for a choice
 	CardVerify    = "verify"     // setup verification
 	CardReminder  = "reminder"   // the one-line completion reminder
 	CardIDENotice = "ide_notice" // an IDE completion push
@@ -24,14 +23,13 @@ type CardInput struct {
 	TaskID     int64  // the task the card belongs to; 0 for verify and IDE cards
 	RoundID    int64  // task cards: sets round.card_id
 	ApprovalID int64  // approval cards: sets approval.card_id
-	PutBackID  int64  // conflict cards: sets put_back.conflict_card_id
 	IDESession string // IDE completion pushes
 	Channel    string
 	ChatID     string
 }
 
-// RegisterCard inserts a card row and links it to its round, approval or
-// put-back in the same transaction, so a quoted reply can find the object
+// RegisterCard inserts a card row and links it to its round or approval
+// in the same transaction, so a quoted reply can find the object
 // from the platform message ID once the card is delivered
 // (SetCardPlatformID). An object that already has a card keeps it and its
 // ID is returned.
@@ -43,9 +41,6 @@ func (s *Store) RegisterCard(ctx context.Context, in CardInput) (int64, error) {
 		link, check, object = `UPDATE round SET card_id=? WHERE id=? AND card_id IS NULL`, `SELECT card_id FROM round WHERE id=?`, in.RoundID
 	case CardApproval:
 		link, check, object = `UPDATE approval SET card_id=? WHERE id=? AND card_id IS NULL`, `SELECT card_id FROM approval WHERE id=?`, in.ApprovalID
-	case CardConflict:
-		link, check, object = `UPDATE put_back SET conflict_card_id=? WHERE id=? AND conflict_card_id IS NULL`,
-			`SELECT conflict_card_id FROM put_back WHERE id=?`, in.PutBackID
 	case CardPage, CardVerify, CardReminder, CardIDENotice:
 	default:
 		return 0, fmt.Errorf("task: invalid card kind %q", in.Kind)
@@ -103,7 +98,6 @@ type CardInfo struct {
 	BindingID  int64 // the task's binding, 0 for cards without a task
 	RoundID    int64 // task cards
 	ApprovalID int64 // approval cards
-	PutBackID  int64 // conflict cards
 	IDESession string
 }
 
@@ -114,9 +108,8 @@ func (s *Store) CardByPlatformID(ctx context.Context, platformID string) (CardIn
 	err := s.db.QueryRowContext(ctx, `SELECT c.id, c.kind, c.channel, c.chat_id, COALESCE(c.task_id, 0), COALESCE(t.binding_id, 0),
 		COALESCE(c.ide_session_id, ''),
 		COALESCE((SELECT id FROM round WHERE card_id = c.id), 0),
-		COALESCE((SELECT id FROM approval WHERE card_id = c.id), 0),
-		COALESCE((SELECT id FROM put_back WHERE conflict_card_id = c.id), 0)
+		COALESCE((SELECT id FROM approval WHERE card_id = c.id), 0)
 		FROM card c LEFT JOIN task t ON t.id = c.task_id WHERE c.platform_id=?`, platformID).
-		Scan(&c.ID, &c.Kind, &c.Channel, &c.ChatID, &c.TaskID, &c.BindingID, &c.IDESession, &c.RoundID, &c.ApprovalID, &c.PutBackID)
+		Scan(&c.ID, &c.Kind, &c.Channel, &c.ChatID, &c.TaskID, &c.BindingID, &c.IDESession, &c.RoundID, &c.ApprovalID)
 	return c, notFound(err)
 }

@@ -1,7 +1,8 @@
 // Package runcheck is the executors' real-run verification for the setup
 // page (design「验通」, the executor part): one real kiro-cli or codex
 // app-server run in a synthetic directory under the application data
-// directory, a git repository with a worktree or a plain folder, where the
+// directory, a git repository (a plain folder when git is missing) that
+// the executor works in directly, as in a task, where the
 // model runs one preset read-only command. It implements
 // setup.RunVerifier.
 package runcheck

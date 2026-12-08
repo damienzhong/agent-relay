@@ -119,10 +119,10 @@ func (r *run) itemCompleted(n itemNotification) {
 
 // unjudgedAction describes an item that ran without an approval request,
 // for the audit record with decision source executor_auto.
-func unjudgedAction(it item, copy string) executor.ActionRequest {
+func unjudgedAction(it item, workspace string) executor.ActionRequest {
 	a := policy.Action{Executor: "codex", Cwd: it.Cwd}
 	if a.Cwd == "" {
-		a.Cwd = copy
+		a.Cwd = workspace
 	}
 	switch it.Type {
 	case "commandExecution":

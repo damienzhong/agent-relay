@@ -146,17 +146,6 @@ func (s *Store) DueApprovals(ctx context.Context) ([]int64, error) {
 	return scanInts(rows)
 }
 
-// WaitingChoiceOf returns the task's put-back or undo record that waits for
-// the owner's choice on a conflict card, 0 when none.
-func (s *Store) WaitingChoiceOf(ctx context.Context, taskID int64) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM put_back WHERE task_id=? AND state='waiting_choice' ORDER BY id DESC LIMIT 1`, taskID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
-}
-
 // ProxyRecord is one push or PR AgentRelay performed in a round.
 type ProxyRecord struct {
 	Kind   string // push or pr

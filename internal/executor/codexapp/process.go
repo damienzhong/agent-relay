@@ -11,7 +11,7 @@ import (
 	"agentrelay/internal/proc"
 )
 
-// startProcess starts app-server in the copy with the overrides. stdin,
+// startProcess starts app-server in the workspace with the overrides. stdin,
 // stdout and stderr are *os.File pipes, so waiting for the process never
 // waits for a descendant that inherited one of them.
 func (r *run) startProcess(bin string, mcp []string) error {

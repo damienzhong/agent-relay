@@ -33,15 +33,14 @@ var (
 	// recorded as refused; Intake.PauseReason has the reason code.
 	ErrLinePaused = errors.New("task: line paused")
 	// ErrKindUnverified: the line's executor has no passed real-run
-	// verification for the workspace kind. The event is recorded as refused.
+	// verification (one for both workspace kinds since task 23). The event
+	// is recorded as refused.
 	ErrKindUnverified = errors.New("task: workspace kind not verified for this executor")
-	// ErrWorkspaceRemoved: the task's workspace has removed_at, so it can
-	// neither continue nor put back.
+	// ErrWorkspaceRemoved: the task's workspace has removed_at, so it
+	// cannot continue.
 	ErrWorkspaceRemoved = errors.New("task: workspace removed")
 	// ErrNoWorkspace: the chat has no current workspace to start a task in.
 	ErrNoWorkspace = errors.New("task: no workspace")
-	// ErrRoundInProgress is the "#n 还在做" answer to a put back.
-	ErrRoundInProgress = errors.New("task: round in progress or queued")
 )
 
 // Results recorded on inbound_event.result.
@@ -53,7 +52,7 @@ const (
 	ResultRejected = "rejected" // nothing done, for a reason the owner gets told (removed workspace, busy task, ...)
 	ResultDecided  = "decided"  // the decision applied
 	ResultStale    = "stale"    // another decision won earlier
-	ResultApplied  = "applied"  // a command (/new, /ws, stop, put back) applied
+	ResultApplied  = "applied"  // a command (/new, /ws, stop) applied
 
 	resultProcessing = "processing" // never committed: every path sets a final result
 )

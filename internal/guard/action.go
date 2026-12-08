@@ -48,7 +48,7 @@ var contextName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]{0,127}$`)
 //   - disclose_context (the skill loader behind load_resource): a read
 //     without a path. It loads a skill or steering file by name into the
 //     context; the skills are the ones AgentRelay synced from ~/.kiro/skills
-//     or the copy's own .kiro/skills, both readable anyway.
+//     or the workspace's own .kiro/skills, both readable anyway.
 //   - anything else, or an input that does not fit the tool's schema: a
 //     tool action, which Policy grades as undecidable (ask first).
 func Action(in HookInput) policy.Action {

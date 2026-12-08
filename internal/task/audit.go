@@ -20,11 +20,6 @@ const (
 	AuditApprovalDecided   = "approval_decided"
 	AuditProxyExecuted     = "proxy_executed"
 	AuditTaskStopped       = "task_stopped"
-	AuditPutBackRequested  = "put_back_requested"
-	AuditPutBackChoice     = "put_back_choice"
-	AuditPutBackDone       = "put_back_done"
-	AuditPutBackRolledBack = "put_back_rolled_back" // also failed, and undo records
-	AuditUndoDone          = "undo_done"
 	AuditSessionImported   = "session_imported"
 	AuditLinePaused        = "line_paused"
 	AuditLineResumed       = "line_resumed"

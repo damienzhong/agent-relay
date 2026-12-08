@@ -199,10 +199,10 @@ func fingerprint(tool, input, cwd string) string {
 
 // commandAction turns a command approval into a policy action. writeStdin
 // (input to a command already running) cannot be graded from its text.
-func commandRequest(p commandParams, copy string) executor.ActionRequest {
+func commandRequest(p commandParams, workspace string) executor.ActionRequest {
 	cmd, cwd := deref(p.Command), deref(p.Cwd)
 	if cwd == "" {
-		cwd = copy
+		cwd = workspace
 	}
 	a := policy.Action{Executor: "codex", Kind: policy.KindCommand, Command: cmd, Cwd: cwd}
 	switch p.Kind {
@@ -224,8 +224,8 @@ func commandRequest(p commandParams, copy string) executor.ActionRequest {
 // fileChangeRequest turns a file change approval into a write (or, when
 // every change deletes, a delete) of the changed paths. Without the item's
 // changes the paths are unknown and policy asks (ask.undecidable).
-func fileChangeRequest(p fileChangeParams, changes []fileChange, copy string) executor.ActionRequest {
-	a := policy.Action{Executor: "codex", Kind: policy.KindWrite, Cwd: copy, RawTool: "apply_patch"}
+func fileChangeRequest(p fileChangeParams, changes []fileChange, workspace string) executor.ActionRequest {
+	a := policy.Action{Executor: "codex", Kind: policy.KindWrite, Cwd: workspace, RawTool: "apply_patch"}
 	deletes := 0
 	for _, c := range changes {
 		a.Paths = append(a.Paths, c.Path)
@@ -239,13 +239,13 @@ func fileChangeRequest(p fileChangeParams, changes []fileChange, copy string) ex
 	if gr := deref(p.GrantRoot); gr != "" {
 		// A request to write under a new root for the rest of the session:
 		// that widens the sandbox, which is never granted.
-		a = policy.Action{Executor: "codex", Kind: policy.KindPermission, Cwd: copy, Paths: []string{gr}, RawTool: "apply_patch.grantRoot"}
+		a = policy.Action{Executor: "codex", Kind: policy.KindPermission, Cwd: workspace, Paths: []string{gr}, RawTool: "apply_patch.grantRoot"}
 	} else if len(changes) > 0 && deletes == len(changes) {
 		a.Kind = policy.KindDelete
 	}
 	sorted := append([]string(nil), a.Paths...)
 	sort.Strings(sorted)
-	req := executor.ActionRequest{Action: a, Fingerprint: fingerprint(methodFileChangeApproval, strings.Join(sorted, "\x00"), copy), ItemID: p.ItemID}
+	req := executor.ActionRequest{Action: a, Fingerprint: fingerprint(methodFileChangeApproval, strings.Join(sorted, "\x00"), workspace), ItemID: p.ItemID}
 	if a.Kind != policy.KindPermission {
 		req.Changes = fileChanges(changes)
 	}
@@ -292,11 +292,11 @@ func permissionsRequest(p permissionsParams, raw json.RawMessage) executor.Actio
 }
 
 // outsideWritable reports whether a file change writes a path the profile
-// does not make writable. Relative paths are taken from the copy.
-func outsideWritable(entries []Entry, changes []fileChange, copy string) bool {
+// does not make writable. Relative paths are taken from the workspace.
+func outsideWritable(entries []Entry, changes []fileChange, workspace string) bool {
 	check := func(p string) bool {
 		if !filepath.IsAbs(p) {
-			p = filepath.Join(copy, p)
+			p = filepath.Join(workspace, p)
 		}
 		return access(entries, filepath.Clean(p)) != Write
 	}

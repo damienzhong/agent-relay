@@ -38,8 +38,8 @@ func openReadOnly(dir string) (*sql.DB, error) {
 }
 
 // checkSetup is what task 20 added to doctor: the lines with their pause
-// reasons, the executors' paths, versions and logins, the workspaces, the
-// copies the daily cleanup kept, and whether the simulated channel is on.
+// reasons, the executors' paths, versions and logins, the workspaces, and
+// whether the simulated channel is on.
 // st is the background's status, nil when it does not run.
 func (c *cli) checkSetup(dir string, st *control.Status) []finding {
 	db, err := openReadOnly(dir)

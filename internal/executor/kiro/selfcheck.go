@@ -31,7 +31,7 @@ const SelfCheckTimeout = 5 * time.Second
 func SelfCheckReply(key string) string { return "agentrelay guard self-check " + key }
 
 // selfCheck runs hookCommand the way kiro-cli runs hook commands (/bin/sh
-// -c, in the copy, with the run's environment) on a synthetic PreToolUse
+// -c, in the workspace, with the run's environment) on a synthetic PreToolUse
 // input, with AGENTRELAY_RUN set to a one-time key. It passes when the
 // hook exits within SelfCheckTimeout with code 2, its stderr is
 // SelfCheckReply, and the guard service got this very call. kiro-cli lets

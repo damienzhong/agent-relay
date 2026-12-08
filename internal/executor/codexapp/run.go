@@ -63,7 +63,7 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		return executor.Result{}, err
 	}
 	// cmd.Dir follows symbolic links, and Codex makes the process's working
-	// directory writable, so the copy must already be a real path.
+	// directory writable, so the workspace must already be a real path.
 	if real, err := filepath.EvalSymlinks(l.workspace); err != nil || real != l.workspace {
 		return executor.Result{}, fmt.Errorf("codexapp: workspace %s is missing or not a real path", l.workspace)
 	}

@@ -15,7 +15,7 @@ import (
 
 const (
 	// larkReserve and dingReserve keep room in a task card for what it may
-	// show later (a put-back's outcome, files not sent) beside the reply's
+	// show later (files not sent, notes) beside the reply's
 	// first page, which is sized once.
 	larkReserve = 4 * 1024
 	dingReserve = 300

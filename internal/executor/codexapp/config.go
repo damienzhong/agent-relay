@@ -150,7 +150,7 @@ func within(path, dir string) bool {
 }
 
 // writableRoots are the write entries Codex reports in thread/start's
-// sandbox: every write entry except the copy, which is the process's
+// sandbox: every write entry except the workspace, which is the process's
 // working directory and is not listed (verification/task-1-v4.md P9).
 func (l layout) writableRoots() []string {
 	var roots []string
@@ -361,7 +361,7 @@ type threadStarted struct {
 
 // checkSandbox compares the sandbox a thread got with the profile: Codex
 // derives workspaceWrite from default_permissions, and the writable roots
-// are the profile's write entries without the copy.
+// are the profile's write entries without the workspace.
 func checkSandbox(ts threadStarted, l layout) []string {
 	var bad []string
 	if ts.Sandbox.Type != "workspaceWrite" {

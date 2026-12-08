@@ -45,12 +45,7 @@ type TaskInfo struct {
 	Kind                  string // the workspace kind, git or plain
 	WorkspaceRemoved      bool
 	Source                string // message or session_import
-	Branch                string // git only
-	BaseCommit            string // git only, once the copy exists
-	CopyPath              string // the executor's working directory, once the copy exists
-	CopyState             string // none, ready or cleaned
 	SessionID             string
-	PutBackState          string
 	Active                bool  // has an accepted, running or waiting_approval round
 	Queued                int   // queued rounds
 	LatestRoundID         int64 // 0 when the task has no round yet (an imported session)
@@ -59,8 +54,7 @@ type TaskInfo struct {
 }
 
 const taskInfoQuery = `SELECT t.id, t.number, t.binding_id, t.channel, t.executor, t.executor_config_version, t.workspace_id,
-	w.kind, w.removed_at IS NOT NULL, t.source, COALESCE(t.branch, ''), COALESCE(t.base_commit, ''), COALESCE(t.copy_path, ''),
-	t.copy_state, COALESCE(t.session_id, ''), t.put_back_state,
+	w.kind, w.removed_at IS NOT NULL, t.source, COALESCE(t.session_id, ''),
 	EXISTS (SELECT 1 FROM round WHERE task_id=t.id AND state IN ` + activeRound + `),
 	(SELECT COUNT(*) FROM round WHERE task_id=t.id AND state='queued'),
 	COALESCE((SELECT MAX(id) FROM round WHERE task_id=t.id), 0),
@@ -73,8 +67,8 @@ func scanTask(row *sql.Row) (TaskInfo, error) {
 	var exec string
 	var created int64
 	err := row.Scan(&t.ID, &t.Number, &t.BindingID, &t.Channel, &exec, &t.ExecutorConfigVersion, &t.WorkspaceID,
-		&t.Kind, &t.WorkspaceRemoved, &t.Source, &t.Branch, &t.BaseCommit, &t.CopyPath,
-		&t.CopyState, &t.SessionID, &t.PutBackState, &t.Active, &t.Queued, &t.LatestRoundID, &t.LatestCardID, &created)
+		&t.Kind, &t.WorkspaceRemoved, &t.Source,
+		&t.SessionID, &t.Active, &t.Queued, &t.LatestRoundID, &t.LatestCardID, &created)
 	t.Executor, t.CreatedAt = Executor(exec), time.UnixMilli(created)
 	return t, notFound(err)
 }
@@ -91,18 +85,6 @@ func (s *Store) TaskIDByNumber(ctx context.Context, number int64) (int64, error)
 	var id int64
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM task WHERE number=?`, number).Scan(&id)
 	return id, notFound(err)
-}
-
-// CardBefore returns the task card of the task's latest round before
-// roundID, 0 when there is none.
-func (s *Store) CardBefore(ctx context.Context, taskID, roundID int64) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT card_id FROM round WHERE task_id=? AND id<? AND card_id IS NOT NULL
-		ORDER BY id DESC LIMIT 1`, taskID, roundID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
 }
 
 // TaskByNumber returns task #number of the binding's chat; tasks of other

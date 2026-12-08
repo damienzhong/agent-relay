@@ -31,7 +31,7 @@ var marks = map[string]string{"ok": "✓", "warn": "!", "fail": "✗"}
 
 // cmdDoctor checks the background, the database, the lines with their
 // pause reasons, the executors (path, version, login), the workspaces, the
-// copies the daily cleanup kept, the simulated channel, the login item,
+// simulated channel, the login item,
 // the app's location and the socket permissions. Every line is screened
 // for credentials before it is printed.
 func (c *cli) cmdDoctor(args []string) int {

@@ -1,12 +1,12 @@
 // Package codexapp runs OpenAI Codex through `codex app-server` (design
 // 「Codex 执行器」). Every run of a task starts one app-server process in the
-// task's copy, with --config overrides that select AgentRelay's permission
+// task's workspace, with --config overrides that select AgentRelay's permission
 // profile and turn off hooks, plugins, apps, browser and computer use,
 // image generation, memories, the login shell, web search and every MCP
 // server of the owner's configuration. Before the turn starts, config/read
 // and the thread's sandbox are compared with the overrides, account/read
-// must show a login, and a project-level .codex/ that Codex loads must
-// match the task's baseline. Each approval request becomes a policy.Action
+// must show a login. The workspace's own .codex/ applies as when the owner
+// runs Codex there; the profile keeps the AI from writing it. Each approval request becomes a policy.Action
 // for Callbacks.Judge; requests wait in arrival order while one is with
 // the owner.
 //

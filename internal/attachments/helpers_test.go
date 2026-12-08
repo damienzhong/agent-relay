@@ -69,14 +69,14 @@ func testScreen(s string) bool {
 	return strings.Contains(s, "PRIVATE KEY-----") || strings.Contains(s, "ghp_")
 }
 
-// tenv is task #4 (round 9) of a Lark chat with its copy and inbox in a
+// tenv is task #4 (round 9) of a Lark chat with its workspace and its inbox in a
 // synthetic application data directory.
 type tenv struct {
 	t       *testing.T
 	ctx     context.Context
 	root    string
 	app     string
-	copy    string
+	ws      string
 	inbox   string
 	outside string
 	db      *sql.DB
@@ -98,10 +98,10 @@ func newTenv(t *testing.T) *tenv {
 		t.Fatal(err)
 	}
 	e := &tenv{t: t, ctx: context.Background(), root: root, app: filepath.Join(root, "app"), files: newFakeFiles()}
-	e.copy = filepath.Join(e.app, "worktrees", "4")
+	e.ws = filepath.Join(root, "ws")
 	e.inbox = filepath.Join(e.app, "inbox", "4")
 	e.outside = filepath.Join(root, "outside")
-	for _, d := range []string{e.copy, e.inbox, e.outside} {
+	for _, d := range []string{e.ws, e.inbox, e.outside} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}

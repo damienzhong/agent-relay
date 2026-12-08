@@ -21,7 +21,6 @@ type StopInput struct {
 type StopResult struct {
 	Duplicate bool
 	Number    int64
-	Branch    string // empty for plain workspaces
 	// RoundID is the active round, 0 when only queued rounds were cancelled.
 	RoundID int64
 	// RunsToCancel are running runs the executor must cancel; once the
@@ -70,7 +69,7 @@ func (s *Store) Stop(ctx context.Context, in StopInput) (StopResult, error) {
 		case err != nil:
 			return err
 		default:
-			out.Number, out.Branch = t.number, t.branch
+			out.Number = t.number
 			if outcome, err = stopTask(ctx, tx, t.id, now, &out); err != nil {
 				return err
 			}

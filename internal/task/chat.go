@@ -59,19 +59,15 @@ type taskRow struct {
 	bindingID        int64
 	workspaceID      int64
 	executor         Executor
-	branch           string
 	kind             string
 	workspaceRemoved bool
-	putBackState     string
 }
 
 func loadTask(ctx context.Context, tx *sql.Tx, id int64) (taskRow, error) {
 	t := taskRow{id: id}
-	var branch sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT t.number, t.binding_id, t.workspace_id, t.executor, t.branch, w.kind,
-		w.removed_at IS NOT NULL, t.put_back_state FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.id=?`, id).
-		Scan(&t.number, &t.bindingID, &t.workspaceID, &t.executor, &branch, &t.kind, &t.workspaceRemoved, &t.putBackState)
-	t.branch = branch.String
+	err := tx.QueryRowContext(ctx, `SELECT t.number, t.binding_id, t.workspace_id, t.executor, w.kind,
+		w.removed_at IS NOT NULL FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.id=?`, id).
+		Scan(&t.number, &t.bindingID, &t.workspaceID, &t.executor, &t.kind, &t.workspaceRemoved)
 	return t, notFound(err)
 }
 
@@ -153,8 +149,8 @@ func (s *Store) command(ctx context.Context, dedupKey string, fn func(tx *sql.Tx
 	return out, outcome
 }
 
-// RemoveWorkspace marks the workspace removed (copies and branches stay).
-// Its tasks can no longer continue or put back. Chats whose current
+// RemoveWorkspace marks the workspace removed; the folder is not touched.
+// Its tasks can no longer continue. Chats whose current
 // workspace it was move to the first remaining workspace with the "next
 // message opens a new task" flag set, and marked so that the next
 // message's reply says the workspace changed (Intake.WorkspaceMoved).

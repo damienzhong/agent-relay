@@ -21,28 +21,28 @@ const syntheticKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nc3ludGhldGljIGtleSBub
 func TestSendChecks(t *testing.T) {
 	e := newTenv(t)
 	secret := e.write(filepath.Join(e.outside, "credentials-store", "token"), "synthetic-secret\n")
-	report := e.write(filepath.Join(e.copy, "out", "report.md"), "# 周报\n本周完成三项。\n")
+	report := e.write(filepath.Join(e.ws, "out", "report.md"), "# 周报\n本周完成三项。\n")
 	img := e.write(filepath.Join(e.inbox, "9-1-photo.png"), "\x89PNG\r\n\x1a\n\x00\x00synthetic")
-	link := filepath.Join(e.copy, "token-link.txt")
+	link := filepath.Join(e.ws, "token-link.txt")
 	if err := os.Symlink(secret, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Dir(secret), filepath.Join(e.copy, "linked")); err != nil {
+	if err := os.Symlink(filepath.Dir(secret), filepath.Join(e.ws, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	fifo := filepath.Join(e.copy, "pipe")
+	fifo := filepath.Join(e.ws, "pipe")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	big := filepath.Join(e.copy, "big.bin")
+	big := filepath.Join(e.ws, "big.bin")
 	f, err := os.Create(big)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Truncate(LarkFileMax + 1) // sparse
 	f.Close()
-	env := e.write(filepath.Join(e.copy, ".env"), "PORT=1\n")
-	keyText := e.write(filepath.Join(e.copy, "notes.txt"), "备忘\n"+syntheticKey)
+	env := e.write(filepath.Join(e.ws, ".env"), "PORT=1\n")
+	keyText := e.write(filepath.Join(e.ws, "notes.txt"), "备忘\n"+syntheticKey)
 	otherInbox := e.write(filepath.Join(e.app, "inbox", "5", "x.txt"), "other task\n")
 
 	lines := []string{
@@ -50,21 +50,21 @@ func TestSendChecks(t *testing.T) {
 		"【文件】" + report,
 		"【图片】" + img,
 		"【文件】" + link,
-		"【文件】" + filepath.Join(e.copy, "linked", "token"),
+		"【文件】" + filepath.Join(e.ws, "linked", "token"),
 		"【文件】" + fifo,
 		"【文件】" + secret,
 		"【文件】" + otherInbox,
-		"【文件】" + e.copy + "/../../outside/credentials-store/token",
+		"【文件】" + e.ws + "/../../outside/credentials-store/token",
 		"【文件】out/report.md",
 		"【文件】" + big,
 		"【文件】" + env,
 		"【文件】" + keyText,
-		"【文件】" + filepath.Join(e.copy, "missing.txt"),
-		"【文件】" + filepath.Join(e.copy, "out"),
+		"【文件】" + filepath.Join(e.ws, "missing.txt"),
+		"【文件】" + filepath.Join(e.ws, "out"),
 		"有问题再说。",
 	}
 	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", ChatID: "chat-a", TaskID: testTask, Number: testNumber, RoundID: testRound,
-		Workspace: e.copy, Inbox: e.inbox, ReplyTo: "om_card_7", Reply: strings.Join(lines, "\n")})
+		Workspace: e.ws, Inbox: e.inbox, ReplyTo: "om_card_7", Reply: strings.Join(lines, "\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,21 +139,21 @@ func TestSendChecks(t *testing.T) {
 // platform refuses is listed; more than MaxSendPerRound are cut.
 func TestSendFallbacks(t *testing.T) {
 	e := newTenv(t)
-	txt := e.write(filepath.Join(e.copy, "a.txt"), "plain text\n")
-	bin := e.write(filepath.Join(e.copy, "b.bin"), "\x00\x01\x02")
+	txt := e.write(filepath.Join(e.ws, "a.txt"), "plain text\n")
+	bin := e.write(filepath.Join(e.ws, "b.bin"), "\x00\x01\x02")
 	e.svc.cfg.Screen = nil
-	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
+	res, err := e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.ws, Inbox: e.inbox,
 		Reply: "【文件】" + txt + "\n【文件】" + bin})
 	if err != nil || len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonNoScreen || len(res.Sent) != 1 || res.Sent[0].Name != "b.bin" {
 		t.Fatalf("no screen: %+v %v", res, err)
 	}
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "dingtalk", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "dingtalk", TaskID: testTask, RoundID: testRound, Workspace: e.ws, Inbox: e.inbox,
 		Reply: "【文件】" + bin})
 	if len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonUnavailable {
 		t.Errorf("no file API: %+v", res)
 	}
 	e.files.sendErr = os.ErrDeadlineExceeded
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.ws, Inbox: e.inbox,
 		Reply: "【文件】" + bin})
 	if len(res.NotSent) != 1 || res.NotSent[0].Reason != ReasonUploadFailed {
 		t.Errorf("upload failed: %+v", res)
@@ -163,7 +163,7 @@ func TestSendFallbacks(t *testing.T) {
 	for i := 0; i < MaxSendPerRound+2; i++ {
 		many = append(many, "【文件】"+bin)
 	}
-	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.copy, Inbox: e.inbox,
+	res, _ = e.svc.Send(e.ctx, SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.ws, Inbox: e.inbox,
 		Reply: strings.Join(many, "\n")})
 	if len(res.Sent) != MaxSendPerRound || len(res.NotSent) != 2 || res.NotSent[0].Reason != ReasonTooMany {
 		t.Errorf("too many: %d sent, %+v", len(res.Sent), res.NotSent)
@@ -175,23 +175,23 @@ func TestSendFallbacks(t *testing.T) {
 // replaced by a symbolic link after lstat, or a file replaced by another.
 func TestReadCheckedRefusesSwaps(t *testing.T) {
 	e := newTenv(t)
-	a := e.write(filepath.Join(e.copy, "d", "a.txt"), "a\n")
-	e.write(filepath.Join(e.copy, "d", "b.txt"), "b\n")
+	a := e.write(filepath.Join(e.ws, "d", "a.txt"), "a\n")
+	e.write(filepath.Join(e.ws, "d", "b.txt"), "b\n")
 	fa, _ := os.Lstat(a)
-	if _, reason := readChecked(e.copy, []string{"d", "b.txt"}, fa, 1<<20); reason != ReasonChanged {
+	if _, reason := readChecked(e.ws, []string{"d", "b.txt"}, fa, 1<<20); reason != ReasonChanged {
 		t.Errorf("another file: %q", reason)
 	}
-	if data, reason := readChecked(e.copy, []string{"d", "a.txt"}, fa, 1<<20); reason != "" || string(data) != "a\n" {
+	if data, reason := readChecked(e.ws, []string{"d", "a.txt"}, fa, 1<<20); reason != "" || string(data) != "a\n" {
 		t.Errorf("the same file: %q %q", data, reason)
 	}
 	e.write(filepath.Join(e.outside, "a.txt"), "outside\n")
-	if err := os.Rename(filepath.Join(e.copy, "d"), filepath.Join(e.copy, "d-moved")); err != nil {
+	if err := os.Rename(filepath.Join(e.ws, "d"), filepath.Join(e.ws, "d-moved")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(e.outside, filepath.Join(e.copy, "d")); err != nil {
+	if err := os.Symlink(e.outside, filepath.Join(e.ws, "d")); err != nil {
 		t.Fatal(err)
 	}
-	if _, reason := readChecked(e.copy, []string{"d", "a.txt"}, fa, 1<<20); reason != ReasonSymlink {
+	if _, reason := readChecked(e.ws, []string{"d", "a.txt"}, fa, 1<<20); reason != ReasonSymlink {
 		t.Errorf("a directory swapped for a link: %q", reason)
 	}
 }

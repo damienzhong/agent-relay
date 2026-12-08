@@ -1,5 +1,6 @@
 // Package executor defines the execution side of AgentRelay: an official
-// coding assistant CLI runs one run of a task in the task's copy. Executors
+// coding assistant CLI runs one run of a task directly in the task's
+// workspace. Executors
 // never handle IM events or cards. Every action an executor is about to
 // take is graded by Policy and, when it must be asked first, decided
 // through Approval; the answer reaches the executor as a Judgement from

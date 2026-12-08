@@ -27,7 +27,8 @@ type AttachmentRecord struct {
 	// the message a sent file went out in.
 	ResourceID string
 	// RelPath: in, the name in inbox/<n>/ (<round>-<seq>-<name>); out, the
-	// path under the copy or the inbox, "copy/<path>" or "inbox/<path>".
+	// path under the workspace or the inbox, "workspace/<path>" or "inbox/<path>"
+	// ("copy/<path>" in rows written before task 23).
 	// Empty for a refused file that has none.
 	RelPath string
 	Size    int64
