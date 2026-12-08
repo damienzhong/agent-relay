@@ -23,7 +23,7 @@ import (
 	"agentrelay/internal/setup"
 )
 
-// SecretStore is the keychain (internal/secret): the scan's secret is
+// SecretStore is the secret file (internal/secret): the scan's secret is
 // written, a pasted one moved to the app's account and read back.
 type SecretStore interface {
 	Get(service, account string) (string, error)

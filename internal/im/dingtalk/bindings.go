@@ -15,7 +15,8 @@ const ID im.ID = "dingtalk"
 // Platform is binding.platform of a DingTalk binding.
 const Platform = "dingtalk"
 
-// KeychainService is the keychain service of DingTalk app secrets; the
+// KeychainService is the service of DingTalk app secrets in the secret file
+// (the name is from when they were in the keychain); the
 // account is the app's Client ID. (The old path's client_id and
 // client_secret accounts are in the same service; no Client ID has those
 // names.)
@@ -25,8 +26,7 @@ const KeychainService = "agentrelay.dingtalk"
 // "agentrelay.dingtalk/<Client ID>".
 func SecretRef(clientID string) string { return KeychainService + "/" + clientID }
 
-// ParseSecretRef splits a keychain reference into the keychain service and
-// account.
+// ParseSecretRef splits a secret reference into the service and account.
 func ParseSecretRef(ref string) (service, account string, ok bool) {
 	service, account, ok = strings.Cut(ref, "/")
 	if !ok || service == "" || account == "" {
@@ -46,7 +46,7 @@ func ClientOf(appID string) string {
 	return c
 }
 
-// SecretReader reads app secrets from the keychain (internal/secret.Get).
+// SecretReader reads app secrets from the secret file (internal/secret.File).
 type SecretReader interface {
 	Get(service, account string) (string, error)
 }
@@ -55,7 +55,7 @@ type SecretReader interface {
 // setup_profile. Its owner is the one whose events reach the scheduler.
 type line struct {
 	binding im.Binding
-	ref     string // keychain_ref
+	ref     string // keychain_ref: the secret's "<service>/<account>"
 }
 
 // lines reads the effective DingTalk bindings, of app clientID when it is

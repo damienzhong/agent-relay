@@ -37,10 +37,9 @@ const (
 	CodeWrongBrand     = "wrong_brand"     // a Feishu account scanned
 	CodeRegisterFailed = "register_failed" // the registration answered another error
 	CodeNetwork        = "network"         // the accounts domain did not answer
-	CodeKeychain       = "keychain_failed" // the secret could not be stored
+	CodeKeychain       = "keychain_failed" // the secret could not be stored in the secret file
 	CodeCredentials    = "bad_credentials" // the platform refuses the App ID and App Secret
-	CodeSecretMissing  = "secret_missing"  // the secret is not in the keychain
-	CodeSecretLocked   = "secret_locked"   // another program wrote the keychain item (-25293)
+	CodeSecretMissing  = "secret_missing"  // the secret is not in the secret file
 	CodeNoApp          = "no_app"          // no app yet: an earlier step first
 	CodeNotOnline      = "not_online"      // the long connection is down
 	CodeConnRefused    = "connection_refused"
@@ -125,7 +124,7 @@ func (p *Provider) startScan(ctx context.Context) {
 
 // finishScan takes the registration's outcome: on success the brand is
 // checked (tenant_brand must be lark when given; the credentials must work
-// on open.larksuite.com either way), the secret goes to the keychain, the
+// on open.larksuite.com either way), the secret goes to the secret file, the
 // app becomes the one being configured and its long connection starts.
 func (p *Provider) finishScan(sc *scan, res *registration.RegisterAppResult, err error) {
 	code, detail := "", ""

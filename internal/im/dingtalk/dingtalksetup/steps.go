@@ -41,9 +41,13 @@ const (
 	cardPlatform = "https://open-dev.dingtalk.com/fe/card"
 )
 
-// pendingAccount is the keychain account the setup page writes a pasted
+// pendingAccount is the secret file account the setup page writes a pasted
 // Client Secret to; once accepted it moves to the app's account.
 const pendingAccount = "pending"
+
+// PendingRef is the secret reference of the pending account (the
+// background moves it out of the keychain with the bindings' secrets).
+const PendingRef = dingtalk.KeychainService + "/" + pendingAccount
 
 // adminNote is the text the owner forwards to the DingTalk administrator.
 const adminNote = "我想在钉钉里用一个只有我能看到的机器人，让它在我自己的 Mac 上帮我处理代码。需要：\n" +
@@ -79,8 +83,8 @@ func credStep() setup.Step {
 		Form: []setup.Field{{Name: "client_id", Label: "Client ID", Placeholder: "ding 开头"},
 			{Name: "client_secret", Label: "Client Secret", Placeholder: "粘贴后不会显示", Secret: true,
 				Keychain: &setup.KeychainRef{Service: dingtalk.KeychainService, Account: pendingAccount}}},
-		Check: "重新检查", OK: "凭据已存进钥匙串，和钉钉连上了。",
-		Adv: "用凭据换取 access token 检查凭据，再用钉钉官方 Go SDK 的 Stream 模式建立出站连接（假凭据时网关返回 `authFailed`「鉴权失败」）。Client Secret 只存在这台 Mac 的钥匙串里。"}
+		Check: "重新检查", OK: "凭据已保存，和钉钉连上了。",
+		Adv: "用凭据换取 access token 检查凭据，再用钉钉官方 Go SDK 的 Stream 模式建立出站连接（假凭据时网关返回 `authFailed`「鉴权失败」）。Client Secret 只存在这台 Mac 上 AgentRelay 的数据目录里（`secrets.json`，只有你能读）。"}
 }
 
 func botStep() setup.Step {

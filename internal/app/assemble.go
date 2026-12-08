@@ -27,23 +27,14 @@ import (
 	"agentrelay/internal/task"
 )
 
-// SecretStore is the keychain the channels and the setup page use.
-type SecretStore interface {
-	Get(service, account string) (string, error)
-	Set(service, account, value string) error
-	Delete(service, account string) error
-}
-
-// Keychain is the login keychain through internal/secret.
-type Keychain struct{}
-
-func (Keychain) Get(service, account string) (string, error) { return secret.Get(service, account) }
-func (Keychain) Set(service, account, value string) error    { return secret.Set(service, account, value) }
-func (Keychain) Delete(service, account string) error        { return secret.Delete(service, account) }
+// SecretStore is the secret store the channels and the setup page use:
+// the secret file (secret.File) of the data directory.
+type SecretStore = secret.Store
 
 // Assembly builds the real components: Options.Build is Assembly.Build.
 // The zero value is the product: the channels of the channel list, the
-// executors per executor_profile, the login keychain.
+// executors per executor_profile, the secret file of the data directory,
+// and at the start the move of earlier secrets out of the login keychain.
 type Assembly struct {
 	// Home and User are the owner's; empty takes the process's.
 	Home, User string
@@ -53,8 +44,12 @@ type Assembly struct {
 	// port the system picks.
 	Dev     bool
 	DevAddr string
-	// Secrets replaces the login keychain (tests).
+	// Secrets replaces the secret file (tests).
 	Secrets SecretStore
+	// Keychain is where secrets of an earlier version are moved from at
+	// the start (migrateSecrets). Nil is the login keychain when Secrets
+	// is nil, and no move otherwise: tests never touch the login keychain.
+	Keychain secret.Source
 	// Executors replace the executors of executor_profile (tests: the
 	// executortest fixtures, one per ID).
 	Executors []executor.Executor
@@ -127,9 +122,16 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Home = home
 	sys.Store = task.New(d.DB, time.Now)
 	store := sys.Store
-	secrets := a.Secrets
+	secrets, legacy := a.Secrets, a.Keychain
 	if secrets == nil {
-		secrets = Keychain{}
+		secrets = secret.NewFile(appData)
+		if legacy == nil {
+			legacy = secret.Keychain{}
+		}
+	}
+	if legacy != nil {
+		// Before the channels and the setup page read any secret.
+		migrateSecrets(context.Background(), d.DB, secrets, legacy, logf)
 	}
 	if _, err := executor.WriteGitConfig(appData, home); err != nil {
 		logf("app: git config: %v", err)

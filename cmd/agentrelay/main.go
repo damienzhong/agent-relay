@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentrelay/internal/app"
 	"agentrelay/internal/executor/codex"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/im/dingtalk"
@@ -27,7 +28,7 @@ import (
 var version = "dev"
 
 const (
-	keychainService = "agentrelay.dingtalk"
+	secretService   = "agentrelay.dingtalk" // the legacy run's credentials in the secret file
 	defaultCodexBin = "/opt/homebrew/bin/codex"
 )
 
@@ -97,9 +98,9 @@ func main() {
 	case "version":
 		fmt.Println("agentrelay", version)
 	case "dingtalk-setup":
-		err = setupDingTalk()
+		err = setupDingTalk(os.Args[2:])
 	case "dingtalk-secret":
-		err = storeDingTalkSecret()
+		err = storeDingTalkSecret(os.Args[2:])
 	case "codex-login":
 		err = codexLogin(os.Args[2:])
 	case "run":
@@ -125,8 +126,9 @@ func usage() {
                               后台主程序，由 launchd 启动；--foreground 用于开发，
                               --dev 再用本机模拟渠道代替 Lark 和钉钉
                               以上命令都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
-  agentrelay dingtalk-setup   录入钉钉应用凭据（存钥匙串）和工作区目录
-  agentrelay dingtalk-secret  重新录入已绑定钉钉应用的 Client Secret（钥匙串读不出时用）
+  agentrelay dingtalk-setup   录入钉钉应用凭据（存进数据目录的密钥文件）和工作区目录
+  agentrelay dingtalk-secret  重新录入已绑定钉钉应用的 Client Secret（存进密钥文件）
+                              这两个命令和 run 也接受 --data-dir <目录>
   agentrelay codex-login [--private]
                               运行官方 codex login。默认登录本机 ~/.codex；
                               --private 改用 AgentRelay 专属的登录位置
@@ -160,14 +162,38 @@ func promptHidden(r *bufio.Reader, label string) (string, error) {
 	return strings.TrimSpace(s), err
 }
 
+// secretFile is the secret file of the data directory a command names
+// (--data-dir, else AGENTRELAY_DATA_DIR, else the default); define adds
+// the command's own flags.
+func secretFile(name string, args []string, define func(fs *flag.FlagSet)) (*secret.File, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "应用数据目录（开发和测试用；也可以设 "+app.EnvDataDir+"）")
+	if define != nil {
+		define(fs)
+	}
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("多余的参数：%s", strings.Join(fs.Args(), " "))
+	}
+	dir, err := app.DataDir(*dataDir, os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return secret.NewFile(dir), nil
+}
+
 // storeDingTalkSecret stores a bound DingTalk app's Client Secret again
-// where the new path reads it (dingtalk.SecretRef), written by this
-// executable so the keychain lets it read the item. The background picks
-// it up at its next check (every 30 seconds). It is for a secret the
-// keychain no longer lets AgentRelay read (a rebuilt development package)
-// or a secret changed in the developer console; the setup page has no
-// entry for an active line's credentials.
-func storeDingTalkSecret() error {
+// where the background reads it (dingtalk.SecretRef in the secret file).
+// The background picks it up at its next check (every 30 seconds). It is
+// for a secret changed in the developer console; the setup page's
+// 「重新配置应用」 does the same.
+func storeDingTalkSecret(args []string) error {
+	secrets, err := secretFile("dingtalk-secret", args, nil)
+	if err != nil {
+		return err
+	}
 	r := bufio.NewReader(os.Stdin)
 	fmt.Println("在钉钉开发者后台：应用 →「凭证与基础信息」复制。")
 	id, err := prompt(r, "Client ID：")
@@ -179,14 +205,18 @@ func storeDingTalkSecret() error {
 		return errors.New("没有读到 Client Secret")
 	}
 	service, account, _ := dingtalk.ParseSecretRef(dingtalk.SecretRef(id))
-	if err := secret.Set(service, account, sec); err != nil {
-		return fmt.Errorf("没能存进钥匙串：%w（先在「钥匙串访问」里删掉名称为 %s 的条目再试）", err, id)
+	if err := secrets.Set(service, account, sec); err != nil {
+		return fmt.Errorf("没能存进密钥文件：%w", err)
 	}
-	fmt.Println("已存入钥匙串。后台 30 秒内会用它重新连上钉钉。")
+	fmt.Println("已存进密钥文件。后台 30 秒内会用它重新连上钉钉。")
 	return nil
 }
 
-func setupDingTalk() error {
+func setupDingTalk(args []string) error {
+	secrets, err := secretFile("dingtalk-setup", args, nil)
+	if err != nil {
+		return err
+	}
 	r := bufio.NewReader(os.Stdin)
 	fmt.Println("钉钉企业内部应用：在开放平台「凭证与基础信息」中查看 Client ID 和 Client Secret。")
 	id, err := prompt(r, "Client ID：")
@@ -197,13 +227,13 @@ func setupDingTalk() error {
 	if err != nil || sec == "" {
 		return errors.New("没有读到 Client Secret")
 	}
-	if err := secret.Set(keychainService, "client_id", id); err != nil {
+	if err := secrets.Set(secretService, "client_id", id); err != nil {
 		return err
 	}
-	if err := secret.Set(keychainService, "client_secret", sec); err != nil {
+	if err := secrets.Set(secretService, "client_secret", sec); err != nil {
 		return err
 	}
-	fmt.Println("凭据已存入钥匙串。")
+	fmt.Println("凭据已存进密钥文件。")
 
 	c, _ := loadConfig()
 	fmt.Println("选择 Codex 可以读取的项目目录（可以把 Finder 里的文件夹拖进来）。")
@@ -279,9 +309,11 @@ func codexStatus(real, home string) error {
 }
 
 func run(args []string) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	accept := fs.Bool("accept-codex-subagent-risk", false, "")
-	if err := fs.Parse(args); err != nil {
+	var accept *bool
+	secrets, err := secretFile("run", args, func(fs *flag.FlagSet) {
+		accept = fs.Bool("accept-codex-subagent-risk", false, "")
+	})
+	if err != nil {
 		return err
 	}
 	if !*accept {
@@ -292,10 +324,10 @@ func run(args []string) error {
 	if err != nil || c.Workspace == "" {
 		return errors.New("还没有配置，先运行 agentrelay dingtalk-setup")
 	}
-	id, err1 := secret.Get(keychainService, "client_id")
-	sec, err2 := secret.Get(keychainService, "client_secret")
+	id, err1 := secrets.Get(secretService, "client_id")
+	sec, err2 := secrets.Get(secretService, "client_secret")
 	if err1 != nil || err2 != nil {
-		return errors.New("钥匙串里没有钉钉凭据，先运行 agentrelay dingtalk-setup")
+		return errors.New("密钥文件里没有钉钉凭据，先运行 agentrelay dingtalk-setup")
 	}
 	real, ver, err := codex.Resolve(c.CodexBin)
 	if err != nil {

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"agentrelay/internal/secret"
 )
 
 // errSecret is a secret this channel could not read.
@@ -22,7 +20,7 @@ func secretCode(err error) string {
 }
 
 // secretOf returns app's secret: the one Hold gave or read before, else
-// the keychain item at ref.
+// the secret file's entry at ref.
 func (c *Channel) secretOf(app, ref string) (string, error) {
 	c.mu.Lock()
 	sec, ok := c.secrets[app]
@@ -36,9 +34,6 @@ func (c *Channel) secretOf(app, ref string) (string, error) {
 	}
 	sec, err := c.cfg.Secrets.Get(service, account)
 	if err != nil || sec == "" {
-		if errors.Is(err, secret.ErrAccessDenied) {
-			return "", errSecret{ConnSecretLocked}
-		}
 		return "", errSecret{ConnNoSecret}
 	}
 	c.mu.Lock()

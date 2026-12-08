@@ -50,7 +50,7 @@ func scanStep() setup.Step {
 		How:  []string{"点「显示二维码」", "打开手机上的 Lark，点右上角的「+」，选「扫一扫」", "对准二维码", "在手机上核对机器人名称，点「确认创建」"},
 		Pend: "等你在手机上点「确认创建」…", OK: "机器人已创建。", Widget: "qr",
 		Adv: "Lark 官方 SDK 的设备授权流程（`registration.RegisterApp`），每 5 秒查询一次结果。预填最小权限 " + scopeList +
-			"，事件 `im.message.receive_v1`，回调 `card.action.trigger`。只接受 Lark 国际版：按返回的 `tenant_brand` 判断，凭据还要能在 `open.larksuite.com` 上用。密钥只存进这台 Mac 的钥匙串。"}
+			"，事件 `im.message.receive_v1`，回调 `card.action.trigger`。只接受 Lark 国际版：按返回的 `tenant_brand` 判断，凭据还要能在 `open.larksuite.com` 上用。密钥只存在这台 Mac 上 AgentRelay 的数据目录里（`secrets.json`，只有你能读）。"}
 }
 
 func publishStep(id, app string, scanPath bool) setup.Step {
@@ -97,7 +97,7 @@ func credStep(app string) setup.Step {
 		Form: []setup.Field{{Name: "app_id", Label: "App ID", Placeholder: "cli_ 开头"},
 			{Name: "app_secret", Label: "App Secret", Placeholder: "粘贴后不会显示", Secret: true,
 				Keychain: &setup.KeychainRef{Service: lark.KeychainService, Account: pendingAccount}}},
-		Check: "重新检查", OK: "凭据已存进钥匙串，连接在线。",
+		Check: "重新检查", OK: "凭据已保存，连接在线。",
 		Adv: "用凭据在 `open.larksuite.com` 换取 `tenant_access_token`（飞书的应用在这里换不到），再用官方 SDK 建立长连接。"}
 }
 
@@ -121,6 +121,10 @@ func menuStep(app string) setup.Step {
 		Adv: "只认绑定本人的菜单点击。"}
 }
 
-// pendingAccount is the keychain account the setup page writes a pasted
+// pendingAccount is the secret file account the setup page writes a pasted
 // App Secret to; once accepted it moves to the app's account.
 const pendingAccount = "pending"
+
+// PendingRef is the secret reference of the pending account (the
+// background moves it out of the keychain with the bindings' secrets).
+const PendingRef = lark.KeychainService + "/" + pendingAccount

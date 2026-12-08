@@ -168,8 +168,10 @@ func TestCredentials(t *testing.T) {
 	if item(r, "cred").Code != CodeCredentials {
 		t.Fatalf("rotated secret: %s", show(r))
 	}
+	// Unreadable (any read error): the secret is missing; the owner
+	// enters it again.
 	f.kc.Set(dingtalk.KeychainService, clientA, "locked")
-	if r := f.check(stepCred); item(r, "cred").Code != CodeSecretLocked {
-		t.Fatalf("locked: %s", show(r))
+	if r := f.check(stepCred); item(r, "cred").Code != CodeSecretMissing {
+		t.Fatalf("unreadable: %s", show(r))
 	}
 }

@@ -53,7 +53,7 @@ func validAppID(s string) bool {
 }
 
 // Submit takes the credential form: the App ID, and the App Secret the
-// page has just written to the keychain's pending account. The credentials
+// page has just written to the secret file's pending account. The credentials
 // are checked on the Lark international domain, the secret moves to the
 // app's account, the app becomes the one being configured and its long
 // connection starts; the result waits a few seconds for 「连接在线」.
@@ -87,7 +87,7 @@ func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string
 	}
 	if err := p.secrets.Set(lark.KeychainService, app, sec); err != nil {
 		r := chainResult(credLabels, 0, setup.Fail, CodeKeychain)
-		r.Items[0].Fix = &setup.Fix{Title: "密钥没能存进钥匙串", Text: "先在「钥匙串访问」里删掉服务名为 agentrelay.lark 的旧条目，再贴一次。"}
+		r.Items[0].Fix = &setup.Fix{Title: "密钥没能保存", Text: "AgentRelay 的数据目录写不进去（磁盘满了，或者权限被改过）。处理好后再贴一次。"}
 		return r, nil
 	}
 	_ = p.secrets.Delete(lark.KeychainService, pendingAccount)

@@ -16,7 +16,7 @@ const (
 
 // state is what the provider keeps across restarts, in its state file
 // (0600, replaced atomically). It holds no secret: the Client Secret is in
-// the keychain at dingtalk.SecretRef(AppID).
+// the secret file at dingtalk.SecretRef(AppID).
 type state struct {
 	V int `json:"v"`
 	// Perm is the answer to 「你能在钉钉里创建应用吗？」: permYes, permNo or

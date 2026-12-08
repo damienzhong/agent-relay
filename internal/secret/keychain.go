@@ -1,15 +1,18 @@
-// Package secret stores application secrets as generic passwords in the
-// macOS keychain. AgentRelay's own process reads and writes them through
-// Security.framework (SecItemAdd, SecItemCopyMatching, SecItemUpdate,
-// SecItemDelete), called with purego so the build stays CGO_ENABLED=0.
-// Values never pass through /usr/bin/security or a command line.
+// Package secret keeps AgentRelay's app secrets in a file in the
+// application data directory (File, secrets.json) and moves the ones an
+// earlier version kept in the macOS keychain into it (Migrate).
 //
-// An item created this way trusts only the executable that created it
-// (verification/task-1-v4.md P20). Keychain user interaction is turned off
-// before the first call, so no authorization dialog ever appears: another
-// executable, including a rebuilt ad-hoc signed development build (new
-// cdhash), gets ErrAccessDenied, and the setup page asks the user to paste
-// the credential again.
+// The keychain is read and cleaned only for that move, through
+// Security.framework (SecItemCopyMatching, SecItemDelete) called with
+// purego so the build stays CGO_ENABLED=0; values never pass through
+// /usr/bin/security or a command line. A keychain item trusts only the
+// executable that created it (verification/task-1-v4.md P20), so a rebuilt
+// development package (new signature) could not read its own secrets
+// back; that is why they moved to the file (R6.5). Keychain user
+// interaction is turned off before the first call, so no authorization
+// dialog ever appears: an item another executable wrote gives
+// ErrAccessDenied, and the owner enters the credentials again with
+// 「重新配置应用」.
 package secret
 
 import (
@@ -23,15 +26,13 @@ import (
 )
 
 var (
-	// ErrNotFound reports a missing keychain item.
+	// ErrNotFound reports a missing secret.
 	ErrNotFound = errors.New("secret: not found")
 	// ErrAccessDenied reports an item this executable may not use: it was
 	// written by another program, for example an earlier ad-hoc signed
 	// build or /usr/bin/security. Reading it gives errSecAuthFailed
 	// (-25293) and deleting it errSecInvalidOwnerEdit (-25244); Set refuses
-	// to write over it. Get's caller asks the user to paste the credential
-	// again; when Set or Delete report it, the old item has to be removed
-	// in Keychain Access first.
+	// to write over it. Migrate leaves such an item alone.
 	ErrAccessDenied = errors.New("secret: keychain item belongs to another program")
 )
 
@@ -93,9 +94,8 @@ var lib struct {
 }
 
 // Init loads Security.framework and turns keychain user interaction off for
-// the whole process (SecKeychainSetUserInteractionAllowed(false)). Set, Get
-// and Delete call it first; the background calls it at startup so a
-// failure shows up at once.
+// the whole process (SecKeychainSetUserInteractionAllowed(false)). The
+// keychain calls call it first.
 func Init() error {
 	lib.once.Do(func() { lib.err = load() })
 	return lib.err
@@ -204,16 +204,19 @@ type keychain struct {
 
 var defaultKeychain keychain
 
-// Set creates or replaces the generic password for service and account.
-// The value must be one non-empty line.
-func Set(service, account, value string) error { return defaultKeychain.set(service, account, value) }
+// Keychain is the login keychain, the source of Migrate.
+type Keychain struct{}
 
 // Get returns the generic password for service and account: ErrNotFound
 // when there is none, ErrAccessDenied when another program wrote it.
-func Get(service, account string) (string, error) { return defaultKeychain.get(service, account) }
+func (Keychain) Get(service, account string) (string, error) {
+	return defaultKeychain.get(service, account)
+}
 
 // Delete removes the item if it exists.
-func Delete(service, account string) error { return defaultKeychain.delete(service, account) }
+func (Keychain) Delete(service, account string) error {
+	return defaultKeychain.delete(service, account)
+}
 
 func check(service, account string) error {
 	if service == "" || account == "" {

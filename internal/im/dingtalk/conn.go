@@ -30,8 +30,7 @@ const (
 	ConnRefused        = "refused"         // the gateway refused the connection for another reason
 	ConnServer         = "server_error"    // the gateway's answer was not usable
 	ConnNetwork        = "network"         // no answer
-	ConnNoSecret       = "no_secret"       // the app's secret is not in the keychain
-	ConnSecretLocked   = "secret_locked"   // the keychain item belongs to another program (-25293)
+	ConnNoSecret       = "secret_missing"  // the app's secret is not in the secret file
 	ConnDisconnect     = "disconnect"      // reconnecting: the platform asked to (SYSTEM disconnect)
 	ConnIdle           = "idle"            // reconnecting: nothing came for too long
 )

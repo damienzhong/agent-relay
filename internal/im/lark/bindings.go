@@ -15,7 +15,8 @@ const ID im.ID = "lark"
 // Platform is binding.platform of a Lark binding.
 const Platform = "larksuite"
 
-// KeychainService is the keychain service of Lark app secrets; the
+// KeychainService is the service of Lark app secrets in the secret file
+// (the name is from when they were in the keychain); the
 // account is the App ID.
 const KeychainService = "agentrelay.lark"
 
@@ -23,8 +24,7 @@ const KeychainService = "agentrelay.lark"
 // "agentrelay.lark/<App ID>".
 func SecretRef(appID string) string { return KeychainService + "/" + appID }
 
-// ParseSecretRef splits a keychain reference into the keychain service and
-// account.
+// ParseSecretRef splits a secret reference into the service and account.
 func ParseSecretRef(ref string) (service, account string, ok bool) {
 	service, account, ok = strings.Cut(ref, "/")
 	if !ok || service == "" || account == "" {
@@ -33,7 +33,7 @@ func ParseSecretRef(ref string) (service, account string, ok bool) {
 	return service, account, true
 }
 
-// SecretReader reads app secrets from the keychain (internal/secret.Get).
+// SecretReader reads app secrets from the secret file (internal/secret.File).
 type SecretReader interface {
 	Get(service, account string) (string, error)
 }
@@ -42,7 +42,7 @@ type SecretReader interface {
 // setup_profile. Its owner is the one whose events reach the scheduler.
 type line struct {
 	binding im.Binding
-	ref     string // keychain_ref
+	ref     string // keychain_ref: the secret's "<service>/<account>"
 }
 
 // lines reads the effective Lark bindings, of app when it is not empty.

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"agentrelay/internal/im/lark"
-	"agentrelay/internal/secret"
 	"agentrelay/internal/setup"
 )
 
@@ -36,7 +35,7 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 	return setup.Result{}, setup.ErrUnknownStep
 }
 
-var scanLabels = [][2]string{{"created", "机器人已创建"}, {"brand", "是 Lark 国际版，不是飞书"}, {"keychain", "密钥已存进钥匙串"},
+var scanLabels = [][2]string{{"created", "机器人已创建"}, {"brand", "是 Lark 国际版，不是飞书"}, {"keychain", "密钥已保存"},
 	{"online", "和 Lark 的连接已建立"}}
 
 // checkScan starts the device registration when none is running (the
@@ -100,7 +99,7 @@ func scanFailure(code, detail string) setup.Result {
 		fix.Title, fix.Text = "这是飞书账号", "一期只支持 Lark 国际版。请用 Lark 账号重新扫码（点「重新检查」）。刚建的飞书应用可以在飞书开发者后台删掉。"
 	case CodeKeychain:
 		at = 2
-		fix.Title, fix.Text = "密钥没能存进钥匙串", "先在「钥匙串访问」里删掉服务名为 agentrelay.lark 的旧条目，再点「重新检查」重新扫码。"
+		fix.Title, fix.Text = "密钥没能保存", "AgentRelay 的数据目录写不进去（磁盘满了，或者权限被改过）。处理好后点「重新检查」重新扫码。"
 	case CodeNetwork:
 		fix.Title, fix.Text = "连不上 Lark", "检查网络后点「重新检查」，会生成新的二维码。"
 	default:
@@ -112,9 +111,9 @@ func scanFailure(code, detail string) setup.Result {
 	return r
 }
 
-// checkApp checks the app being configured: its secret in the keychain,
+// checkApp checks the app being configured: its secret in the secret file,
 // the credentials on the Lark international domain and the long
-// connection. labels are the step's items; the keychain item is at
+// connection. labels are the step's items; the secret's item is at
 // keychainAt, the connection last.
 func (p *Provider) checkApp(ctx context.Context, labels [][2]string, keychainAt int) setup.Result {
 	p.mu.Lock()
@@ -122,12 +121,8 @@ func (p *Provider) checkApp(ctx context.Context, labels [][2]string, keychainAt 
 	p.mu.Unlock()
 	sec, err := p.secrets.Get(lark.KeychainService, app)
 	if err != nil || sec == "" {
-		code, text := CodeSecretMissing, "钥匙串里没有这个机器人的密钥了。重新扫码，或改为创建或选择应用贴上凭据。"
-		if errors.Is(err, secret.ErrAccessDenied) {
-			code, text = CodeSecretLocked, "钥匙串里的密钥是别的程序写的（例如重新构建前的开发包）。先在「钥匙串访问」里删掉服务名为 agentrelay.lark 的条目，再重新扫码或贴凭据。"
-		}
-		r := chainResult(labels, keychainAt, setup.Fail, code)
-		r.Items[keychainAt].Fix = &setup.Fix{Title: "读不到密钥", Text: text}
+		r := chainResult(labels, keychainAt, setup.Fail, CodeSecretMissing)
+		r.Items[keychainAt].Fix = &setup.Fix{Title: "读不到密钥", Text: "这台 Mac 上没有这个机器人的密钥了。重新扫码，或改为创建或选择应用贴上凭据。"}
 		return r
 	}
 	p.ch.Hold(app, sec)

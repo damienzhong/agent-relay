@@ -26,8 +26,7 @@ const (
 	ConnRefused        = "refused"         // the platform refused the connection for another reason
 	ConnServer         = "server_error"    // the platform's side failed
 	ConnNetwork        = "network"         // no answer
-	ConnNoSecret       = "no_secret"       // the app's secret is not in the keychain
-	ConnSecretLocked   = "secret_locked"   // the keychain item belongs to another program (-25293)
+	ConnNoSecret       = "secret_missing"  // the app's secret is not in the secret file
 )
 
 // ConnStatus is the state of an app's long connection.

@@ -323,32 +323,34 @@ func userKeychains(t *testing.T) string {
 	return strings.Join(all, "")
 }
 
-// TestLoginKeychain runs the package functions against the login keychain.
-// It only runs when asked for explicitly.
+// TestLoginKeychain runs the login keychain (Keychain, the default
+// keychain's set) against the real login keychain. It only runs when asked
+// for explicitly.
 func TestLoginKeychain(t *testing.T) {
 	if os.Getenv("AGENTRELAY_KEYCHAIN_TEST") != "1" {
 		t.Skip("set AGENTRELAY_KEYCHAIN_TEST=1 to run against the login keychain")
 	}
 	svc := service(t)
-	t.Cleanup(func() { Delete(svc, "acct") })
-	if _, err := Get(svc, "acct"); !errors.Is(err, ErrNotFound) {
+	kc := Keychain{}
+	t.Cleanup(func() { kc.Delete(svc, "acct") })
+	if _, err := kc.Get(svc, "acct"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get before Set = %v", err)
 	}
 	for _, v := range []string{`va lue "quoted" \slash`, "second"} {
-		if err := Set(svc, "acct", v); err != nil {
+		if err := defaultKeychain.set(svc, "acct", v); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := Get(svc, "acct"); err != nil || got != v {
+		if got, err := kc.Get(svc, "acct"); err != nil || got != v {
 			t.Fatalf("Get = %q, %v; want %q", got, err, v)
 		}
 	}
-	if err := Set(svc, "acct", "two\nlines"); err == nil {
+	if err := defaultKeychain.set(svc, "acct", "two\nlines"); err == nil {
 		t.Error("multi-line value accepted")
 	}
-	if err := Delete(svc, "acct"); err != nil {
+	if err := kc.Delete(svc, "acct"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Get(svc, "acct"); !errors.Is(err, ErrNotFound) {
+	if _, err := kc.Get(svc, "acct"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get after Delete = %v", err)
 	}
 }

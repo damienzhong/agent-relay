@@ -26,7 +26,7 @@ import (
 	"agentrelay/internal/setup"
 )
 
-// SecretStore is the keychain (internal/secret): a pasted secret is read
+// SecretStore is the secret file (internal/secret): a pasted secret is read
 // from the pending account, moved to the app's account and read back.
 type SecretStore interface {
 	Get(service, account string) (string, error)

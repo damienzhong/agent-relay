@@ -16,7 +16,7 @@ const (
 
 // state is what the provider keeps across restarts, in its state file
 // (0600, replaced atomically). It holds no secret: the app secret is in
-// the keychain at lark.SecretRef(AppID).
+// the secret file at lark.SecretRef(AppID).
 type state struct {
 	V    int    `json:"v"`
 	Mode string `json:"mode,omitempty"` // ModeExisting (also when empty) or ModeScan

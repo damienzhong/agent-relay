@@ -27,7 +27,6 @@ import (
 
 	"agentrelay/internal/control"
 	"agentrelay/internal/guard"
-	"agentrelay/internal/secret"
 	"agentrelay/internal/store"
 )
 
@@ -201,9 +200,6 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	cleanups = append(cleanups, func() { csrv.Close() })
 
-	if err := secret.Init(); err != nil {
-		a.log.Printf("app: keychain unavailable: %v", err)
-	}
 	db, err := store.Open(DatabasePath(a.dataDir))
 	if err != nil {
 		return err

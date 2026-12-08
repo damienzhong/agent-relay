@@ -44,7 +44,7 @@ type Config struct {
 	// effective setup_profile), the chats of bindings and the platform IDs
 	// of cards are read from it. Required.
 	DB *sql.DB
-	// Secrets reads the apps' secrets (internal/secret.Get) at the
+	// Secrets reads the apps' secrets (internal/secret.File) at the
 	// binding's keychain_ref (SecretRef).
 	Secrets SecretReader
 	// BaseURL is the open platform domain; empty is BaseURL.
@@ -105,6 +105,9 @@ type Channel struct {
 	conns   map[string]*conn
 	held    map[string]string // app ID → secret: apps the setup page keeps connected
 	secrets map[string]string // app ID → secret: every app this channel knows
+	// missing are the effective lines' apps whose secret could not be
+	// read at the last reconcile, with the reason (ConnNoSecret).
+	missing map[string]string
 	clients map[string]*client
 	sent    map[string]sentMsg // message ID → app and when this channel created it
 	updates map[string]*window // message ID → recent updates
@@ -125,7 +128,7 @@ func New(cfg Config) (*Channel, error) {
 	}
 	QuietStdout()
 	c := &Channel{cfg: cfg, base: cfg.BaseURL, hc: cfg.HTTPClient, now: cfg.Now,
-		hooks: map[int]Hook{}, conns: map[string]*conn{}, held: map[string]string{}, secrets: map[string]string{},
+		hooks: map[int]Hook{}, conns: map[string]*conn{}, held: map[string]string{}, secrets: map[string]string{}, missing: map[string]string{},
 		clients: map[string]*client{}, sent: map[string]sentMsg{}, updates: map[string]*window{}, chats: map[string]*window{},
 		kick: make(chan struct{}, 1)}
 	if c.base == "" {
@@ -199,7 +202,7 @@ func (c *Channel) reconcile(ctx context.Context) {
 		c.logf("lark: reading the lines: %v", err)
 		return
 	}
-	want := map[string]string{}
+	want, missing := map[string]string{}, map[string]string{}
 	for _, l := range ls {
 		app := l.binding.AppID
 		if _, ok := want[app]; ok {
@@ -208,12 +211,17 @@ func (c *Channel) reconcile(ctx context.Context) {
 		sec, err := c.secretOf(app, l.ref)
 		if err != nil {
 			c.logf("lark: app %s: %s", app, secretCode(err))
+			missing[app] = secretCode(err)
 			continue
 		}
 		want[app] = sec
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for app := range c.held {
+		delete(missing, app)
+	}
+	c.missing = missing
 	for app, sec := range c.held {
 		want[app] = sec
 	}
@@ -251,6 +259,7 @@ func (c *Channel) Hold(app, secret string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.held[app] = secret
+	delete(c.missing, app)
 	if c.secrets[app] != secret {
 		delete(c.clients, app)
 	}
@@ -269,9 +278,14 @@ func (c *Channel) Release(app string) {
 // Status is app's long connection state.
 func (c *Channel) Status(app string) ConnStatus {
 	c.mu.Lock()
-	cn := c.conns[app]
+	cn, missing := c.conns[app], c.missing[app]
 	c.mu.Unlock()
 	if cn == nil {
+		if missing != "" {
+			// An effective line's app whose secret is not in the secret
+			// file: no connection until the owner enters it again.
+			return ConnStatus{State: StateFailed, Code: missing}
+		}
 		return ConnStatus{}
 	}
 	return cn.get()

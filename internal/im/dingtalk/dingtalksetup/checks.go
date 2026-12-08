@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"agentrelay/internal/im/dingtalk"
-	"agentrelay/internal/secret"
 	"agentrelay/internal/setup"
 )
 
@@ -15,9 +14,8 @@ import (
 const (
 	CodeNoApp          = "no_app"          // no credentials yet: the credential step first
 	CodeBadClientID    = "bad_client_id"   // not the shape of a Client ID
-	CodeSecretMissing  = "secret_missing"  // the secret is not in the keychain
-	CodeSecretLocked   = "secret_locked"   // another program wrote the keychain item (-25293)
-	CodeKeychain       = "keychain_failed" // the secret could not be stored
+	CodeSecretMissing  = "secret_missing"  // the secret is not in the secret file
+	CodeKeychain       = "keychain_failed" // the secret could not be stored in the secret file
 	CodeCredentials    = "bad_credentials" // the platform refuses the Client ID and Client Secret
 	CodeNetwork        = "network"         // the platform did not answer
 	CodeConnRefused    = "connection_refused"
@@ -141,7 +139,7 @@ func (p *Provider) checkReview(done string, labels [][2]string, waiting, recorde
 
 var credLabels = [][2]string{{"cred", "凭据有效"}, {"online", "和钉钉的连接已建立"}}
 
-// checkCred checks the app being configured: its secret in the keychain,
+// checkCred checks the app being configured: its secret in the secret file,
 // the credentials (an access token, and the gateway's authFailed when the
 // Stream connection is refused) and the Stream connection, reported apart.
 func (p *Provider) checkCred(ctx context.Context) setup.Result {
@@ -155,12 +153,8 @@ func (p *Provider) checkCred(ctx context.Context) setup.Result {
 	}
 	sec, err := p.secrets.Get(dingtalk.KeychainService, app)
 	if err != nil || sec == "" {
-		code, text := CodeSecretMissing, "钥匙串里没有这个应用的 Client Secret 了。再贴一次 Client ID 和 Client Secret。"
-		if errors.Is(err, secret.ErrAccessDenied) {
-			code, text = CodeSecretLocked, "钥匙串里的密钥是别的程序写的（例如重新构建前的开发包）。先在「钥匙串访问」里删掉服务名为 agentrelay.dingtalk 的条目，再贴一次。"
-		}
-		r := chainResult(credLabels, 0, setup.Fail, code)
-		r.Items[0].Fix = &setup.Fix{Title: "读不到 Client Secret", Text: text}
+		r := chainResult(credLabels, 0, setup.Fail, CodeSecretMissing)
+		r.Items[0].Fix = &setup.Fix{Title: "读不到 Client Secret", Text: "这台 Mac 上没有这个应用的 Client Secret 了。再贴一次 Client ID 和 Client Secret。"}
 		return r
 	}
 	p.ch.Hold(app, sec)
@@ -217,7 +211,7 @@ func validClientID(s string) bool {
 }
 
 // Submit takes the credential form: the Client ID, and the Client Secret
-// the page has just written to the keychain's pending account. The
+// the page has just written to the secret file's pending account. The
 // credentials are checked with an access token request, the secret moves
 // to the app's account, the app becomes the one being configured and its
 // Stream connection starts; the result waits a few seconds for it.
@@ -261,7 +255,7 @@ func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string
 	}
 	if err := p.secrets.Set(dingtalk.KeychainService, app, sec); err != nil {
 		r := chainResult(credLabels, 0, setup.Fail, CodeKeychain)
-		r.Items[0].Fix = &setup.Fix{Title: "Client Secret 没能存进钥匙串", Text: "先在「钥匙串访问」里删掉服务名为 agentrelay.dingtalk 的旧条目，再贴一次。"}
+		r.Items[0].Fix = &setup.Fix{Title: "Client Secret 没能保存", Text: "AgentRelay 的数据目录写不进去（磁盘满了，或者权限被改过）。处理好后再贴一次。"}
 		return r, nil
 	}
 	_ = p.secrets.Delete(dingtalk.KeychainService, pendingAccount)
