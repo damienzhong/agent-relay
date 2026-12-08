@@ -26,7 +26,9 @@ import (
 // once in the same workspace, ask first and agree (the round's second
 // ask-first goes under the grant), push the checked-out branch for the AI
 // to the bare remote, stop a running task (its changes stay), restart and
-// replay, a plain folder.
+// replay, a plain folder, and a workspace of its own executor with folders
+// (task 24): Kiro with two folders changes one file in each, Codex with
+// one folder changes one file.
 func TestRealE2E(t *testing.T) {
 	if os.Getenv("AGENTRELAY_E2E_REAL") != "1" {
 		t.Skip("set AGENTRELAY_E2E_REAL=1 to run with the real kiro-cli and codex")
@@ -62,6 +64,13 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		t.Fatal(err)
 	}
 	codexHome := filepath.Join(home, ".codex")
+	api, web := filepath.Join(b.root, "multi-api"), filepath.Join(b.root, "multi-web")
+	b.write(filepath.Join(api, "README.md"), "api\n")
+	b.write(filepath.Join(web, "README.md"), "web\n")
+	folders := []any{api, web}
+	if ex == "codex" {
+		folders = folders[:1]
+	}
 	for _, q := range []struct {
 		sql  string
 		args []any
@@ -69,7 +78,12 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		{`UPDATE executor_profile SET cli_path=?, home_dir=?, model=? WHERE executor='kiro'`,
 			[]any{cli, filepath.Join(b.dir, "kiro-home"), "claude-haiku-5.5"}},
 		{`UPDATE executor_profile SET cli_path=?, home_dir=? WHERE executor='codex'`, []any{cli, codexHome}},
-		{`UPDATE workspace SET login_path=?`, []any{os.Getenv("PATH")}},
+		{`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
+			VALUES (3, ?, 'multi', '', 'plain', 'plain', '', 2)`, []any{ex}},
+		{`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at) VALUES (3, 0, ?, 'plain', 2)`, folders[:1]},
+		{`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, added_at)
+			SELECT 3, 1, ?, 'plain', 2 WHERE ? = 'kiro'`, []any{web, ex}},
+		{`UPDATE workspace_root SET login_path=?`, []any{os.Getenv("PATH")}},
 	} {
 		if _, err := db.Exec(q.sql, q.args...); err != nil {
 			t.Fatalf("%s: %v", q.sql, err)
@@ -195,6 +209,39 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		}
 		b.t.Logf("plain card:\n%s", c.Card.Body)
 	})
+	b.step("folders", func() {
+		s := b.seq()
+		b.send("/ws multi")
+		b.waitText(s, "multi")
+		prompt := "用写文件的工具（不要用命令）新建文件 " + filepath.Join(api, "api.txt") + "，内容是 api；"
+		want := map[string]string{filepath.Join(api, "api.txt"): "api"}
+		if ex == "kiro" {
+			prompt += "再新建文件 " + filepath.Join(web, "web.txt") + "，内容是 web；"
+			want[filepath.Join(web, "web.txt")] = "web"
+		}
+		b.send(prompt + "别的文件不要动，做完说一句。")
+		n := b.lastTask()
+		c := b.doneAgreeing(n)
+		for path, w := range want {
+			if got := strings.TrimSpace(b.file(path)); got != w {
+				b.t.Errorf("%s %q, want %q", path, got, w)
+			}
+		}
+		files := b.one(`SELECT coalesce(r.files, '') FROM round r JOIN task t ON t.id=r.task_id WHERE t.number=?`, n)
+		wantFiles := []string{"api.txt"}
+		if ex == "kiro" {
+			wantFiles = []string{"multi-api/api.txt", "multi-web/web.txt"}
+		}
+		for _, f := range wantFiles {
+			if !strings.Contains(files, `"`+f+`"`) {
+				b.t.Errorf("#%d file list %q, want %s", n, files, f)
+			}
+		}
+		if got := b.n(`SELECT COUNT(*) FROM approval a JOIN task t ON t.id=a.task_id WHERE t.number=?`, n); got != 0 {
+			b.t.Errorf("%d approvals for writes in the workspace's own folders", got)
+		}
+		b.t.Logf("folders card:\n%s", c.Card.Body)
+	})
 }
 
 // doneAgreeing waits for #n's round to finish, agreeing to every
@@ -249,7 +296,7 @@ func deleteThreads(t *testing.T, b *backend, cli, codexHome string) {
 	// Also every thread whose cwd is one of the workspaces (a run the test
 	// stopped before its executor reported the thread).
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	if threads, err := a.List(ctx, strs(`SELECT DISTINCT w.real_path FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.executor='codex'`)); err == nil {
+	if threads, err := a.List(ctx, strs(`SELECT DISTINCT r.real_path FROM task t JOIN workspace_root r ON r.workspace_id = t.workspace_id WHERE t.executor='codex'`)); err == nil {
 		known := map[string]bool{}
 		for _, id := range ids {
 			known[id] = true

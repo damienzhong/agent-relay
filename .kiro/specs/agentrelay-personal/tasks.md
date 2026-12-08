@@ -268,7 +268,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 守护测试：design「数据模型」表中新增和改写的各行（同一工作区并发、文件清单、收件目录清理、`.kiro/` 等四处拒写、丢弃改动的 git 操作、代推当前分支、git 调用加固、停止后改动留在工作区、移除工作区后不能接着做）。
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；用开发包在一个合成 git 仓库上，两个执行器各跑一次同一工作区上 2 个并发任务和一次代为推送，记录到 `verification/task-23-v4.md`。
   - _Requirements: R2.4, R5.2, R5.8, R5.13, R5.14, R6.1, R6.2, R7.2, R9.2_
-- [ ] 24. 工作区按执行器分别配置，Kiro 工作区可以有多个文件夹
+- [x] 24. 工作区按执行器分别配置，Kiro 工作区可以有多个文件夹
   - 依赖任务 23。按 design「工作区」和「数据模型」：迁移 0004（`workspace.executor`、`workspace_root`，已有工作区记为已移除）；引导页按执行器分别添加、改名、移除工作区，Kiro 工作区添加和移除文件夹（至少留一个），Codex 只能一个；`Policy`、沙箱和提示按工作区的全部文件夹；git 相关按所在文件夹；`/ws`、`/list`、`/use` 只看所选执行器的工作区；切换执行器后当前工作区改为新执行器的第一个；IDE 完成推送的钩子按文件夹写。
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；守护测试：Kiro 工作区第二个文件夹里的写入放行、另一个执行器的同一文件夹按工作区以外判定、`/ws` 只列所选执行器的工作区、迁移后旧工作区已移除且旧任务仍能读到；真实运行：Kiro 在两个文件夹的工作区里各改一个文件，Codex 在单文件夹工作区里改一个文件，记录到 `verification/task-24-v4.md`。
   - _Requirements: R2.4, R2.6, R5.11, R6.1, R9.1, R9.2_
