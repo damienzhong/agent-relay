@@ -102,7 +102,7 @@ rm -r "$app"
 	done
 "$lsregister" -f "$dest"
 open "$dest"
-for _ in $(seq 30); do
+for _ in $(seq 90); do
 	# Another copy of the app may answer; only the installed one counts.
 	if "$dest/Contents/MacOS/agentrelay" status 2>/dev/null | grep -qF "程序：$dest/Contents/MacOS/agentrelay"; then
 		echo "installed $dest ($version), background running"
@@ -110,6 +110,6 @@ for _ in $(seq 30); do
 	fi
 	sleep 1
 done
-echo "installed $dest ($version); its background did not answer in 30s." >&2
+echo "installed $dest ($version); its background did not answer in 90s." >&2
 echo "在「系统设置 → 通用 → 登录项」的「允许在后台」里把 AgentRelay 关掉再打开，然后运行 $dest/Contents/MacOS/agentrelay doctor 确认" >&2
 exit 1
