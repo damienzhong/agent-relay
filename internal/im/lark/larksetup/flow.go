@@ -33,10 +33,10 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 			}
 			cs.Data = map[string]any{"image": sc.image, "url": sc.url, "title": "用手机 Lark 扫码，或在手机上打开链接",
 				"expires": expires}
-			cs.Actions = []setup.Action{{ID: "regen", Label: "重新生成二维码"}, {ID: "existing", Label: "改用已有应用", Kind: "link"}}
+			cs.Actions = []setup.Action{{ID: "regen", Label: "重新生成二维码"}, {ID: "existing", Label: "改为创建或选择应用", Kind: "link"}}
 		default:
 			cs.Check = "显示二维码"
-			cs.Actions = []setup.Action{{ID: "existing", Label: "改用已有应用", Kind: "link"}}
+			cs.Actions = []setup.Action{{ID: "existing", Label: "改为创建或选择应用", Kind: "link"}}
 		}
 		out = append(out, cs)
 		out = append(out, p.publishView(stepPublishScan, true))

@@ -23,7 +23,7 @@ import (
 // secret is in the keychain (never in the state file or the page) and its
 // long connection is online.
 func TestScanCreatesTheApp(t *testing.T) {
-	f := newFx(t)
+	f := newScanFx(t)
 	f.srv.Registration(0, larktest.Pending(), larktest.Created(appA, secretA, owner, "lark"))
 	if s := f.step(stepScan); s.Check != "显示二维码" || s.Done {
 		t.Fatalf("before the scan: %+v", s.Step)
@@ -103,7 +103,7 @@ func TestScanFailures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f := newFx(t)
+			f := newScanFx(t)
 			c.setup(f.srv)
 			r := f.until(stepScan, func(r setup.Result) bool { return r.Failure() != nil })
 			it := item(r, c.item)

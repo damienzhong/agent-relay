@@ -19,7 +19,7 @@ const (
 // the keychain at lark.SecretRef(AppID).
 type state struct {
 	V    int    `json:"v"`
-	Mode string `json:"mode,omitempty"` // ModeScan (also when empty) or ModeExisting
+	Mode string `json:"mode,omitempty"` // ModeExisting (also when empty) or ModeScan
 	// AppID is the app being configured: created by the scan, or the one
 	// whose credentials were pasted and accepted.
 	AppID string `json:"app_id,omitempty"`
@@ -37,10 +37,10 @@ type state struct {
 }
 
 func (s state) mode() string {
-	if s.Mode == ModeExisting {
-		return ModeExisting
+	if s.Mode == ModeScan {
+		return ModeScan
 	}
-	return ModeScan
+	return ModeExisting
 }
 
 func loadState(path string) (state, error) {

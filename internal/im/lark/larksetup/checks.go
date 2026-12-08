@@ -93,8 +93,8 @@ func scanFailure(code, detail string) setup.Result {
 	case CodeQRExpired:
 		fix.Title, fix.Text = "二维码已过期", "10 分钟内没有确认。点「重新检查」会生成新的二维码，再扫一次。"
 	case CodeScanDenied:
-		fix.Title, fix.Text = "你在手机上拒绝了创建", "点「重新检查」重新扫码。如果手机上提示公司不允许成员创建应用，请联系 Lark 管理员，或者改用已有应用。"
-		fix.Button, fix.Action = "改用已有应用", "existing"
+		fix.Title, fix.Text = "你在手机上拒绝了创建", "点「重新检查」重新扫码。如果手机上提示公司不允许成员创建应用，请联系 Lark 管理员，或者改为创建或选择应用。"
+		fix.Button, fix.Action = "改为创建或选择应用", "existing"
 	case CodeWrongBrand:
 		at = 1
 		fix.Title, fix.Text = "这是飞书账号", "一期只支持 Lark 国际版。请用 Lark 账号重新扫码（点「重新检查」）。刚建的飞书应用可以在飞书开发者后台删掉。"
@@ -104,8 +104,8 @@ func scanFailure(code, detail string) setup.Result {
 	case CodeNetwork:
 		fix.Title, fix.Text = "连不上 Lark", "检查网络后点「重新检查」，会生成新的二维码。"
 	default:
-		fix.Title, fix.Text = "没能创建机器人", "点「重新检查」再扫一次，或者改用已有应用。"
-		fix.Button, fix.Action = "改用已有应用", "existing"
+		fix.Title, fix.Text = "没能创建机器人", "点「重新检查」再扫一次，或者改为创建或选择应用。"
+		fix.Button, fix.Action = "改为创建或选择应用", "existing"
 	}
 	r := chainResult(scanLabels, at, setup.Fail, code)
 	r.Items[at].Fix, r.Items[at].Detail = fix, detail
@@ -122,7 +122,7 @@ func (p *Provider) checkApp(ctx context.Context, labels [][2]string, keychainAt 
 	p.mu.Unlock()
 	sec, err := p.secrets.Get(lark.KeychainService, app)
 	if err != nil || sec == "" {
-		code, text := CodeSecretMissing, "钥匙串里没有这个机器人的密钥了。重新扫码，或改用已有应用贴上凭据。"
+		code, text := CodeSecretMissing, "钥匙串里没有这个机器人的密钥了。重新扫码，或改为创建或选择应用贴上凭据。"
 		if errors.Is(err, secret.ErrAccessDenied) {
 			code, text = CodeSecretLocked, "钥匙串里的密钥是别的程序写的（例如重新构建前的开发包）。先在「钥匙串访问」里删掉服务名为 agentrelay.lark 的条目，再重新扫码或贴凭据。"
 		}
@@ -136,7 +136,7 @@ func (p *Provider) checkApp(ctx context.Context, labels [][2]string, keychainAt 
 		switch err := p.ch.CheckCredentials(ctx, app, sec); {
 		case errors.Is(err, lark.ErrBadCredentials):
 			r := chainResult(labels, 0, setup.Fail, CodeCredentials)
-			r.Items[0].Fix = &setup.Fix{Title: "凭据不能用了", Text: "Lark 不认这个 App ID 和 App Secret（应用被删了，或者密钥重置过）。重新扫码，或改用已有应用贴上新的凭据。"}
+			r.Items[0].Fix = &setup.Fix{Title: "凭据不能用了", Text: "Lark 不认这个 App ID 和 App Secret（应用被删了，或者密钥重置过）。重新扫码，或改为创建或选择应用贴上新的凭据。"}
 			return r
 		case err != nil:
 			r := chainResult(labels, len(labels)-1, setup.Fail, CodeNetwork)

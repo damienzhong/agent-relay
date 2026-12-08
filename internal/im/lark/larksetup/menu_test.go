@@ -18,7 +18,7 @@ import (
 // records the owner's configuration, and a menu click of the bound owner
 // shows up in its check (someone else's does not).
 func TestMenuStepIsOptional(t *testing.T) {
-	f := newFx(t)
+	f := newScanFx(t)
 	if s := f.step(stepMenu); s.Skipped == "" {
 		t.Fatal("the menu step is not skipped while the option is off")
 	}
@@ -99,7 +99,7 @@ func TestStepsTouchNoNetwork(t *testing.T) {
 // The scan path's publish step can be skipped (the platform cannot be
 // asked whether it is needed, P26); under review it waits.
 func TestScanPublishStep(t *testing.T) {
-	f := newFx(t)
+	f := newScanFx(t)
 	if err := f.p.Act(f.ctx, stepPublishScan, "review"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestScanPublishStep(t *testing.T) {
 	if len(s.Actions) != 1 || s.Actions[0].ID != "approved" || s.Done {
 		t.Fatalf("under review: %+v", s.Actions)
 	}
-	f2 := newFx(t)
+	f2 := newScanFx(t)
 	if err := f2.p.Act(f2.ctx, stepPublishScan, "skip"); err != nil || !f2.step(stepPublishScan).Done {
 		t.Fatalf("skip: %v", err)
 	}

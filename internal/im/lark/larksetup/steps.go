@@ -81,7 +81,7 @@ func codeStep(id string, scanPath bool) setup.Step {
 }
 
 func appStep() setup.Step {
-	return setup.Step{ID: stepApp, Title: "准备应用", Heading: "在 Lark 开发者后台准备机器人",
+	return setup.Step{ID: stepApp, Title: "创建或选择应用", Heading: "在 Lark 开发者后台创建或选择应用",
 		Why:  "用你已有的应用，或者新建一个。需要开三项权限。",
 		Link: &setup.Link{Label: "打开 Lark 开发者后台", URL: consoleURL("", "")},
 		How: []string{"点下面的按钮，打开开发者后台", "新建「企业自建应用」，已有的可以跳过", "在「添加应用能力」里添加「机器人」",

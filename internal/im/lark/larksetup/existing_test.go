@@ -82,3 +82,19 @@ func TestExistingAppInOrder(t *testing.T) {
 		t.Fatalf("approved: %s", show(r))
 	}
 }
+
+// TestDefaultIsCreateOrSelect: a fresh Lark setup starts on 创建或选择应用,
+// with the scan one link away (design「创建或选择应用（默认路径）」).
+func TestDefaultIsCreateOrSelect(t *testing.T) {
+	f := newFx(t)
+	s := f.step(stepApp)
+	if s.Title != "创建或选择应用" || s.Done {
+		t.Fatalf("first step %+v", s.Step)
+	}
+	if len(s.Actions) != 2 || s.Actions[1].ID != "scan" {
+		t.Fatalf("actions %+v", s.Actions)
+	}
+	if f.p.firstStepKey() != key(stepCred) {
+		t.Fatalf("first step key %s", f.p.firstStepKey())
+	}
+}

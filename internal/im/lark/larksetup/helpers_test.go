@@ -203,6 +203,16 @@ func (f *fx) until(step string, cond func(setup.Result) bool) setup.Result {
 	}
 }
 
+// newScanFx is newFx switched from the default 创建或选择应用 to the scan.
+func newScanFx(t *testing.T) *fx {
+	t.Helper()
+	f := newFx(t)
+	if err := f.p.Act(f.ctx, stepApp, "scan"); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
 func (f *fx) step(id string) setup.ChannelStep {
 	f.t.Helper()
 	steps, err := f.p.Steps(f.ctx)
