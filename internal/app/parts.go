@@ -165,8 +165,11 @@ func (p *channelsPart) Lines(ctx context.Context) ([]control.Line, error) {
 		}
 		for _, ch := range p.sys.Channels {
 			if string(ch.Adapter.ID()) == l.Channel && ch.Connection != nil {
-				state, _ := ch.Connection(app)
+				state, code := ch.Connection(app)
 				l.Connection = state
+				if state != "online" {
+					l.ConnectionCode = code
+				}
 			}
 		}
 		switch {

@@ -82,6 +82,7 @@ func TestAccess(t *testing.T) {
 		env.workspace + "/.git/objects/ab/cd":  Write,
 		env.inbox + "/f":                       Read,
 		env.data + "/db.sqlite":                Deny,
+		env.data + "/secrets.json":             Deny,
 		env.data + "/worktrees/2/x":            Deny,
 		env.home + "/.ssh/id_ed25519":          Deny,
 		"/etc/hosts":                           Read,

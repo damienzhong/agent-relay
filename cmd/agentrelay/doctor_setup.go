@@ -115,6 +115,13 @@ func (c *cli) checkLines(ctx context.Context, db *sql.DB, st *control.Status) []
 			if l.Connection != "online" && f.level == "ok" {
 				f.level = "warn"
 			}
+			switch l.ConnectionCode {
+			case "secret_missing", "bad_credentials", "refused":
+				f.text += "（" + l.ConnectionCode + "）"
+				if f.fix == "" {
+					f.fix = "双击 AgentRelay.app，在「已配置」里这条线路点「重新配置应用」，重新贴一次应用凭据"
+				}
+			}
 		}
 		if l.Login != "" {
 			f.text += "，登录 " + l.Login

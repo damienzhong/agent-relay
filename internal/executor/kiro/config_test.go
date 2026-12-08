@@ -74,6 +74,13 @@ func TestAgentConfig(t *testing.T) {
 			t.Fatalf("app data read rule does not exclude %s: %v", p, read.Exclude)
 		}
 	}
+	// The secret file (R6.5) is under the denied tree and in no exclusion.
+	secrets := filepath.Join(e.appData, "secrets.json")
+	for _, ex := range read.Exclude {
+		if p := strings.TrimSuffix(ex, "/**"); secrets == p || strings.HasPrefix(secrets, p+"/") {
+			t.Fatalf("the app data read rule lets %s through: %s", secrets, ex)
+		}
+	}
 	write := ruleFor(a, "fs_write", e.appData)
 	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, executor.CacheDir(e.appData)) {
 		t.Fatalf("app data write rule %+v", write)

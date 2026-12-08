@@ -140,10 +140,15 @@ func TestSingleInstance(t *testing.T) {
 }
 
 // The data directory is 0700 (an existing wider one is tightened), the
-// sockets and the database 0600; after a stop the sockets are gone.
+// sockets, the database and the secret file 0600 (a wider secret file is
+// tightened too); after a stop the sockets are gone.
 func TestFilePermissions(t *testing.T) {
 	dir := filepath.Join(shortDir(t), "data")
 	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secrets := filepath.Join(dir, "secrets.json")
+	if err := os.WriteFile(secrets, []byte(`{"agentrelay.lark/cli_synthetic":"synthetic"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	in := start(t, app.Options{DataDir: dir})
@@ -163,7 +168,7 @@ func TestFilePermissions(t *testing.T) {
 			t.Errorf("%s: %v; want a socket with 0600", filepath.Base(sock), m)
 		}
 	}
-	for _, f := range []string{app.DatabasePath(dir), app.LockPath(dir)} {
+	for _, f := range []string{app.DatabasePath(dir), app.LockPath(dir), secrets} {
 		if m := mode(f); m.Perm() != 0o600 {
 			t.Errorf("%s: %v; want 0600", filepath.Base(f), m)
 		}
@@ -188,6 +193,12 @@ func TestFilePermissions(t *testing.T) {
 	}
 	if p := app.CheckFiles(dir); len(p) != 1 || !strings.Contains(p[0], "0755") {
 		t.Errorf("CheckFiles on 0755 = %q", p)
+	}
+	if err := os.Chmod(secrets, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p := app.CheckFiles(dir); len(p) != 2 || !strings.Contains(p[1], "secrets.json") || !strings.Contains(p[1], "0644") {
+		t.Errorf("CheckFiles on a 0644 secret file = %q", p)
 	}
 }
 

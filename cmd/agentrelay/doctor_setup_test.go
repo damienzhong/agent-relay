@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"agentrelay/internal/app"
+	"agentrelay/internal/control"
 	"agentrelay/internal/store"
 )
 
@@ -67,5 +69,16 @@ func TestDoctorSetupChecks(t *testing.T) {
 	}
 	if strings.Contains(out, token) {
 		t.Errorf("doctor printed a credential:\n%s", out)
+	}
+}
+
+// TestDoctorLineWithoutSecret: a line whose app secret is missing points
+// to 「重新配置应用」.
+func TestDoctorLineWithoutSecret(t *testing.T) {
+	h := newHarness(t)
+	fs := h.c.checkLines(context.Background(), nil, &control.Status{Intake: "open", Lines: []control.Line{
+		{Channel: "lark", Executor: "kiro", State: "active", Connection: "offline", ConnectionCode: "secret_missing"}}})
+	if len(fs) != 1 || fs[0].level != "warn" || !strings.Contains(fs[0].text, "secret_missing") || !strings.Contains(fs[0].fix, "重新配置应用") {
+		t.Fatalf("findings %+v", fs)
 	}
 }

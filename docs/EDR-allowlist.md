@@ -115,18 +115,18 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | `~/.codex` 的会话记录 | `/list`、`/use`：列出和复制 Codex 的会话；Codex 本身也用 `~/.codex` 的登录和配置 |
 | `~/.gitconfig` 和 XDG 位置的 git 配置 | 自动提交时取作者姓名和邮箱 |
 | `~/.aws/sso/cache/kiro-auth-token.json`、`~/Library/Application Support/kiro-cli/data.sqlite3` | 只在使用者开启「复用 Kiro IDE 登录」时：把 IDE 的登录同步给 kiro-cli，不输出令牌 |
-| 登录钥匙串里 AgentRelay 自己的条目 | 服务名 `agentrelay.lark`、`agentrelay.dingtalk`，经 Security.framework 读取，不调用 `/usr/bin/security`，从不弹授权框 |
+| 登录钥匙串里以前版本留下的 AgentRelay 条目 | 服务名 `agentrelay.lark`、`agentrelay.dingtalk`：后台启动时读一次，读到的搬进密钥文件；经 Security.framework 读取，不调用 `/usr/bin/security`，从不弹授权框，不读其他条目 |
 
 写入：
 
 | 位置 | 内容 |
 | --- | --- |
-| 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
+| 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、Lark 和钉钉的应用密钥 `secrets.json`（0600）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
 | git 工作区的 `.git` | `.git/worktrees/<编号>` 的 worktree 记录、`refs/heads/ar/` 下的任务分支；任务的提交对象在推送和清理副本前并入 `.git/objects`；不改使用者的工作目录、当前分支和未提交的改动 |
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
 | `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「IDE 完成推送」时，开启前在引导页列出并确认；关闭时删除 |
 | `~/Library/Application Support/kiro-cli/data.sqlite3` | 只在开启「复用 Kiro IDE 登录」时，写入前先备份 |
-| 登录钥匙串 | Lark 和钉钉的应用密钥，条目只信任创建它的 AgentRelay 程序 |
+| 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
 | AgentRelay.app 自身的扩展属性 | 移动应用后去掉 `com.apple.quarantine`（第 4 节） |
 
 执行器自己还会写它们的位置（`kiro-cli login` 的登录库、`~/.codex` 的会话和登录），这是官方 CLI 的行为。AI 在沙箱里只能写任务副本、git 提交需要的那部分 `.git`、临时目录和 `cache/`；读不到 `~/.ssh`、`~/.aws`、钥匙串、执行器的认证文件和 AgentRelay 自己的数据。

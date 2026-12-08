@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"agentrelay/internal/secret"
 )
 
 // EnvDataDir overrides the application data directory (tests and
@@ -67,6 +69,10 @@ func prepare(dataDir string) error {
 			return fmt.Errorf("app: data directory permissions: %w", err)
 		}
 	}
+	// The secret file is written 0600; an older or copied one is tightened.
+	if err := os.Chmod(filepath.Join(dataDir, secret.FileName), 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("app: secret file permissions: %w", err)
+	}
 	return nil
 }
 
@@ -120,6 +126,18 @@ func CheckFiles(dataDir string) []string {
 		case fi.Mode().Perm() != 0o600:
 			problems = append(problems, fmt.Sprintf("%s 权限为 %04o，应为 0600", filepath.Base(sock), fi.Mode().Perm()))
 		}
+	}
+	fi, err = os.Lstat(filepath.Join(dataDir, secret.FileName))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		problems = append(problems, fmt.Sprintf("读不到密钥文件 %s：%v", secret.FileName, err))
+	case !fi.Mode().IsRegular():
+		problems = append(problems, fmt.Sprintf("密钥文件 %s 不是普通文件", secret.FileName))
+	case owner(fi) != os.Getuid():
+		problems = append(problems, fmt.Sprintf("密钥文件 %s 属于另一个用户（uid %d）", secret.FileName, owner(fi)))
+	case fi.Mode().Perm() != 0o600:
+		problems = append(problems, fmt.Sprintf("密钥文件 %s 权限为 %04o，应为 0600", secret.FileName, fi.Mode().Perm()))
 	}
 	return problems
 }

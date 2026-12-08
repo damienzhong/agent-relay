@@ -47,6 +47,9 @@ func TestRuleTable(t *testing.T) {
 
 		// 不做 · AgentRelay 自身
 		{name: "self read db", kind: R, in: "{app}/agentrelay.db", want: Deny, rule: RuleAgentRelay},
+		{name: "self read secrets", kind: R, in: "{app}/secrets.json", want: Deny, rule: RuleAgentRelay},
+		{name: "self write secrets", kind: W, in: "{app}/secrets.json", want: Deny, rule: RuleAgentRelay},
+		{name: "self cat secrets", in: `cat "{app}/secrets.json"`, want: Deny, rule: RuleAgentRelay},
 		{name: "self write rules", kind: W, in: "{app}/rules.toml", want: Deny, rule: RuleAgentRelay},
 		{name: "self kiro home", kind: W, in: "{app}/kiro-home/agents/agentrelay-7.json", want: Deny, rule: RuleAgentRelay},
 		{name: "self sqlite arg", in: `sqlite3 "{app}/agentrelay.db" .tables`, want: Deny, rule: RuleAgentRelay},

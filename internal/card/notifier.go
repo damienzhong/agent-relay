@@ -71,7 +71,7 @@ type Config struct {
 	// connected (the delivery waits and retries).
 	Outbound func(im.ID) im.Outbound
 	// Secrets returns the raw values to hide in everything sent: the apps'
-	// secrets AgentRelay keeps in the keychain. It is called often and must
+	// secrets AgentRelay keeps in the secret file. It is called often and must
 	// be cheap (keep the values in memory). Nil hides none by value.
 	Secrets func() []string
 	// Files sends back the AI's files (task 13). Nil lists them all as not

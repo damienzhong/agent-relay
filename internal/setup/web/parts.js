@@ -17,7 +17,7 @@
 
   function welcome() {
     return `<div class="tier"><div><b>1 · 连接聊天工具</b>Lark 扫一次码，或在钉钉里建一个机器人</div><div><b>2 · 连接 AI 助手</b>安装 Kiro 或 Codex，用你的账号登录</div><div><b>3 · 选工作文件夹 → 4 · 试一下</b>选一个文件夹，从手机发一条验证消息</div></div>
-<details class="adv"><summary>你的数据会去哪</summary><ul><li>任务内容和 AI 需要看的文件，发给你选的 AI 服务（Kiro 或 OpenAI）</li><li>Lark 或钉钉会保存私聊记录和结果摘要</li><li>机器人的密钥存在这台 Mac 的钥匙串里，完整记录只留在本机</li></ul></details>`;
+<details class="adv"><summary>你的数据会去哪</summary><ul><li>任务内容和 AI 需要看的文件，发给你选的 AI 服务（Kiro 或 OpenAI）</li><li>Lark 或钉钉会保存私聊记录和结果摘要</li><li>机器人的密钥存在这台 Mac 上 AgentRelay 的数据目录里，只有你能读，完整记录只留在本机</li></ul></details>`;
   }
 
   function executors(s) {
@@ -159,7 +159,7 @@
 
   function form(s) {
     return (s.form || []).map((f) => `<div class="fld"><label>${esc(f.label)}</label><input data-field="${esc(f.name)}" ${f.secret ? 'type="password" autocomplete="off"' : ""} placeholder="${esc(f.placeholder || (f.saved ? "已保存 " + f.saved : ""))}">${f.saved ? `<span class="saved">已保存 ${esc(f.saved)}</span>` : ""}</div>`).join("") +
-      `<div class="small muted">🔒 密钥只保存在这台 Mac 的钥匙串里，页面上不会再显示，只显示末 4 位。</div><div class="btnrow"><button class="b pri" data-a="save">保存</button></div>`;
+      `<div class="small muted">🔒 密钥只保存在这台 Mac 上 AgentRelay 的数据目录里（只有你能读，AI 读不到），页面上不会再显示，只显示末 4 位。</div><div class="btnrow"><button class="b pri" data-a="save">保存</button></div>`;
   }
 
   window.ARW = { esc, rich, host, req, MAC, SYS, cp, pill, kindText, bytes, widget, form, folderCard };

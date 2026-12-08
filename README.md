@@ -14,7 +14,7 @@ AgentRelay 让你在手机的 Lark 国际版或钉钉私聊里，给自己 Mac �
 2. 把 `AgentRelay.app` 拖进「应用程序」文件夹（`/Applications`）。公司电脑上的安全软件按签名和固定位置放行，放在「下载」里可能被拦下。没有管理员密码时，放进你个人的「应用程序」（`~/Applications`）。
 3. 不拖也能打开：引导页第一步会提供「帮我移过去」。直接在「下载」里双击时，macOS 会让应用从一个临时的隔离位置运行（App Translocation），这种情况必须先移过去，否则重启后后台找不到应用。
 
-开发联调包 `AgentRelay-macOS-arm64-dev.zip` 只做了 ad-hoc 签名，没有经过 Apple 公证，只给开发和测试用。第一次打开时 macOS 会说无法验证它是否包含恶意软件，只能点「完成」；这时打开「系统设置 → 隐私与安全性」，在「安全性」下面点「仍要打开」，输入登录密码后再双击一次。开发包每重新构建一次，签名就会变，之前存进钥匙串的凭据读不出来，见「诊断」一节的「钥匙串」。
+开发联调包 `AgentRelay-macOS-arm64-dev.zip` 只做了 ad-hoc 签名，没有经过 Apple 公证，只给开发和测试用。第一次打开时 macOS 会说无法验证它是否包含恶意软件，只能点「完成」；这时打开「系统设置 → 隐私与安全性」，在「安全性」下面点「仍要打开」，输入登录密码后再双击一次。开发包每重新构建一次，签名就会变；应用密钥存在数据目录的密钥文件里，不受签名影响，见「诊断」一节的「密钥文件」。
 
 ## 第一次打开
 
@@ -40,7 +40,7 @@ AgentRelay 让你在手机的 Lark 国际版或钉钉私聊里，给自己 Mac �
   - 添加机器人时要上传图标和消息预览图，它们随应用提供：在 Finder 里右键 `AgentRelay.app` →「显示包内容」→ `Contents/Resources/assets/`，图标是 `agentrelay-240.png`（240×240），预览图是 `agentrelay-preview.png`（1280×800）。这个版本引导页上的「下载图标和预览图」按钮打不开文件夹，只会写出这个位置。
 - **绑定本人**：引导页给出一串验证码，你从手机私聊发给机器人（不是群聊）。页面显示收到的消息来自谁，你点「是我」确认，机器人随即在私聊里发来欢迎语。验证码只能用一次，10 分钟内有效。
 
-应用密钥只经本机网页交给后台，存进 macOS 钥匙串，页面上只显示末 4 位。
+应用密钥只经本机网页交给后台，存进应用数据目录的密钥文件 `secrets.json`（权限 `0600`，只有你能读，AI 读不到），页面上只显示末 4 位。「已配置」页面每条线路都有「重新配置应用」：还是原来的应用时只换密钥、重新连接，绑定和私聊都不变；换了一个应用时接着走完事件订阅、发布和验证码，确认后新的应用替换原来的。
 
 ### 2. 连接 AI 助手
 
@@ -170,7 +170,7 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 - **「需要你回到电脑前」**：执行器登录过期、版本不对这类问题要回到电脑处理。双击 AgentRelay，按引导页的提示重新检查出问题的那一步，线路随之恢复。暂停期间排队的任务保持排队，恢复后接着做。
 - **后台被关掉**：`doctor` 提示登录项没注册或被关掉时，打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，或者再双击一次应用。
 - **被安全软件隔离**：收到「执行器或 git 不见了」的提醒、应用打不开或被删时，可能是公司的安全软件隔离了程序。先联系安全团队，把「安全团队放行说明」发给他们，不要自己重新安装绕过。
-- **钥匙串**：AgentRelay 从不弹出钥匙串授权框。引导页提示读不到密钥时（开发包重新构建以后会这样），先打开「钥匙串访问」，搜索 `agentrelay`，删除服务名为 `agentrelay.lark` 或 `agentrelay.dingtalk` 的旧条目，再回引导页重新贴一次。公开分发包按签名主体识别，升级后照常读取。
+- **密钥文件**：应用密钥在 `~/Library/Application Support/AgentRelay/secrets.json`（`0600`）。以前的版本把它们存在钥匙串里：后台启动时能读到的搬进这个文件，并删掉钥匙串里的条目；读不到的（别的签名写的，例如重新构建前的开发包），「已配置」页面上那条线路会显示「重新配置应用」，点它再贴一次凭据。AgentRelay 从不弹出钥匙串授权框。
 - **日志**：`~/Library/Application Support/AgentRelay/logs/serve.log`。
 
 ## 卸载
@@ -179,8 +179,8 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 2. 停掉后台：`/Applications/AgentRelay.app/Contents/MacOS/agentrelay stop`。
 3. 打开「系统设置 → 通用 → 登录项」，在「允许在后台」里把 AgentRelay 关掉。
 4. 删除应用：把 `/Applications/AgentRelay.app`（或 `~/Applications/AgentRelay.app`）拖到废纸篓。应用的窗口进程在后台停掉 2 分钟内会自己退出。
-5. 删除数据目录 `~/Library/Application Support/AgentRelay`：在 Finder 里按 ⇧⌘G，输入 `~/Library/Application Support/`，把 `AgentRelay` 文件夹拖到废纸篓。里面有数据库和审计记录、日志、Kiro 专用配置（`kiro-home`）、所有任务的副本（`worktrees/`、`copies/`）和放回备份。删除后，普通文件夹任务没放回的改动就没有了。
-6. 删除钥匙串条目：打开「钥匙串访问」，搜索 `agentrelay`，删除服务名以 `agentrelay.` 开头的条目（`agentrelay.lark`、`agentrelay.dingtalk`）。应用删掉以后只能在这里删。
+5. 删除数据目录 `~/Library/Application Support/AgentRelay`：在 Finder 里按 ⇧⌘G，输入 `~/Library/Application Support/`，把 `AgentRelay` 文件夹拖到废纸篓。里面有数据库和审计记录、应用密钥（`secrets.json`）、日志、Kiro 专用配置（`kiro-home`）、所有任务的副本（`worktrees/`、`copies/`）和放回备份。删除后，普通文件夹任务没放回的改动就没有了。
+6. 应用密钥在数据目录的 `secrets.json` 里，随上一步删掉。以前的版本可能在钥匙串里留下读不出来的条目：打开「钥匙串访问」，搜索 `agentrelay`，删除服务名以 `agentrelay.` 开头的条目（`agentrelay.lark`、`agentrelay.dingtalk`）。
 
 卸载不会动这些东西，需要时自己处理：
 
@@ -198,7 +198,7 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 | --- | --- |
 | `go test ./...` | 全部测试 |
 | `scripts/build-app.sh` | 构建 `dist/AgentRelay.app`（有「AgentRelay Local」证书时用它签名，否则 ad-hoc） |
-| `scripts/build-app.sh --install` | 构建后装到 `/Applications/AgentRelay.app` 并启动：先停掉正在跑的后台（运行中的任务会结束），删掉 `dist/AgentRelay.app`，让系统只认 `/Applications` 这一份，登录项不会再从别的副本启动。先跑一次 `scripts/make-dev-cert.sh`，之后的构建用本机证书签名，覆盖安装后登录项和钥匙串里的密钥照常可用；没有这张证书时是 ad-hoc 签名，每装一次新构建都要到「系统设置 → 通用 → 登录项」里把 AgentRelay 关掉再打开，脚本最后会提示 |
+| `scripts/build-app.sh --install` | 构建后装到 `/Applications/AgentRelay.app` 并启动：先停掉正在跑的后台（运行中的任务会结束），删掉 `dist/AgentRelay.app`，让系统只认 `/Applications` 这一份，登录项不会再从别的副本启动。先跑一次 `scripts/make-dev-cert.sh`，之后的构建用本机证书签名，覆盖安装后登录项照常可用；没有这张证书时是 ad-hoc 签名，每装一次新构建都要到「系统设置 → 通用 → 登录项」里把 AgentRelay 关掉再打开，脚本最后会提示 |
 | `scripts/make-dev-cert.sh` | 每台 Mac 跑一次：在登录钥匙串里建本机专用的代码签名证书「AgentRelay Local」，要输一次登录密码。只给本机构建用，`package.sh` 打的包仍是 ad-hoc 签名 |
 | `scripts/package.sh` | 开发包 `dist/AgentRelay-macOS-arm64-dev.zip`：构建、封装 ZIP、解压到 `dist/package/verify` 校验签名和内容，打印「这是开发包，未签名公证」 |
 | `scripts/package.sh --sign "Developer ID Application: <名字> (<Team ID>)" --notarize <配置名>` | 公开分发包 `dist/AgentRelay-macOS-arm64.zip`：Developer ID 签名（hardened runtime、时间戳）、公证、装订、重新封装，解压后校验 `codesign --verify --deep --strict` 和 `xcrun stapler validate`。配置名先用 `xcrun notarytool store-credentials` 存进钥匙串 |

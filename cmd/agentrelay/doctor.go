@@ -156,10 +156,10 @@ func checkPermissions(dir string, running bool) finding {
 		}
 	}
 	if len(problems) > 0 {
-		return finding{level: "fail", name: "文件权限", text: strings.Join(problems, "；"), fix: "运行 agentrelay stop 再运行 agentrelay start，后台会重新创建 socket 并收紧目录权限"}
+		return finding{level: "fail", name: "文件权限", text: strings.Join(problems, "；"), fix: "运行 agentrelay stop 再运行 agentrelay start，后台会重新创建 socket，收紧目录和密钥文件的权限"}
 	}
 	if !running {
 		return finding{level: "ok", name: "文件权限", text: "数据目录只有你能访问（后台没有运行，没有检查 socket）"}
 	}
-	return finding{level: "ok", name: "文件权限", text: "数据目录 0700，control.sock 和 guard.sock 0600"}
+	return finding{level: "ok", name: "文件权限", text: "数据目录 0700，control.sock、guard.sock 和密钥文件 secrets.json 0600"}
 }

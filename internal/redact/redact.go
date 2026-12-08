@@ -4,7 +4,7 @@
 // is the credential screening every outbound card and message goes through
 // (design「卡片」完整回复): private key blocks, common token formats, JWTs,
 // key=value secrets and the raw values of the app secrets AgentRelay keeps
-// in the keychain, each replaced by Hidden.
+// in the secret file, each replaced by Hidden.
 package redact
 
 import (

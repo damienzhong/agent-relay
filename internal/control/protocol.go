@@ -134,7 +134,10 @@ type Line struct {
 	State       string `json:"state"`
 	PauseReason string `json:"pause_reason,omitempty"` // setup_profile pause reason code
 	Connection  string `json:"connection,omitempty"`   // IM connection: online, connecting, offline
-	Login       string `json:"login,omitempty"`        // executor login: ok, expired, unknown
+	// ConnectionCode is why the connection is not online, when the channel
+	// says: secret_missing, bad_credentials, refused, …
+	ConnectionCode string `json:"connection_code,omitempty"`
+	Login          string `json:"login,omitempty"` // executor login: ok, expired, unknown
 }
 
 // Task is a task with a round running, waiting for approval or queued.
