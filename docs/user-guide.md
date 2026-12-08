@@ -25,7 +25,7 @@
 **第一次打开时会看到：**
 
 1. macOS 问「“AgentRelay”是从互联网下载的 App。你确定要打开它吗？」，点「打开」。点了「取消」就再双击一次。
-2. 右上角通知「已添加后台项目」。这是 AgentRelay 把后台注册成了登录项（launchd 服务 `com.agentrelay.agent`），关掉网页、重启电脑后照样接活。不要在「系统设置 → 通用 → 登录项」里把它关掉。
+2. 右上角通知「已添加后台项目」。这是 AgentRelay 把后台添加成了登录项（launchd 服务 `com.agentrelay.agent`，定义文件 `~/Library/LaunchAgents/com.agentrelay.agent.plist`），关掉网页、重启电脑后照样接活。不要在「系统设置 → 通用 → 登录项」里把它关掉。
 3. 默认浏览器打开引导页 `http://127.0.0.1:<随机端口>/setup#<一次性票据>`。引导页只在本机打开，票据 2 分钟内有效。
 
 关掉页面不影响后台。再双击应用，或运行 `/Applications/AgentRelay.app/Contents/MacOS/agentrelay setup`，会打开同一个引导页，从最早一个没通过的步骤接着做；全部做完后打开的是「已配置」页面。`agentrelay setup --no-open` 只打印地址。
@@ -190,7 +190,7 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 逐项检查并写出怎么办：后台、数据库、接单、各线路和暂停原因、AI 助手（路径、版本、登录）、工作区能否读写、登录项、应用位置、数据目录和 socket 的权限。输出里的凭据会被遮住。有失败项时退出码为 1。请在「终端」里直接运行，在 AI 助手或沙箱里运行会被后台拒绝。
 
 - **「需要你回到电脑前」**：AI 助手登录过期、版本不对这类问题要回到电脑处理。双击 AgentRelay，按引导页的提示重新检查出问题的那一步，线路随之恢复。暂停期间排队的任务保持排队，恢复后接着做。
-- **后台被关掉**：`doctor` 提示登录项没注册或被关掉时，打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，或者再双击一次应用。
+- **后台被关掉**：`doctor` 提示后台项目还没添加时，双击一次应用；提示没有加载、可能被关掉时，打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，再双击一次应用。覆盖安装或移动应用之后，双击一次应用，后台就从新的应用运行起来。
 - **被安全软件隔离**：收到「AI 助手或 git 不见了」的提醒、应用打不开或被删时，可能是公司的安全软件隔离了程序。先联系安全团队，把[安全团队放行说明](EDR-allowlist.md)发给他们，不要自己重新安装绕过。
 - **密钥文件**：应用密钥在 `~/Library/Application Support/AgentRelay/secrets.json`（`0600`）。以前的版本把它们存在钥匙串里：后台启动时能读到的搬进这个文件，并删掉钥匙串里的条目；读不到的（别的签名写的，例如重新构建前的开发包），「已配置」页面上那条线路会显示「重新配置应用」，点它再贴一次凭据。AgentRelay 从不弹出钥匙串授权框。
 - **日志**：`~/Library/Application Support/AgentRelay/logs/serve.log`。
@@ -199,7 +199,11 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 
 1. 开启过「IDE 完成推送」的，先在「已配置」页面关掉它，AgentRelay 会删掉它写进文件夹的钩子文件。
 2. 停掉后台：`/Applications/AgentRelay.app/Contents/MacOS/agentrelay stop`。
-3. 打开「系统设置 → 通用 → 登录项」，在「允许在后台」里把 AgentRelay 关掉。
+3. 卸下后台服务、删掉它的定义文件。在「终端」里运行：
+   ```
+   launchctl bootout gui/$(id -u)/com.agentrelay.agent; rm ~/Library/LaunchAgents/com.agentrelay.agent.plist
+   ```
+   「系统设置 → 通用 → 登录项」的「允许在后台」里随之不再有 AgentRelay。
 4. 把 `/Applications/AgentRelay.app`（或 `~/Applications/AgentRelay.app`）拖到废纸篓。应用的窗口进程在后台停掉 2 分钟内会自己退出。
 5. 删除数据目录 `~/Library/Application Support/AgentRelay`：在 Finder 里按 ⇧⌘G，输入 `~/Library/Application Support/`，把 `AgentRelay` 文件夹拖到废纸篓。里面有数据库和审计记录、应用密钥（`secrets.json`）、日志、Kiro 专用配置（`kiro-home`）和收到的附件。
 6. 应用密钥在数据目录的 `secrets.json` 里，随上一步删掉。以前的版本可能在钥匙串里留下读不出来的条目：打开「钥匙串访问」，搜索 `agentrelay`，删除服务名以 `agentrelay.` 开头的条目（`agentrelay.lark`、`agentrelay.dingtalk`）。

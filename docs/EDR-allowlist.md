@@ -38,12 +38,12 @@ xcrun stapler validate /Applications/AgentRelay.app
 | 项目 | 值 |
 | --- | --- |
 | launchd 服务名 | `com.agentrelay.agent`（当前用户的 LaunchAgent，域 `gui/<uid>`） |
-| 定义文件 | 应用内的 `Contents/Library/LaunchAgents/com.agentrelay.agent.plist`，由 GUI 进程用 `SMAppService` 注册，不往 `~/Library/LaunchAgents` 复制文件 |
-| 运行的程序 | `<安装路径>/Contents/MacOS/agentrelay serve` |
+| 定义文件 | `~/Library/LaunchAgents/com.agentrelay.agent.plist`（0644）。GUI 进程按应用的实际位置写入，用 `launchctl bootstrap gui/<uid>` 加载；应用移动或覆盖安装后再打开时改写并重新加载。不用 `SMAppService` 注册（以前的版本用过，新版第一次打开时注销旧注册） |
+| 运行的程序 | `<安装路径>/Contents/MacOS/agentrelay serve`（定义文件里写的是绝对路径） |
 | 重启策略 | 开机登录后启动；`KeepAlive` 只在出错退出时重启；`ExitTimeOut` 60 秒，后台自己的停止期限 30 秒 |
 | 运行身份 | 当前登录用户；整台机器上这个用户只有一个实例 |
 
-注册登录项后，「系统设置 → 通用 → 登录项」的「允许在后台」里出现 AgentRelay。
+加载后，「系统设置 → 通用 → 登录项」的「允许在后台」里出现 AgentRelay（定义文件的 `AssociatedBundleIdentifiers` 为 `com.agentrelay.AgentRelay`）。
 
 ## 4. 会启动的子进程
 
@@ -60,14 +60,14 @@ xcrun stapler validate /Applications/AgentRelay.app
 | 使用者的登录 shell：`$SHELL -lc 'printf … "$PATH" "$LANG"'` | 第一次检测执行器之前、每次添加工作文件夹时运行，记录使用者的 `PATH` 和 `LANG`，给执行器和项目命令用（会执行使用者的 shell 配置文件） |
 | `/usr/bin/xcode-select -p` | 判断 git 是否可用 |
 | `/bin/ps` | 读取受管进程的启动时间 |
-| `/bin/launchctl` | 命令行的 `start`、`setup`、`doctor` 查询登录项是否注册，并启动后台 |
+| `/bin/launchctl` | 命令行的 `start`、`setup`、`doctor` 查询后台服务是否加载；`start` 在定义文件已写好但没加载时 `bootstrap`，已加载时 `kickstart` |
 | `/usr/bin/open` | 用默认浏览器打开本机引导页；`open -a <安装路径> --args --gui-requests` 拉起 GUI 进程 |
 
 GUI 进程 `AgentRelayApp` 启动的进程：
 
 | 进程 | 什么时候 |
 | --- | --- |
-| `/bin/launchctl kickstart gui/<uid>/com.agentrelay.agent` | 登录项已注册但后台没在运行时 |
+| `/bin/launchctl print`、`print-disabled`、`bootstrap gui/<uid> ~/Library/LaunchAgents/com.agentrelay.agent.plist`、`bootout gui/<uid>/com.agentrelay.agent`、`kickstart [-k] gui/<uid>/com.agentrelay.agent` | 每次打开应用时确认后台在运行：没加载就加载；定义文件或程序路径和当前应用不一致时先卸下再加载；已加载但没在运行时启动，不应答时重启。移动应用前卸下 |
 | AppleScript `do shell script "/bin/mv -n <旧位置> /Applications/AgentRelay.app" with administrator privileges` | 普通用户点「帮我移过去」时，弹出 macOS 的管理员授权框；管理员用户直接移动，不弹框 |
 | `/bin/sh -c '…; /usr/bin/xattr -d -r com.apple.quarantine <新位置>; /usr/bin/open <新位置>'` | 移动之后：等旧进程退出，**去掉新位置应用自身的 `com.apple.quarantine` 属性**，再从新位置打开。目的是避免移动后的副本再次被 App Translocation 隔离运行（做法同 LetsMove）。只作用于 AgentRelay.app 自己 |
 
@@ -126,6 +126,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
 | `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「IDE 完成推送」时，开启前在引导页列出并确认；关闭时删除 |
 | `~/Library/Application Support/kiro-cli/data.sqlite3` | 只在开启「复用 Kiro IDE 登录」时，写入前先备份 |
+| `~/Library/LaunchAgents/com.agentrelay.agent.plist` | 后台服务的定义文件（第 3 节），只由 GUI 进程写；卸载时删除 |
 | 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
 | AgentRelay.app 自身的扩展属性 | 移动应用后去掉 `com.apple.quarantine`（第 4 节） |
 
@@ -156,7 +157,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 什么时候 | macOS 显示 | 说明 |
 | --- | --- | --- |
 | 第一次打开 | 「“AgentRelay”是从互联网下载的 App。你确定要打开它吗？」 | Gatekeeper 的确认，已公证的应用都会问一次 |
-| 第一次打开，引导页出现之前 | 通知「已添加后台项目」 | `SMAppService` 注册登录项；「登录项」里的「允许在后台」出现 AgentRelay |
+| 第一次打开，引导页出现之前 | 通知「已添加后台项目」 | 加载 `~/Library/LaunchAgents/com.agentrelay.agent.plist`；「登录项」里的「允许在后台」出现 AgentRelay |
 | 普通用户点「帮我移过去」 | 管理员授权框 | 移到 `/Applications`；取消或没有管理员时移到 `~/Applications` |
 | 选工作文件夹 | 「“AgentRelay”想访问“文稿”文件夹中的文件」等 | 文件夹在桌面、文稿、下载等受保护位置时；之后后台进程和执行器访问同一文件夹 |
 | 使用者点「提醒我」 | 「“AgentRelay”想给你发送通知」 | 等审批时提醒；不点就不请求 |
@@ -169,6 +170,7 @@ AgentRelay 不弹钥匙串授权框，也不需要「完全磁盘访问权限」
 这些都是设计上的正常行为，列出来方便判断告警：
 
 - 移动应用后用 `/bin/sh` 去掉应用自身的 `com.apple.quarantine` 属性并重新打开（第 4 节）。
+- 往 `~/Library/LaunchAgents` 写自己的定义文件并用 `launchctl` 加载，开机登录后自动启动（第 3 节）。只写 `com.agentrelay.agent.plist` 这一个文件，不动其他服务。
 - 后台是 Go 程序（不用 cgo），经 `dlopen` 调用系统的 Security.framework（钥匙串）和 libSystem 的 `proc_pidpath`、`sandbox_check`（核对 socket 对端），并读取其他进程的路径和启动时间。
 - `kiro-cli`、`codex` 下面会出现大量短命的子孙进程：AI 在沙箱里运行的项目命令。
 - 在沙箱外由 AgentRelay 运行 `git push` 和 `gh pr create`（只在使用者同意后，只推任务分支）。
