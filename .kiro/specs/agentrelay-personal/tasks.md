@@ -246,7 +246,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - _Requirements: R4, R5, R8.2_
 
 - [ ] 21. 打包、签名、EDR 说明和整体验收
-  - 依赖任务 1（P15）、14–20。提供可重复的打包命令，构建 `AgentRelay.app` 和 `AgentRelay-macOS-arm64.zip`，附带钉钉机器人图标和预览图；开发包和公开分发包的命名可区分。README 说明解压、首次运行、渠道绑定与执行器切换、两种工作区、沙箱边界（同意过的动作仍受沙箱约束）、合并和放回、停止、诊断和卸载。按 design「macOS 分发及启动」编写 EDR 放行说明。获得发行凭据后完成签名、公证、装订和解压后校验（`codesign --verify --deep --strict`、`xcrun stapler validate`）；缺少凭据时保留开发包和检查结果。
+  - 依赖任务 1（P15）、14–20。提供可重复的打包命令，构建 `AgentRelay.app` 和 `AgentRelay-macOS-arm64.zip`，附带钉钉机器人图标和预览图；开发包和公开分发包的命名可区分。README 说明解压、首次运行、渠道绑定与执行器切换、按执行器配置的工作区（AI 直接在里面改，见任务 23、24）、沙箱边界（同意过的动作仍受沙箱约束）、代为推送、停止、诊断和卸载。按 design「macOS 分发及启动」编写 EDR 放行说明。获得发行凭据后完成签名、公证、装订和解压后校验（`codesign --verify --deep --strict`、`xcrun stapler validate`）；缺少凭据时保留开发包和检查结果。
   - 验证：在干净的 Apple Silicon Mac 上从下载 ZIP 开始，按 R8.2 逐个组合提交真机证据；在装有 EDR 的公司电脑上记录 R8.4 的结果；按 R8.3 记录总耗时和外部审批等待时间。再次运行 `go test ./...` 和 macOS arm64 构建检查。结果记录到 `verification/release-v4.md`。
   - _Requirements: R1, R8_
 

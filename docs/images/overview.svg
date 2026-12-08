@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="350" viewBox="0 0 880 350" font-family="PingFang SC, -apple-system, Helvetica, sans-serif" font-size="14" fill="#1f2329">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6270"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e8860c"/></marker>
+  </defs>
+  <rect width="880" height="350" rx="14" fill="#f7f8fa"/>
+
+  <!-- phone -->
+  <rect x="28" y="58" width="150" height="214" rx="22" fill="#fff" stroke="#1f2329" stroke-width="3"/>
+  <text x="103" y="92" text-anchor="middle" font-weight="600">手机</text>
+  <text x="103" y="114" text-anchor="middle" font-size="12" fill="#5b6270">Lark 国际版 / 钉钉</text>
+  <rect x="48" y="132" width="110" height="34" rx="8" fill="#cce0ff"/>
+  <text x="103" y="154" text-anchor="middle" font-size="12">「修一下登录页」</text>
+  <rect x="48" y="176" width="110" height="74" rx="8" fill="#fff" stroke="#d0d3d6"/>
+  <rect x="48" y="176" width="110" height="22" rx="8" fill="#34c724"/>
+  <rect x="48" y="188" width="110" height="10" fill="#34c724"/>
+  <text x="103" y="192" text-anchor="middle" font-size="12" fill="#fff">做完了</text>
+  <text x="58" y="216" font-size="11" fill="#3370ff">~ 修改 login.go</text>
+  <text x="58" y="236" font-size="11" fill="#8f959e">分支 · 测试结果</text>
+
+  <!-- mac -->
+  <rect x="250" y="30" width="602" height="270" rx="14" fill="#fff" stroke="#c9cdd4" stroke-dasharray="6 4"/>
+  <text x="270" y="56" font-weight="600">你的 Mac（Apple 芯片）</text>
+
+  <rect x="270" y="88" width="190" height="150" rx="12" fill="#eef3ff" stroke="#2f6bff" stroke-width="1.5"/>
+  <text x="365" y="116" text-anchor="middle" font-weight="700" fill="#2f6bff">AgentRelay</text>
+  <text x="365" y="142" text-anchor="middle" font-size="12">收消息、发卡片</text>
+  <text x="365" y="164" text-anchor="middle" font-size="12">AI 的每个动作先过它</text>
+  <text x="365" y="186" text-anchor="middle" font-size="12">要紧的事先问你</text>
+  <text x="365" y="208" text-anchor="middle" font-size="12">代为推送、开 PR</text>
+
+  <rect x="510" y="88" width="140" height="150" rx="12" fill="#f3f0ff" stroke="#7a5af8" stroke-width="1.5"/>
+  <text x="580" y="116" text-anchor="middle" font-weight="700" fill="#7a5af8">AI 助手</text>
+  <text x="580" y="146" text-anchor="middle" font-size="12">Kiro CLI</text>
+  <text x="580" y="166" text-anchor="middle" font-size="12">或 OpenAI Codex</text>
+  <text x="580" y="196" text-anchor="middle" font-size="11" fill="#5b6270">用你自己的账号</text>
+  <text x="580" y="214" text-anchor="middle" font-size="11" fill="#5b6270">在沙箱里运行</text>
+
+  <rect x="700" y="88" width="132" height="150" rx="12" fill="#effaf1" stroke="#34a853" stroke-width="1.5"/>
+  <text x="766" y="116" text-anchor="middle" font-weight="700" fill="#2b8a3e">你的文件夹</text>
+  <text x="766" y="146" text-anchor="middle" font-size="12">git 仓库</text>
+  <text x="766" y="166" text-anchor="middle" font-size="12">或普通文件夹</text>
+  <text x="766" y="196" text-anchor="middle" font-size="11" fill="#5b6270">AI 直接在这里改</text>
+  <text x="766" y="214" text-anchor="middle" font-size="11" fill="#5b6270">不建副本</text>
+
+  <!-- arrows -->
+  <path d="M180 140 H266" stroke="#5b6270" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="223" y="132" text-anchor="middle" font-size="11" fill="#5b6270">派活</text>
+  <path d="M266 210 H180" stroke="#5b6270" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="223" y="228" text-anchor="middle" font-size="11" fill="#5b6270">结果</text>
+  <path d="M462 150 H506" stroke="#5b6270" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <path d="M506 182 H462" stroke="#5b6270" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <text x="484" y="206" text-anchor="middle" font-size="11" fill="#5b6270">每个</text>
+  <text x="484" y="222" text-anchor="middle" font-size="11" fill="#5b6270">动作</text>
+  <path d="M652 163 H696" stroke="#5b6270" stroke-width="2" fill="none" marker-end="url(#a)"/>
+
+  <!-- confirm loop -->
+  <path d="M330 240 C330 300, 150 300, 110 276" stroke="#e8860c" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#o)"/>
+  <text x="200" y="330" font-size="12" fill="#e8860c">推送、装依赖、改文件夹以外的东西：先发确认卡片，你点「同意」才做</text>
+</svg>
