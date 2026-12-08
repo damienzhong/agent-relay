@@ -273,6 +273,11 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；守护测试：Kiro 工作区第二个文件夹里的写入放行、另一个执行器的同一文件夹按工作区以外判定、`/ws` 只列所选执行器的工作区、迁移后旧工作区已移除且旧任务仍能读到；真实运行：Kiro 在两个文件夹的工作区里各改一个文件，Codex 在单文件夹工作区里改一个文件，记录到 `verification/task-24-v4.md`。
   - _Requirements: R2.4, R2.6, R5.11, R6.1, R9.1, R9.2_
 
+- [ ] 25. 密钥存文件，「已配置」里可以重新配置 IM 应用
+  - 依赖任务 24。按 design「密钥文件和重新配置应用」：`internal/secret` 的文件实现和启动时从钥匙串迁移；后台、引导页、CLI 改用文件；「已配置」视图每条线路的「重新配置应用」，同一应用只换密钥，换应用走完剩下步骤后替换绑定；密钥读不到时线路卡片显示入口。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；守护测试：密钥文件 `0600`、写入原子、页面和日志不出现密钥原值；迁移读得到的搬进文件并删钥匙串条目、读不到的跳过且线路显示入口；同一应用重新配置后绑定和私聊状态不变、连接恢复；换应用中途放弃时旧绑定照旧接单。真机：装新版后不再出现 `secret_locked`，重新构建再装一次，两条线路不用重输密钥就在线，记录到 `verification/task-25-v4.md`。
+  - _Requirements: R1.1, R3.5, R6.5_
+
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
