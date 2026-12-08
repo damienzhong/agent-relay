@@ -3,9 +3,9 @@
 # "AgentRelay Local" in the login keychain. scripts/build-app.sh signs with
 # it when it is there. Its designated requirement is the bundle identifier
 # plus this certificate, which stays the same from build to build; an ad hoc
-# signature's is the build's cdhash, so every new build lost the login item
-# (launchd) and the keychain items (secret_locked) until the owner turned
-# the login item off and on and pasted the secrets again.
+# signature's is the build's cdhash. Neither the LaunchAgent (a plain plist
+# with an absolute path) nor the secrets (secrets.json) depends on it any
+# more.
 #
 # The identity only works on this Mac; packages for other people stay ad
 # hoc or get the Developer ID (scripts/package.sh --sign). Trusting it for

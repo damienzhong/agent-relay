@@ -22,29 +22,11 @@ func plist(t *testing.T, path string) map[string]any {
 	return m
 }
 
-// The bundle files in macapp/ agree with the names the Go side uses.
+// The bundle files in macapp/ agree with the names the Go side uses, and
+// the LaunchAgent definition the GUI process writes (Agent.swift) has the
+// keys design「macOS 分发及启动」 asks for.
 func TestBundleFilesAgree(t *testing.T) {
 	root := filepath.Join("..", "..", "macapp")
-	agent := plist(t, filepath.Join(root, "LaunchAgents", PlistName))
-	if agent["Label"] != Label || agent["BundleProgram"] != "Contents/MacOS/agentrelay" {
-		t.Errorf("agent plist: Label %v, BundleProgram %v", agent["Label"], agent["BundleProgram"])
-	}
-	if args, _ := agent["ProgramArguments"].([]any); len(args) != 2 || args[1] != "serve" {
-		t.Errorf("ProgramArguments %v; want the bundle's agentrelay serve", agent["ProgramArguments"])
-	}
-	if ids, _ := agent["AssociatedBundleIdentifiers"].([]any); len(ids) != 1 || ids[0] != BundleID {
-		t.Errorf("AssociatedBundleIdentifiers %v", agent["AssociatedBundleIdentifiers"])
-	}
-	// Restart after a crash, not after a clean stop (agentrelay stop).
-	if ka, _ := agent["KeepAlive"].(map[string]any); ka["SuccessfulExit"] != false || agent["RunAtLoad"] != true {
-		t.Errorf("KeepAlive %v, RunAtLoad %v", agent["KeepAlive"], agent["RunAtLoad"])
-	}
-	// launchd's SIGKILL must come after the background's stop deadline
-	// (app.DefaultStopTimeout, 30 s, plus the grace and closing).
-	if exit, _ := agent["ExitTimeOut"].(float64); exit < 45 {
-		t.Errorf("ExitTimeOut %v; want at least 45", agent["ExitTimeOut"])
-	}
-
 	info := plist(t, filepath.Join(root, "Info.plist"))
 	exe, _ := info["CFBundleExecutable"].(string)
 	if info["CFBundleIdentifier"] != BundleID || info["LSUIElement"] != true || exe == "" {
@@ -55,21 +37,44 @@ func TestBundleFilesAgree(t *testing.T) {
 	if strings.EqualFold(exe, "agentrelay") {
 		t.Errorf("CFBundleExecutable %q collides with agentrelay", exe)
 	}
-
-	swift, err := os.ReadFile(filepath.Join(root, "Sources", "App.swift"))
+	b, err := os.ReadFile(filepath.Join(root, "Sources", "Agent.swift"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{`"` + PlistName + `"`, `"` + Label + `"`} {
-		if !strings.Contains(string(swift), name) {
-			t.Errorf("App.swift lacks %s", name)
+	swift := string(b)
+	for _, want := range []string{
+		`static let label = "` + Label + `"`,
+		`static let plistName = "` + PlistName + `"`,
+		`static let bundleID = "` + BundleID + `"`,
+		`"Library/LaunchAgents/\(plistName)"`,
+		// An absolute program: the bundle's agentrelay serve.
+		`appendingPathComponent("Contents/MacOS/agentrelay")`,
+		`"ProgramArguments": [program(bundlePath: bundlePath), "serve"]`,
+		`"RunAtLoad": true`,
+		// Restart after a crash, not after a clean stop (agentrelay stop).
+		`"KeepAlive": ["SuccessfulExit": false]`,
+		// launchd's SIGKILL comes after the background's stop deadline
+		// (app.DefaultStopTimeout, 30 s, plus the grace and closing).
+		`"ExitTimeOut": 60`,
+		`"AssociatedBundleIdentifiers": [bundleID]`,
+		`chmod(tmp, 0o644)`,
+	} {
+		if !strings.Contains(swift, want) {
+			t.Errorf("Agent.swift lacks %s", want)
 		}
+	}
+	if strings.Contains(swift, "BundleProgram") {
+		t.Error("Agent.swift writes BundleProgram; the definition takes an absolute ProgramArguments")
 	}
 	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "build-app.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(script), "Contents/MacOS/"+exe) || !strings.Contains(string(script), "LaunchAgents/"+PlistName) {
-		t.Errorf("build-app.sh does not place %s and %s", exe, PlistName)
+	if !strings.Contains(string(script), "Contents/MacOS/"+exe) {
+		t.Errorf("build-app.sh does not place %s", exe)
+	}
+	// Nothing in the bundle for SMAppService any more.
+	if strings.Contains(string(script), "Contents/Library/LaunchAgents") || strings.Contains(string(script), "macapp/LaunchAgents") {
+		t.Error("build-app.sh still ships Contents/Library/LaunchAgents")
 	}
 }

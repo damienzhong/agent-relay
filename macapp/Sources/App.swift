@@ -3,17 +3,13 @@ import Foundation
 import ServiceManagement
 import UserNotifications
 
-/// The LaunchAgent in Contents/Library/LaunchAgents (internal/launchd).
-let agentPlist = "com.agentrelay.agent.plist"
-let agentLabel = "com.agentrelay.agent"
-
 enum Outcome {
     case success([String: Any])
     case failure(code: String, message: String)
 }
 
 /// The GUI process (LSUIElement, no windows). Opened from Finder it makes
-/// sure the background runs (registering the login item the first time),
+/// sure the background runs (loading the LaunchAgent, Agent.swift),
 /// asks control.sock for a one-time ticket and opens the setup page in the
 /// default browser. Then it stays and takes the requests that need a GUI
 /// session (gui-next, gui-result). Started by the background with
@@ -67,54 +63,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     enum AppError: Error, CustomStringConvertible {
         case loginItemOff
+        case notLoaded(String)
         case notReady
         var description: String {
             switch self {
             case .loginItemOff: return "登录项被关掉了"
+            case .notLoaded(let why): return "launchd 没有加载后台：\(why)"
             case .notReady: return "后台没有在 30 秒内就绪"
             }
         }
     }
 
-    /// Makes sure the background answers: registers the LaunchAgent with
-    /// SMAppService the first time, kickstarts it when it is registered but
-    /// stopped, and waits until ping says running.
+    /// Makes sure the background answers, started by launchd from this
+    /// app: undoes an old SMAppService registration, writes the
+    /// LaunchAgent definition for this location, unloads a service loaded
+    /// from another definition or program, loads it when it is not loaded
+    /// and starts it when it is stopped; restarts it (kickstart -k) when it
+    /// still does not answer.
     func ensureBackground() throws {
-        if (try? state()) == "running" { return }
-        if (try? state()) == nil {
-            let service = SMAppService.agent(plistName: agentPlist)
-            switch service.status {
-            case .enabled:
-                kickstart()
-            case .requiresApproval:
-                SMAppService.openSystemSettingsLoginItems()
-                throw AppError.loginItemOff
-            default:
-                try service.register()
-                if service.status == .requiresApproval {
+        Agent.migrate()
+        let changed = try Agent.write()
+        var job = Agent.job()
+        // A background launchd did not start (agentrelay serve in a
+        // terminal) keeps the data directory; leave launchd alone.
+        if job == nil, (try? state()) == "running" { return }
+        if let j = job, changed || !j.isOurs {
+            Agent.bootout()
+            job = nil
+        }
+        if job == nil {
+            let (status, output) = Agent.bootstrap()
+            if status != 0 {
+                if Agent.disabled() {
                     SMAppService.openSystemSettingsLoginItems()
                     throw AppError.loginItemOff
                 }
+                throw AppError.notLoaded(output.trimmingCharacters(in: .whitespacesAndNewlines))
             }
+        } else if !job!.running {
+            Agent.kickstart(kill: false)
         }
-        let deadline = Date().addingTimeInterval(30)
+        if waitRunning(30) { return }
+        Agent.kickstart(kill: true)
+        if waitRunning(30) { return }
+        throw AppError.notReady
+    }
+
+    func waitRunning(_ seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            if (try? state()) == "running" { return }
+            if (try? state()) == "running" { return true }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        throw AppError.notReady
+        return false
     }
 
     func state() throws -> String? {
         try client.call(["op": "ping"], timeout: 5)["state"] as? String
-    }
-
-    func kickstart() {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        p.arguments = ["kickstart", "gui/\(getuid())/\(agentLabel)"]
-        try? p.run()
-        p.waitUntilExit()
     }
 
     func alert(_ title: String, _ text: String, loginItems: Bool) {
@@ -227,13 +232,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Moving unregisters the login item first, while the bundle is still
-    /// where SMAppService registered it, which stops the background; the
-    /// moved copy registers it again from the new location and reopens the
-    /// setup page. So an answer after the move usually finds no background.
-    /// An AgentRelay.app already at /Applications is answered while the
-    /// background still runs; a move that fails registers the login item
-    /// again where the app is, tells the user and reopens the setup page.
+    /// Moving unloads the LaunchAgent first, which stops the background,
+    /// and after the move rewrites its definition for the new location;
+    /// the moved copy loads it and reopens the setup page. So an answer
+    /// after the move usually finds no background. An AgentRelay.app
+    /// already at /Applications is answered while the background still
+    /// runs; a move that fails loads the LaunchAgent again where the app
+    /// is, tells the user and reopens the setup page.
     func moveApp() -> (Outcome, (() -> Void)?) {
         let bundle = Bundle.main.bundleURL
         let (translocated, _) = Location.translocation(of: bundle)
@@ -244,14 +249,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if FileManager.default.fileExists(atPath: system.path) {
             return (.failure(code: "target_exists", message: system.path), nil)
         }
-        let service = SMAppService.agent(plistName: agentPlist)
-        let wasRegistered = service.status == .enabled
-        if wasRegistered { try? service.unregister() }
+        let wasLoaded = Agent.job() != nil
+        if wasLoaded { Agent.bootout() }
         do {
             let target = try Location.move()
+            _ = try? Agent.write(bundlePath: target.path)
             return (.success(["path": target.path]), { Location.relaunch(target) })
         } catch {
-            if wasRegistered { try? service.register() }
+            if wasLoaded { _ = Agent.bootstrap() }
             let code: String
             let message: String
             switch error {
@@ -302,28 +307,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func loginItem(_ p: [String: Any]) -> Outcome {
-        let service = SMAppService.agent(plistName: agentPlist)
-        do {
-            switch p["action"] as? String ?? "status" {
-            case "status": break
-            case "register": try service.register()
-            case "unregister": try service.unregister()
-            case let other: return .failure(code: "unsupported", message: other)
+        switch p["action"] as? String ?? "status" {
+        case "status":
+            break
+        case "register":
+            do {
+                try Agent.register()
+            } catch {
+                return .failure(code: "failed", message: "\(error)")
             }
-        } catch {
-            return .failure(code: "failed", message: error.localizedDescription)
+        case "unregister":
+            if !Agent.unregister() {
+                return .failure(code: "failed", message: "没能卸下 \(Agent.label)")
+            }
+        case let other:
+            return .failure(code: "unsupported", message: other)
         }
-        return .success(["status": statusName(service.status)])
-    }
-
-    func statusName(_ s: SMAppService.Status) -> String {
-        switch s {
-        case .enabled: return "enabled"
-        case .requiresApproval: return "requires_approval"
-        case .notRegistered: return "not_registered"
-        case .notFound: return "not_found"
-        @unknown default: return "unknown"
-        }
+        return .success(["status": Agent.status()])
     }
 
     // MARK: notifications

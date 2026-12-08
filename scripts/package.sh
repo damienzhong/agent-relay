@@ -142,7 +142,6 @@ if [ -n "$identity" ]; then
 fi
 missing=
 for f in AgentRelay.app/Contents/Info.plist \
-	AgentRelay.app/Contents/Library/LaunchAgents/com.agentrelay.agent.plist \
 	AgentRelay.app/Contents/Resources/AppIcon.icns \
 	AgentRelay.app/Contents/Resources/assets/agentrelay-240.png \
 	AgentRelay.app/Contents/Resources/assets/agentrelay-preview.png \
@@ -164,12 +163,12 @@ if [ -n "$missing" ]; then
 	echo "the package lacks:$missing" >&2
 	exit 1
 fi
-echo "unpacked and checked: signature, the two executables, Info.plist, LaunchAgent plist, images, notes"
+echo "unpacked and checked: signature, the two executables, Info.plist, images, notes"
 
-# The ZIP is the result. A second AgentRelay.app on this Mac (same bundle
-# identifier as the installed one) can become the copy launchd starts the
-# login item from, so drop the built and unpacked apps from Launch Services
-# and from disk.
+# The ZIP is the result. A second AgentRelay.app on this Mac has the
+# installed one's bundle identifier, which Launch Services may then resolve
+# to it, so drop the built and unpacked apps from Launch Services and from
+# disk.
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 for p in "$app" "$stage/AgentRelay.app" "$unpacked/AgentRelay.app"; do
 	"$lsregister" -u "$PWD/$p" 2>/dev/null || true

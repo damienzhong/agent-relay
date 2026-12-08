@@ -5,19 +5,14 @@ import ServiceManagement
 // the app.
 signal(SIGPIPE, SIG_IGN)
 
-// scripts/build-app.sh --install runs the installed copy with this flag
-// before replacing it: the login item is unregistered by the copy that
-// registered it, and the new copy registers it again when it opens.
-// Info.plist's AgentRelayUnregisterLoginItem says a copy understands it.
+// Unloads the LaunchAgent, deletes its definition and undoes an old
+// SMAppService registration; exits 0 when no service and no definition is
+// left.
 if CommandLine.arguments.contains("--unregister-login-item") {
-    do {
-        try SMAppService.agent(plistName: agentPlist).unregister()
-        print("login item unregistered")
-        exit(0)
-    } catch {
-        print("login item not unregistered: \(error)")
-        exit(1)
-    }
+    let ok = Agent.unregister()
+    try? SMAppService.agent(plistName: Agent.plistName).unregister()
+    print(ok ? "login item unregistered" : "login item not unregistered")
+    exit(ok ? 0 : 1)
 }
 let application = NSApplication.shared
 let delegate = AppDelegate()
