@@ -22,10 +22,10 @@
 # whichever copy Launch Services resolves, so the install stops the running
 # background (its running tasks end), replaces the installed copy, removes
 # dist/AgentRelay.app, drops every other AgentRelay.app from Launch Services
-# and opens the installed copy. An ad hoc build still needs the login item
-# turned off and on again in System Settings before launchd starts it (its
-# designated requirement is the build's cdhash); a build signed with
-# "AgentRelay Local" does once, after switching from ad hoc.
+# has the installed copy unregister the login item, and opens the new copy,
+# which registers it again. Replacing the bundle under a registered login
+# item left launchd unable to start it (exit 78) until the owner turned it
+# off and on in System Settings, with ad hoc and local signatures alike.
 set -euo pipefail
 install=
 case "${1:-}" in
@@ -84,6 +84,11 @@ if [ -x "$dest/Contents/MacOS/agentrelay" ]; then
 	"$dest/Contents/MacOS/agentrelay" stop || true
 fi
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
+# The installed copy unregisters the login item it registered (copies from
+# before this flag do not know it); the new copy registers it on open.
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :AgentRelayUnregisterLoginItem' "$dest/Contents/Info.plist" 2>/dev/null)" = true ]; then
+	"$dest/Contents/MacOS/AgentRelayApp" --unregister-login-item || true
+fi
 if [ -e "$dest" ]; then
 	rm -r "$dest"
 fi
