@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -149,5 +151,39 @@ func TestStopCancelsQueuedAndStartsNothing(t *testing.T) {
 		if len(cards) == 0 || cards[len(cards)-1].State != CardNotDone || cards[len(cards)-1].Reason != task.ReasonCancelled {
 			t.Errorf("queued round %d cards: %+v", id, cards)
 		}
+	}
+}
+
+// TestStopKeepsChangesAndPushesNothing (design「数据模型」: 停止只结束进程，不动
+// 工作区，不推送): a task writes an uncommitted file, then the owner stops
+// it; the file is still in the workspace, there is no new commit and the
+// bare remote's refs are unchanged.
+func TestStopKeepsChangesAndPushesNothing(t *testing.T) {
+	for _, ex := range []task.Executor{task.Kiro, task.Codex} {
+		t.Run(string(ex), func(t *testing.T) {
+			f := newFixture(t, "lark", ex)
+			head := f.git(f.repo, "rev-parse", "HEAD")
+			before := remoteRefs(f)
+			f.exec[ex].then(writeFile("wip.txt", "半成品\n", hold(nil)))
+			f.send(f.text(chatA, "写到一半"))
+			f.started(ex)
+			r := f.lastRound(chatA)
+			f.eventually("wip.txt written", func() bool { _, err := os.Stat(filepath.Join(f.repo, "wip.txt")); return err == nil })
+			f.send(f.text(chatA, "停止"))
+			f.waitRound(r, task.RoundNotDone+"/"+task.ReasonCancelled)
+			f.readIs(filepath.Join(f.repo, "wip.txt"), "半成品\n")
+			if got := f.git(f.repo, "rev-parse", "HEAD"); got != head {
+				t.Errorf("HEAD moved: %s -> %s", head, got)
+			}
+			if st := f.git(f.repo, "status", "--porcelain"); st != "?? wip.txt" {
+				t.Errorf("status %q", st)
+			}
+			if after := remoteRefs(f); fmt.Sprint(after) != fmt.Sprint(before) {
+				t.Errorf("remote refs %v, want %v", after, before)
+			}
+			if rep := f.lastReply(); rep.Kind != ReplyStopped {
+				t.Errorf("reply %+v", rep)
+			}
+		})
 	}
 }

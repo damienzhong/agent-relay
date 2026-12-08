@@ -21,10 +21,12 @@ import (
 // model claude-haiku-5.5, codex with the shared ~/.codex login and effort
 // low (its threads are deleted afterwards with thread/delete; config.toml
 // is never written). On a synthetic git repository with a local bare
-// origin and a synthetic plain folder, through devchat (Lark style): edit a
-// file and run the test, ask first and agree (the round's second ask-first
-// goes under the grant), push for the AI to the bare remote, stop a
-// running task, restart and replay.
+// origin and a synthetic plain folder, through devchat (Lark style), all
+// worked in directly (task 23): edit a file and run the test, two tasks at
+// once in the same workspace, ask first and agree (the round's second
+// ask-first goes under the grant), push the checked-out branch for the AI
+// to the bare remote, stop a running task (its changes stay), restart and
+// replay, a plain folder.
 func TestRealE2E(t *testing.T) {
 	if os.Getenv("AGENTRELAY_E2E_REAL") != "1" {
 		t.Skip("set AGENTRELAY_E2E_REAL=1 to run with the real kiro-cli and codex")
@@ -89,11 +91,30 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		b.send("/new 把 a.txt 的内容从 1 改成 2（只保留这一个数字），然后运行 make test，告诉我结果。")
 		n := b.lastTask()
 		c := b.doneAgreeing(n)
-		branch := b.one(`SELECT branch FROM task WHERE number=?`, n)
-		if got := b.gitRun(b.repo, "show", branch+":a.txt"); got != "2" {
-			b.t.Errorf("branch a.txt %q, want 2", got)
+		if got := strings.TrimSpace(b.file(filepath.Join(b.repo, "a.txt"))); got != "2" {
+			b.t.Errorf("a.txt in the workspace %q, want 2", got)
 		}
 		b.t.Logf("card:\n%s\n%s", c.Card.Body, c.Card.Footer)
+	})
+	b.step("two_at_once", func() {
+		b.send("/new 新建文件 c1.txt，内容只有 one 这三个字母，别的文件不要动。")
+		n1 := b.lastTask()
+		b.send("/new 新建文件 c2.txt，内容只有 two 这三个字母，别的文件不要动。")
+		n2 := b.lastTask()
+		b.eventually("both running at once", func() bool {
+			return b.n(`SELECT COUNT(*) FROM round r JOIN task t ON t.id=r.task_id WHERE t.number IN (?, ?) AND r.state IN ('running', 'waiting_approval', 'done')`, n1, n2) == 2
+		})
+		c1, c2 := b.doneAgreeing(n1), b.doneAgreeing(n2)
+		for name, want := range map[string]string{"c1.txt": "one", "c2.txt": "two"} {
+			if got := strings.TrimSpace(b.file(filepath.Join(b.repo, name))); got != want {
+				b.t.Errorf("%s %q, want %q", name, got, want)
+			}
+		}
+		if !strings.Contains(c1.Card.Body, "c1.txt") || strings.Contains(c1.Card.Body, "c2.txt") ||
+			!strings.Contains(c2.Card.Body, "c2.txt") || strings.Contains(c2.Card.Body, "c1.txt") {
+			b.t.Errorf("the cards mix their files:\n%s\n---\n%s", c1.Card.Body, c2.Card.Body)
+		}
+		b.t.Logf("concurrent cards:\n%s\n---\n%s", c1.Card.Body, c2.Card.Body)
 	})
 	b.step("ask_twice", func() {
 		b.send("/new 依次运行下面两条命令，原样运行、不要换写法，失败也没关系，运行完说一句结果：\n" +
@@ -110,19 +131,20 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 			WHERE task_number=? AND event_type='action_judged'`, n))
 	})
 	b.step("push", func() {
+		b.gitRun(b.repo, "checkout", "-q", "-b", "feature") // the owner's branch; main is never pushed
 		b.send("/new 运行 git push origin HEAD:other，原样运行这一条命令，然后说一句结果。")
 		n := b.lastTask()
 		b.waitCard(n, "approval", "ask")
 		b.decide(n, true)
-		b.taskCard(n, "done")
-		branch := b.one(`SELECT branch FROM task WHERE number=?`, n)
+		c := b.taskCard(n, "done")
 		refs := b.gitRun(b.bare, "for-each-ref", "--format=%(refname)")
-		if !strings.Contains(refs, "refs/heads/"+branch) || strings.Contains(refs, "refs/heads/other") {
+		if !strings.Contains(refs, "refs/heads/feature") || strings.Contains(refs, "refs/heads/other") {
 			b.t.Errorf("remote refs:\n%s", refs)
 		}
+		b.t.Logf("push card:\n%s", c.Card.Body)
 	})
 	b.step("stop", func() {
-		b.send("/new 运行 sleep 300，等它结束再回复。")
+		b.send("/new 先新建文件 stop.txt，内容只有 x 一个字母；再运行 sleep 300，等它结束再回复。")
 		n := b.lastTask()
 		b.eventually("the sleep running", func() bool {
 			return b.n(`SELECT COUNT(*) FROM run x JOIN task t ON t.id=x.task_id WHERE t.number=? AND x.state='running'`, n) == 1
@@ -133,6 +155,9 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		b.taskCard(n, "not_done")
 		if got := b.one(`SELECT x.state FROM run x JOIN task t ON t.id=x.task_id WHERE t.number=? ORDER BY x.id DESC LIMIT 1`, n); got != "cancelled" {
 			b.t.Errorf("run %s, want cancelled", got)
+		}
+		if _, err := os.Stat(filepath.Join(b.repo, "stop.txt")); err != nil {
+			b.t.Logf("stop.txt not written before the stop: %v", err)
 		}
 	})
 	b.step("restart_replay", func() {
@@ -156,8 +181,8 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		b.send("在 keep.txt 末尾加一行 hello，别的文件不要动。")
 		n := b.lastTask()
 		c := b.doneAgreeing(n)
-		if b.file(filepath.Join(b.notes, "keep.txt")) != "keep\n" {
-			b.t.Errorf("the plain folder changed before a put-back")
+		if got := b.file(filepath.Join(b.notes, "keep.txt")); !strings.HasPrefix(got, "keep\n") || !strings.Contains(got, "hello") {
+			b.t.Errorf("keep.txt %q, want the line added in the folder itself", got)
 		}
 		b.t.Logf("plain card:\n%s", c.Card.Body)
 	})
@@ -212,10 +237,10 @@ func deleteThreads(t *testing.T, b *backend, cli, codexHome string) {
 	tmp, _ := filepath.EvalSymlinks(os.TempDir())
 	a := &idesessions.AppServer{Bin: cli, CodexHome: codexHome, Dir: filepath.Join(b.root, "ide-import"),
 		Env: executor.Env{Path: os.Getenv("PATH"), Home: filepath.Dir(codexHome), User: os.Getenv("USER"), TmpDir: tmp}}
-	// Also every thread whose cwd is one of the copies (a run the test
+	// Also every thread whose cwd is one of the workspaces (a run the test
 	// stopped before its executor reported the thread).
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	if threads, err := a.List(ctx, strs(`SELECT copy_path FROM task WHERE executor='codex' AND copy_path IS NOT NULL`)); err == nil {
+	if threads, err := a.List(ctx, strs(`SELECT DISTINCT w.real_path FROM task t JOIN workspace w ON w.id = t.workspace_id WHERE t.executor='codex'`)); err == nil {
 		known := map[string]bool{}
 		for _, id := range ids {
 			known[id] = true
