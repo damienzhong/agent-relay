@@ -198,6 +198,7 @@ AI 每执行一个动作之前，AgentRelay 先判定，分三级。判定在执
 | --- | --- |
 | `go test ./...` | 全部测试 |
 | `scripts/build-app.sh` | 构建 `dist/AgentRelay.app`（ad-hoc 签名） |
+| `scripts/build-app.sh --install` | 构建后装到 `/Applications/AgentRelay.app` 并启动：先停掉正在跑的后台（运行中的任务会结束），删掉 `dist/AgentRelay.app`，让系统只认 `/Applications` 这一份，登录项不会再从别的副本启动。ad-hoc 签名的新构建装上后，后台要到「系统设置 → 通用 → 登录项」里把 AgentRelay 关掉再打开才会起来，脚本最后会提示 |
 | `scripts/package.sh` | 开发包 `dist/AgentRelay-macOS-arm64-dev.zip`：构建、封装 ZIP、解压到 `dist/package/verify` 校验签名和内容，打印「这是开发包，未签名公证」 |
 | `scripts/package.sh --sign "Developer ID Application: <名字> (<Team ID>)" --notarize <配置名>` | 公开分发包 `dist/AgentRelay-macOS-arm64.zip`：Developer ID 签名（hardened runtime、时间戳）、公证、装订、重新封装，解压后校验 `codesign --verify --deep --strict` 和 `xcrun stapler validate`。配置名先用 `xcrun notarytool store-credentials` 存进钥匙串 |
 | `scripts/make-assets.sh` | 重新画应用图标和钉钉机器人的图标、预览图（`assets/`），画法在 `scripts/draw-assets.swift` |

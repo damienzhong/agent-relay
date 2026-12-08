@@ -13,7 +13,25 @@
 #                                  scripts/make-assets.sh)
 # signed ad hoc. scripts/package.sh wraps it in the ZIP and, with a
 # Developer ID, signs it again and has it notarized.
+#
+# --install then moves it to /Applications/AgentRelay.app and starts it. Every
+# copy shares the bundle identifier, and launchd starts the login item from
+# whichever copy Launch Services resolves, so the install stops the running
+# background (its running tasks end), replaces the installed copy, removes
+# dist/AgentRelay.app, drops every other AgentRelay.app from Launch Services
+# and opens the installed copy. A new ad hoc build still needs the login item
+# turned off and on again in System Settings before launchd starts it (seen
+# every time; the registration appears to pin the replaced build).
 set -euo pipefail
+install=
+case "${1:-}" in
+"") ;;
+--install) install=1 ;;
+*)
+	echo "usage: scripts/build-app.sh [--install]" >&2
+	exit 2
+	;;
+esac
 
 cd "$(dirname "$0")/.."
 app=dist/AgentRelay.app
@@ -42,3 +60,35 @@ codesign --force --sign - --identifier com.agentrelay.agentrelay "$app/Contents/
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "built $app ($version)"
+if [ -z "$install" ]; then
+	exit 0
+fi
+dest=/Applications/AgentRelay.app
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ -x "$dest/Contents/MacOS/agentrelay" ]; then
+	"$dest/Contents/MacOS/agentrelay" stop || true
+fi
+pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
+if [ -e "$dest" ]; then
+	rm -r "$dest"
+fi
+ditto "$app" "$dest"
+rm -r "$app"
+"$lsregister" -dump | sed -n 's/^path: *\(.*\/AgentRelay\.app\) (0x[0-9a-f]*)$/\1/p' | sort -u |
+	while IFS= read -r p; do
+		if [ "$p" != "$dest" ]; then
+			"$lsregister" -u "$p" 2>/dev/null || true
+		fi
+	done
+"$lsregister" -f "$dest"
+open "$dest"
+for _ in $(seq 30); do
+	if "$dest/Contents/MacOS/agentrelay" status >/dev/null 2>&1; then
+		echo "installed $dest ($version), background running"
+		exit 0
+	fi
+	sleep 1
+done
+echo "installed $dest ($version); the background did not answer in 30s." >&2
+echo "在「系统设置 → 通用 → 登录项」的「允许在后台」里把 AgentRelay 关掉再打开，然后运行 $dest/Contents/MacOS/agentrelay doctor 确认" >&2
+exit 1
