@@ -282,6 +282,11 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 依赖任务 14、21。按 design「macOS 分发及启动」：GUI 进程写 `~/Library/LaunchAgents/com.agentrelay.agent.plist`（绝对路径 `ProgramArguments`，内容不变不重写）并用 `launchctl bootstrap` 加载，不再用 `SMAppService`；已加载但后台不应答时 `kickstart -k`，定义或程序路径和当前应用不一致时先 `bootout` 再加载；`login_item` 的 `status`、`register`、`unregister` 按定义文件和加载状态回答；以前的 `SMAppService` 注册注销一次；「帮我移过去」改写定义文件；`--unregister-login-item` 改为卸下服务、删定义文件并注销旧注册。`scripts/build-app.sh --install` 去掉只为 `SMAppService` 存在的等待和旧副本注销，等到新装的 `agentrelay status` 报告 `/Applications` 的程序和刚构建的版本。`start`、`doctor`、引导页「后台运行」一步、卸载说明和 EDR 放行说明按新做法改。
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；`swiftc -typecheck` 应用源码；真机连续三次 `scripts/build-app.sh --install`（版本各不相同），每次不做任何手动操作：后台在脚本等待内应答，`agentrelay status` 显示 `/Applications` 的程序和新版本，`launchctl print gui/<uid>/com.agentrelay.agent` 为 `state = running` 且路径在 `/Applications`，`agentrelay doctor` 的后台和登录项为 ✓；第一次安装从旧 `SMAppService` 注册迁移过来；`agentrelay stop` 后 `start` 能拉起，出错退出时 `KeepAlive` 拉起，退出 GUI 进程不影响后台。记录到 `verification/task-26-v4.md`。
   - _Requirements: R1.2, R4.2_
+- [ ] 27. 不需要管理员权限的安装：安装脚本和去掉管理员授权框
+  - 依赖任务 26。按 requirements R8.5 和 design「安装脚本」：压缩包里附带 `install.sh`（`--check` 只检查）；「帮我移过去」不再请求管理员授权，不能写 `/Applications` 时移到 `~/Applications`；文档和放行说明同步。
+  - 验证：`shellcheck` 或 `bash -n`；`swiftc -typecheck`；`go test ./...`；`package.sh` 打包后解压，在本机用 `install.sh --check` 和 `install.sh` 各跑一次（覆盖已装的版本），后台从新装的应用运行；用一个不能写的目标位置模拟没有管理员权限，确认装到 `~/Applications` 且全程没有授权框。记录到 `verification/task-27-v4.md`。
+  - _Requirements: R1.5, R8.4, R8.5_
+
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
