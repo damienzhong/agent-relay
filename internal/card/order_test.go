@@ -381,3 +381,24 @@ func TestRefusedFilesGetARedCard(t *testing.T) {
 		t.Errorf("refused card body %q", body)
 	}
 }
+
+// A round the restart requeued was running, so it is first in its task's
+// queue: its queued card does not say it waits behind a round, which would
+// be its own number (R5.4).
+func TestRequeuedCardDoesNotWaitBehindItself(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 22, 1, "kiro")
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardQueued, Notes: []string{scheduler.NoteRequeued}})
+	f.advance(5*time.Second, 250*time.Millisecond)
+	var body string
+	for _, c := range f.outs[Lark].ok() {
+		if c.op == "send_card" {
+			body = decode(c.card.Body)
+			break
+		}
+	}
+	if strings.Contains(body, "排在 #22") || !strings.Contains(body, "后台停止了") {
+		t.Errorf("requeued card body %q", body)
+	}
+}
