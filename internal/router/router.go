@@ -33,8 +33,8 @@ const (
 	Stop            Kind = "stop"             // 停止, the stop button
 	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
 	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
-	Continue        Kind = "continue"         // 接着这件事 on a result message (task 28)
-	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 28)
+	Continue        Kind = "continue"         // 接着这件事 on a result message (task 29)
+	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )

@@ -58,11 +58,11 @@ const (
 	KeyTask     = "task_id"
 	KeyAction   = "action" // stop
 	KeyVerify   = "verify_id"
-	// Lark's command reply cards (task 27): a /list item's 接着做 and a
+	// Lark's command reply cards (task 28): a /list item's 接着做 and a
 	// /ws item's 切换.
 	KeySession   = "session_id"
 	KeyWorkspace = "workspace_id"
-	// task 28: 在手机上接着做 on an IDE push (its card ID); 接着这件事 is
+	// task 29: 在手机上接着做 on an IDE push (its card ID); 接着这件事 is
 	// task_id with action continue.
 	KeyNotice = "notice_id"
 )
@@ -84,7 +84,7 @@ var templates = map[string]string{
 	"notice":      "blue",
 	"verify":      "blue",
 	"verified":    "green",
-	// command replies (task 27)
+	// command replies (task 28)
 	"info":  "blue",
 	"ok":    "green",
 	"warn":  "orange",

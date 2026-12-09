@@ -13,7 +13,7 @@ const (
 	CardPage      = "page"       // a continuation page of a long reply
 	CardApproval  = "approval"   // one per approval request
 	CardVerify    = "verify"     // setup verification
-	CardReminder  = "reminder"   // a round's result message (task 28; before, the one-line completion reminder)
+	CardReminder  = "reminder"   // a round's result message (task 29; before, the one-line completion reminder)
 	CardIDENotice = "ide_notice" // an IDE completion push
 )
 

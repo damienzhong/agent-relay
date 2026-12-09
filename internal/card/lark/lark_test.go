@@ -142,7 +142,7 @@ func TestValues(t *testing.T) {
 		{"put_back_id": "5"},
 		{"verify_id": ""},
 		{"approval_id": map[string]any{}, "decision": "approve"},
-		// task 27: one key each, a positive workspace ID, a bounded session ID
+		// task 28: one key each, a positive workspace ID, a bounded session ID
 		{"session_id": "sess-a", "action": "use"},
 		{"session_id": strings.Repeat("s", MaxSessionID+1)},
 		{"session_id": ""},
@@ -151,7 +151,7 @@ func TestValues(t *testing.T) {
 		{"workspace_id": "02"},
 		{"workspace_id": "2 OR 1"},
 		{"workspace_id": "2", "session_id": "sess-a"},
-		// task 28
+		// task 29
 		{"task_id": "3", "action": "continue", "x": "1"},
 		{"task_id": "3", "action": "resume"},
 		{"notice_id": "0"},

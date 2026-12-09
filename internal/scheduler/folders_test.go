@@ -186,7 +186,7 @@ func TestWorkspaceButton(t *testing.T) {
 	}
 }
 
-// Guard (task 28, design「Lark 排版」): 接着这件事 makes the task the chat's
+// Guard (task 29, design「Lark 排版」): 接着这件事 makes the task the chat's
 // current task, so the next message continues it; a task of another chat
 // is not touched; a redelivered tap answers nothing more.
 func TestContinueButton(t *testing.T) {

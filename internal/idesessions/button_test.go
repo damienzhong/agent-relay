@@ -22,7 +22,7 @@ func (f *fixture) tap(id string) im.Event {
 	return ev
 }
 
-// R9.1, R9.2 (task 27): /list gives each entry its session ID for the
+// R9.1, R9.2 (task 28): /list gives each entry its session ID for the
 // card's 接着做; tapping it takes that session over like /use <n>; a
 // second tap, and a redelivered tap, make no second task; /use <n> on the
 // same session still imports it again.
@@ -89,7 +89,7 @@ func (f *fixture) tapNotice(id int64) im.Event {
 	return ev
 }
 
-// R9.3 (task 28): 在手机上接着做 on an IDE push takes its session over with
+// R9.3 (task 29): 在手机上接着做 on an IDE push takes its session over with
 // no first round; a second tap and a redelivery make no second task; a
 // card that is not an IDE push of this chat takes nothing over.
 func TestNoticeButtonTakesOverOnce(t *testing.T) {

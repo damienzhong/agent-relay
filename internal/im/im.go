@@ -58,18 +58,18 @@ const (
 	CallbackApproval = "approval"
 	CallbackTask     = "task"
 	CallbackVerify   = "verify"
-	// The buttons of Lark's command reply cards (task 27): 接着做 on a
+	// The buttons of Lark's command reply cards (task 28): 接着做 on a
 	// /list item, 切换 on a /ws item.
 	CallbackSession   = "session"
 	CallbackWorkspace = "workspace"
-	// 在手机上接着做 on an IDE completion push (task 28): ID is the push's
+	// 在手机上接着做 on an IDE completion push (task 29): ID is the push's
 	// card.
 	CallbackNotice = "notice"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
 	OptionStop    = "stop"
-	// OptionContinue is 接着这件事 on a result message (task 28): the task
+	// OptionContinue is 接着这件事 on a result message (task 29): the task
 	// becomes the chat's current task.
 	OptionContinue = "continue"
 )
@@ -238,7 +238,7 @@ type Card struct {
 }
 
 // CardRow is one item of a card's list, after Body (Lark command replies,
-// task 27): markdown text, a small grey note under it and an optional
+// task 28): markdown text, a small grey note under it and an optional
 // button on its right. Rows are divided by lines.
 type CardRow struct {
 	Text   string

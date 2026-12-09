@@ -47,7 +47,7 @@ type Sessions interface {
 	// new task's first round (with the event's dedup key). taskID 0 means
 	// nothing was imported; reply says why.
 	FromNotice(ctx context.Context, chat Chat, session, dedupKey string) (taskID int64, reply string, err error)
-	// Resume answers an IDE push's 在手机上接着做 (task 28): import its
+	// Resume answers an IDE push's 在手机上接着做 (task 29): import its
 	// session like FromNotice, with no first round; the session the chat's
 	// current task came from is not taken over again (a second tap).
 	Resume(ctx context.Context, chat Chat, session, dedupKey string) (reply string, err error)

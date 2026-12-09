@@ -132,7 +132,7 @@ func (s *Store) MarkNewTask(ctx context.Context, in CommandInput) (CommandResult
 	})
 }
 
-// SetCurrentTask is 接着这件事 on a result message (task 28): task taskID
+// SetCurrentTask is 接着这件事 on a result message (task 29): task taskID
 // of this chat becomes its current task, so the next message continues
 // it, and a pending "next message opens a new task" is dropped.
 // ErrNotFound for a task of another chat.

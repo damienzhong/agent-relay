@@ -220,7 +220,7 @@ type Reply struct {
 
 // SessionList is the answer to /list (R9.1). Text is the whole list as a
 // text reply; Items are its entries, for a card with a button per entry
-// (Lark, task 27). Items is empty when Text says why there is no list.
+// (Lark, task 28). Items is empty when Text says why there is no list.
 type SessionList struct {
 	Executor string // the display name: Kiro, Codex
 	Items    []SessionItem

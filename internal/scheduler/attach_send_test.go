@@ -90,7 +90,7 @@ func TestSendFilesTheReplyNames(t *testing.T) {
 		t.Errorf("not sent\n got  %+v\n want %+v", end.NotSent, want)
 	}
 	sent := files.sends()
-	owner := ev.MessageID // under the owner's message, next to the result message (task 28)
+	owner := ev.MessageID // under the owner's message, next to the result message (task 29)
 	if len(sent) != 2 || sent[0].Name != "report.txt" || string(sent[0].Data) != "本周完成三项\n" || sent[0].ReplyTo != owner ||
 		sent[1].Kind != "image" || sent[1].ReplyTo != owner || !strings.HasSuffix(string(sent[1].Data), "synthetic photo") ||
 		sent[0].ChatID != "chat-a" {
