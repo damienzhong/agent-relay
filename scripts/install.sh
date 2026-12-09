@@ -58,7 +58,9 @@ else
 fi
 
 if [ -d "$src" ] && codesign --verify --deep --strict "$src" 2>/dev/null; then
-	new_version=$("$src/Contents/MacOS/agentrelay" version 2>/dev/null | awk '{print $2}')
+	# Not by running it: the unpacked copy still has the quarantine attribute,
+	# and running it would wait on a Gatekeeper prompt.
+	new_version=$(/usr/libexec/PlistBuddy -c 'Print :AgentRelayVersion' "$src/Contents/Info.plist" 2>/dev/null || true)
 	pass "安装包里的 AgentRelay.app（版本 ${new_version:-未知}）签名完整"
 else
 	new_version=
