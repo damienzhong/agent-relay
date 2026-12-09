@@ -234,7 +234,7 @@ func command(text string, files bool) (Action, bool) {
 	case "/stop":
 		return Action{Kind: StopAll}, true
 	}
-	if strings.HasPrefix(text, "/") && len(name) > 1 {
+	if strings.HasPrefix(text, "/") {
 		return Action{Kind: Unknown, Word: name}, true
 	}
 	return Action{}, false

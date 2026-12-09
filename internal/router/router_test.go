@@ -51,6 +51,7 @@ func TestParseTable(t *testing.T) {
 		{"/pause", msg("/pause"), nil, Action{Kind: Pause}},
 		{"/stop", msg("/stop"), nil, Action{Kind: StopAll}},
 		{"/Stop。", msg("/Stop。"), nil, Action{Kind: StopAll}},
+		{"a lone slash is not a command", msg("/"), nil, Action{Kind: Unknown, Word: "/"}},
 		{"/stopx is not a command", msg("/stopx"), nil, Action{Kind: Unknown, Word: "/stopx"}},
 		{"/resume", msg("/resume"), nil, Action{Kind: Resume}},
 		{"/help", msg("/help"), nil, Action{Kind: Help}},

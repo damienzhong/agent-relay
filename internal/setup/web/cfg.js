@@ -91,7 +91,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     } else {
       ide = `<div><b>IDE 完成推送</b><br><span class="small muted">${esc(ideDesc)}</span><div class="small">开启时会写这些文件：</div>${hookList(hooks)}${btn("确认写入并开启", confirm, "pri")}</div>`;
     }
-    h += `<div class="card"><div class="ct"><span>可选功能</span>${pill("默认都关")}</div>${ide}${feat("daily_status", "每日状态", "每天 9 点后发一次：过去 24 小时的任务数、Kiro 的 credits、各线路的状态。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊里显示「列表」「状态」「新任务」菜单，需要你在开放平台配置。")}</div>`;
+    h += `<div class="card"><div class="ct"><span>可选功能</span>${pill("默认开的：IDE 推送、每日状态")}</div>${ide}${feat("daily_status", "每日状态", "每天 9 点后发一次：过去 24 小时的任务数、Kiro 的 credits、各线路的状态。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊里显示「列表」「状态」「新任务」菜单，需要你在开放平台配置。")}</div>`;
     h += `<div class="card"><div class="ct"><span>继续配置</span></div><div class="row">${(c.add_channels || []).map((ch) => btn("添加" + ch.name, { action: "flow", value: "add_channel", args: { channel: ch.id } })).join("")}${btn("重新检测 AI 助手", { action: "line", args: { op: "detect" } }, "link")}</div></div>`;
     return h + `</div><div class="wz-f"><span class="help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span></div>`;
   }

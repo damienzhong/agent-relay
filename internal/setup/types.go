@@ -171,7 +171,7 @@ type Settings struct {
 	// NotifyBinding is the chat for R9.3 and R10 notices; 0 means the
 	// first configured line.
 	NotifyBinding int64 `json:"notify_binding,omitempty"`
-	IDEPush       bool  `json:"ide_push"`     // R9.3, default off: it writes hook files after confirmation
+	IDEPush       bool  `json:"ide_push"`     // R9.3, default on; hook files are written only after confirmation
 	DailyStatus   bool  `json:"daily_status"` // R10.4, default on
 	LarkMenu      bool  `json:"lark_menu"`    // R5.12, default off
 	// KiroIDELogin is 「复用 Kiro IDE 登录」 (R2.2), default off.

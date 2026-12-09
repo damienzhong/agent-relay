@@ -67,8 +67,8 @@ func TestWizardWalksToConfiguredView(t *testing.T) {
 	if v.Configured.NotifyChat != l.BindingID {
 		t.Fatalf("notification chat %d, want the first line's binding %d", v.Configured.NotifyChat, l.BindingID)
 	}
-	if s := f.svc.Settings(); s.IDEPush || !s.DailyStatus || s.LarkMenu {
-		t.Fatalf("optional features: IDE push and the menu off, daily status on: %+v", s)
+	if s := f.svc.Settings(); !s.IDEPush || !s.DailyStatus || s.LarkMenu {
+		t.Fatalf("optional features: IDE push and daily status on, the menu off: %+v", s)
 	}
 	if reqs := f.ver.requests(); len(reqs) != 1 || reqs[0].Kind != KindPlain || reqs[0].Executor != Kiro || reqs[0].Model != "claude-haiku-5.5" {
 		t.Fatalf("verifier requests: %+v", reqs)

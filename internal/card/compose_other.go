@@ -31,7 +31,7 @@ func (p pen) approval(v *approvalView) im.Card {
 	if v.State == "pending" || v.State == "" {
 		c := im.Card{Title: title, Status: "ask",
 			Body: blocks(d.lines(what...), "同意后，这一轮里其他需要确认的动作也会直接做。"),
-			Footer: joinDot(fmt.Sprintf("#%d", v.Number),
+			Footer: joinDot(
 				fmt.Sprintf("30 分钟内没回就当不同意（%s 前）", clockOf(v.ExpiresAtMs, p.loc)))}
 		id := itoa(v.ApprovalID)
 		if d.buttons {
@@ -62,8 +62,7 @@ func (p pen) approval(v *approvalView) im.Card {
 	default:
 		state, result = "已失效", "这个确认已失效。"
 	}
-	return im.Card{Title: title, Status: "decided", Body: blocks(d.lines(what...), d.bold(state), result),
-		Footer: fmt.Sprintf("#%d", v.Number)}
+	return im.Card{Title: title, Status: "decided", Body: blocks(d.lines(what...), d.bold(state), result)}
 }
 
 // when is a file's change time on the computer, with the date.

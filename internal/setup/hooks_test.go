@@ -57,6 +57,9 @@ func TestIDEPushWritesHookFilesOnlyAfterConfirmation(t *testing.T) {
 	if len(c.Hooks) != 2 || c.Hooks[0].File != hooks.plan[0].File {
 		t.Fatalf("configured view hooks %+v, want the plan", c.Hooks)
 	}
+	// The push starts on by default: turn it off first, then ask for it again
+	// without the confirmation.
+	f.do(ActionRequest{Action: "settings", Args: map[string]string{"ide_push": "0"}})
 	err = f.svc.Do(ctx, ActionRequest{Action: "settings", Args: map[string]string{"ide_push": "1"}})
 	var we ErrWorkspace
 	if !errors.As(err, &we) {
@@ -70,8 +73,8 @@ func TestIDEPushWritesHookFilesOnlyAfterConfirmation(t *testing.T) {
 		t.Fatalf("push %v, written %v, want on and only workspace 1", f.svc.Settings().IDEPush, hooks.written)
 	}
 	f.do(ActionRequest{Action: "settings", Args: map[string]string{"ide_push": "0"}})
-	if f.svc.Settings().IDEPush || len(hooks.removed) != 1 || len(hooks.removed[0]) != 0 {
-		t.Fatalf("push %v, removed %v, want off and every file removed", f.svc.Settings().IDEPush, hooks.removed)
+	if last := hooks.removed[len(hooks.removed)-1]; f.svc.Settings().IDEPush || len(last) != 0 {
+		t.Fatalf("push %v, last removal %v, want off and every file removed", f.svc.Settings().IDEPush, hooks.removed)
 	}
 	for _, q := range []string{
 		`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at)
@@ -86,13 +89,13 @@ func TestIDEPushWritesHookFilesOnlyAfterConfirmation(t *testing.T) {
 	if err := f.svc.RemoveFolder(ctx, 7, 72); err != nil {
 		t.Fatal(err)
 	}
-	if len(hooks.removed) != 2 || len(hooks.removed[1]) != 1 || hooks.removed[1][0] != 72 {
+	if last := hooks.removed[len(hooks.removed)-1]; len(last) != 1 || last[0] != 72 {
 		t.Fatalf("removed %v after removing folder 72", hooks.removed)
 	}
 	if err := f.svc.RemoveWorkspace(ctx, 7); err != nil {
 		t.Fatal(err)
 	}
-	if len(hooks.removed) != 3 || len(hooks.removed[2]) != 3 || hooks.removed[2][0] != 70 {
+	if last := hooks.removed[len(hooks.removed)-1]; len(last) != 3 || last[0] != 70 {
 		t.Fatalf("removed %v after removing workspace 7", hooks.removed)
 	}
 }

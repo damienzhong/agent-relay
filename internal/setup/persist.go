@@ -77,19 +77,19 @@ func openState(path string) (*stateFile, error) {
 			return nil, fmt.Errorf("setup: state file %s is damaged: %w", filepath.Base(path), err)
 		}
 	}
-	// The daily status is on by default (R10.4). Off in a file from before
-	// was only "never set": the first save records Defaults, and from then
-	// on the owner's choice stands. The IDE push stays off by default: it
-	// writes hook files, which R9.3 allows only after the owner confirms.
+	// The IDE push and the daily status are on by default (R9.3, R10.4). Off
+	// in a file from before was only "never set": the first save records
+	// Defaults, and from then on the owner's choice stands. The IDE push
+	// writes no hook file until the owner confirms them on the setup page.
 	if f.p.Defaults < settingsDefaults {
-		f.p.Settings.DailyStatus = true
+		f.p.Settings.IDEPush, f.p.Settings.DailyStatus = true, true
 		f.p.Defaults = settingsDefaults
 	}
 	return f, nil
 }
 
 // settingsDefaults is the version of the settings' defaults the state holds.
-const settingsDefaults = 1
+const settingsDefaults = 2
 
 func (f *stateFile) read(fn func(p *persisted)) {
 	f.mu.Lock()

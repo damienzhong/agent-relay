@@ -341,5 +341,5 @@ func (p pen) needsOwner(v *taskView) im.Card {
 		ls = append(ls, "已做的改动留在工作区。")
 	}
 	return im.Card{Title: "需要你回到电脑前", Status: "needs_owner", Body: blocks(d.lines(ls...), p.notes(v)),
-		Footer: joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor))}
+		Footer: p.footer(v)}
 }
