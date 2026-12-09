@@ -34,6 +34,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyNoWorkspace:       {"还没有文件夹", replyWarn},
 	scheduler.ReplyNotFound:          {"没找到", replyError},
 	scheduler.ReplyStopped:           {"已停下", replyQuiet},
+	scheduler.ReplyStopAll:           {"中止", replyQuiet},
 	scheduler.ReplyNothingToStop:     {"没有在做的事", replyQuiet},
 	scheduler.ReplyNoApproval:        {"没有要确认的事", replyQuiet},
 	scheduler.ReplyAlreadyDecided:    {"已经处理过了", replyQuiet},

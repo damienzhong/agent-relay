@@ -207,3 +207,25 @@ func TestStopButtonAnswersInPlace(t *testing.T) {
 		t.Errorf("a stop button sent %d reply(ies), want none:\n%s", n, f.rec.dump())
 	}
 }
+
+// TestStopAllStopsTheChatsTasks: /stop stops every running and queued task
+// of this chat with one reply, and no other chat's task.
+func TestStopAllStopsTheChatsTasks(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	t1 := f.startHeld(chatA, task.Kiro, "一")
+	t2 := f.startHeld(chatA, task.Kiro, "二")
+	other := f.startHeld(chatB, task.Codex, "别的对话")
+	f.send(f.text(chatA, "/stop"))
+	if r := f.lastReply(); r.Kind != ReplyStopAll || r.Count != 2 {
+		t.Fatalf("/stop reply %+v, want 2 tasks stopped", r)
+	}
+	f.waitRound(t1.LatestRoundID, task.RoundNotDone+"/"+task.ReasonCancelled)
+	f.waitRound(t2.LatestRoundID, task.RoundNotDone+"/"+task.ReasonCancelled)
+	if s := f.roundState(other.LatestRoundID); s != task.RoundRunning {
+		t.Errorf("another chat's task is %s after /stop", s)
+	}
+	f.send(f.text(chatA, "/stop"))
+	if r := f.lastReply(); r.Kind != ReplyStopAll || r.Count != 0 {
+		t.Errorf("/stop with nothing to stop: %+v", r)
+	}
+}

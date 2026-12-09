@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"agentrelay/internal/router"
 	"agentrelay/internal/task"
@@ -88,17 +89,9 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 		}
 		taskID = target
 	}
-	unlock := h.s.lockTask(taskID)
-	executing := h.s.taskRuns(taskID) // also runs not claimed yet, e.g. a Kiro continuation still pushing
-	res, err := h.s.store.Stop(ctx, task.StopInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, TaskID: taskID})
-	unlock()
+	res, err := h.applyStop(ctx, taskID, h.ev.DedupKey)
 	if res.Duplicate {
 		return nil
-	}
-	if err == nil {
-		for _, id := range executing {
-			h.s.cancelRun(id)
-		}
 	}
 	switch {
 	case errors.Is(err, task.ErrNotFound):
@@ -121,6 +114,56 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 		}
 	}
 	return h.stopReply(ctx, a, Reply{Kind: ReplyStopped, Number: res.Number, CancelledQueued: res.CancelledQueued, Running: running})
+}
+
+// applyStop ends the rounds of taskID that the owner's stop reaches: the
+// store ends them, and the executors of the runs in progress (also runs not
+// claimed yet, e.g. a Kiro continuation still pushing) are cancelled. key
+// is the event's dedup key for this task.
+func (h handler) applyStop(ctx context.Context, taskID int64, key string) (task.StopResult, error) {
+	unlock := h.s.lockTask(taskID)
+	executing := h.s.taskRuns(taskID)
+	res, err := h.s.store.Stop(ctx, task.StopInput{DedupKey: key, BindingID: h.chat.BindingID, TaskID: taskID})
+	unlock()
+	if err == nil && !res.Duplicate {
+		for _, id := range executing {
+			h.s.cancelRun(id)
+		}
+	}
+	return res, err
+}
+
+// stopAll is /stop (R5.7): every task of this chat with a running or queued
+// round stops, and one reply says how many. An event handled before stops
+// nothing again and gets no second reply.
+func (h handler) stopAll(ctx context.Context) error {
+	busy, err := h.s.store.BusyTasks(ctx, h.chat.BindingID)
+	if err != nil {
+		return err
+	}
+	stopped, dups := 0, 0
+	for _, number := range busy {
+		t, err := h.s.store.TaskByNumber(ctx, h.chat.BindingID, number)
+		if err != nil {
+			return err
+		}
+		res, err := h.applyStop(ctx, t.ID, fmt.Sprintf("%s#%d", h.ev.DedupKey, t.ID))
+		switch {
+		case errors.Is(err, task.ErrNothingToStop):
+			continue
+		case err != nil:
+			return err
+		case res.Duplicate:
+			dups++
+			continue
+		}
+		h.s.stopped(ctx, res)
+		stopped++
+	}
+	if dups > 0 && stopped == 0 {
+		return nil
+	}
+	return h.reply(ctx, Reply{Kind: ReplyStopAll, Count: stopped})
 }
 
 // stopReply answers a stop with a reply message, except for a stop button:

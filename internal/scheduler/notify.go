@@ -172,6 +172,7 @@ const (
 	ReplyNoWorkspace       ReplyKind = "no_workspace"       // no workspace to start a task in
 	ReplyNotFound          ReplyKind = "not_found"          // Number: no such task in this chat
 	ReplyStopped           ReplyKind = "stopped"            // Number, CancelledQueued, Running
+	ReplyStopAll           ReplyKind = "stop_all"           // Count: the tasks /stop stopped (0: none was running or queued)
 	ReplyNothingToStop     ReplyKind = "nothing_to_stop"    // Number (0: nothing runs in this chat), Running
 	ReplyNoApproval        ReplyKind = "no_approval"        // Number: nothing waits for the owner
 	ReplyAlreadyDecided    ReplyKind = "already_decided"    // Number, Decision, Source
@@ -205,6 +206,7 @@ type Reply struct {
 	Word            string
 	Reason          string
 	CancelledQueued int
+	Count           int     // StopAll: the tasks stopped
 	Running         []int64 // numbers of the chat's tasks still running or queued
 	Changed         bool
 	Workspace       *task.WorkspaceInfo

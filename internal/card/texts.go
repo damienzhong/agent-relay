@@ -323,6 +323,11 @@ func replyText(r scheduler.Reply) string {
 			ls = append(ls, "· "+f.Name+"（"+attachments.ReasonText(f.Reason)+"）")
 		}
 		return strings.Join(ls, "\n")
+	case scheduler.ReplyStopAll:
+		if r.Count == 0 {
+			return "没有在跑或排队的任务。"
+		}
+		return fmt.Sprintf("已中止 %d 个任务。已做的改动留在工作区，没有推送。", r.Count)
 	case scheduler.ReplyFilesNotSent:
 		ls := make([]string, 0, len(r.Files))
 		for _, f := range r.Files {

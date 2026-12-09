@@ -31,6 +31,7 @@ const (
 	Help            Kind = "help"             // 帮助, /help
 	Decide          Kind = "decide"           // 同意, 不同意, approval buttons
 	Stop            Kind = "stop"             // 停止, the stop button
+	StopAll         Kind = "stop_all"         // /stop: every running and queued task of the chat (R5.7)
 	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
 	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
 	Continue        Kind = "continue"         // 接着这件事 on a result message (task 29)
@@ -229,6 +230,8 @@ func command(text string, files bool) (Action, bool) {
 		return Action{Kind: Resume}, true
 	case "/help":
 		return Action{Kind: Help}, true
+	case "/stop":
+		return Action{Kind: StopAll}, true
 	}
 	return Action{}, false
 }
