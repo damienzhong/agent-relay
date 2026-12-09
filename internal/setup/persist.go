@@ -43,7 +43,9 @@ type persisted struct {
 	// Chosen is the CLI the owner picked with 「选择可执行文件…」.
 	Chosen   map[string]string `json:"chosen,omitempty"`
 	Settings Settings          `json:"settings"`
-	Notify   NotifyState       `json:"notify"`
+	// Defaults is the settings' defaults version (see openState).
+	Defaults int         `json:"defaults,omitempty"`
+	Notify   NotifyState `json:"notify"`
 	// FirstLine is the binding of the first line that became active, the
 	// default notification chat.
 	FirstLine int64 `json:"first_line,omitempty"`
@@ -75,8 +77,19 @@ func openState(path string) (*stateFile, error) {
 			return nil, fmt.Errorf("setup: state file %s is damaged: %w", filepath.Base(path), err)
 		}
 	}
+	// The daily status is on by default (R10.4). Off in a file from before
+	// was only "never set": the first save records Defaults, and from then
+	// on the owner's choice stands. The IDE push stays off by default: it
+	// writes hook files, which R9.3 allows only after the owner confirms.
+	if f.p.Defaults < settingsDefaults {
+		f.p.Settings.DailyStatus = true
+		f.p.Defaults = settingsDefaults
+	}
 	return f, nil
 }
+
+// settingsDefaults is the version of the settings' defaults the state holds.
+const settingsDefaults = 1
 
 func (f *stateFile) read(fn func(p *persisted)) {
 	f.mu.Lock()

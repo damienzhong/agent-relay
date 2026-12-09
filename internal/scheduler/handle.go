@@ -410,9 +410,8 @@ func (h handler) sessions(ctx context.Context, a router.Action) error {
 		var taskID int64
 		taskID, text, err = sess.FromNotice(ctx, h.chat, a.Session, h.ev.DedupKey+"#import")
 		if err == nil && taskID != 0 {
-			if text != "" {
-				h.reply(ctx, Reply{Kind: ReplySessions, Text: text})
-			}
+			// Long-pressing an IDE push goes straight on in its session: one
+			// task card, no takeover reply first (kiro-bridge).
 			return h.message(ctx, router.Action{Kind: router.Message, TaskID: taskID, Text: a.Text}, false)
 		}
 	}

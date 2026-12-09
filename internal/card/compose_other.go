@@ -2,6 +2,7 @@ package card
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"agentrelay/internal/im"
@@ -121,18 +122,38 @@ func (p pen) page(v *pageView) im.Card {
 
 // notice draws a page of an IDE completion push (R9.3).
 func (p pen) notice(v *noticeView) im.Card {
-	title := "IDE 做完了｜" + v.Title
+	head, status := "IDE 做完了", "done"
+	if v.Ask {
+		head, status = "IDE 等你回复", "ask"
+	}
+	title := head + "｜" + v.Title
 	if v.Page > 1 {
-		title = fmt.Sprintf("IDE 做完了｜%s 续 %d/%d", v.Title, v.Page, v.Pages)
+		title = fmt.Sprintf("%s｜%s 续 %d/%d", head, v.Title, v.Page, v.Pages)
 	}
 	body := v.Text
 	if v.Page == 1 && v.Pages > 1 {
 		body = blocks(body, p.d.grey(fmt.Sprintf("后面还有 %d 页，接着发在下面。", v.Pages-1)))
 	}
-	c := im.Card{Title: title, Status: "notice", Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), "长按回复可以在手机上接着做")}
+	// The footer (kiro-bridge): IDE, the workspace, the session title, the model.
+	c := im.Card{Title: title, Status: status, Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), p.d.esc(v.Title), "-")}
 	if p.d.ch == Lark && v.Page == 1 && v.CardID != 0 {
-		c.Buttons = []im.Button{{Text: "在手机上接着做", Primary: true,
+		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackNotice, ID: itoa(v.CardID)}}}
 	}
 	return c
+}
+
+// asksBack tells whether the last 200 characters of a conclusion ask the
+// owner something (kiro-bridge's 等你回复).
+func asksBack(s string) bool {
+	r := []rune(s)
+	if len(r) > 200 {
+		r = r[len(r)-200:]
+	}
+	for _, w := range []string{"要不要", "是否", "请确认", "你定", "【需要确认】"} {
+		if strings.Contains(string(r), w) {
+			return true
+		}
+	}
+	return false
 }

@@ -11,7 +11,7 @@
       "tag": "plain_text",
       "content": "IDE 做完了｜重构支付回调"
     },
-    "template": "blue"
+    "template": "green"
   },
   "body": {
     "elements": [
@@ -33,7 +33,7 @@
                 "tag": "button",
                 "text": {
                   "tag": "plain_text",
-                  "content": "在手机上接着做"
+                  "content": "在这个会话里继续"
                 },
                 "type": "primary_filled",
                 "size": "small",
@@ -67,7 +67,7 @@
       },
       {
         "tag": "markdown",
-        "content": "IDE · 长按回复可以在手机上接着做",
+        "content": "IDE · 重构支付回调 · -",
         "text_size": "notation"
       }
     ]

@@ -130,7 +130,7 @@ func TestPushSkips(t *testing.T) {
 }
 
 // A long-press reply on the push is /use of that session with the reply
-// as the first round (R9.3).
+// as the first round (R9.3), without a takeover reply first.
 func TestReplyToPushImportsTheSession(t *testing.T) {
 	f := newFixture(t, task.Kiro)
 	orig := f.session(sessA, "修登录页", []string{f.notes}, f.clock.Now(), say("assistant", "按钮改好了"))
@@ -142,10 +142,7 @@ func TestReplyToPushImportsTheSession(t *testing.T) {
 	ev := f.event("把按钮再调大一点")
 	ev.QuotedID = pf(n.CardID)
 	f.handle(ev)
-	if got := f.lastReply(); got != "已接手「修登录页」，#1。" {
-		t.Fatalf("reply %q", got)
-	}
-	r := f.lastRound()
+	r := f.lastRound() // the task card is the only message: no takeover reply (kiro-bridge)
 	f.waitDone(r)
 	reqs := f.kiro.requests()
 	if len(reqs) != 1 || reqs[0].SessionID != sessA || reqs[0].Prompt != "把按钮再调大一点" || reqs[0].Workspace != f.notes {

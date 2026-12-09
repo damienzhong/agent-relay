@@ -175,6 +175,8 @@ type noticeView struct {
 	Text      string `json:"text"`
 	Page      int    `json:"page"`
 	Pages     int    `json:"pages"`
+	// Ask: the conclusion ends with a question (「等你回复」, kiro-bridge).
+	Ask bool `json:"ask,omitempty"`
 }
 
 // lineView is a one-line text message (a completion reminder).

@@ -389,7 +389,7 @@ func (n *Notifier) queueText(chat scheduler.Chat, replyTo, text string) {
 
 // applyNotice registers and sends an IDE completion push.
 func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error) {
-	title := oneLine(n.screen(in.Title), 60)
+	title := oneLine(n.screen(in.Title), titleRunes)
 	if title == "" {
 		title = "会话"
 	}
@@ -415,8 +415,9 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	first, rest := n.limitsOf(s, p.notice(&noticeView{Title: title, Text: "x", Page: 1, Pages: 99}),
-		p.notice(&noticeView{Title: title, Text: "x", Page: 99, Pages: 99}))
+	ask := asksBack(in.Conclusion)
+	first, rest := n.limitsOf(s, p.notice(&noticeView{Title: title, Text: "x", Page: 1, Pages: 99, Ask: ask}),
+		p.notice(&noticeView{Title: title, Text: "x", Page: 99, Pages: 99, Ask: ask}))
 	pages, _ := paginate(d.reply(body), first, rest)
 	if len(pages) == 0 {
 		pages = []string{""}
