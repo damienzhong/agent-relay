@@ -149,6 +149,7 @@ type ApprovalCard struct {
 	RuleID     string
 	Push       *PushPlan // set for a push or PR AgentRelay performs
 	ExpiresAt  time.Time
+	ReplyTo    string // the owner's message that started the round; the card answers it (R1.1)
 }
 
 // ReplyKind says which text reply to send.

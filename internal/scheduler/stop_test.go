@@ -229,3 +229,20 @@ func TestStopAllStopsTheChatsTasks(t *testing.T) {
 		t.Errorf("/stop with nothing to stop: %+v", r)
 	}
 }
+
+// TestApprovalCardAnswersTheOwnersMessage: the 确认 card is a reply under
+// the message that started the round (R1.1), so the phone rings for it.
+func TestApprovalCardAnswersTheOwnersMessage(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.git(f.repo, "checkout", "-q", "-b", "feature")
+	f.exec[task.Kiro].then(ask(command("git push origin HEAD:other")))
+	ev := f.send(f.text(chatA, "push it"))
+	f.started(task.Kiro)
+	a := f.pendingApproval(f.taskOf(f.lastRound(chatA)).ID)
+	if ev.MessageID == "" {
+		t.Fatal("the owner's message has no ID")
+	}
+	if c := f.approvalCardOf(a.ID); c.ReplyTo != ev.MessageID {
+		t.Errorf("approval card replies to %q, want the owner's message %q", c.ReplyTo, ev.MessageID)
+	}
+}

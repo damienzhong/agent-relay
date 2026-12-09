@@ -41,6 +41,9 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 			n.logf("card: approval %d: %v", in.ApprovalID, err)
 			return
 		}
+		if s.env.ReplyTo == "" {
+			s.env.ReplyTo = in.ReplyTo
+		}
 		if s.env.Approval == nil {
 			s.env.Approval = &approvalView{}
 		}
