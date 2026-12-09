@@ -122,3 +122,27 @@ func TestSendFilesTheReplyNames(t *testing.T) {
 		t.Errorf("%d file audits", n)
 	}
 }
+
+// Files the reply names are sent whatever the round's final status
+// (R5.14, owner's decision 12): a round that failed still hands over its
+// partial file.
+func TestFilesOfAFailedRoundAreSent(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	files := f.withFiles()
+	f.send(f.text(chatA, "/ws 2"))
+	f.exec[task.Codex].then(func(l *live) executor.Result {
+		p := filepath.Join(l.req.Workspace, "partial.txt")
+		if err := os.WriteFile(p, []byte("已写的一半\n"), 0o644); err != nil {
+			panic(err)
+		}
+		return executor.Result{Outcome: executor.Failed, Reply: "写到一半出错了。\n【文件】" + p}
+	})
+	f.send(f.text(chatA, "写一半"))
+	f.started(task.Codex)
+	r := f.lastRound(chatA)
+	f.waitRound(r, task.RoundNotDone+"/"+task.ReasonFailed)
+	f.eventually("the partial file is sent", func() bool { return len(files.sends()) == 1 })
+	if got := files.sends()[0]; got.Name != "partial.txt" || string(got.Data) != "已写的一半\n" {
+		t.Errorf("sent %+v", got)
+	}
+}

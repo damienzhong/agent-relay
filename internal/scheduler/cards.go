@@ -107,7 +107,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 	spent := elapsed(r, s.now())
 	reply := e.reply
 	var notSent []attachments.Refusal
-	if state == CardDone && reply != "" && s.cfg.Attachments != nil {
+	if reply != "" && s.cfg.Attachments != nil { // any final status sends its files (R5.14)
 		reply, notSent = s.sendFiles(ctx, t, chat, roundID, card, m.replyTo, reply)
 	}
 	var result int64
