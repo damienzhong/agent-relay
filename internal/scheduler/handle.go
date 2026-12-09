@@ -156,7 +156,7 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	case errors.Is(err, task.ErrIntakePaused):
 		return h.reply(ctx, Reply{Kind: ReplyIntakePaused})
 	case errors.Is(err, task.ErrLinePaused):
-		return h.reply(ctx, Reply{Kind: ReplyLinePaused, Reason: out.PauseReason})
+		return h.reply(ctx, Reply{Kind: ReplyLinePaused, Reason: out.PauseReason, Executor: h.executor(ctx)})
 	case errors.Is(err, task.ErrKindUnverified):
 		r := Reply{Kind: ReplyKindUnverified}
 		if w, err := h.s.store.Workspace(ctx, out.WorkspaceID); err == nil {
@@ -237,7 +237,17 @@ func (h handler) workspaces(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID})
+	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID, Executor: h.executor(ctx)})
+}
+
+// executor is the executor of the chat's line, for the replies that name
+// it (R5.12); empty when it cannot be read.
+func (h handler) executor(ctx context.Context) task.Executor {
+	exec, err := h.s.store.LineExecutor(ctx, h.chat.BindingID)
+	if err != nil {
+		h.s.logf("scheduler: line executor: %v", err)
+	}
+	return exec
 }
 
 // workspaceList is /ws's list: the workspaces of the chat's line's
@@ -324,7 +334,7 @@ func (h handler) help(ctx context.Context) error {
 	if ok, err := h.once(ctx); !ok {
 		return err
 	}
-	r := Reply{Kind: ReplyHelp}
+	r := Reply{Kind: ReplyHelp, Executor: h.executor(ctx)}
 	if c, err := h.s.store.Chat(ctx, h.chat.BindingID); err == nil && c.CurrentWorkspaceID != 0 {
 		if w, err := h.s.store.Workspace(ctx, c.CurrentWorkspaceID); err == nil {
 			r.Workspace = &w

@@ -294,6 +294,9 @@ func (s *Service) refusal(ctx context.Context, err error, out task.Intake, exec 
 		if reason == "" {
 			reason = "需要处理"
 		}
+		if name := executorNames[exec]; name != "" {
+			reason = strings.Replace(reason, "执行器", name+" ", 1)
+		}
 		return "这条线路暂停了（" + reason + "），恢复之前不接新任务。回到电脑双击 AgentRelay，按引导页的提示处理。"
 	case errors.Is(err, task.ErrKindUnverified):
 		kind := "这类工作区"

@@ -163,17 +163,17 @@ type ReplyKind string
 
 // Text replies (design「卡片」文本回复). The fields each one uses are listed.
 const (
-	ReplyHelp              ReplyKind = "help"               // Workspace: the current workspace
+	ReplyHelp              ReplyKind = "help"               // Workspace: the current workspace; Executor: the line's
 	ReplyUsage             ReplyKind = "usage"              // Word: the command word sent alone ("#" for a lone #n, "/use")
 	ReplyNewNext           ReplyKind = "new_next"           // /new: the next message opens a new task
-	ReplyWorkspaces        ReplyKind = "workspaces"         // Workspaces, Current
+	ReplyWorkspaces        ReplyKind = "workspaces"         // Workspaces, Current, Executor
 	ReplyWorkspaceSwitched ReplyKind = "workspace_switched" // Workspace
 	ReplyWorkspaceUnknown  ReplyKind = "workspace_unknown"  // Text: what was asked; Workspaces, Current; "请用编号"
 	ReplyStatus            ReplyKind = "status"             // Status
 	ReplyIntakePaused      ReplyKind = "intake_paused"      // a new task or follow-up while intake is paused
 	ReplyPaused            ReplyKind = "paused"             // /pause; Changed false when it already was
 	ReplyResumed           ReplyKind = "resumed"            // /resume; Changed
-	ReplyLinePaused        ReplyKind = "line_paused"        // Reason: the pause reason code
+	ReplyLinePaused        ReplyKind = "line_paused"        // Reason: the pause reason code; Executor
 	ReplyKindUnverified    ReplyKind = "kind_unverified"    // Workspace, Executor: verify this kind in the setup page first
 	ReplyWorkspaceRemoved  ReplyKind = "workspace_removed"  // Number: the task's workspace was removed; use /new
 	ReplyNoWorkspace       ReplyKind = "no_workspace"       // no workspace to start a task in
