@@ -19,9 +19,9 @@ var ErrCancelled = errors.New("setup: cancelled by the owner")
 type GUI interface {
 	// AppStatus reports where the app runs.
 	AppStatus(ctx context.Context) (AppStatus, error)
-	// MoveApp moves the app to /Applications (asking for an administrator
-	// when needed, ~/Applications without one) and relaunches it from
-	// there.
+	// MoveApp moves the app to /Applications when the account may write
+	// there, otherwise to ~/Applications, never asking for an
+	// administrator, and relaunches it from there.
 	MoveApp(ctx context.Context) (MoveResult, error)
 	// LoginItem reports whether the LaunchAgent is written and loaded.
 	LoginItem(ctx context.Context) (LoginItemState, error)
@@ -47,9 +47,8 @@ type AppStatus struct {
 	Admin          bool   `json:"admin"`           // the user can write /Applications
 }
 
-// MoveResult is the outcome of MoveApp. Code is "cancelled" when the owner
-// cancelled the password panel and "no_permission" when the account cannot
-// write there.
+// MoveResult is the outcome of MoveApp. Code is "no_permission" when the
+// account cannot write there.
 type MoveResult struct {
 	Moved      bool   `json:"moved"`
 	Dest       string `json:"dest,omitempty"`

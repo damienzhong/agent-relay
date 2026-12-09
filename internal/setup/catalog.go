@@ -47,7 +47,7 @@ var builtin = map[string]Step{
 			"留出 15 分钟左右。钉钉可能要等管理员，中途可以关掉页面，进度会保存"}},
 	stepMove: {ID: stepMove, Title: "放到「应用程序」", Heading: "把 AgentRelay 放到「应用程序」", Widget: "move", Check: "帮我移过去", Demo: "wMove",
 		Why: "公司电脑上的安全软件按固定位置放行，放在「下载」里可能被拦下。",
-		How: []string{"点「帮我移过去」", "如果 macOS 要你输入密码，输入登录这台 Mac 用的密码，点「好」", "AgentRelay 会自动重新打开，回到这一页"},
+		How: []string{"点「帮我移过去」", "AgentRelay 会自动重新打开，回到这一页。你的账号不能写「应用程序」时，它会放进你个人的「应用程序」（~/Applications），不用输入密码"},
 		OK:  "已移到「应用程序」，并从新位置重新打开。",
 		Adv: "移动后从新路径重新启动，Kiro 钩子命令和登录项都改用新位置。页面地址重新生成，进度不丢。"},
 	stepBG: {ID: stepBG, Title: "后台运行", Heading: "让 AgentRelay 一直在后台运行", Widget: "bg", Check: "检查后台运行", Demo: "tBg",
@@ -112,7 +112,6 @@ var habitsText = map[string]string{
 // reasons tells the owner what a failure code means and how to fix it.
 // Channel providers put their own Fix on their items.
 var reasons = map[string]Fix{
-	"move_cancelled":         {Title: "没有移动", Text: "你在密码窗口点了「取消」。再点一次「帮我移过去」；没有管理员密码的话，点「先不移，继续」。"},
 	"move_no_permission":     {Title: "你的账号不能往「应用程序」里放东西", Text: "请管理员帮你把 AgentRelay 拖进「应用程序」，或者先不移。公司电脑上不移，可能被安全软件拦下。"},
 	"move_failed":            {Title: "没有移动成功", Text: "点「重新检查」再试一次；不行的话，点「先不移，继续」接着配置。公司电脑上不移，可能被安全软件拦下。"},
 	"move_required":          {Title: "必须先移过去", Text: "AgentRelay 正从 macOS 的临时位置运行，重启后后台和安全检查都会找不到它。请点「帮我移过去」。"},

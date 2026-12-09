@@ -50,6 +50,9 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.vers
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 \
 	-o "$app/Contents/MacOS/AgentRelayApp" macapp/Sources/*.swift
 cp macapp/Info.plist "$app/Contents/Info.plist"
+# install.sh reads the version here: running the unpacked program while it
+# still has the quarantine attribute would wait on a Gatekeeper prompt.
+plutil -replace AgentRelayVersion -string "$version" "$app/Contents/Info.plist"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/agentrelay-240.png assets/agentrelay-preview.png "$app/Contents/Resources/assets/"
 mkdir -p "$app/Contents/Resources/assets/dingtalk"

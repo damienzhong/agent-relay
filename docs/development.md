@@ -8,6 +8,7 @@
 | `scripts/build-app.sh` | 构建 `dist/AgentRelay.app`（有「AgentRelay Local」证书时用它签名，否则 ad-hoc） |
 | `scripts/build-app.sh --install` | 构建后装到 `/Applications/AgentRelay.app` 并启动：先停掉正在跑的后台（运行中的任务会结束），退出 GUI 进程，替换应用，删掉 `dist/AgentRelay.app`，让系统只认 `/Applications` 这一份，再打开新装的应用。新应用把 `~/Library/LaunchAgents/com.agentrelay.agent.plist` 写成 `/Applications` 的路径并启动后台，脚本等到 `agentrelay status` 报告 `/Applications` 的程序和这次构建的版本。不用到「系统设置」里操作；ad-hoc 签名和本机证书签名都一样 |
 | `scripts/make-dev-cert.sh` | 可选，每台 Mac 跑一次：在登录钥匙串里建本机专用的代码签名证书「AgentRelay Local」，要输一次登录密码，之后的本机构建用它签名，每次构建的签名要求不变。后台服务和应用密钥都不依赖它。只给本机构建用，`package.sh` 打的包仍是 ad-hoc 签名 |
+| `scripts/install.sh` | 随压缩包分发的安装脚本，给没有管理员权限的电脑用，也用来升级：先检查环境（`--check` 只检查），再装到 `/Applications` 或 `~/Applications`，去掉隔离标记，打开应用并等后台从新装的应用运行。开发机上用 `build-app.sh --install` |
 | `scripts/package.sh` | 开发包 `dist/AgentRelay-macOS-arm64-dev.zip`：构建、封装 ZIP、解压到 `dist/package/verify` 校验签名和内容，打印「这是开发包，未签名公证」 |
 | `scripts/package.sh --sign "Developer ID Application: <名字> (<Team ID>)" --notarize <配置名>` | 公开分发包 `dist/AgentRelay-macOS-arm64.zip`：Developer ID 签名（hardened runtime、时间戳）、公证、装订、重新封装，解压后校验 `codesign --verify --deep --strict` 和 `xcrun stapler validate`。配置名先用 `xcrun notarytool store-credentials` 存进钥匙串 |
 | `scripts/make-assets.sh` | 重新画应用图标和钉钉机器人的图标、预览图（`assets/`），画法在 `scripts/draw-assets.swift` |

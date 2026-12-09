@@ -17,7 +17,8 @@
 # which asks for an app-specific password and keeps it in the login keychain.
 # VERSION=<version> sets the version, as for build-app.sh.
 #
-# Both ZIPs hold one folder, AgentRelay/, with AgentRelay.app and the notes:
+# Both ZIPs hold one folder, AgentRelay/, with AgentRelay.app, install.sh
+# (scripts/install.sh, the install without administrator) and the notes:
 # 先看我.txt (docs/先看我.txt), 使用说明.md (README.md), 详细说明.md
 # (docs/user-guide.md), 安全团队放行说明.md (docs/EDR-allowlist.md) and the
 # pictures the two guides show, images/ (docs/images). Links between them are
@@ -122,6 +123,8 @@ stage=$work/stage/AgentRelay
 mkdir -p "$stage"
 ditto "$app" "$stage/AgentRelay.app"
 cp docs/先看我.txt "$stage/先看我.txt"
+cp scripts/install.sh "$stage/install.sh"
+chmod 755 "$stage/install.sh"
 sed -e 's#(docs/images/#(images/#g; s#"docs/images/#"images/#g' \
 	-e 's#(docs/user-guide\.md#(详细说明.md#g; s#(docs/EDR-allowlist\.md)#(安全团队放行说明.md)#g' \
 	-e '/(docs\/development\.md)/d' README.md >"$stage/使用说明.md"
@@ -150,7 +153,7 @@ for f in AgentRelay.app/Contents/Info.plist \
 	先看我.txt 使用说明.md 详细说明.md 安全团队放行说明.md images/overview.svg; do
 	[ -f "$unpacked/$f" ] || missing="$missing $f"
 done
-for f in AgentRelay.app/Contents/MacOS/AgentRelayApp AgentRelay.app/Contents/MacOS/agentrelay; do
+for f in AgentRelay.app/Contents/MacOS/AgentRelayApp AgentRelay.app/Contents/MacOS/agentrelay install.sh; do
 	[ -f "$unpacked/$f" ] && [ -x "$unpacked/$f" ] || missing="$missing $f"
 done
 for f in $(grep -ohE 'images/[A-Za-z0-9_-]+\.(png|svg)' "$unpacked/使用说明.md" "$unpacked/详细说明.md" | sort -u); do

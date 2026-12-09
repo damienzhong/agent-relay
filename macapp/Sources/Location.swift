@@ -55,13 +55,9 @@ enum Location {
     }
 
     /// Moves the app (its original location when translocated) to
-    /// /Applications: directly when the user may write there (admin
-    /// users), otherwise after an administrator authorization through
-    /// AppleScript's `with administrator privileges`, which needs no extra
-    /// entitlement (NSWorkspace.requestAuthorization needs
-    /// com.apple.developer.security.privileged-file-operations). When that
-    /// is refused or fails it moves the app to ~/Applications. An existing
-    /// AgentRelay.app at the target is never replaced.
+    /// /Applications when the user may write there, otherwise to
+    /// ~/Applications. It never asks for an administrator (R8.5). An
+    /// existing AgentRelay.app at the target is never replaced.
     static func move() throws -> URL {
         let bundle = Bundle.main.bundleURL
         let (translocated, original) = translocation(of: bundle)
@@ -80,9 +76,6 @@ enum Location {
                 throw MoveError.failed(error.localizedDescription)
             }
         }
-        if moveAsAdministrator(source, to: system), fm.fileExists(atPath: system.path) {
-            return system
-        }
         let user = userApplications.appendingPathComponent(bundleName)
         if source.standardizedFileURL.path == user.path { return user }
         if fm.fileExists(atPath: user.path) { throw MoveError.targetExists(user.path) }
@@ -92,17 +85,6 @@ enum Location {
             return user
         } catch {
             throw MoveError.failed(error.localizedDescription)
-        }
-    }
-
-    private static func moveAsAdministrator(_ source: URL, to target: URL) -> Bool {
-        let command = "/bin/mv -n \(shellQuote(source.path)) \(shellQuote(target.path))"
-        let script = "do shell script \(appleScriptQuote(command)) with administrator privileges"
-        return DispatchQueue.main.sync {
-            NSApp.activate(ignoringOtherApps: true)
-            var error: NSDictionary?
-            let ok = NSAppleScript(source: script)?.executeAndReturnError(&error) != nil
-            return ok && error == nil
         }
     }
 
@@ -124,10 +106,6 @@ enum Location {
 
 func shellQuote(_ s: String) -> String {
     "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
-}
-
-func appleScriptQuote(_ s: String) -> String {
-    "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
 /// realpath(3): the path with every symlink resolved, keeping /private
