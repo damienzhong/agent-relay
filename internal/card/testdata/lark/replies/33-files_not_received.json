@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "有文件没收到"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "有文件没收到"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "&#35;12 有文件没收到：\n· 合同.pdf（超过大小上限）"
+      }
+    ]
+  }
+}

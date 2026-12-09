@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -311,6 +312,20 @@ func replyText(r scheduler.Reply) string {
 			return r.Sessions.Text
 		}
 		return r.Text
+	case scheduler.ReplyNotice:
+		return r.Text
+	case scheduler.ReplyFilesNotReceived:
+		ls := make([]string, 0, len(r.Files)+1)
+		ls = append(ls, fmt.Sprintf("#%d 有文件没收到：", n))
+		for _, f := range r.Files {
+			ls = append(ls, "· "+f.Name+"（"+attachments.ReasonText(f.Reason)+"）")
+		}
+		return strings.Join(ls, "\n")
+	case scheduler.ReplyWorkspaceMoved:
+		if r.Workspace == nil {
+			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+		}
+		return "原来的文件夹已经从 AgentRelay 里移除了，现在换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "），新的事在这里做。"
 	case scheduler.ReplyUnavailable:
 		switch r.Word {
 		case "/list":

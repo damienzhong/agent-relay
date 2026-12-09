@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "换了文件夹"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "换了文件夹"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+      }
+    ]
+  }
+}

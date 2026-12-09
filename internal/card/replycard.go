@@ -38,6 +38,17 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyNoApproval:        {"没有要确认的事", replyQuiet},
 	scheduler.ReplyAlreadyDecided:    {"已经处理过了", replyQuiet},
 	scheduler.ReplyUnavailable:       {"还不能用", replyQuiet},
+	scheduler.ReplyFilesNotReceived:  {"有文件没收到", replyWarn},
+	scheduler.ReplyWorkspaceMoved:    {"换了文件夹", replyWarn},
+}
+
+// noticeTitles are the titles and colors of the status notices (design
+// 「运行状态通知」), by Reply.Word.
+var noticeTitles = map[string][2]string{
+	scheduler.NoticeOnline:   {"恢复在线", replyWarn},
+	scheduler.NoticeMissing:  {"依赖程序不见了", replyError},
+	scheduler.NoticeRestored: {"依赖已恢复", replyOK},
+	scheduler.NoticeDaily:    {"每日状态", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -84,6 +95,12 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		return textCard("暂停接单", replyWarn, replyText(r), e), true
 	case scheduler.ReplyResumed:
 		return textCard("恢复接单", replyOK, replyText(r), e), true
+	case scheduler.ReplyNotice:
+		t, ok := noticeTitles[r.Word]
+		if !ok {
+			t = [2]string{"AgentRelay", replyInfo}
+		}
+		return textCard(t[0], t[1], replyText(r), e), true
 	}
 	if t, ok := replyTitles[r.Kind]; ok {
 		return textCard(t[0], t[1], replyText(r), e), true

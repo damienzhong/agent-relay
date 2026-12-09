@@ -127,3 +127,25 @@ Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRe
 ## unavailable
 这个版本还不能列出电脑上的会话。
 
+## files_not_received
+#12 有文件没收到：
+· 合同.pdf（超过大小上限）
+
+## workspace_moved
+原来的文件夹已经从 AgentRelay 里移除了，现在换到「repo」（git 仓库），新的事在这里做。
+
+## workspace_moved
+原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。
+
+## notice
+恢复在线：中断了 3 分钟，1 个轮次已自动重新入队
+
+## notice
+依赖检查：kiro-cli 找不到。
+
+## notice
+依赖已恢复。
+
+## notice
+每日状态：过去 24 小时 3 件事。
+

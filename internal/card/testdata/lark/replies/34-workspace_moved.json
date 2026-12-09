@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "换了文件夹"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "换了文件夹"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "原来的文件夹已经从 AgentRelay 里移除了，现在换到「repo」（git 仓库），新的事在这里做。"
+      }
+    ]
+  }
+}

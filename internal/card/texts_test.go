@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -109,6 +110,12 @@ func replyCases() []scheduler.Reply {
 		{Kind: scheduler.ReplyAlreadyDecided, Number: 15, Decision: task.Expired, Source: task.SourceTimeout},
 		{Kind: scheduler.ReplySessions, Text: "1. repo · 重构支付回调 · 12月7日 10:02"},
 		{Kind: scheduler.ReplyUnavailable, Word: "/list"},
+		{Kind: scheduler.ReplyFilesNotReceived, Number: 12, Files: []attachments.Refusal{{Name: "合同.pdf", Kind: "file", Reason: attachments.ReasonTooLarge}}},
+		{Kind: scheduler.ReplyWorkspaceMoved, Workspace: &repo}, {Kind: scheduler.ReplyWorkspaceMoved},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeOnline, Text: "恢复在线：中断了 3 分钟，1 个轮次已自动重新入队"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeMissing, Text: "依赖检查：kiro-cli 找不到。"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeRestored, Text: "依赖已恢复。"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeDaily, Text: "每日状态：过去 24 小时 3 件事。"},
 	}
 }
 

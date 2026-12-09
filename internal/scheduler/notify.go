@@ -193,6 +193,14 @@ const (
 	ReplyNotice ReplyKind = "notice"
 )
 
+// The kinds of ReplyNotice (Reply.Word), for the card's title and color.
+const (
+	NoticeOnline   = "online"    // 恢复在线 (R10.2)
+	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
+	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
+	NoticeDaily    = "daily"     // the daily status (R10.4)
+)
+
 // Reply is a text reply in the chat.
 type Reply struct {
 	Chat            Chat
