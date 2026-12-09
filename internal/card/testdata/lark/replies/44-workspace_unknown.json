@@ -1,0 +1,51 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "没找到这个文件夹"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "没找到这个文件夹"
+    },
+    "template": "red"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "这个文件夹已经不在列表里了。现在的文件夹："
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**1. huiying**　<font color='green'>当前</font>"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>git 仓库</font>",
+                "text_size": "notation"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

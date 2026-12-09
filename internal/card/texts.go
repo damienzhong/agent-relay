@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -30,8 +31,13 @@ func Welcome(ch im.ID, workspace, kind string) string {
 }
 
 // help is the reply to 帮助 and /help (R5.9, interaction-v4 scene M), with
-// the commands requirements added.
-func help(ch im.ID, ws *task.WorkspaceInfo) string {
+// the commands requirements added; exec is the line's executor (R5.12),
+// "AI" when unknown.
+func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
+	who := "AI"
+	if exec != "" {
+		who = execName(string(exec))
+	}
 	first := "直接说要做什么就行。"
 	git := false
 	if ws != nil && ws.Name != "" {
@@ -40,9 +46,9 @@ func help(ch im.ID, ws *task.WorkspaceInfo) string {
 	}
 	lines := []string{first}
 	if git {
-		lines = append(lines, "· AI 直接在当前分支上改，可以提交；推送和开 PR 会先问你")
+		lines = append(lines, "· "+who+" 直接在当前分支上改，可以提交；推送和开 PR 会先问你")
 	} else {
-		lines = append(lines, "· AI 直接改这个文件夹里的文件，改动马上生效")
+		lines = append(lines, "· "+who+" 直接改这个文件夹里的文件，改动马上生效")
 	}
 	lines = append(lines,
 		"· 装软件、上传到网上、改文件夹以外的东西、丢掉没提交的改动，会先问你",
@@ -127,26 +133,39 @@ var roundStates = map[string]string{"accepted": "准备开始", "running": "正�
 var lineStates = map[string]string{"active": "正常", "paused": "暂停", "draft": "还没配置好", "waiting_for_owner": "还没配置好",
 	"verifying": "正在验证"}
 
-// pauseText is a line pause reason for /status and the paused-line reply.
-func pauseText(reason string) string {
+// assistantOf is 「<executor> 的」 for the line's executor (R5.12),
+// 「AI 助手的」 when it is unknown.
+func assistantOf(exec task.Executor) string {
+	if exec == "" {
+		return "AI 助手的"
+	}
+	return execName(string(exec)) + " 的"
+}
+
+// pauseText is a line pause reason for /status and the paused-line reply;
+// exec is the line's executor.
+func pauseText(reason string, exec task.Executor) string {
+	of := assistantOf(exec)
 	switch reason {
 	case task.PauseLoginExpired:
-		return "AI 助手的登录过期了"
+		return of + "登录过期了"
 	case task.PauseVersionUnverified:
-		return "AI 助手的版本还没经过验证"
+		return of + "版本还没经过验证"
 	case task.PauseGuardSelfcheckFailed:
 		return "安全检查（钩子自检）没通过"
 	case task.PauseConfigCheckFailed:
-		return "AI 助手的配置检查没通过"
+		return of + "配置检查没通过"
 	case task.PauseDependencyMissing:
-		return "Mac 上找不到 AI 助手的程序了"
+		return "Mac 上找不到 " + of + "程序了"
 	case "":
 		return "这条线路还没配置好"
 	}
 	return "这条线路有问题（" + reason + "）"
 }
 
-func status(st *task.Status) string {
+// status is the /status text of a chat on channel ch: only ch's line
+// (R5.12).
+func status(st *task.Status, ch im.ID) string {
 	if st == nil {
 		return "现在查不到状态，稍后再试。"
 	}
@@ -178,12 +197,15 @@ func status(st *task.Status) string {
 		ls = append(ls, "接单：开着")
 	}
 	for _, l := range st.Lines {
+		if l.Channel != string(ch) {
+			continue
+		}
 		s := lineStates[l.State]
 		if s == "" {
 			s = l.State
 		}
 		if l.State == "paused" {
-			s += "（" + pauseText(l.Reason) + "）"
+			s += "（" + pauseText(l.Reason, l.Executor) + "）"
 		}
 		ls = append(ls, "线路："+channelName(l.Channel)+" · "+execName(string(l.Executor))+" "+s)
 	}
@@ -198,14 +220,18 @@ func replyText(r scheduler.Reply) string {
 	ch := r.Chat.Channel
 	switch r.Kind {
 	case scheduler.ReplyHelp:
-		return help(ch, r.Workspace)
+		return help(ch, r.Workspace, r.Executor)
 	case scheduler.ReplyUsage:
 		return usage(ch, r.Word)
 	case scheduler.ReplyNewNext:
 		return "好，下一条消息开一件新的事。"
 	case scheduler.ReplyWorkspaces:
 		if len(r.Workspaces) == 0 {
-			return "现在用的 AI 助手还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+			who := "现在用的 AI 助手"
+			if r.Executor != "" {
+				who = execName(string(r.Executor)) + " "
+			}
+			return who + "还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
 		}
 		return "你添加的文件夹：" + workspaceList(r.Workspaces, r.Current) + "\n发「/ws 编号」换一个，下一条消息在那里开新的事。"
 	case scheduler.ReplyWorkspaceSwitched:
@@ -214,9 +240,12 @@ func replyText(r scheduler.Reply) string {
 		}
 		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
 	case scheduler.ReplyWorkspaceUnknown:
+		if r.Text == "" { // a /ws card's 切换 on a workspace no longer listed
+			return "这个文件夹已经不在列表里了。现在的文件夹：" + workspaceList(r.Workspaces, r.Current)
+		}
 		return "没找到叫「" + r.Text + "」的文件夹，或者有重名。请用编号：" + workspaceList(r.Workspaces, r.Current)
 	case scheduler.ReplyStatus:
-		return status(r.Status)
+		return status(r.Status, ch)
 	case scheduler.ReplyIntakePaused:
 		return "已暂停接单，发 /resume 恢复"
 	case scheduler.ReplyPaused:
@@ -230,7 +259,7 @@ func replyText(r scheduler.Reply) string {
 		}
 		return "好，恢复接单了。"
 	case scheduler.ReplyLinePaused:
-		return pauseText(r.Reason) + "，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。"
+		return pauseText(r.Reason, r.Executor) + "，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。"
 	case scheduler.ReplyKindUnverified:
 		name := execName(string(r.Executor))
 		if name == "" {
@@ -279,7 +308,26 @@ func replyText(r scheduler.Reply) string {
 		}
 		return fmt.Sprintf("#%d 的这个确认已经失效了。", n)
 	case scheduler.ReplySessions:
+		if r.Sessions != nil {
+			return r.Sessions.Text
+		}
 		return r.Text
+	case scheduler.ReplyNotice:
+		return r.Text
+	case scheduler.ReplyContinue:
+		return fmt.Sprintf("好，下一条消息接着 #%d 做。", n)
+	case scheduler.ReplyFilesNotReceived:
+		ls := make([]string, 0, len(r.Files)+1)
+		ls = append(ls, fmt.Sprintf("#%d 有文件没收到：", n))
+		for _, f := range r.Files {
+			ls = append(ls, "· "+f.Name+"（"+attachments.ReasonText(f.Reason)+"）")
+		}
+		return strings.Join(ls, "\n")
+	case scheduler.ReplyWorkspaceMoved:
+		if r.Workspace == nil {
+			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+		}
+		return "原来的文件夹已经从 AgentRelay 里移除了，现在换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "），新的事在这里做。"
 	case scheduler.ReplyUnavailable:
 		switch r.Word {
 		case "/list":

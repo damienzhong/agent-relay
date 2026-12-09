@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "恢复接单"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "恢复接单"
+    },
+    "template": "green"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "好，恢复接单了。"
+      }
+    ]
+  }
+}

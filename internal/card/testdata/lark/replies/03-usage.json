@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "用法"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "用法"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "「同意」要点确认卡片上的按钮，或者长按确认卡片回复，也可以发「同意 &#35;编号」。"
+      }
+    ]
+  }
+}

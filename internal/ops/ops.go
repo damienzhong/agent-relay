@@ -177,7 +177,7 @@ func (o *Ops) Beat(ctx context.Context) error {
 	if first {
 		requeued = o.cfg.Requeued
 	}
-	o.send(ctx, fmt.Sprintf("恢复在线：中断了 %s，%d 个轮次已自动重新入队", Duration(gap), requeued))
+	o.send(ctx, scheduler.NoticeOnline, fmt.Sprintf("恢复在线：中断了 %s，%d 个轮次已自动重新入队", Duration(gap), requeued))
 	return nil
 }
 
@@ -368,10 +368,10 @@ func (o *Ops) alert(ctx context.Context, lines []line, problems map[string]strin
 		return err // another check got there first
 	}
 	if key == "" {
-		o.notify(ctx, chat, restoredText(resumed))
+		o.notify(ctx, chat, scheduler.NoticeRestored, restoredText(resumed))
 		return nil
 	}
-	o.notify(ctx, chat, missingText(lines, problems))
+	o.notify(ctx, chat, scheduler.NoticeMissing, missingText(lines, problems))
 	return nil
 }
 
@@ -433,7 +433,7 @@ func (o *Ops) daily(ctx context.Context, lines []line, problems map[string]strin
 	if err != nil {
 		return err
 	}
-	o.notify(ctx, chat, text)
+	o.notify(ctx, chat, scheduler.NoticeDaily, text)
 	return nil
 }
 
@@ -511,19 +511,20 @@ func (o *Ops) chat(ctx context.Context) (scheduler.Chat, bool, error) {
 	return scheduler.Chat{BindingID: id, Channel: im.ID(c.Channel), ChatID: c.ChatID}, true, nil
 }
 
-// send posts text in the notification chat when there is one.
-func (o *Ops) send(ctx context.Context, text string) {
+// send posts text, a notice of kind (scheduler.Notice*), in the
+// notification chat when there is one.
+func (o *Ops) send(ctx context.Context, kind, text string) {
 	chat, ok, err := o.chat(ctx)
 	if err != nil {
 		o.logf("ops: notification chat: %v", err)
 	}
 	if ok {
-		o.notify(ctx, chat, text)
+		o.notify(ctx, chat, kind, text)
 	}
 }
 
-func (o *Ops) notify(ctx context.Context, chat scheduler.Chat, text string) {
-	o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Text: text})
+func (o *Ops) notify(ctx context.Context, chat scheduler.Chat, kind, text string) {
+	o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Text: text})
 }
 
 func (o *Ops) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {

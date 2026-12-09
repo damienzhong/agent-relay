@@ -59,47 +59,6 @@ func TestTextPagesKeepTheirKeyAcrossRetries(t *testing.T) {
 	}
 }
 
-// A completion reminder is a card row sent as text: its key is the card's
-// (kept in card.content), so a retry after a restart sends the same key.
-func TestReminderTextKeyIsTheCardKey(t *testing.T) {
-	f := newFixture(t)
-	taskID, roundID, cardID := f.newTask(1, 31, 1, "kiro")
-	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
-	sendTexts := 0
-	f.outs[Lark].fail = func(c call, _ int) error {
-		if c.op == "send_text" {
-			sendTexts++
-			if sendTexts == 1 {
-				return unsureErr{}
-			}
-		}
-		return nil
-	}
-	reminder := f.card(1, task.CardReminder, taskID)
-	f.notify(scheduler.Reminder{Chat: chatFor(1), CardID: reminder, TaskID: taskID, Number: 31, RoundID: roundID, Done: true,
-		Conclusion: "改好了"})
-	f.restart()
-	f.advance(10*time.Second, 250*time.Millisecond)
-	var keys []string
-	for _, c := range f.outs[Lark].snapshot() {
-		if c.op == "send_text" {
-			keys = append(keys, c.key)
-		}
-	}
-	if len(keys) < 2 || keys[0] == "" {
-		t.Fatalf("reminder sends with keys %q", keys)
-	}
-	for _, k := range keys {
-		if k != keys[0] {
-			t.Fatalf("the reminder's retry after a restart changed its key: %q", keys)
-		}
-	}
-	env := f.row(reminder).content
-	if !strings.Contains(env, `"key":"`+keys[0]+`"`) {
-		t.Fatalf("the reminder's key %q is not the card's key (content %s)", keys[0], env)
-	}
-}
-
 // The text a Lark card older than 14 days gets instead of an update has a
 // key of its own (the card's key belongs to the card's send), the same on
 // a retry of that revision, another one for the next revision.

@@ -1,0 +1,128 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "最近的 Kiro 会话"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "最近的 Kiro 会话"
+    },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "huiying"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**1. 询问版本更新内容缺失**"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>今天 02&#58;54</font>",
+                "text_size": "notation"
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "接着做"
+                },
+                "type": "primary_text",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "session_id": "sess-1"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**2. 排查 &#42;收盘日报&#42; 盈亏不一致问题 &#35;3**"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>12-05 14&#58;49</font>",
+                "text_size": "notation"
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "接着做"
+                },
+                "type": "primary_text",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "session_id": "sess-2"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "markdown",
+        "content": "<font color='grey'>也可以发 /use 编号；原来的会话记录不会被改动</font>",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

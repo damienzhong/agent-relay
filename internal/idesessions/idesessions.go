@@ -273,6 +273,7 @@ const (
 	textNoList       = "先发 /list 看看有哪些会话，再用 /use 编号 接手。"
 	textRelist       = "这个私聊换了执行器，先重新发 /list。"
 	textGone         = "找不到这个会话了，先重新发 /list。"
+	textStaleList    = "这个会话不在最新的列表里了，先重新发 /list。"
 	textNoNoticeGone = "找不到这个会话了。"
 )
 
@@ -293,6 +294,9 @@ func (s *Service) refusal(ctx context.Context, err error, out task.Intake, exec 
 		reason := pauseReasons[out.PauseReason]
 		if reason == "" {
 			reason = "需要处理"
+		}
+		if name := executorNames[exec]; name != "" {
+			reason = strings.Replace(reason, "执行器", name+" ", 1)
 		}
 		return "这条线路暂停了（" + reason + "），恢复之前不接新任务。回到电脑双击 AgentRelay，按引导页的提示处理。"
 	case errors.Is(err, task.ErrKindUnverified):

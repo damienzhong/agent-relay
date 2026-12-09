@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -83,6 +84,7 @@ func replyCases() []scheduler.Reply {
 		{Channel: "dingtalk", Executor: task.Codex, State: "paused", Reason: task.PauseLoginExpired}}}
 	return []scheduler.Reply{
 		{Kind: scheduler.ReplyHelp, Workspace: &ws},
+		{Kind: scheduler.ReplyHelp, Workspace: &repo, Executor: task.Kiro},
 		{Kind: scheduler.ReplyUsage, Word: "同意"},
 		{Kind: scheduler.ReplyUsage, Word: "#"}, {Kind: scheduler.ReplyUsage, Word: "/use"},
 		{Kind: scheduler.ReplyNewNext},
@@ -94,6 +96,8 @@ func replyCases() []scheduler.Reply {
 		{Kind: scheduler.ReplyPaused, Changed: true}, {Kind: scheduler.ReplyPaused},
 		{Kind: scheduler.ReplyResumed, Changed: true}, {Kind: scheduler.ReplyResumed},
 		{Kind: scheduler.ReplyLinePaused, Reason: task.PauseLoginExpired},
+		{Kind: scheduler.ReplyLinePaused, Reason: task.PauseDependencyMissing, Executor: task.Kiro},
+		{Kind: scheduler.ReplyWorkspaces, Executor: task.Kiro},
 		{Kind: scheduler.ReplyKindUnverified, Workspace: &ws, Executor: task.Codex},
 		{Kind: scheduler.ReplyWorkspaceRemoved, Number: 9},
 		{Kind: scheduler.ReplyNoWorkspace},
@@ -106,6 +110,12 @@ func replyCases() []scheduler.Reply {
 		{Kind: scheduler.ReplyAlreadyDecided, Number: 15, Decision: task.Expired, Source: task.SourceTimeout},
 		{Kind: scheduler.ReplySessions, Text: "1. repo · 重构支付回调 · 12月7日 10:02"},
 		{Kind: scheduler.ReplyUnavailable, Word: "/list"},
+		{Kind: scheduler.ReplyFilesNotReceived, Number: 12, Files: []attachments.Refusal{{Name: "合同.pdf", Kind: "file", Reason: attachments.ReasonTooLarge}}},
+		{Kind: scheduler.ReplyWorkspaceMoved, Workspace: &repo}, {Kind: scheduler.ReplyWorkspaceMoved},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeOnline, Text: "恢复在线：中断了 3 分钟，1 个轮次已自动重新入队"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeMissing, Text: "依赖检查：kiro-cli 找不到。"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeRestored, Text: "依赖已恢复。"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeDaily, Text: "每日状态：过去 24 小时 3 件事。"},
 	}
 }
 
@@ -148,5 +158,26 @@ func TestReplyTexts(t *testing.T) {
 		if all.String() != string(want) {
 			t.Errorf("replies differ from %s:\n%s", path, all.String())
 		}
+	}
+}
+
+// /status names only the chat's own line, and replies name its executor
+// (R5.12): a Lark chat on Kiro hears nothing of the DingTalk Codex line.
+func TestStatusOnlyThisLine(t *testing.T) {
+	st := &task.Status{Workspace: task.WorkspaceInfo{ID: 1, Name: "huiying", Kind: task.KindGit},
+		Lines: []task.LineStatus{{Channel: "dingtalk", Executor: task.Codex, State: "active"},
+			{Channel: "lark", Executor: task.Kiro, State: "paused", Reason: task.PauseLoginExpired}}}
+	lark := replyText(scheduler.Reply{Kind: scheduler.ReplyStatus, Status: st, Chat: scheduler.Chat{Channel: Lark}})
+	if strings.Contains(lark, "钉钉") || strings.Contains(lark, "Codex") || !strings.Contains(lark, "线路：Lark · Kiro 暂停（Kiro 的登录过期了）") {
+		t.Errorf("lark /status:\n%s", lark)
+	}
+	ding := replyText(scheduler.Reply{Kind: scheduler.ReplyStatus, Status: st, Chat: scheduler.Chat{Channel: DingTalk}})
+	if strings.Contains(ding, "Lark") || strings.Contains(ding, "Kiro") || !strings.Contains(ding, "线路：钉钉 · Codex 正常") {
+		t.Errorf("dingtalk /status:\n%s", ding)
+	}
+	help := replyText(scheduler.Reply{Kind: scheduler.ReplyHelp, Executor: task.Kiro, Chat: scheduler.Chat{Channel: Lark},
+		Workspace: &st.Workspace})
+	if strings.Contains(help, "AI") || !strings.Contains(help, "Kiro 直接在当前分支上改") {
+		t.Errorf("help:\n%s", help)
 	}
 }

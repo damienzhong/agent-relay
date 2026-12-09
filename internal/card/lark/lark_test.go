@@ -104,6 +104,10 @@ func TestValues(t *testing.T) {
 		{im.Callback{Object: im.CallbackApproval, ID: "7", Option: im.OptionDecline}, map[string]string{"approval_id": "7", "decision": "decline"}},
 		{im.Callback{Object: im.CallbackTask, ID: "3", Option: im.OptionStop}, map[string]string{"task_id": "3", "action": "stop"}},
 		{im.Callback{Object: im.CallbackVerify, ID: "v-1"}, map[string]string{"verify_id": "v-1"}},
+		{im.Callback{Object: im.CallbackSession, ID: "sess-a"}, map[string]string{"session_id": "sess-a"}},
+		{im.Callback{Object: im.CallbackWorkspace, ID: "12"}, map[string]string{"workspace_id": "12"}},
+		{im.Callback{Object: im.CallbackTask, ID: "3", Option: im.OptionContinue}, map[string]string{"task_id": "3", "action": "continue"}},
+		{im.Callback{Object: im.CallbackNotice, ID: "40"}, map[string]string{"notice_id": "40"}},
 	}
 	for _, c := range cases {
 		got, err := Value(c.cb)
@@ -138,6 +142,21 @@ func TestValues(t *testing.T) {
 		{"put_back_id": "5"},
 		{"verify_id": ""},
 		{"approval_id": map[string]any{}, "decision": "approve"},
+		// task 28: one key each, a positive workspace ID, a bounded session ID
+		{"session_id": "sess-a", "action": "use"},
+		{"session_id": strings.Repeat("s", MaxSessionID+1)},
+		{"session_id": ""},
+		{"workspace_id": "0"},
+		{"workspace_id": "-2"},
+		{"workspace_id": "02"},
+		{"workspace_id": "2 OR 1"},
+		{"workspace_id": "2", "session_id": "sess-a"},
+		// task 29
+		{"task_id": "3", "action": "continue", "x": "1"},
+		{"task_id": "3", "action": "resume"},
+		{"notice_id": "0"},
+		{"notice_id": "sess-a"},
+		{"notice_id": "4", "task_id": "3"},
 	} {
 		if _, err := ParseValue(bad); err == nil {
 			t.Errorf("%v parsed", bad)

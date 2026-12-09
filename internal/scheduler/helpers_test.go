@@ -93,8 +93,6 @@ func (r *recorder) Notify(ctx context.Context, n Intent) {
 		card = c.CardID
 	case ApprovalCard:
 		card = c.CardID
-	case Reminder:
-		card = c.CardID
 	}
 	if card != 0 {
 		if err := r.store.SetCardPlatformID(context.Background(), card, platformID(card)); err != nil {

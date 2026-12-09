@@ -25,7 +25,7 @@ type Notifier interface {
 	Notify(ctx context.Context, n Intent)
 }
 
-// Intent is one of TaskCard, ApprovalCard, Reminder, Reply and IDENotice.
+// Intent is one of TaskCard, ApprovalCard, Reply and IDENotice.
 type Intent interface{ intent() }
 
 // Chat is where a card or reply goes: a binding's private chat.
@@ -93,6 +93,13 @@ type TaskCard struct {
 	Kind     string // git or plain
 	State    CardState
 	FollowUp bool // a follow-up round: "接着 #n 做"
+	// Prompt is the owner's message, on the round's first update: the
+	// card's title shows its start, the queued and running card quote it.
+	Prompt string
+	// Result is the round's result message (design「卡片」结果消息, a card
+	// of kind reminder), set when the round ended other than by the
+	// owner's stop: the end shows there, the task card points to it.
+	Result int64
 	// Running.
 	Steps   []string // the last 4 steps, oldest first
 	Waiting string   // the approval waiting for the owner ("等你确认"), "" when none
@@ -144,36 +151,22 @@ type ApprovalCard struct {
 	ExpiresAt  time.Time
 }
 
-// Reminder is the one-line message after a round that ran over a minute
-// (a new message, so the phone rings).
-type Reminder struct {
-	Chat       Chat
-	CardID     int64
-	TaskID     int64
-	Number     int64
-	RoundID    int64
-	Done       bool
-	Conclusion string // done: the first line of the reply
-	Reason     string // not done
-	ErrorCode  string
-}
-
 // ReplyKind says which text reply to send.
 type ReplyKind string
 
 // Text replies (design「卡片」文本回复). The fields each one uses are listed.
 const (
-	ReplyHelp              ReplyKind = "help"               // Workspace: the current workspace
+	ReplyHelp              ReplyKind = "help"               // Workspace: the current workspace; Executor: the line's
 	ReplyUsage             ReplyKind = "usage"              // Word: the command word sent alone ("#" for a lone #n, "/use")
 	ReplyNewNext           ReplyKind = "new_next"           // /new: the next message opens a new task
-	ReplyWorkspaces        ReplyKind = "workspaces"         // Workspaces, Current
+	ReplyWorkspaces        ReplyKind = "workspaces"         // Workspaces, Current, Executor
 	ReplyWorkspaceSwitched ReplyKind = "workspace_switched" // Workspace
 	ReplyWorkspaceUnknown  ReplyKind = "workspace_unknown"  // Text: what was asked; Workspaces, Current; "请用编号"
 	ReplyStatus            ReplyKind = "status"             // Status
 	ReplyIntakePaused      ReplyKind = "intake_paused"      // a new task or follow-up while intake is paused
 	ReplyPaused            ReplyKind = "paused"             // /pause; Changed false when it already was
 	ReplyResumed           ReplyKind = "resumed"            // /resume; Changed
-	ReplyLinePaused        ReplyKind = "line_paused"        // Reason: the pause reason code
+	ReplyLinePaused        ReplyKind = "line_paused"        // Reason: the pause reason code; Executor
 	ReplyKindUnverified    ReplyKind = "kind_unverified"    // Workspace, Executor: verify this kind in the setup page first
 	ReplyWorkspaceRemoved  ReplyKind = "workspace_removed"  // Number: the task's workspace was removed; use /new
 	ReplyNoWorkspace       ReplyKind = "no_workspace"       // no workspace to start a task in
@@ -182,15 +175,24 @@ const (
 	ReplyNothingToStop     ReplyKind = "nothing_to_stop"    // Number (0: nothing runs in this chat), Running
 	ReplyNoApproval        ReplyKind = "no_approval"        // Number: nothing waits for the owner
 	ReplyAlreadyDecided    ReplyKind = "already_decided"    // Number, Decision, Source
-	ReplySessions          ReplyKind = "sessions"           // Text: /list, /use and IDE replies, rendered by Sessions (task 18)
+	ReplySessions          ReplyKind = "sessions"           // Sessions (/list) or Text (/use and IDE replies), rendered by Sessions (task 18)
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
 	ReplyFilesNotReceived  ReplyKind = "files_not_received" // Number, Files: the owner's files not received and why (attachments.ReasonText)
 	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
+	ReplyContinue          ReplyKind = "continue"           // Number: 接着这件事 made #n the current task
 	// ReplyNotice is a message of internal/ops in the notification chat
 	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
 	// out as a new message.
 	ReplyNotice ReplyKind = "notice"
+)
+
+// The kinds of ReplyNotice (Reply.Word), for the card's title and color.
+const (
+	NoticeOnline   = "online"    // 恢复在线 (R10.2)
+	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
+	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
+	NoticeDaily    = "daily"     // the daily status (R10.4)
 )
 
 // Reply is a text reply in the chat.
@@ -213,6 +215,33 @@ type Reply struct {
 	Source          task.Source
 	Text            string
 	Files           []attachments.Refusal
+	Sessions        *SessionList
+}
+
+// SessionList is the answer to /list (R9.1). Text is the whole list as a
+// text reply; Items are its entries, for a card with a button per entry
+// (Lark, task 28). Items is empty when Text says why there is no list.
+type SessionList struct {
+	Executor string // the display name: Kiro, Codex
+	Items    []SessionItem
+	Text     string
+}
+
+// SessionItem is one entry of /list.
+type SessionItem struct {
+	N         int    // the number /use takes
+	ID        string // the session (Kiro) or thread (Codex)
+	Title     string
+	Workspace string // the workspace's name
+	When      string // the update time as shown
+}
+
+// SessionPick is the session /use takes: number N of the chat's last
+// /list, or (a /list card's button) the session ID, which must be in that
+// list.
+type SessionPick struct {
+	N  int
+	ID string
 }
 
 // IDENotice is an IDE completion push (R9.3), a new message in the
@@ -231,6 +260,5 @@ type IDENotice struct {
 
 func (TaskCard) intent()     {}
 func (ApprovalCard) intent() {}
-func (Reminder) intent()     {}
 func (Reply) intent()        {}
 func (IDENotice) intent()    {}

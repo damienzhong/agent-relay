@@ -287,6 +287,22 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`shellcheck` 或 `bash -n`；`swiftc -typecheck`；`go test ./...`；`package.sh` 打包后解压，在本机用 `install.sh --check` 和 `install.sh` 各跑一次（覆盖已装的版本），后台从新装的应用运行；用一个不能写的目标位置模拟没有管理员权限，确认装到 `~/Applications` 且全程没有授权框。记录到 `verification/task-27-v4.md`。
   - _Requirements: R1.5, R8.4, R8.5_
 
+- [x] 28. Lark 指令回复改成卡片，`/list` 和 `/ws` 带按钮；指令回复只说这条线路
+  - 依赖任务 18、24。起因：主人真机看到 Lark 上 `/status`、`/list` 是纯文本，比旧桥接的卡片难看，`/status` 还列出钉钉 · Codex 线路。按 requirements R5.11、R5.12、R9.1、R9.2 和 design「卡片」的「指令回复」、「按钮回调」，分两步，各自提交：
+    1. `/status` 只列这个私聊所在的线路；暂停原因、`/ws` 没有工作区、帮助里的「AI 助手」「AI」在知道执行器时写执行器名。
+    2. Lark 上的指令回复发成卡片（`im.Card` 加副标题和逐行列表，`internal/card/lark` 画成旧桥接的样式），不记入 `card` 表，带幂等键重试，超过请求体上限退回文本分页；`scheduler.Sessions.List` 改为返回结构化列表；按钮值 `session_id`、`workspace_id` 和对应的路由；「接着做」只认最新 `/list` 里的会话；当前任务就是从这个会话接手的时，点按钮不再接手（`/use <编号>` 照旧）。钉钉照旧发文本。
+  - 守护测试：Lark 私聊的 `/status` 回复不出现「钉钉」「Codex」；每种指令回复的 Lark 卡片 JSON 存快照（`internal/card/testdata/lark/replies/`），钉钉文本快照不变（除第 1 步的改动）；按钮值只接受这两种单键形状；旧列表的「接着做」、已移除工作区的「切换」不生效；连点两次「接着做」只建一个任务；他人点击、重复投递不生效（沿用适配器和去重键）。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；真机（Lark 私聊）：`/status`、`/list`、点「接着做」、`/ws`、点「切换」、`/new`、`/help` 各一次截图，记录到 `verification/task-28-v4.md`。
+  - _Requirements: R5.9, R5.11, R5.12, R9.1, R9.2_
+- [ ] 29. Lark 交互对齐旧桥接：结果另发新消息、标题带原消息、按钮样式、接着这件事、IDE 推送按钮、运行状态通知卡片
+  - 依赖任务 28。按 requirements R5.6、R5.8、R9.3 和 design「卡片」的「结果消息」「运行状态通知」「Lark 排版」，分步提交：
+    1. 运行状态通知（恢复在线、依赖缺失和恢复、每日状态）、有文件没收到、工作区已移除这几种回复补上文字（之前没有文字，发不出去）；Lark 上运行状态通知发成卡片。
+    2. 结果消息：调度器在轮次结束（本人停止除外）时登记结果卡片（`card.kind` 沿用 `reminder`），不再发完成提醒；卡片层把结束时的内容画在结果卡片上，续页和文件跟在它后面，原任务卡片改为「结果在下面一条消息」。
+    3. 标题带本人消息前 24 字、正在做和排队中引用原消息（轮次结束时去掉）；按钮小号靠左、停止和不同意红色。
+    4. 「接着这件事」（`task_id` + `continue`）和 IDE 推送的「在手机上接着做」（`notice_id`），以及路由和调度。
+  - 守护测试：运行状态通知每种都有文字；结果卡片回复在本人消息下面、续页跟在结果卡片后、原卡片只剩一行；本人停止时不另发；长按结果卡片回复接着那个任务；轮次结束后 `card.content` 里没有原消息全文；按钮值只接受规定形状；别的私聊的任务、推送卡片不生效；重复投递不生效。Lark 卡片快照更新，钉钉快照只随第 1、2 步变化。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；真机（Lark 私聊）：一件 1 分钟内做完的事（结果消息响提醒）、一件中途点停止的事、点「接着这件事」、IDE 推送点「在手机上接着做」，截图记录到 `verification/task-29-v4.md`。
+  - _Requirements: R5.6, R5.7, R5.8, R9.3, R10.2, R10.3, R10.4_
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。

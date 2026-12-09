@@ -20,6 +20,50 @@
         "content": "Mac 上 Kiro 的登录过期了，这一轮没能做。\n回到电脑后，**双击 AgentRelay**，按页面提示重新登录，然后再发一次。"
       },
       {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "接着这件事"
+                },
+                "type": "primary_filled",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "continue",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
+              }
+            ]
+          }
+        ]
+      },
+      {
         "tag": "markdown",
         "content": "<font color='grey'>#19 · Kiro</font>",
         "text_size": "notation"

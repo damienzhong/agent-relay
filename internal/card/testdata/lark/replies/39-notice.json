@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "每日状态"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "每日状态"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "每日状态：过去 24 小时 3 件事。"
+      }
+    ]
+  }
+}

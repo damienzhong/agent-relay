@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "还没试跑验证"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "还没试跑验证"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。"
+      }
+    ]
+  }
+}

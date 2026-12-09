@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "已换文件夹"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "已换文件夹"
+    },
+    "template": "green"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "好，换到「repo」（git 仓库）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
+      }
+    ]
+  }
+}

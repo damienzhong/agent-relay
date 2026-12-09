@@ -219,8 +219,8 @@ func firstOf(a, b string) string {
 type clickRequest struct {
 	Channel   im.ID  `json:"channel"`
 	MessageID string `json:"message_id"`
-	Button    string `json:"button"` // the button's text; empty with Index
-	Index     *int   `json:"index"`
+	Button    string `json:"button"` // the button's text (the first with it); empty with Index
+	Index     *int   `json:"index"`  // the card's buttons, then its rows' buttons
 	Sender    string `json:"sender"`
 }
 
@@ -248,10 +248,17 @@ func (s *Server) postClick(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "no card %q", req.MessageID)
 		return
 	}
+	// The card's buttons, then the buttons of its rows, in order.
+	all := append([]ButtonView(nil), m.Card.Buttons...)
+	for _, r := range m.Card.Rows {
+		if r.Button != nil {
+			all = append(all, *r.Button)
+		}
+	}
 	var btn *ButtonView
-	for i, b := range m.Card.Buttons {
+	for i, b := range all {
 		if (req.Index != nil && *req.Index == i) || (req.Index == nil && b.Text == req.Button) {
-			btn = &m.Card.Buttons[i]
+			btn = &all[i]
 			break
 		}
 	}

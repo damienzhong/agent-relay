@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "依赖程序不见了"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "依赖程序不见了"
+    },
+    "template": "red"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "依赖检查：kiro-cli 找不到。"
+      }
+    ]
+  }
+}

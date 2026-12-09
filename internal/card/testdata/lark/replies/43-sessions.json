@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "最近的 Kiro 会话"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "最近的 Kiro 会话"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "已添加的工作区里还没有 Kiro 会话。"
+      }
+    ]
+  }
+}

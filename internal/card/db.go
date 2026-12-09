@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 )
 
 // Delivery states (card.delivery_state).
@@ -86,13 +85,4 @@ func cardByPlatform(ctx context.Context, db *sql.DB, platformID string) (int64, 
 		return 0, errNoCard
 	}
 	return id, err
-}
-
-// taskCardOf is the task card of a round (round.card_id).
-func taskCardOf(ctx context.Context, db *sql.DB, roundID int64) (int64, error) {
-	var id sql.NullInt64
-	if err := db.QueryRowContext(ctx, `SELECT card_id FROM round WHERE id=?`, roundID).Scan(&id); err != nil {
-		return 0, fmt.Errorf("card: round %d: %w", roundID, err)
-	}
-	return id.Int64, nil
 }

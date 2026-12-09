@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "线路暂停了"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "线路暂停了"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。"
+      }
+    ]
+  }
+}

@@ -26,8 +26,8 @@
         "columns": [
           {
             "tag": "column",
-            "width": "weighted",
-            "weight": 1,
+            "width": "auto",
+            "vertical_align": "center",
             "elements": [
               {
                 "tag": "button",
@@ -35,8 +35,8 @@
                   "tag": "plain_text",
                   "content": "停止"
                 },
-                "type": "default",
-                "width": "fill",
+                "type": "danger",
+                "size": "small",
                 "behaviors": [
                   {
                     "type": "callback",
@@ -46,6 +46,18 @@
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
               }
             ]
           }

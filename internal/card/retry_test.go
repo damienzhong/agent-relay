@@ -124,8 +124,17 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 			last = c
 		}
 	}
-	if last.card.Title != "做完了" || !strings.Contains(last.card.Body, "周报改好了。") {
+	if !strings.HasPrefix(last.card.Title, "做完了") || last.card.Body != "结果在下面一条消息。" {
 		t.Fatalf("the task card ends as %q:\n%s", last.card.Title, last.card.Body)
+	}
+	results := 0
+	for _, c := range sent {
+		if c.err == nil && c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了") && strings.Contains(c.card.Body, "周报改好了。") {
+			results++
+		}
+	}
+	if results != 1 {
+		t.Fatalf("%d result messages with the reply", results)
 	}
 	if got := f.count(`SELECT COUNT(*) FROM card WHERE kind='approval' AND delivery_state='sent'`); got != 1 {
 		t.Fatalf("approval card not delivered: %d", got)

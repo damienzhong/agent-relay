@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "当前状态"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "当前状态"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**文件夹**：huiying<font color='grey'>（git 仓库）</font>\n**在做**：没有在做或排队的事\n**接单**：<font color='orange'>已暂停</font>（发 /resume 恢复）\n**线路**：Lark · Kiro <font color='orange'>暂停</font>（Kiro 的登录过期了）"
+      }
+    ]
+  }
+}

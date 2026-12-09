@@ -183,8 +183,11 @@ type cleanedSessions struct {
 	gone []int64
 }
 
-func (c *cleanedSessions) List(context.Context, Chat) (string, error) { return "", nil }
-func (c *cleanedSessions) Use(context.Context, Chat, int, string) (string, error) {
+func (c *cleanedSessions) List(context.Context, Chat) (SessionList, error) { return SessionList{}, nil }
+func (c *cleanedSessions) Use(context.Context, Chat, SessionPick, string) (string, error) {
+	return "", nil
+}
+func (c *cleanedSessions) Resume(context.Context, Chat, string, string) (string, error) {
 	return "", nil
 }
 func (c *cleanedSessions) FromNotice(context.Context, Chat, string, string) (int64, string, error) {

@@ -40,7 +40,7 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	case router.Workspaces:
 		return h.workspaces(ctx)
 	case router.SwitchWorkspace:
-		return h.switchWorkspace(ctx, a.Text)
+		return h.switchWorkspace(ctx, a)
 	case router.Status:
 		return h.status(ctx)
 	case router.Pause, router.Resume:
@@ -53,8 +53,10 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.decide(ctx, a)
 	case router.Stop:
 		return h.stop(ctx, a)
-	case router.ListSessions, router.UseSession, router.IDEReply:
+	case router.ListSessions, router.UseSession, router.IDEReply, router.UseNotice:
 		return h.sessions(ctx, a)
+	case router.Continue:
+		return h.continueTask(ctx, a.TaskID)
 	}
 	return nil // Ignore, Verify (the verification flow of tasks 16, 17)
 }
@@ -156,7 +158,7 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	case errors.Is(err, task.ErrIntakePaused):
 		return h.reply(ctx, Reply{Kind: ReplyIntakePaused})
 	case errors.Is(err, task.ErrLinePaused):
-		return h.reply(ctx, Reply{Kind: ReplyLinePaused, Reason: out.PauseReason})
+		return h.reply(ctx, Reply{Kind: ReplyLinePaused, Reason: out.PauseReason, Executor: h.executor(ctx)})
 	case errors.Is(err, task.ErrKindUnverified):
 		r := Reply{Kind: ReplyKindUnverified}
 		if w, err := h.s.store.Workspace(ctx, out.WorkspaceID); err == nil {
@@ -179,7 +181,7 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	case err != nil:
 		return err
 	}
-	h.s.newRound(ctx, h.chat, h.ev.MessageID, out)
+	h.s.newRound(ctx, h.chat, h.ev.MessageID, in.Prompt, out)
 	if len(staged.Refused) > 0 {
 		h.reply(ctx, Reply{Kind: ReplyFilesNotReceived, Number: out.Number, Files: staged.Refused})
 	}
@@ -200,7 +202,7 @@ func (h handler) workspaceMoved(ctx context.Context) {
 
 // newRound shows a round just accepted (正在做) or queued (排队中) and
 // starts it.
-func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo string, out task.Intake) {
+func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, prompt string, out task.Intake) {
 	t, err := s.store.Task(ctx, out.TaskID)
 	if err != nil {
 		s.logf("scheduler: task %d: %v", out.TaskID, err)
@@ -217,7 +219,7 @@ func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo string, out
 		state = CardQueued
 	}
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, ReplyTo: replyTo, TaskID: t.ID, Number: t.Number, RoundID: out.RoundID,
-		Executor: t.Executor, Kind: t.Kind, State: state, FollowUp: !out.NewTask, Stop: state == CardRunning, Kept: true})
+		Executor: t.Executor, Kind: t.Kind, State: state, FollowUp: !out.NewTask, Prompt: prompt, Stop: state == CardRunning, Kept: true})
 	s.startRun(out.RunID)
 }
 
@@ -229,6 +231,25 @@ func (h handler) newNext(ctx context.Context) error {
 	return h.reply(ctx, Reply{Kind: ReplyNewNext})
 }
 
+// continueTask is 接着这件事: the task becomes the chat's current task.
+func (h handler) continueTask(ctx context.Context, taskID int64) error {
+	res, err := h.s.store.SetCurrentTask(ctx, task.CommandInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID}, taskID)
+	if res.Duplicate {
+		return nil
+	}
+	if errors.Is(err, task.ErrNotFound) {
+		return h.reply(ctx, Reply{Kind: ReplyNotFound})
+	}
+	if err != nil {
+		return err
+	}
+	t, err := h.s.store.Task(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	return h.reply(ctx, Reply{Kind: ReplyContinue, Number: t.Number})
+}
+
 func (h handler) workspaces(ctx context.Context) error {
 	if ok, err := h.once(ctx); !ok {
 		return err
@@ -237,7 +258,17 @@ func (h handler) workspaces(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID})
+	return h.reply(ctx, Reply{Kind: ReplyWorkspaces, Workspaces: list, Current: chat.CurrentWorkspaceID, Executor: h.executor(ctx)})
+}
+
+// executor is the executor of the chat's line, for the replies that name
+// it (R5.12); empty when it cannot be read.
+func (h handler) executor(ctx context.Context) task.Executor {
+	exec, err := h.s.store.LineExecutor(ctx, h.chat.BindingID)
+	if err != nil {
+		h.s.logf("scheduler: line executor: %v", err)
+	}
+	return exec
 }
 
 // workspaceList is /ws's list: the workspaces of the chat's line's
@@ -260,14 +291,22 @@ func (h handler) workspaceList(ctx context.Context) ([]task.WorkspaceInfo, task.
 
 // switchWorkspace is /ws <编号或名字>: the number is the workspace ID the
 // list shows; a name must match exactly one live workspace (ignoring
-// case). Otherwise the reply lists them and asks for the number.
-func (h handler) switchWorkspace(ctx context.Context, arg string) error {
+// case). Otherwise the reply lists them and asks for the number. A /ws
+// card's 切换 names the workspace by ID only.
+func (h handler) switchWorkspace(ctx context.Context, a router.Action) error {
 	list, chat, err := h.workspaceList(ctx)
 	if err != nil {
 		return err
 	}
+	arg := a.Text
 	var match []task.WorkspaceInfo
 	for _, w := range list {
+		if a.Workspace != 0 {
+			if w.ID == a.Workspace {
+				match = []task.WorkspaceInfo{w}
+			}
+			continue
+		}
 		if fmt.Sprint(w.ID) == arg {
 			match = []task.WorkspaceInfo{w}
 			break
@@ -324,7 +363,7 @@ func (h handler) help(ctx context.Context) error {
 	if ok, err := h.once(ctx); !ok {
 		return err
 	}
-	r := Reply{Kind: ReplyHelp}
+	r := Reply{Kind: ReplyHelp, Executor: h.executor(ctx)}
 	if c, err := h.s.store.Chat(ctx, h.chat.BindingID); err == nil && c.CurrentWorkspaceID != 0 {
 		if w, err := h.s.store.Workspace(ctx, c.CurrentWorkspaceID); err == nil {
 			r.Workspace = &w
@@ -337,7 +376,7 @@ func (h handler) help(ctx context.Context) error {
 func (h handler) sessions(ctx context.Context, a router.Action) error {
 	sess := h.s.cfg.Sessions
 	if sess == nil {
-		word := map[router.Kind]string{router.ListSessions: "/list", router.UseSession: "/use", router.IDEReply: "ide"}[a.Kind]
+		word := map[router.Kind]string{router.ListSessions: "/list", router.UseSession: "/use", router.IDEReply: "ide", router.UseNotice: "ide"}[a.Kind]
 		return h.replyOnce(ctx, Reply{Kind: ReplyUnavailable, Word: word})
 	}
 	var text string
@@ -347,9 +386,22 @@ func (h handler) sessions(ctx context.Context, a router.Action) error {
 		if ok, err := h.once(ctx); !ok {
 			return err
 		}
-		text, err = sess.List(ctx, h.chat)
+		list, err := sess.List(ctx, h.chat)
+		if err != nil {
+			return err
+		}
+		return h.reply(ctx, Reply{Kind: ReplySessions, Sessions: &list})
 	case router.UseSession:
-		text, err = sess.Use(ctx, h.chat, a.Arg, h.ev.DedupKey)
+		text, err = sess.Use(ctx, h.chat, SessionPick{N: a.Arg, ID: a.Session}, h.ev.DedupKey)
+	case router.UseNotice:
+		c, cerr := h.s.store.CardByID(ctx, a.Card)
+		if cerr != nil && !errors.Is(cerr, task.ErrNotFound) {
+			return cerr
+		}
+		if cerr != nil || c.Kind != task.CardIDENotice || c.Channel != string(h.chat.Channel) || c.ChatID != h.chat.ChatID {
+			return h.replyOnce(ctx, Reply{Kind: ReplyNotFound})
+		}
+		text, err = sess.Resume(ctx, h.chat, c.IDESession, h.ev.DedupKey)
 	case router.IDEReply:
 		var taskID int64
 		taskID, text, err = sess.FromNotice(ctx, h.chat, a.Session, h.ev.DedupKey+"#import")

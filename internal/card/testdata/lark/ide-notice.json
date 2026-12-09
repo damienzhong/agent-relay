@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "IDE 里的「重构支付回调」做完了"
+      "content": "IDE 做完了｜重构支付回调"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "IDE 里的「重构支付回调」做完了"
+      "content": "IDE 做完了｜重构支付回调"
     },
     "template": "blue"
   },
@@ -20,8 +20,51 @@
         "content": "改完了：\n- 去掉了重复入账\n- 补了 3 个测试"
       },
       {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "在手机上接着做"
+                },
+                "type": "primary_filled",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "notice_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
+              }
+            ]
+          }
+        ]
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>长按回复，可以在手机上接着这个会话做</font>",
+        "content": "<font color='grey'>IDE · 长按回复可以在手机上接着做</font>",
         "text_size": "notation"
       }
     ]

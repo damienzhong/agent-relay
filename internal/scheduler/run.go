@@ -16,10 +16,6 @@ import (
 	"agentrelay/internal/task"
 )
 
-// reminderAfter: a round that ran longer gets a one-line reminder when it
-// ends (R5.8).
-const reminderAfter = time.Minute
-
 // outputEvery coalesces executor output lines into one RecordOutput per
 // run and second; it only shifts the stuck check by as much.
 const outputEvery = time.Second

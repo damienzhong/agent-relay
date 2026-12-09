@@ -35,17 +35,22 @@ type PushProxy interface {
 // Sessions answers /list and /use and replies to IDE completion pushes
 // (task 18). The scheduler only routes to it.
 type Sessions interface {
-	// List answers /list in chat; the text goes out as ReplySessions.
-	List(ctx context.Context, chat Chat) (string, error)
-	// Use answers /use <n>: import session n of the chat's /list cache as a
-	// new task with task.Store.ImportSession (dedupKey is the event's; the
-	// intake and line checks happen there) and return the reply text.
-	Use(ctx context.Context, chat Chat, n int, dedupKey string) (string, error)
+	// List answers /list in chat; the list goes out as ReplySessions.
+	List(ctx context.Context, chat Chat) (SessionList, error)
+	// Use answers /use <n> and a /list card's 接着做: import the picked
+	// session of the chat's /list cache as a new task with
+	// task.Store.ImportSession (dedupKey is the event's; the intake and line
+	// checks happen there) and return the reply text.
+	Use(ctx context.Context, chat Chat, pick SessionPick, dedupKey string) (string, error)
 	// FromNotice imports the IDE session of a completion push the owner
 	// replied to, the same way. The scheduler then submits the reply as the
 	// new task's first round (with the event's dedup key). taskID 0 means
 	// nothing was imported; reply says why.
 	FromNotice(ctx context.Context, chat Chat, session, dedupKey string) (taskID int64, reply string, err error)
+	// Resume answers an IDE push's 在手机上接着做 (task 29): import its
+	// session like FromNotice, with no first round; the session the chat's
+	// current task came from is not taken over again (a second tap).
+	Resume(ctx context.Context, chat Chat, session, dedupKey string) (reply string, err error)
 }
 
 // SessionPrompts is implemented by a Sessions that prepares the runs of
