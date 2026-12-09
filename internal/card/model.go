@@ -54,17 +54,25 @@ type fileView struct {
 }
 
 type taskView struct {
-	TaskID    int64    `json:"task_id"`
-	Number    int64    `json:"number"`
-	RoundID   int64    `json:"round_id"`
-	Executor  string   `json:"executor,omitempty"`
-	Kind      string   `json:"kind,omitempty"`      // git or plain
-	Workspace string   `json:"workspace,omitempty"` // the workspace's name
-	State     string   `json:"state"`
-	FollowUp  bool     `json:"follow_up,omitempty"`
-	Steps     []string `json:"steps,omitempty"`
-	Waiting   string   `json:"waiting,omitempty"`
-	Stop      bool     `json:"stop,omitempty"`
+	TaskID    int64  `json:"task_id"`
+	Number    int64  `json:"number"`
+	RoundID   int64  `json:"round_id"`
+	Executor  string `json:"executor,omitempty"`
+	Kind      string `json:"kind,omitempty"`      // git or plain
+	Workspace string `json:"workspace,omitempty"` // the workspace's name
+	State     string `json:"state"`
+	FollowUp  bool   `json:"follow_up,omitempty"`
+	// Title is the start of the owner's message (screened) for the card's
+	// title; Quote the message itself, quoted while the round is queued or
+	// running and dropped when it ends (design「数据模型」).
+	Title string `json:"title,omitempty"`
+	Quote string `json:"quote,omitempty"`
+	// ResultCard is the round's result message: the task card then only
+	// points to it.
+	ResultCard int64    `json:"result_card,omitempty"`
+	Steps      []string `json:"steps,omitempty"`
+	Waiting    string   `json:"waiting,omitempty"`
+	Stop       bool     `json:"stop,omitempty"`
 	// The reply: its first page (card markdown), how many pages it has in
 	// all, the cards of the others, and whether it was cut at maxPages.
 	First     string    `json:"first,omitempty"`
@@ -145,11 +153,13 @@ type verifyView struct {
 }
 
 type noticeView struct {
-	Session string `json:"session"`
-	Title   string `json:"title"`
-	Text    string `json:"text"`
-	Page    int    `json:"page"`
-	Pages   int    `json:"pages"`
+	Session   string `json:"session"`
+	Workspace string `json:"workspace,omitempty"`
+	CardID    int64  `json:"card_id,omitempty"` // the push's first card: its 在手机上接着做
+	Title     string `json:"title"`
+	Text      string `json:"text"`
+	Page      int    `json:"page"`
+	Pages     int    `json:"pages"`
 }
 
 // lineView is a one-line text message (a completion reminder).
@@ -209,6 +219,12 @@ func (v *taskView) files(all []scheduler.FileChange, screen func(string) string)
 func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) {
 	v.TaskID, v.Number, v.RoundID = in.TaskID, in.Number, in.RoundID
 	v.Executor, v.Kind, v.State, v.FollowUp = string(in.Executor), in.Kind, string(in.State), in.FollowUp
+	if p := strings.TrimSpace(screen(in.Prompt)); p != "" && v.Title == "" {
+		v.Title, v.Quote = oneLine(p, titleRunes), cutRunes(p, quoteRunes)
+	}
+	if v.ended() {
+		v.Quote = ""
+	}
 	v.Steps = nil
 	for _, s := range in.Steps {
 		if s = strings.TrimSpace(screen(s)); s != "" {
@@ -259,6 +275,27 @@ func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) stri
 	if !in.ExpiresAt.IsZero() {
 		v.ExpiresAtMs = ms(in.ExpiresAt)
 	}
+}
+
+// How much of the owner's message a task card shows: in its title, and
+// quoted (as the old bridge).
+const (
+	titleRunes = 24
+	quoteRunes = 300
+)
+
+// ended reports whether the round is over.
+func (v *taskView) ended() bool {
+	return v.State == string(scheduler.CardDone) || v.State == string(scheduler.CardNotDone) ||
+		v.State == string(scheduler.CardNeedsOwner)
+}
+
+// cutRunes keeps at most n characters of s, lines and all.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 // oneLine joins lines with spaces and keeps at most n characters.

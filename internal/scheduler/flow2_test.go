@@ -60,10 +60,10 @@ func flowTimeout(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	}
 	cards := f.rec.approvalCards()
 	checkf(t, cards[len(cards)-1].State == task.Expired && cards[len(cards)-1].Source == task.SourceTimeout, "approval card %+v", cards[len(cards)-1])
-	f.eventually("a reminder: the round ran over a minute", func() bool {
+	f.eventually("the end in a result message (design「卡片」结果消息)", func() bool {
 		for _, n := range f.rec.intents() {
-			if rem, ok := n.(Reminder); ok && rem.RoundID == r && rem.Done && rem.Conclusion == "做完了" && rem.CardID != 0 {
-				return true
+			if tc, ok := n.(TaskCard); ok && tc.RoundID == r && tc.State == CardDone && tc.Result != 0 && tc.Result != tc.CardID {
+				return f.count(`SELECT COUNT(*) FROM card WHERE id=? AND kind='reminder'`, tc.Result) == 1
 			}
 		}
 		return false
@@ -82,6 +82,7 @@ func flowStop(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	f.waitRound(r, task.RoundNotDone+"/"+task.ReasonCancelled)
 	end := f.endCard(r)
 	checkf(t, end.State == CardNotDone && end.Reason == task.ReasonCancelled && end.Kept, "stop card %+v", end)
+	checkf(t, end.Result == 0, "a stopped round got a result message: %+v", end) // shown on its task card
 }
 
 // flowRestartReplay: a restart while an approval waits expires it (its

@@ -282,12 +282,14 @@ func (n *Notifier) Text(chat scheduler.Chat, replyTo, text string) {
 // IDENotice is an IDE completion push (R9.3), for task 18.
 type IDENotice struct {
 	Chat       scheduler.Chat
+	CardID     int64  // the first page's card when the caller registered it; 0: registered here
 	Session    string // the IDE session (card.ide_session_id)
+	Workspace  string // the workspace's name, for the footer
 	Title      string // the session's title
 	Conclusion string // the last assistant reply
 }
 
-// IDENotice sends 「IDE 里的「<标题>」做完了：<结论>」 as cards, paged and
+// IDENotice sends 「IDE 做完了｜<标题>」 with the conclusion as cards, paged and
 // screened like a final reply. Every page is a card of kind ide_notice
 // with the session, so a long-press reply on any of them finds the
 // session. It returns the first page's card ID (for ide_notice.card_id);

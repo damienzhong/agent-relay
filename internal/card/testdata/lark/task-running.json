@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "正在做"
+      "content": "正在做｜把这周的会议记录整理成一页周报， 按 *进展*…"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "正在做"
+      "content": "正在做｜把这周的会议记录整理成一页周报， 按 *进展*…"
     },
     "template": "blue"
   },
@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "<font color='green'>✓</font> 直接在「工作资料」里做\n<font color='green'>✓</font> 读了 3 份会议记录\n<font color='blue'>●</font> 正在写周报"
+        "content": "<font color='green'>✓</font> 直接在「工作资料」里做\n<font color='green'>✓</font> 读了 3 份会议记录\n<font color='blue'>●</font> 正在写周报\n\n> 把这周的会议记录整理成一页周报，\n> 按 &#42;进展&#42;、待办、风险 分三段"
       },
       {
         "tag": "column_set",
@@ -26,8 +26,8 @@
         "columns": [
           {
             "tag": "column",
-            "width": "weighted",
-            "weight": 1,
+            "width": "auto",
+            "vertical_align": "center",
             "elements": [
               {
                 "tag": "button",
@@ -35,8 +35,8 @@
                   "tag": "plain_text",
                   "content": "停止"
                 },
-                "type": "default",
-                "width": "fill",
+                "type": "danger",
+                "size": "small",
                 "behaviors": [
                   {
                     "type": "callback",
@@ -46,6 +46,18 @@
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
               }
             ]
           }

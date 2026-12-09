@@ -20,6 +20,50 @@
         "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n<font color='grey'>命令改动的文件没有列出</font>"
       },
       {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "接着这件事"
+                },
+                "type": "primary_filled",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "continue",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
+              }
+            ]
+          }
+        ]
+      },
+      {
         "tag": "markdown",
         "content": "<font color='grey'>#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改</font>",
         "text_size": "notation"

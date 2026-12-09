@@ -15,19 +15,49 @@ type pen struct {
 	loc *time.Location
 }
 
-// task draws a round's task card in one of the five states (R5.8).
+// task draws a round's task card in one of the five states (R5.8). The
+// title carries the start of the owner's message; an ended round with a
+// result message only points to it (design「卡片」结果消息), and the result
+// message has 接着这件事 on Lark.
 func (p pen) task(v *taskView) im.Card {
+	var c im.Card
 	switch v.State {
 	case "queued":
-		return p.queued(v)
+		c = p.queued(v)
 	case "running":
-		return p.running(v)
+		c = p.running(v)
 	case "done":
-		return p.done(v)
+		c = p.done(v)
 	case "needs_owner":
-		return p.needsOwner(v)
+		c = p.needsOwner(v)
+	default:
+		c = p.notDone(v)
 	}
-	return p.notDone(v)
+	if v.Title != "" {
+		c.Title += "｜" + v.Title
+	}
+	switch {
+	case !v.ended():
+	case v.ResultCard != 0:
+		c.Body, c.Buttons = "结果在下面一条消息。", nil
+	case p.d.ch == Lark:
+		c.Buttons = []im.Button{{Text: "接着这件事", Primary: true,
+			Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionContinue}}}
+	}
+	return c
+}
+
+// quote is the owner's message as a Lark quote under a queued or running
+// card's steps (as the old bridge).
+func (p pen) quote(v *taskView) string {
+	if p.d.ch != Lark || v.Quote == "" {
+		return ""
+	}
+	ls := strings.Split(v.Quote, "\n")
+	for i, l := range ls {
+		ls[i] = "> " + p.d.esc(l)
+	}
+	return strings.Join(ls, "\n")
 }
 
 // where is the card's first line: the work happens in the folder itself.
@@ -47,7 +77,7 @@ func (p pen) context(v *taskView) string {
 
 func (p pen) queued(v *taskView) im.Card {
 	body := p.d.lines(p.context(v), fmt.Sprintf("排在 #%d 正在做的那一轮之后，那一轮做完就开始。", v.Number))
-	return im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.notes(v)),
+	return im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.quote(v), p.notes(v)),
 		Footer: joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor))}
 }
 
@@ -76,11 +106,11 @@ func (p pen) running(v *taskView) im.Card {
 	if v.Waiting != "" {
 		ls = append(ls, d.color("orange", "●")+" "+d.bold("等你确认：")+d.esc(v.Waiting)+"（确认卡片另发了一条）")
 	}
-	c := im.Card{Title: title, Status: status, Body: blocks(d.lines(ls...), p.notes(v))}
+	c := im.Card{Title: title, Status: status, Body: blocks(d.lines(ls...), p.quote(v), p.notes(v))}
 	hint := ""
 	switch {
 	case d.buttons && v.Stop:
-		c.Buttons = []im.Button{{Text: "停止", Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionStop}}}
+		c.Buttons = []im.Button{{Text: "停止", Danger: true, Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionStop}}}
 	case d.buttons:
 		hint = "发「停止」可停下"
 	default:

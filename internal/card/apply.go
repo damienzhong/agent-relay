@@ -2,7 +2,6 @@ package card
 
 import (
 	"context"
-	"fmt"
 	"path"
 	"strings"
 
@@ -47,10 +46,13 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 		}
 		s.env.Approval.merge(in, n.screen)
 		n.want(ctx, s, false, false)
-	case scheduler.Reminder:
-		n.applyReminder(ctx, in)
 	case scheduler.Reply:
 		n.applyReply(in)
+	case scheduler.IDENotice: // from internal/idesessions, which registered the first card
+		if _, err := n.applyNotice(ctx, IDENotice{Chat: in.Chat, CardID: in.CardID, Session: in.SessionID, Workspace: in.Workspace,
+			Title: in.Title, Conclusion: in.Conclusion}); err != nil {
+			n.logf("card: IDE push of %s: %v", in.SessionID, err)
+		}
 	}
 }
 
@@ -88,11 +90,47 @@ func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
 		v.Workspace = n.workspaceName(ctx, in.TaskID)
 	}
 	v.mergeTask(in, n.screen)
-	ended := in.State == scheduler.CardDone || in.State == scheduler.CardNotDone
-	if ended && !v.Paged {
+	if v.ended() && v.ResultCard == 0 {
+		v.ResultCard = in.Result
+	}
+	paged := in.State == scheduler.CardDone || in.State == scheduler.CardNotDone
+	if v.ended() && v.ResultCard != 0 {
+		n.applyResult(ctx, s, v, in, paged)
+	} else if paged && !v.Paged {
 		n.pageReply(ctx, s, v, in)
 	}
 	n.want(ctx, s, in.State == scheduler.CardQueued || in.State == scheduler.CardRunning, false)
+}
+
+// applyResult shows the end of a round in its result message (design
+// 「卡片」结果消息): a new card under the owner's message with what the
+// task card would show, the reply's pages and files after it; the task
+// card then only points to it.
+func (n *Notifier) applyResult(ctx context.Context, s *slot, v *taskView, in scheduler.TaskCard, paged bool) {
+	rs, err := n.slotFor(ctx, v.ResultCard, nil)
+	if err != nil {
+		n.logf("card: result of round %d: %v", in.RoundID, err)
+		v.ResultCard = 0
+		if paged && !v.Paged {
+			n.pageReply(ctx, s, v, in)
+		}
+		return
+	}
+	if rs.env.ReplyTo == "" {
+		rs.env.ReplyTo = s.env.ReplyTo
+	}
+	cp := *v
+	cp.ResultCard = 0
+	if old := rs.env.Task; old != nil { // what the result card did with the reply stays
+		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent = old.First, old.Paged, old.Pages, old.PageCards, old.Cut, old.Unsent
+	} else {
+		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent = "", false, 0, nil, 0, nil
+	}
+	rs.env.Task = &cp
+	if paged && !cp.Paged {
+		n.pageReply(ctx, rs, &cp, in)
+	}
+	n.want(ctx, rs, false, false)
 }
 
 func (n *Notifier) workspaceName(ctx context.Context, taskID int64) string {
@@ -220,62 +258,6 @@ func (n *Notifier) sendFiles(s *slot, v *taskView, in scheduler.TaskCard) {
 	}})
 }
 
-func (n *Notifier) applyReminder(ctx context.Context, in scheduler.Reminder) {
-	s, err := n.slotFor(ctx, in.CardID, func() (int64, error) {
-		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardReminder, TaskID: in.TaskID, Channel: string(in.Chat.Channel),
-			ChatID: in.Chat.ChatID})
-	})
-	if err != nil {
-		n.logf("card: reminder of round %d: %v", in.RoundID, err)
-		return
-	}
-	if s.env.Line != nil {
-		return // a reminder is sent once
-	}
-	taskCard := n.byRound[in.RoundID]
-	if taskCard == 0 {
-		taskCard, _ = taskCardOf(ctx, n.db, in.RoundID)
-	}
-	var tv *taskView
-	if tc := n.known(ctx, taskCard); tc != nil {
-		tv = tc.env.Task
-		s.env.ReplyCard, s.env.After, s.env.AfterRev = tc.id, tc.id, tc.desired
-		if tv != nil && len(tv.PageCards) > 0 {
-			s.env.After, s.env.AfterRev = tv.PageCards[len(tv.PageCards)-1], 1
-		}
-	}
-	text := ""
-	switch {
-	case in.Done:
-		text = fmt.Sprintf("#%d 做完了", in.Number)
-		if c := plainLine(n.screen(in.Conclusion), 60); c != "" {
-			text += "：" + c
-		}
-	case isPause(in.Reason):
-		text = fmt.Sprintf("#%d 没做完：%s，回到电脑后双击 AgentRelay 处理", in.Number, ownerReason(in.Reason, in.ErrorCode, execOf(tv)))
-	default:
-		text = fmt.Sprintf("#%d 没做完：%s", in.Number, strings.TrimSuffix(notDoneReason(in.Reason, in.ErrorCode), "。"))
-	}
-	s.env.Line = &lineView{Text: n.screen(text)}
-	n.want(ctx, s, false, false)
-}
-
-func execOf(v *taskView) string {
-	if v == nil {
-		return ""
-	}
-	return v.Executor
-}
-
-func isPause(reason string) bool {
-	switch reason {
-	case task.PauseLoginExpired, task.PauseVersionUnverified, task.PauseGuardSelfcheckFailed, task.PauseConfigCheckFailed,
-		task.PauseDependencyMissing:
-		return true
-	}
-	return false
-}
-
 // applyReply queues a reply: a card on Lark (design「卡片」指令回复),
 // text otherwise and when the card would not fit one message.
 func (n *Notifier) applyReply(r scheduler.Reply) {
@@ -342,9 +324,13 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 		return n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: in.Session,
 			Channel: string(in.Chat.Channel), ChatID: in.Chat.ChatID})
 	}
-	firstID, err := register()
-	if err != nil {
-		return 0, err
+	firstID := in.CardID
+	if firstID == 0 {
+		id, err := register()
+		if err != nil {
+			return 0, err
+		}
+		firstID = id
 	}
 	s, err := n.slotFor(ctx, firstID, nil)
 	if err != nil {
@@ -369,7 +355,8 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 			}
 			ps.env.After, ps.env.AfterRev = prev, 1
 		}
-		ps.env.Notice = &noticeView{Session: in.Session, Title: title, Text: n.screen(text), Page: k + 1, Pages: len(pages)}
+		ps.env.Notice = &noticeView{Session: in.Session, Workspace: oneLine(n.screen(in.Workspace), 40), CardID: firstID, Title: title,
+			Text: n.screen(text), Page: k + 1, Pages: len(pages)}
 		n.want(ctx, ps, false, false)
 		prev = ps.id
 	}

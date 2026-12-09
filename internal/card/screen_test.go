@@ -76,11 +76,8 @@ func TestRepliesNeverCarryCredentials(t *testing.T) {
 			Summary: "上传到网络服务（curl " + ghpToken + "）", RuleID: "ask.upload", ExpiresAt: f.clock.Now().Add(30 * time.Minute)})
 		f.notify(scheduler.TaskCard{Chat: chat, CardID: cardID, TaskID: taskID, Number: 7, RoundID: roundID, Executor: task.Kiro,
 			Kind: task.KindPlain, State: scheduler.CardDone, Reply: longReply(), Files: []scheduler.FileChange{{Path: "keys/" + appSecret + ".pem", Change: "added"}, {Path: "notes.txt", Change: "modified"}},
-			Skipped: []string{"上传 " + ghpToken}, Elapsed: 3 * time.Minute, Credits: 1.5})
-		reminder := f.card(b, task.CardReminder, taskID)
-		f.notify(scheduler.Reminder{Chat: chat, CardID: reminder, TaskID: taskID, Number: 7, RoundID: roundID, Done: true,
-			Conclusion: "密钥 " + appSecret + " 已经换好"},
-			scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Text: "会话里有 " + ghpToken},
+			Skipped: []string{"上传 " + ghpToken}, Elapsed: 3 * time.Minute, Credits: 1.5, Result: f.card(b, task.CardReminder, taskID)})
+		f.notify(scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Text: "会话里有 " + ghpToken},
 			scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Sessions: &scheduler.SessionList{
 				Executor: "Kiro", Text: "1. 换 " + appSecret, Items: []scheduler.SessionItem{{N: 1, ID: "s-1", Title: "换 " + appSecret,
 					Workspace: "keys-" + ghpToken, When: "今天 10:00"}}}})

@@ -48,9 +48,9 @@ type Attachment struct {
 // chosen option (design「按钮回调」). Values are strings as the platform
 // returns them; the router parses them.
 type Callback struct {
-	Object string // CallbackApproval, CallbackTask, CallbackVerify, CallbackSession or CallbackWorkspace
-	ID     string // approval_id, task_id, verify_id, session_id or workspace_id
-	Option string // OptionApprove, OptionDecline, OptionStop; empty for the others
+	Object string // CallbackApproval, CallbackTask, CallbackVerify, CallbackSession, CallbackWorkspace or CallbackNotice
+	ID     string // approval_id, task_id, verify_id, session_id, workspace_id or notice_id
+	Option string // OptionApprove, OptionDecline, OptionStop, OptionContinue; empty for the others
 }
 
 // Callback objects and options.
@@ -62,10 +62,16 @@ const (
 	// /list item, 切换 on a /ws item.
 	CallbackSession   = "session"
 	CallbackWorkspace = "workspace"
+	// 在手机上接着做 on an IDE completion push (task 28): ID is the push's
+	// card.
+	CallbackNotice = "notice"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
 	OptionStop    = "stop"
+	// OptionContinue is 接着这件事 on a result message (task 28): the task
+	// becomes the chat's current task.
+	OptionContinue = "continue"
 )
 
 // Event is a normalized inbound event. The adapter fills the identity
@@ -244,6 +250,7 @@ type CardRow struct {
 type Button struct {
 	Text     string
 	Primary  bool
+	Danger   bool // Lark: red (停止, 不同意)
 	Disabled bool
 	Callback Callback
 }

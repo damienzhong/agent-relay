@@ -132,6 +132,29 @@ func (s *Store) MarkNewTask(ctx context.Context, in CommandInput) (CommandResult
 	})
 }
 
+// SetCurrentTask is 接着这件事 on a result message (task 28): task taskID
+// of this chat becomes its current task, so the next message continues
+// it, and a pending "next message opens a new task" is dropped.
+// ErrNotFound for a task of another chat.
+func (s *Store) SetCurrentTask(ctx context.Context, in CommandInput, taskID int64) (CommandResult, error) {
+	return s.command(ctx, in.DedupKey, func(tx *sql.Tx, now int64) (string, error, error) {
+		if _, err := loadChat(ctx, tx, in.BindingID, now); err != nil {
+			return "", nil, err
+		}
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM task WHERE id=? AND binding_id=?`, taskID, in.BindingID).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ResultRejected, ErrNotFound, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, new_task_next=0, updated_at=? WHERE binding_id=?`,
+			taskID, now, in.BindingID)
+		return ResultApplied, nil, err
+	})
+}
+
 // SwitchWorkspace is /ws <id>: the chat's current workspace becomes
 // workspaceID and the next routed message opens a new task there. Running
 // and queued rounds keep their own task's workspace. Other chats are not

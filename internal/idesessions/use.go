@@ -157,6 +157,28 @@ func (s *Service) currentImport(ctx context.Context, bindingID int64, id string)
 	return number, err
 }
 
+// Resume implements scheduler.Sessions: an IDE push's 在手机上接着做 takes
+// its session over like FromNotice, without a first round, unless the
+// chat's current task already came from it.
+func (s *Service) Resume(ctx context.Context, chat scheduler.Chat, session, dedupKey string) (string, error) {
+	number, err := s.currentImport(ctx, chat.BindingID, session)
+	if err != nil {
+		return "", err
+	}
+	if number != 0 {
+		title := session
+		if ks, err := s.owner.Find(session); err == nil {
+			title = displayTitle(ks.Title, ks.ID)
+		}
+		return s.once(ctx, dedupKey, fmt.Sprintf("已经接手过「%s」了，就是 #%d。发消息接着做。", title, number))
+	}
+	taskID, text, err := s.FromNotice(ctx, chat, session, dedupKey)
+	if err != nil || text == "" || taskID == 0 {
+		return text, err
+	}
+	return text + "发消息接着做。", nil
+}
+
 // once answers an event that makes no task, unless it was answered before.
 func (s *Service) once(ctx context.Context, dedupKey, text string) (string, error) {
 	dup, err := s.store.ClaimEvent(ctx, dedupKey, "command", task.ResultRejected)

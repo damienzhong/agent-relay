@@ -106,6 +106,8 @@ func TestValues(t *testing.T) {
 		{im.Callback{Object: im.CallbackVerify, ID: "v-1"}, map[string]string{"verify_id": "v-1"}},
 		{im.Callback{Object: im.CallbackSession, ID: "sess-a"}, map[string]string{"session_id": "sess-a"}},
 		{im.Callback{Object: im.CallbackWorkspace, ID: "12"}, map[string]string{"workspace_id": "12"}},
+		{im.Callback{Object: im.CallbackTask, ID: "3", Option: im.OptionContinue}, map[string]string{"task_id": "3", "action": "continue"}},
+		{im.Callback{Object: im.CallbackNotice, ID: "40"}, map[string]string{"notice_id": "40"}},
 	}
 	for _, c := range cases {
 		got, err := Value(c.cb)
@@ -149,6 +151,12 @@ func TestValues(t *testing.T) {
 		{"workspace_id": "02"},
 		{"workspace_id": "2 OR 1"},
 		{"workspace_id": "2", "session_id": "sess-a"},
+		// task 28
+		{"task_id": "3", "action": "continue", "x": "1"},
+		{"task_id": "3", "action": "resume"},
+		{"notice_id": "0"},
+		{"notice_id": "sess-a"},
+		{"notice_id": "4", "task_id": "3"},
 	} {
 		if _, err := ParseValue(bad); err == nil {
 			t.Errorf("%v parsed", bad)

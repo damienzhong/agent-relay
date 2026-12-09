@@ -25,7 +25,7 @@ type Notifier interface {
 	Notify(ctx context.Context, n Intent)
 }
 
-// Intent is one of TaskCard, ApprovalCard, Reminder, Reply and IDENotice.
+// Intent is one of TaskCard, ApprovalCard, Reply and IDENotice.
 type Intent interface{ intent() }
 
 // Chat is where a card or reply goes: a binding's private chat.
@@ -93,6 +93,13 @@ type TaskCard struct {
 	Kind     string // git or plain
 	State    CardState
 	FollowUp bool // a follow-up round: "接着 #n 做"
+	// Prompt is the owner's message, on the round's first update: the
+	// card's title shows its start, the queued and running card quote it.
+	Prompt string
+	// Result is the round's result message (design「卡片」结果消息, a card
+	// of kind reminder), set when the round ended other than by the
+	// owner's stop: the end shows there, the task card points to it.
+	Result int64
 	// Running.
 	Steps   []string // the last 4 steps, oldest first
 	Waiting string   // the approval waiting for the owner ("等你确认"), "" when none
@@ -144,20 +151,6 @@ type ApprovalCard struct {
 	ExpiresAt  time.Time
 }
 
-// Reminder is the one-line message after a round that ran over a minute
-// (a new message, so the phone rings).
-type Reminder struct {
-	Chat       Chat
-	CardID     int64
-	TaskID     int64
-	Number     int64
-	RoundID    int64
-	Done       bool
-	Conclusion string // done: the first line of the reply
-	Reason     string // not done
-	ErrorCode  string
-}
-
 // ReplyKind says which text reply to send.
 type ReplyKind string
 
@@ -186,6 +179,7 @@ const (
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
 	ReplyFilesNotReceived  ReplyKind = "files_not_received" // Number, Files: the owner's files not received and why (attachments.ReasonText)
 	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
+	ReplyContinue          ReplyKind = "continue"           // Number: 接着这件事 made #n the current task
 	// ReplyNotice is a message of internal/ops in the notification chat
 	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
@@ -266,6 +260,5 @@ type IDENotice struct {
 
 func (TaskCard) intent()     {}
 func (ApprovalCard) intent() {}
-func (Reminder) intent()     {}
 func (Reply) intent()        {}
 func (IDENotice) intent()    {}

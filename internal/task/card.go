@@ -13,7 +13,7 @@ const (
 	CardPage      = "page"       // a continuation page of a long reply
 	CardApproval  = "approval"   // one per approval request
 	CardVerify    = "verify"     // setup verification
-	CardReminder  = "reminder"   // the one-line completion reminder
+	CardReminder  = "reminder"   // a round's result message (task 28; before, the one-line completion reminder)
 	CardIDENotice = "ide_notice" // an IDE completion push
 )
 
@@ -104,12 +104,22 @@ type CardInfo struct {
 // CardByPlatformID finds the card a quoted reply quotes. ErrNotFound when
 // no card has that platform ID.
 func (s *Store) CardByPlatformID(ctx context.Context, platformID string) (CardInfo, error) {
+	return s.cardWhere(ctx, "c.platform_id=?", platformID)
+}
+
+// CardByID finds a card by its ID (an IDE push's 在手机上接着做 names its
+// card). ErrNotFound when there is none.
+func (s *Store) CardByID(ctx context.Context, id int64) (CardInfo, error) {
+	return s.cardWhere(ctx, "c.id=?", id)
+}
+
+func (s *Store) cardWhere(ctx context.Context, where string, arg any) (CardInfo, error) {
 	var c CardInfo
 	err := s.db.QueryRowContext(ctx, `SELECT c.id, c.kind, c.channel, c.chat_id, COALESCE(c.task_id, 0), COALESCE(t.binding_id, 0),
 		COALESCE(c.ide_session_id, ''),
 		COALESCE((SELECT id FROM round WHERE card_id = c.id), 0),
 		COALESCE((SELECT id FROM approval WHERE card_id = c.id), 0)
-		FROM card c LEFT JOIN task t ON t.id = c.task_id WHERE c.platform_id=?`, platformID).
+		FROM card c LEFT JOIN task t ON t.id = c.task_id WHERE `+where, arg).
 		Scan(&c.ID, &c.Kind, &c.Channel, &c.ChatID, &c.TaskID, &c.BindingID, &c.IDESession, &c.RoundID, &c.ApprovalID)
 	return c, notFound(err)
 }

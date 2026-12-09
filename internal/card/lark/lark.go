@@ -62,6 +62,9 @@ const (
 	// /ws item's 切换.
 	KeySession   = "session_id"
 	KeyWorkspace = "workspace_id"
+	// task 28: 在手机上接着做 on an IDE push (its card ID); 接着这件事 is
+	// task_id with action continue.
+	KeyNotice = "notice_id"
 )
 
 // MaxSessionID bounds a session_id value; Kiro session and Codex thread
@@ -126,29 +129,6 @@ type markdown struct {
 	TextSize string `json:"text_size,omitempty"`
 }
 
-type columnSet struct {
-	Tag               string   `json:"tag"`
-	FlexMode          string   `json:"flex_mode"`
-	HorizontalSpacing string   `json:"horizontal_spacing"`
-	Columns           []column `json:"columns"`
-}
-
-type column struct {
-	Tag      string   `json:"tag"`
-	Width    string   `json:"width"`
-	Weight   int      `json:"weight"`
-	Elements []button `json:"elements"`
-}
-
-type button struct {
-	Tag       string     `json:"tag"`
-	Text      plainText  `json:"text"`
-	Type      string     `json:"type"`
-	Width     string     `json:"width"`
-	Disabled  bool       `json:"disabled,omitempty"`
-	Behaviors []behavior `json:"behaviors"`
-}
-
 // listColumn is a column of a card row: the text on the left (weighted),
 // the button on the right (auto).
 type listColumn struct {
@@ -209,21 +189,29 @@ func layout(c im.Card) (cardJSON, error) {
 		els = append(els, row)
 	}
 	if len(c.Buttons) > 0 {
-		set := columnSet{Tag: "column_set", FlexMode: "none", HorizontalSpacing: "8px"}
+		// Small buttons side by side on the left, as the old bridge: auto
+		// columns and an empty weighted one after them.
+		set := rowSet{Tag: "column_set", FlexMode: "none", HorizontalSpacing: "8px"}
 		for _, b := range c.Buttons {
 			v, err := Value(b.Callback)
 			if err != nil {
 				return out, err
 			}
 			kind := "default"
-			if b.Primary && !b.Disabled {
+			switch {
+			case b.Disabled:
+			case b.Danger:
+				kind = "danger"
+			case b.Primary:
 				kind = "primary_filled"
 			}
-			set.Columns = append(set.Columns, column{Tag: "column", Width: "weighted", Weight: 1, Elements: []button{{
-				Tag: "button", Text: plainText{Tag: "plain_text", Content: b.Text}, Type: kind, Width: "fill",
+			set.Columns = append(set.Columns, listColumn{Tag: "column", Width: "auto", VerticalAlign: "center", Elements: []any{rowButton{
+				Tag: "button", Text: plainText{Tag: "plain_text", Content: b.Text}, Type: kind, Size: "small",
 				Disabled: b.Disabled, Behaviors: []behavior{{Type: "callback", Value: v}},
 			}}})
 		}
+		set.Columns = append(set.Columns, listColumn{Tag: "column", Width: "weighted", Weight: 1, VerticalAlign: "center",
+			Elements: []any{markdown{Tag: "markdown", Content: " "}}})
 		els = append(els, set)
 	}
 	if c.Footer != "" {
@@ -401,8 +389,12 @@ func Value(cb im.Callback) (map[string]string, error) {
 		}
 		return map[string]string{KeyApproval: cb.ID, KeyDecision: cb.Option}, nil
 	case im.CallbackTask:
-		if cb.Option == im.OptionStop {
-			return map[string]string{KeyTask: cb.ID, KeyAction: im.OptionStop}, nil
+		if cb.Option == im.OptionStop || cb.Option == im.OptionContinue {
+			return map[string]string{KeyTask: cb.ID, KeyAction: cb.Option}, nil
+		}
+	case im.CallbackNotice:
+		if positiveID(cb.ID) && cb.Option == "" {
+			return map[string]string{KeyNotice: cb.ID}, nil
 		}
 	case im.CallbackVerify:
 		return map[string]string{KeyVerify: cb.ID}, nil
@@ -411,11 +403,17 @@ func Value(cb im.Callback) (map[string]string, error) {
 			return map[string]string{KeySession: cb.ID}, nil
 		}
 	case im.CallbackWorkspace:
-		if n, err := strconv.ParseInt(cb.ID, 10, 64); cb.Option == "" && err == nil && n > 0 && strconv.FormatInt(n, 10) == cb.ID {
+		if positiveID(cb.ID) && cb.Option == "" {
 			return map[string]string{KeyWorkspace: cb.ID}, nil
 		}
 	}
 	return nil, bad
+}
+
+// positiveID reports whether s is a positive integer written plainly.
+func positiveID(s string) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == s
 }
 
 // ErrValue is returned by ParseValue for a value that is not one of the
@@ -458,8 +456,10 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 	switch {
 	case has(KeyApproval, KeyDecision):
 		cb = im.Callback{Object: im.CallbackApproval, ID: s[KeyApproval], Option: s[KeyDecision]}
-	case has(KeyTask, KeyAction) && s[KeyAction] == im.OptionStop:
-		cb = im.Callback{Object: im.CallbackTask, ID: s[KeyTask], Option: im.OptionStop}
+	case has(KeyTask, KeyAction) && (s[KeyAction] == im.OptionStop || s[KeyAction] == im.OptionContinue):
+		cb = im.Callback{Object: im.CallbackTask, ID: s[KeyTask], Option: s[KeyAction]}
+	case has(KeyNotice):
+		cb = im.Callback{Object: im.CallbackNotice, ID: s[KeyNotice]}
 	case has(KeyVerify):
 		cb = im.Callback{Object: im.CallbackVerify, ID: s[KeyVerify]}
 	case has(KeySession):

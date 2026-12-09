@@ -207,9 +207,9 @@ func flows(t *testing.T, b *backend) {
 		img, doc := filepath.Join(b.root, "截图.png"), filepath.Join(b.root, "需求.txt")
 		b.write(img, "\x89PNG\r\n\x1a\nsynthetic")
 		b.write(doc, "合成的需求\n")
-		b.send("/new 写 out.txt 结果\n发 out.txt", sendOpts{files: []string{img, doc}})
+		msg := b.send("/new 写 out.txt 结果\n发 out.txt", sendOpts{files: []string{img, doc}})
 		n := b.lastTask()
-		c := b.taskCard(n, "done")
+		b.taskCard(n, "done")
 		var got []string
 		for _, p := range b.ai.allPrompts() {
 			if strings.Contains(p, "写 out.txt 结果") {
@@ -225,7 +225,7 @@ func flows(t *testing.T, b *backend) {
 		}
 		b.eventually("the file sent back", func() bool {
 			for _, m := range b.messages() {
-				if m.Kind == "file" && m.File != nil && m.File.Name == "out.txt" && m.ReplyTo == c.ID {
+				if m.Kind == "file" && m.File != nil && m.File.Name == "out.txt" && m.ReplyTo == msg { // under the owner's message, next to the result
 					return true
 				}
 			}

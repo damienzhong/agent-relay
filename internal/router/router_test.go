@@ -109,6 +109,9 @@ func TestParseTable(t *testing.T) {
 		{"list button with an option", button(im.CallbackSession, "sess-a", "", "x"), nil, Action{Kind: Ignore}},
 		{"ws button", button(im.CallbackWorkspace, "2", "", ""), nil, Action{Kind: SwitchWorkspace, Workspace: 2, Source: SourceButton}},
 		{"ws button forged id", button(im.CallbackWorkspace, "2 OR 1", "", ""), nil, Action{Kind: Ignore}},
+		{"continue button", button(im.CallbackTask, "5", "", im.OptionContinue), nil, Action{Kind: Continue, TaskID: 5, Source: SourceButton}},
+		{"notice button", button(im.CallbackNotice, "40", "", ""), nil, Action{Kind: UseNotice, Card: 40, Source: SourceButton}},
+		{"notice button forged id", button(im.CallbackNotice, "sess-a", "", ""), nil, Action{Kind: Ignore}},
 		{"forged id", button(im.CallbackApproval, "3 OR 1", "", im.OptionApprove), nil, Action{Kind: Ignore}},
 		{"unknown option", button(im.CallbackApproval, "3", "", "maybe"), nil, Action{Kind: Ignore}},
 

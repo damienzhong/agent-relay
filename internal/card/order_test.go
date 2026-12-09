@@ -7,65 +7,94 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
 
-// Pages follow their task card's revision that carries the reply, each
-// after the one before, as replies under the task card; the reminder comes
-// last, also under the task card; quoting a page or the reminder finds the
-// task (card table).
-func TestPagesAndReminderFollowTheirCard(t *testing.T) {
+// Guard (design「卡片」结果消息): the end of a round goes out as a new card
+// under the owner's message; the reply's pages follow it, each after the
+// one before, as replies under it; the task card only points to it; quoting
+// the result message or a page finds the task (card table).
+func TestResultMessageAndPagesFollowIt(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 21, 1, "kiro")
 	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
 	f.outs[Lark].fail = func(c call, attempt int) error {
-		if c.op == "update_card" && attempt <= 2 {
+		if c.op == "send_card" && attempt == 2 { // the result card's first try (the task card's was the first)
 			return errSynthetic("synthetic: 502")
 		}
 		return nil
 	}
+	result := f.card(1, task.CardReminder, taskID)
 	reply := strings.Repeat("一行说明文字，用来把回复撑到好几页。\n", 700)
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 21, RoundID: roundID, Executor: task.Kiro,
-		Kind: task.KindPlain, State: scheduler.CardDone, Reply: reply, Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}}, Elapsed: 3 * time.Minute})
-	reminder := f.card(1, task.CardReminder, taskID)
-	f.notify(scheduler.Reminder{Chat: chatFor(1), CardID: reminder, TaskID: taskID, Number: 21, RoundID: roundID, Done: true,
-		Conclusion: "**一行说明文字**，用来把回复撑到好几页。"})
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: reply, Files: []scheduler.FileChange{{Path: "a.md", Change: "added"}},
+		Elapsed: 3 * time.Minute, Result: result})
 	f.advance(20*time.Second, 250*time.Millisecond)
 	calls := f.outs[Lark].ok()
-	done := -1
+	var res call
 	var pages []call
-	for i, c := range calls {
+	brief := false
+	for _, c := range calls {
 		switch {
-		case c.op == "update_card" && c.card.Title == "做完了":
-			done = i
+		case c.op == "update_card" && c.ref.ID == "om_1":
+			brief = c.card.Body == "结果在下面一条消息。" && len(c.card.Buttons) == 0 && strings.HasPrefix(c.card.Title, "做完了")
+		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了"):
+			res = c
 		case strings.Contains(c.card.Title, "续"):
-			if done < 0 {
-				t.Fatalf("page %q sent before the task card showed the reply", c.card.Title)
+			if res.ref.ID == "" {
+				t.Fatalf("page %q sent before the result message", c.card.Title)
 			}
 			pages = append(pages, c)
 		}
+	}
+	if !brief {
+		t.Fatalf("the task card does not point to the result: %+v", calls)
+	}
+	if res.replyTo != "om_owner" || !strings.Contains(decode(res.card.Body), "一行说明文字") || !strings.Contains(decode(res.card.Body), "a.md") ||
+		len(res.card.Buttons) != 1 || res.card.Buttons[0].Callback != (im.Callback{Object: im.CallbackTask, ID: itoa(taskID), Option: im.OptionContinue}) {
+		t.Fatalf("result message %+v", res)
 	}
 	if len(pages) < 2 {
 		t.Fatalf("%d pages", len(pages))
 	}
 	for i, p := range pages {
-		if p.replyTo != "om_1" || !strings.HasSuffix(p.card.Title, "/"+itoa(int64(len(pages)+1))) {
+		if p.replyTo != res.ref.ID || !strings.HasSuffix(p.card.Title, "/"+itoa(int64(len(pages)+1))) {
 			t.Fatalf("page %d: reply to %q, title %q", i, p.replyTo, p.card.Title)
 		}
 		if i > 0 && pages[i-1].at.After(p.at) {
 			t.Fatal("pages out of order")
 		}
 	}
-	last := calls[len(calls)-1]
-	if last.op != "send_text" || last.replyTo != "om_1" || last.text != "#21 做完了：一行说明文字，用来把回复撑到好几页。" {
-		t.Fatalf("the reminder is not last or reads %q (under %q)", last.text, last.replyTo)
-	}
-	for _, c := range append(pages, last) {
+	for _, c := range append(pages, res) {
 		info, err := f.store.CardByPlatformID(context.Background(), c.ref.ID)
 		if err != nil || info.TaskID != taskID {
 			t.Fatalf("quoting %s finds %+v, %v", c.ref.ID, info, err)
 		}
+	}
+}
+
+// A round the owner stopped has no result message: its task card shows
+// the end in place, with 接着这件事 on Lark.
+func TestStoppedRoundEndsInPlace(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 22, 1, "kiro")
+	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardNotDone, Reason: task.ReasonCancelled, Kept: true, Elapsed: time.Minute})
+	f.advance(5*time.Second, 250*time.Millisecond)
+	calls := f.outs[Lark].ok()
+	last := calls[len(calls)-1]
+	sends := 0
+	for _, c := range calls {
+		if c.op == "send_card" {
+			sends++
+		}
+	}
+	if sends != 1 || last.op != "update_card" || !strings.HasPrefix(last.card.Title, "没做完") || len(last.card.Buttons) != 1 ||
+		last.card.Buttons[0].Text != "接着这件事" {
+		t.Fatalf("stopped round: %d sends, last %+v", sends, last)
 	}
 }
 
@@ -180,7 +209,7 @@ func TestIDENoticePages(t *testing.T) {
 	}
 	f.advance(5*time.Second, 250*time.Millisecond)
 	calls := f.outs[DingTalk].ok()
-	if len(calls) < 3 || calls[0].card.Title != "IDE 里的「重构支付回调」做完了" || !strings.Contains(calls[1].card.Title, "续 2/") {
+	if len(calls) < 3 || calls[0].card.Title != "IDE 做完了｜重构支付回调" || !strings.Contains(calls[1].card.Title, "续 2/") {
 		t.Fatalf("notices %v %q", ops(calls), calls[0].card.Title)
 	}
 	for _, c := range calls {
@@ -263,6 +292,31 @@ func TestTextIsScreenedAndPaged(t *testing.T) {
 	for _, c := range calls {
 		if strings.Contains(c.text, secretFrag) || len([]rune(c.text)) > 2000 {
 			t.Fatalf("a text of %d characters, screened: %v", len([]rune(c.text)), !strings.Contains(c.text, secretFrag))
+		}
+	}
+}
+
+// Guard (design「数据模型」: round.prompt 轮次结束后清空): a task card keeps
+// only the start of the owner's message for its title once the round ended;
+// the quote is gone from card.content, on the task card and the result.
+func TestEndedCardsKeepOnlyTheTitle(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 23, 1, "kiro")
+	prompt := "请把第三季度的合同全部过一遍，然后按客户分组整理好，" + "MARKER-AFTER-THE-TITLE" + "，列出到期日"
+	in := running(1, taskID, roundID, cardID, "读了合同")
+	in.Prompt = prompt
+	f.notify(in)
+	if c := f.outs[Lark].ok()[0].card; !strings.HasPrefix(c.Title, "正在做｜请把第三季度") || !strings.Contains(decode(c.Body), "MARKER-AFTER-THE-TITLE") {
+		t.Fatalf("running card %+v", c)
+	}
+	result := f.card(1, task.CardReminder, taskID)
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 23, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "列好了。", Elapsed: time.Minute, Result: result})
+	f.advance(5*time.Second, 250*time.Millisecond)
+	for _, id := range []int64{cardID, result} {
+		content := f.row(id).content
+		if strings.Contains(content, "MARKER") || !strings.Contains(content, "请把第三季度") {
+			t.Fatalf("card %d keeps %s", id, content)
 		}
 	}
 }

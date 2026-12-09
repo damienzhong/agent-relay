@@ -26,8 +26,8 @@
         "columns": [
           {
             "tag": "column",
-            "width": "weighted",
-            "weight": 1,
+            "width": "auto",
+            "vertical_align": "center",
             "elements": [
               {
                 "tag": "button",
@@ -36,7 +36,7 @@
                   "content": "收到了"
                 },
                 "type": "primary_filled",
-                "width": "fill",
+                "size": "small",
                 "behaviors": [
                   {
                     "type": "callback",
@@ -45,6 +45,18 @@
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
               }
             ]
           }

@@ -26,8 +26,8 @@
         "columns": [
           {
             "tag": "column",
-            "width": "weighted",
-            "weight": 1,
+            "width": "auto",
+            "vertical_align": "center",
             "elements": [
               {
                 "tag": "button",
@@ -36,7 +36,7 @@
                   "content": "你在 14:35 同意了"
                 },
                 "type": "default",
-                "width": "fill",
+                "size": "small",
                 "disabled": true,
                 "behaviors": [
                   {
@@ -47,6 +47,18 @@
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
               }
             ]
           }

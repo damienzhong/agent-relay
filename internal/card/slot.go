@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"strings"
 	"time"
 
 	"agentrelay/internal/card/dingtalk"
@@ -312,15 +311,4 @@ func (n *Notifier) evict(now time.Time) {
 func backoff(failures int) time.Duration {
 	d := time.Second << min(failures-1, 6)
 	return min(d, maxBackoff)
-}
-
-// plainLine makes a reply's first line a plain sentence for a one-line
-// message: markdown marks out, at most n characters.
-func plainLine(s string, n int) string {
-	s = strings.TrimSpace(s)
-	for _, p := range []string{"#### ", "### ", "## ", "# ", "- ", "* ", "> "} {
-		s = strings.TrimPrefix(s, p)
-	}
-	s = strings.NewReplacer("**", "", "__", "", "`", "").Replace(s)
-	return oneLine(s, n)
 }

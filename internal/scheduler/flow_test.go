@@ -42,8 +42,6 @@ func TestFourCombinations(t *testing.T) {
 					ch = x.Chat
 				case Reply:
 					ch = x.Chat
-				case Reminder:
-					ch = x.Chat
 				default:
 					continue
 				}

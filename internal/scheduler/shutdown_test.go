@@ -187,6 +187,9 @@ func (c *cleanedSessions) List(context.Context, Chat) (SessionList, error) { ret
 func (c *cleanedSessions) Use(context.Context, Chat, SessionPick, string) (string, error) {
 	return "", nil
 }
+func (c *cleanedSessions) Resume(context.Context, Chat, string, string) (string, error) {
+	return "", nil
+}
 func (c *cleanedSessions) FromNotice(context.Context, Chat, string, string) (int64, string, error) {
 	return 0, "", nil
 }

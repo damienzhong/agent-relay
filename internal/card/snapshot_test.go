@@ -49,7 +49,7 @@ var snapCases = []snapCase{
 		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")
 		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
 			Kind: task.KindPlain, State: scheduler.CardRunning, Steps: []string{"读了 3 份会议记录", "正在写周报"}, Stop: true,
-			Elapsed: 70 * time.Second})
+			Prompt: "把这周的会议记录整理成一页周报，\n按 *进展*、待办、风险 分三段", Elapsed: 70 * time.Second})
 		return lastCard(f, b)
 	}},
 	{"task-waiting", func(f *fixture, b int64) im.Card {
@@ -58,6 +58,21 @@ var snapCases = []snapCase{
 			Executor: task.Codex, Kind: task.KindPlain, State: scheduler.CardRunning, Steps: []string{"整理好了 4 张发票"},
 			Waiting: "上传到网络服务（curl）", Stop: true, Elapsed: 2 * time.Minute})
 		return lastCard(f, b)
+	}},
+	{"task-done-pointer", func(f *fixture, b int64) im.Card {
+		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")
+		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, ReplyTo: "om_owner", TaskID: taskID, Number: 12, RoundID: roundID,
+			Executor: task.Kiro, Kind: task.KindPlain, State: scheduler.CardRunning, Prompt: "把这周的会议记录整理成一页周报", Stop: true})
+		in := doneCard(b, taskID, roundID, cardID)
+		in.Result = f.card(b, task.CardReminder, taskID)
+		f.notify(in)
+		var c im.Card
+		for _, x := range f.outs[chatFor(b).Channel].ok() {
+			if x.op == "update_card" {
+				c = x.card // the task card's last update
+			}
+		}
+		return c
 	}},
 	{"task-done-plain", func(f *fixture, b int64) im.Card {
 		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")

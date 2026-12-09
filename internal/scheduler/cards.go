@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"agentrelay/internal/attachments"
@@ -57,9 +56,9 @@ func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 		Steps: m.steps, Waiting: m.waiting, Stop: true, Kept: true, Notes: m.notes, Elapsed: spent})
 }
 
-// roundEnded shows a round that ended (done, not done, needs owner) on its
-// task card. A round that ran over a minute gets a reminder, unless the
-// owner stopped it.
+// roundEnded shows a round that ended (done, not done, needs owner): in a
+// result message under the owner's message, so the phone rings, with the
+// task card pointing to it; a round the owner stopped on its task card.
 func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e endDetails) {
 	defer s.forgetRound(roundID)
 	t, err := s.store.Task(ctx, taskID)
@@ -104,29 +103,29 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 	reply := e.reply
 	var notSent []attachments.Refusal
 	if state == CardDone && reply != "" && s.cfg.Attachments != nil {
-		reply, notSent = s.sendFiles(ctx, t, chat, roundID, card, reply)
+		reply, notSent = s.sendFiles(ctx, t, chat, roundID, card, m.replyTo, reply)
+	}
+	var result int64
+	if r.Reason != task.ReasonCancelled {
+		if result, err = s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardReminder, TaskID: t.ID,
+			Channel: string(chat.Channel), ChatID: chat.ChatID}); err != nil {
+			s.logf("scheduler: result card of #%d: %v", t.Number, err) // the task card shows the end
+		}
 	}
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, TaskID: t.ID, Number: t.Number, RoundID: roundID, Executor: t.Executor,
 		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
 		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
-		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits})
-	if spent <= reminderAfter || r.Reason == task.ReasonCancelled {
-		return
-	}
-	rem, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardReminder, TaskID: t.ID, Channel: string(chat.Channel), ChatID: chat.ChatID})
-	if err != nil {
-		s.logf("scheduler: reminder card of #%d: %v", t.Number, err)
-	}
-	s.notify(ctx, Reminder{Chat: chat, CardID: rem, TaskID: t.ID, Number: t.Number, RoundID: roundID, Done: state == CardDone,
-		Conclusion: firstLine(reply), Reason: reason, ErrorCode: e.errorCode})
+		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits, Result: result})
 }
 
 // sendFiles sends the files a done round's reply names (design「附件」) as
-// replies under its task card, from the task's workspace or inbox only,
-// and returns the reply without those lines and the files not sent.
-func (s *Scheduler) sendFiles(ctx context.Context, t task.TaskInfo, chat Chat, roundID, card int64, reply string) (string, []attachments.Refusal) {
-	replyTo := ""
-	if card != 0 {
+// replies under the owner's message, next to the result message (under
+// the task card when this instance does not know the message), from the
+// task's workspace or inbox only, and returns the reply without those
+// lines and the files not sent.
+func (s *Scheduler) sendFiles(ctx context.Context, t task.TaskInfo, chat Chat, roundID, card int64, owner, reply string) (string, []attachments.Refusal) {
+	replyTo := owner
+	if replyTo == "" && card != 0 {
 		replyTo, _ = s.store.CardPlatformID(ctx, card) // "" until delivered: the files go as new messages
 	}
 	w, err := s.store.Workspace(ctx, t.WorkspaceID)
@@ -179,15 +178,6 @@ func (s *Scheduler) queuedCard(ctx context.Context, roundID int64, replyTo strin
 	s.notify(ctx, TaskCard{Chat: chat, CardID: s.cardOf(ctx, roundID), ReplyTo: replyTo, TaskID: t.ID, Number: t.Number,
 		RoundID: roundID, Executor: t.Executor, Kind: t.Kind, State: CardQueued, FollowUp: r.Kind == "follow_up", Kept: true,
 		Notes: m.notes})
-}
-
-func firstLine(s string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
 }
 
 // roundFiles is what the card shows of the workspace at the end of a round

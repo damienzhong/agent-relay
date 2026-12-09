@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -182,5 +183,44 @@ func TestWorkspaceButton(t *testing.T) {
 	}
 	if c, _ := f.store.Chat(f.ctx, chatA); c.CurrentWorkspaceID != 2 {
 		t.Fatalf("current workspace %d after the refused taps", c.CurrentWorkspaceID)
+	}
+}
+
+// Guard (task 28, design「Lark 排版」): 接着这件事 makes the task the chat's
+// current task, so the next message continues it; a task of another chat
+// is not touched; a redelivered tap answers nothing more.
+func TestContinueButton(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	f.exec[task.Codex].then(done("一"))
+	f.send(f.text(chatA, "第一件"))
+	f.started(task.Codex)
+	t1 := f.taskOf(f.lastRound(chatA))
+	f.waitRound(t1.LatestRoundID, task.RoundDone)
+	f.exec[task.Codex].then(done("二"))
+	f.send(f.text(chatA, "/new 第二件"))
+	f.started(task.Codex)
+	t2 := f.taskOf(f.lastRound(chatA))
+	f.waitRound(t2.LatestRoundID, task.RoundDone)
+	ev := f.send(f.button(chatA, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t1.ID), Option: im.OptionContinue}))
+	if r := f.lastReply(); r.Kind != ReplyContinue || r.Number != t1.Number {
+		t.Fatalf("tap: %+v", r)
+	}
+	if c, _ := f.store.Chat(f.ctx, chatA); c.CurrentTaskID != t1.ID {
+		t.Fatalf("current task %d, want %d", c.CurrentTaskID, t1.ID)
+	}
+	n := len(f.rec.replies())
+	f.send(ev)
+	if len(f.rec.replies()) != n {
+		t.Fatalf("redelivered tap answered: %+v", f.lastReply())
+	}
+	f.exec[task.Codex].then(done("三"))
+	f.send(f.text(chatA, "再改一下"))
+	f.started(task.Codex)
+	if got := f.taskOf(f.lastRound(chatA)); got.ID != t1.ID {
+		t.Fatalf("the next message went to #%d, want #%d", got.Number, t1.Number)
+	}
+	f.send(f.button(chatB, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t1.ID), Option: im.OptionContinue}))
+	if r := f.lastReply(); r.Kind != ReplyNotFound {
+		t.Fatalf("chat B's tap on chat A's task: %+v", r)
 	}
 }

@@ -33,6 +33,8 @@ const (
 	Stop            Kind = "stop"             // 停止, the stop button
 	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
 	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
+	Continue        Kind = "continue"         // 接着这件事 on a result message (task 28)
+	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 28)
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )
@@ -81,6 +83,7 @@ type Action struct {
 	// Workspace is the workspace of a /ws button (SwitchWorkspace); 0 for
 	// /ws <编号或名字>.
 	Workspace int64
+	Card      int64 // UseNotice: the IDE push's card
 }
 
 // Parse maps ev to its action. q is the card ev quotes, nil when it quotes
@@ -126,6 +129,11 @@ func callback(cb im.Callback) Action {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: SwitchWorkspace, Workspace: id, Source: SourceButton}
+	case im.CallbackNotice: // 在手机上接着做 on an IDE push
+		if !ok || cb.Option != "" {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: UseNotice, Card: id, Source: SourceButton}
 	}
 	if !ok {
 		return Action{Kind: Ignore}
@@ -136,6 +144,8 @@ func callback(cb im.Callback) Action {
 		a.Kind, a.ApprovalID, a.Approve = Decide, id, cb.Option == im.OptionApprove
 	case cb.Object == im.CallbackTask && cb.Option == im.OptionStop:
 		a.Kind, a.TaskID = Stop, id
+	case cb.Object == im.CallbackTask && cb.Option == im.OptionContinue:
+		a.Kind, a.TaskID = Continue, id
 	default: // including the put-back buttons of cards sent before task 23
 		return Action{Kind: Ignore}
 	}

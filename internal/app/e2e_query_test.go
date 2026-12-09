@@ -167,9 +167,16 @@ func (b *backend) waitCard(n int64, kind, status string) devchat.Message {
 	return m
 }
 
-// taskCard waits for the newest task card of #n to show status.
+// taskCard waits for the newest task card of #n to show status. An ended
+// round shows in its result message (design「卡片」结果消息), the task card
+// only points to it: that message is returned then.
 func (b *backend) taskCard(n int64, status string) devchat.Message {
-	return b.waitCard(n, "task", status)
+	b.t.Helper()
+	m := b.waitCard(n, "task", status)
+	if m.Card.Body != "结果在下面一条消息。" {
+		return m
+	}
+	return b.waitCard(n, "reminder", status)
 }
 
 // waitText waits for a bot reply after seq that contains sub: a text,

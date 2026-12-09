@@ -32,7 +32,7 @@ func (p pen) approval(v *approvalView) im.Card {
 		if d.buttons {
 			c.Buttons = []im.Button{
 				{Text: "同意", Primary: true, Callback: im.Callback{Object: im.CallbackApproval, ID: id, Option: im.OptionApprove}},
-				{Text: "不同意", Callback: im.Callback{Object: im.CallbackApproval, ID: id, Option: im.OptionDecline}},
+				{Text: "不同意", Danger: true, Callback: im.Callback{Object: im.CallbackApproval, ID: id, Option: im.OptionDecline}},
 			}
 		} else {
 			c.Body = blocks(c.Body, "长按这张卡片回复「同意」或「不同意」"+
@@ -129,13 +129,18 @@ func (p pen) page(v *pageView) im.Card {
 
 // notice draws a page of an IDE completion push (R9.3).
 func (p pen) notice(v *noticeView) im.Card {
-	title := "IDE 里的「" + v.Title + "」做完了"
+	title := "IDE 做完了｜" + v.Title
 	if v.Page > 1 {
-		title = fmt.Sprintf("IDE 里的「%s」续 %d/%d", v.Title, v.Page, v.Pages)
+		title = fmt.Sprintf("IDE 做完了｜%s 续 %d/%d", v.Title, v.Page, v.Pages)
 	}
 	body := v.Text
 	if v.Page == 1 && v.Pages > 1 {
 		body = blocks(body, p.d.grey(fmt.Sprintf("后面还有 %d 页，接着发在下面。", v.Pages-1)))
 	}
-	return im.Card{Title: title, Status: "notice", Body: body, Footer: "长按回复，可以在手机上接着这个会话做"}
+	c := im.Card{Title: title, Status: "notice", Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), "长按回复可以在手机上接着做")}
+	if p.d.ch == Lark && v.Page == 1 && v.CardID != 0 {
+		c.Buttons = []im.Button{{Text: "在手机上接着做", Primary: true,
+			Callback: im.Callback{Object: im.CallbackNotice, ID: itoa(v.CardID)}}}
+	}
+	return c
 }

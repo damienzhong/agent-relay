@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "✅ 做完了｜把这周的会议记录整理成一页周报"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "结果在下面一条消息。",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "#12 · Kiro · 2 分 40 秒 · 0.42 credits · 长按回复可接着改",
+      "id": "markdown_2"
+    }
+  ]
+}

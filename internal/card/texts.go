@@ -314,6 +314,8 @@ func replyText(r scheduler.Reply) string {
 		return r.Text
 	case scheduler.ReplyNotice:
 		return r.Text
+	case scheduler.ReplyContinue:
+		return fmt.Sprintf("好，下一条消息接着 #%d 做。", n)
 	case scheduler.ReplyFilesNotReceived:
 		ls := make([]string, 0, len(r.Files)+1)
 		ls = append(ls, fmt.Sprintf("#%d 有文件没收到：", n))

@@ -20,6 +20,50 @@
         "content": "修好了回调重复入账，测试全部通过。\n\n<font color='blue'>~ 修改　payment/callback.go</font>\n<font color='blue'>~ 修改　payment/retry.go</font>\n<font color='grey'>命令改动的文件没有列出</font>\n\n<font color='grey'>分支 payment-dedup</font>\n<font color='grey'>go test 通过</font>\n<font color='grey'>已代为推送到 origin 的 payment-dedup</font>\n<font color='grey'>分支已推送，PR 还没开</font><font color='grey'>：</font>[在网页上开 PR](https://github.com/example/shop/compare/main...payment-dedup?expand=1)"
       },
       {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "接着这件事"
+                },
+                "type": "primary_filled",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "continue",
+                      "task_id": "1"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
+              }
+            ]
+          }
+        ]
+      },
+      {
         "tag": "markdown",
         "content": "<font color='grey'>#14 · Codex · 6 分 12 秒 · 长按回复可接着改</font>",
         "text_size": "notation"

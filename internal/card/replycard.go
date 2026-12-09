@@ -40,6 +40,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyUnavailable:       {"还不能用", replyQuiet},
 	scheduler.ReplyFilesNotReceived:  {"有文件没收到", replyWarn},
 	scheduler.ReplyWorkspaceMoved:    {"换了文件夹", replyWarn},
+	scheduler.ReplyContinue:          {"接着这件事", replyOK},
 }
 
 // noticeTitles are the titles and colors of the status notices (design
