@@ -71,7 +71,7 @@ func TestLongReplyPagesFitLarkLimits(t *testing.T) {
 		if n := utf8.RuneCountInString(text); n > lark.MaxPageRunes {
 			t.Fatalf("page %d has %d characters", i+1, n)
 		}
-		if n := strings.Count(text, "| --- | --- |"); n > lark.MaxTables {
+		if n := plainTables(text); n > lark.MaxTables {
 			t.Fatalf("page %d has %d tables", i+1, n)
 		}
 		if strings.Count(text, "```")%2 != 0 {
@@ -79,7 +79,7 @@ func TestLongReplyPagesFitLarkLimits(t *testing.T) {
 		}
 		pages = append(pages, text)
 	}
-	if got, want := content(strings.Join(pages, "\n")), content(lark.Markdown(strings.TrimSpace(reply))); got != want {
+	if got, want := content(strings.Join(pages, "\n")), content(larkReply(strings.TrimSpace(reply))); got != want {
 		t.Fatalf("pages lost text: got %d characters, want %d", utf8.RuneCountInString(got), utf8.RuneCountInString(want))
 	}
 }
@@ -131,4 +131,19 @@ func TestDingTalkPagesFitCardLimit(t *testing.T) {
 	if first := calls[0].card.Body; strings.Contains(first, "放回") || !strings.Contains(first, "命令改动的文件没有列出") {
 		t.Fatalf("the DingTalk done card:\n%s", first)
 	}
+}
+
+// plainTables counts the tables a page shows as tables: those outside code.
+func plainTables(md string) int {
+	n, fenced := 0, false
+	for _, l := range strings.Split(md, "\n") {
+		if strings.HasPrefix(l, "```") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced && strings.Contains(l, "| --- | --- |") {
+			n++
+		}
+	}
+	return n
 }

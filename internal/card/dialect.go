@@ -35,7 +35,7 @@ type dialect struct {
 func same(s string) string { return s }
 
 var (
-	larkDialect = dialect{ch: Lark, buttons: true, colors: true, esc: lark.Escape, reply: lark.Markdown, br: "\n"}
+	larkDialect = dialect{ch: Lark, buttons: true, colors: true, esc: lark.Escape, reply: larkReply, br: "\n"}
 	dingDialect = dialect{ch: DingTalk, esc: dingtalk.Escape, reply: dingtalk.Markdown, br: dingtalk.Break}
 	textDialect = dialect{plain: true, esc: same, reply: same, br: "\n"}
 )
