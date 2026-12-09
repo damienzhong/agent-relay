@@ -91,7 +91,7 @@
 
 ## 阶段 5：IDE 完成推送（R7）
 
-- [ ] 5.1 默认开（R7.1）：`internal/setup/types.go` 的 `IDEPush` 默认值。 （未做默认开：IDE 推送写钩子文件，需先确认流程，见 verification/phase2-7.md；每日状态默认开已做）
+- [x] 5.1 默认开（R7.1）：`internal/setup/types.go` 的 `IDEPush` 默认值。 （默认开，钩子文件仍需本人确认后写入）
   - 先写：`setup` 的测试，默认配置里 IDE 推送为开。
 - [x] 5.2 标题、颜色、等你回复变体、页脚、按钮（R7.2–R7.6）。
   - 改：`compose_other.go` 的 `notice`；`idesessions/notice.go`。
