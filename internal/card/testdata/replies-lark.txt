@@ -74,22 +74,22 @@
 接单本来就开着。
 
 ## line_paused
-AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。
+AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay.app，按页面提示处理。
 
 ## line_paused
-Mac 上找不到 Kiro 的程序了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。
+Mac 上找不到 Kiro 的程序了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay.app，按页面提示处理。
 
 ## workspaces
-Kiro 还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。
+Kiro 还没有添加文件夹。回到电脑后双击 AgentRelay.app，在引导页添加一个。
 
 ## kind_unverified
-Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。
+Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay.app，在引导页试跑一次。
 
 ## workspace_removed
 #9 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。
 
 ## no_workspace
-还没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。
+还没有可用的文件夹。回到电脑后双击 AgentRelay.app，在引导页添加一个。
 
 ## not_found
 这里没有 #30。发 /status 看看现在在做的事。
@@ -133,7 +133,7 @@ Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRe
 原来的文件夹已经从 AgentRelay 里移除了，现在换到「repo」（git 仓库），新的事在这里做。
 
 ## workspace_moved
-原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。
+原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay.app，在引导页添加一个。
 
 ## notice
 恢复在线：中断了 3 分钟，1 个轮次已自动重新入队

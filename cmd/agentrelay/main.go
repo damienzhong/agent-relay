@@ -118,7 +118,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `用法：
   agentrelay setup [--no-open]
                               打开引导页（--no-open 只打印地址）；后台没在运行时先启动它
-  agentrelay start            启动后台（需要先双击 AgentRelay.app 注册登录项）
+  agentrelay start            启动后台（app 安装：先双击 AgentRelay.app 注册登录项；脚本安装：先运行 install-cli.sh）
   agentrelay stop             停止后台：先停接单，再结束运行中的任务
   agentrelay status           后台、线路和任务的状态
   agentrelay doctor           检查后台、数据库、登录项、应用位置和文件权限

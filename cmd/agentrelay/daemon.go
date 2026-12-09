@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"errors"
 	"flag"
@@ -222,13 +223,13 @@ func (c *cli) ensureRunning(dir string) bool {
 			return false
 		}
 	case !fileExists(c.agentPlist):
-		c.errorf("后台还没有添加为后台项目。双击 AgentRelay.app，它会添加并启动后台。\n")
+		c.errorf("后台还没有添加为后台项目。%s，它会添加并启动后台。\n", appmode.Install())
 		return false
 	default:
 		// Loading the definition starts the background (RunAtLoad).
 		if err := launchd.Bootstrap(ctx, c.launchctl, c.uid, c.agentPlist); err != nil {
 			c.errorf("launchd 没有加载后台：%v\n"+
-				"可能在「系统设置 → 通用 → 登录项」里被关掉了：在「允许在后台」里打开 AgentRelay，再双击 AgentRelay.app。\n", err)
+				"可能在「系统设置 → 通用 → 登录项」里被关掉了：在「允许在后台」里打开 AgentRelay，然后"+appmode.Open()+"。\n", err)
 			return false
 		}
 	}
@@ -374,7 +375,7 @@ func (c *cli) cmdStatus(args []string) int {
 	r, err := c.call(dir, control.Request{Op: control.OpStatus})
 	switch {
 	case errors.Is(err, control.ErrNotRunning):
-		c.printf("后台没有运行。运行 agentrelay start，或双击 AgentRelay.app。\n")
+		c.printf("后台没有运行。%s。\n", appmode.Start())
 		return 3
 	case err != nil:
 		c.errorf("读不到后台状态：%v\n", err)
@@ -388,7 +389,7 @@ func (c *cli) cmdStatus(args []string) int {
 		c.printf("模拟渠道：%s（serve --dev，真实的 Lark 和钉钉没有连接）\n", st.DevChat)
 	}
 	if len(st.Lines) == 0 {
-		c.printf("线路：还没有配置。双击 AgentRelay.app，或运行 agentrelay setup 开始配置。\n")
+		c.printf("线路：还没有配置。%s 开始配置。\n", appmode.Setup())
 	} else {
 		if st.Intake == "paused" {
 			c.printf("接单：%s\n", intakePausedText)

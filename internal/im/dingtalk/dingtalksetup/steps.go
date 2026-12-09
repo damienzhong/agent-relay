@@ -1,6 +1,7 @@
 package dingtalksetup
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"strings"
 
@@ -153,7 +154,7 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 	perm.Actions = []setup.Action{{ID: "perm_yes", Label: "能，我看到了「创建应用」", Kind: "pri"}, {ID: "perm_no", Label: "不能，或者不确定"}}
 	if p.st.Perm == permNo {
 		perm.Data = map[string]any{"code": adminNote,
-			"hint": "复制这段话发给管理员。进度已保存：管理员开好权限后，再双击 AgentRelay，会回到这一步，点「能，我看到了「创建应用」」继续。"}
+			"hint": "复制这段话发给管理员。进度已保存：管理员开好权限后，" + appmode.Open() + "，会回到这一步，点「能，我看到了「创建应用」」继续。"}
 	}
 	out := []setup.ChannelStep{perm,
 		{Step: appStep(), Done: done(doneApp) || app != ""},

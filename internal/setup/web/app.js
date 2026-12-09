@@ -53,8 +53,8 @@
   const find = (key) => st.view && all().find((s) => s.key === key);
   const titleOf = (key) => { const s = find(key); return s ? s.t : key; };
 
-  function offline() { $("#app").innerHTML = `<div class="expired"><h4>连不上 AgentRelay</h4><p>AgentRelay 的后台好像没在运行。再双击一次应用，会打开新的页面。进度都保存着。</p></div>`; }
-  function expired() { clearTimeout(st.timer); $("#app").innerHTML = `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，引导页的地址只能打开一次。请再双击一次 AgentRelay（或者运行 <code>agentrelay setup</code>），会打开新的页面。进度都保存着。</p></div>`; }
+  function offline() { $("#app").innerHTML = `<div class="expired"><h4>连不上 AgentRelay</h4><p>AgentRelay 的后台好像没在运行。重新打开引导页，会打开新的页面。进度都保存着。</p></div>`; }
+  function expired() { clearTimeout(st.timer); $("#app").innerHTML = `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，引导页的地址只能打开一次。请重新打开引导页：在 AgentRelay 里双击打开，或者在终端运行 <code>setup</code> 命令（脚本安装的，见「先看我」），会打开新的页面。进度都保存着。</p></div>`; }
 
   function render() {
     const v = st.view;

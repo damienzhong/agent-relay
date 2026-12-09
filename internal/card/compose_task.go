@@ -1,6 +1,7 @@
 package card
 
 import (
+	"agentrelay/internal/appmode"
 	"fmt"
 	"slices"
 	"strings"
@@ -333,7 +334,7 @@ func (p pen) notDone(v *taskView) im.Card {
 func (p pen) needsOwner(v *taskView) im.Card {
 	d := p.d
 	ls := []string{d.esc(ownerReason(v.Reason, v.ErrorCode, v.Executor)) + "，这一轮没能做。",
-		"回到电脑后，" + d.bold("双击 AgentRelay") + "，" + ownerAction(v.Reason) + "，然后再发一次。"}
+		"回到电脑后，" + d.bold(appmode.Open()) + "，" + ownerAction(v.Reason) + "，然后再发一次。"}
 	if v.Reason == task.PauseDependencyMissing {
 		ls = append(ls, isolation)
 	}

@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "Mac 上 Kiro 的登录过期了，这一轮没能做。\n回到电脑后，**双击 AgentRelay**，按页面提示重新登录，然后再发一次。"
+        "content": "Mac 上 Kiro 的登录过期了，这一轮没能做。\n回到电脑后，**双击 AgentRelay.app**，按页面提示重新登录，然后再发一次。"
       },
       {
         "tag": "column_set",

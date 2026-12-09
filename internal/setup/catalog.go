@@ -1,6 +1,10 @@
 package setup
 
-import "strings"
+import (
+	"strings"
+
+	"agentrelay/internal/appmode"
+)
 
 // Stage IDs, in order. The welcome page is not counted as a stage.
 const (
@@ -55,7 +59,7 @@ var builtin = map[string]Step{
 		How: []string{"第一次打开 AgentRelay 时已经添加了后台项目，右上角的「已添加后台项目」通知不用管它",
 			"不要在「系统设置 → 通用 → 登录项」里关掉 AgentRelay，关掉就收不到任务了"},
 		OK:  "后台运行已开启。关掉这个页面也没关系。",
-		Adv: "后台是当前用户的 LaunchAgent：AgentRelay 把 `~/Library/LaunchAgents/com.agentrelay.agent.plist` 写成应用的实际位置，用 `launchctl` 加载。覆盖安装或移动应用之后，再双击一次 AgentRelay 就会改过来。在「登录项」里被关掉时，`agentrelay doctor` 也会提示。"},
+		Adv: "后台是当前用户的 LaunchAgent：AgentRelay 把 `~/Library/LaunchAgents/com.agentrelay.agent.plist` 写成应用的实际位置，用 `launchctl` 加载。覆盖安装或移动应用之后，" + appmode.Install() + "，就会改过来。在「登录项」里被关掉时，`agentrelay doctor` 也会提示。"},
 	stepIM: {ID: stepIM, Title: "选聊天工具", Heading: "你用哪个聊天工具？", Widget: "channels", Demo: "imCompare",
 		Why: "AI 助手会在这个聊天工具里和你私聊。以后可以在「已配置」页面再加另一个。",
 		How: []string{"选你手机上常用的那个", "Lark 扫一次码就能建好机器人；钉钉要在电脑浏览器里做几步，还需要组织给你开发者权限",
@@ -116,8 +120,8 @@ var reasons = map[string]Fix{
 	"move_failed":            {Title: "没有移动成功", Text: "点「重新检查」再试一次；不行的话，点「先不移，继续」接着配置。公司电脑上不移，可能被安全软件拦下。"},
 	"move_required":          {Title: "必须先移过去", Text: "AgentRelay 正从 macOS 的临时位置运行，重启后后台和安全检查都会找不到它。请点「帮我移过去」。"},
 	"login_item_disabled":    {Title: "后台运行被关掉了", Text: "点「打开登录项设置」，在「允许在后台」里找到 AgentRelay，打开开关，再回来检查。", Button: "打开登录项设置", Action: "open_login_items"},
-	"login_item_missing":     {Title: "后台项目还没添加", Text: "退出 AgentRelay，再双击打开一次。"},
-	"gui_unavailable":        {Title: "AgentRelay 的窗口进程没在运行", Text: "退出 AgentRelay，再双击打开一次。"},
+	"login_item_missing":     {Title: "后台项目还没添加", Text: "退出 AgentRelay，然后" + appmode.Open() + "。"},
+	"gui_unavailable":        {Title: "AgentRelay 的窗口进程没在运行", Text: "退出 AgentRelay，然后" + appmode.Open() + "。"},
 	"not_found":              {Title: "没找到", Text: "点「一键安装」，或者自己装好后点「重新检测」。装在别的地方的话，点「选择可执行文件…」指给我。"},
 	"version_unverified":     {Title: "你装的版本没经过验证", Text: "AgentRelay 只用经过验证的版本。点「一键安装」装一份，放在 AgentRelay 自己的目录，不影响你已有的那份。"},
 	"version_unreadable":     {Title: "读不出版本", Text: "这个文件好像不是 AI 助手的命令行程序。换一个，或者点「一键安装」。"},
@@ -137,7 +141,7 @@ var reasons = map[string]Fix{
 	"folder_not_writable":    {Title: "这个文件夹不能写入", Text: "可能是只读的磁盘，或者别人的文件夹。换一个文件夹。"},
 	"folder_access_denied":   {Title: "后台运行时 macOS 拦下了访问", Text: "点「打开系统设置」，在「隐私与安全性 → 文件与文件夹」里打开 AgentRelay 的开关，再回来检查。", Button: "打开系统设置", Action: "open_files_settings"},
 	"folder_unreadable":      {Title: "读不完这个文件夹", Text: "里面有读不了的东西。换一个文件夹，或者检查访问权限。"},
-	"verifier_missing":       {Title: "试跑功能没有准备好", Text: "退出 AgentRelay，再双击打开一次。"},
+	"verifier_missing":       {Title: "试跑功能没有准备好", Text: "退出 AgentRelay，然后" + appmode.Open() + "。"},
 	"git_missing":            {Title: "这台 Mac 上没有可用的 git", Text: "装上命令行开发者工具后再试；不装也能用，这个文件夹按普通文件夹处理，推送和开 PR 不做。"},
 	"verify_dir":             {Title: "建不了临时文件夹", Text: "检查磁盘空间后再试。"},
 	"verify_failed":          {Title: "试跑没能开始", Text: "再试一次；还是不行，点「复制诊断信息」发给帮你安装的人。"},

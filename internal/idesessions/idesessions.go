@@ -17,6 +17,7 @@
 package idesessions
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -298,7 +299,7 @@ func (s *Service) refusal(ctx context.Context, err error, out task.Intake, exec 
 		if name := executorNames[exec]; name != "" {
 			reason = strings.Replace(reason, "执行器", name+" ", 1)
 		}
-		return "这条线路暂停了（" + reason + "），恢复之前不接新任务。回到电脑双击 AgentRelay，按引导页的提示处理。"
+		return "这条线路暂停了（" + reason + "），恢复之前不接新任务。回到电脑" + appmode.Open() + "，按引导页的提示处理。"
 	case errors.Is(err, task.ErrKindUnverified):
 		kind := "这类工作区"
 		if w, err := s.store.Workspace(ctx, out.WorkspaceID); err == nil {

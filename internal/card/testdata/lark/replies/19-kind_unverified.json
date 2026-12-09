@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。"
+        "content": "Codex 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay.app，在引导页试跑一次。"
       }
     ]
   }

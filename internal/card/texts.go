@@ -1,6 +1,7 @@
 package card
 
 import (
+	"agentrelay/internal/appmode"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -231,7 +232,7 @@ func replyText(r scheduler.Reply) string {
 			if r.Executor != "" {
 				who = execName(string(r.Executor)) + " "
 			}
-			return who + "还没有添加文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+			return who + "还没有添加文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 		}
 		return "你添加的文件夹：" + workspaceList(r.Workspaces, r.Current) + "\n发「/ws 编号」换一个，下一条消息在那里开新的事。"
 	case scheduler.ReplyWorkspaceSwitched:
@@ -259,17 +260,17 @@ func replyText(r scheduler.Reply) string {
 		}
 		return "好，恢复接单了。"
 	case scheduler.ReplyLinePaused:
-		return pauseText(r.Reason, r.Executor) + "，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。"
+		return pauseText(r.Reason, r.Executor) + "，还没恢复，这条也处理不了。回到电脑后" + appmode.Open() + "，按页面提示处理。"
 	case scheduler.ReplyKindUnverified:
 		name := execName(string(r.Executor))
 		if name == "" {
 			name = "AI 助手"
 		}
-		return name + " 还没通过试跑验证，这条先不做。回到电脑后双击 AgentRelay，在引导页试跑一次。"
+		return name + " 还没通过试跑验证，这条先不做。回到电脑后" + appmode.Open() + "，在引导页试跑一次。"
 	case scheduler.ReplyWorkspaceRemoved:
 		return fmt.Sprintf("#%d 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。", n)
 	case scheduler.ReplyNoWorkspace:
-		return "还没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+		return "还没有可用的文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 	case scheduler.ReplyNotFound:
 		if n == 0 {
 			return "没找到你说的那件事。发 /status 看看现在在做的事。"
@@ -336,7 +337,7 @@ func replyText(r scheduler.Reply) string {
 		return strings.Join(ls, "\n")
 	case scheduler.ReplyWorkspaceMoved:
 		if r.Workspace == nil {
-			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"
+			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 		}
 		return "原来的文件夹已经从 AgentRelay 里移除了，现在换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "），新的事在这里做。"
 	case scheduler.ReplyUnavailable:

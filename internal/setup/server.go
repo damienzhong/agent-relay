@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"embed"
 	"encoding/json"
@@ -263,7 +264,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case errors.As(err, &we):
 		out.Error = we.Reason
 	case errors.Is(err, errNoGUI):
-		out.Error = "AgentRelay 的窗口进程没在运行。退出 AgentRelay，再双击打开一次。"
+		out.Error = "AgentRelay 的窗口进程没在运行。退出 AgentRelay，然后" + appmode.Open() + "。"
 	case err != nil:
 		s.svc.logf("action: %v", err)
 		out.Error = "没有成功，再试一次。"

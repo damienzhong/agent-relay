@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"database/sql"
 	"errors"
@@ -69,7 +70,7 @@ func (c *cli) checkBackground(dir string) (bool, []finding) {
 	case err == nil:
 		return true, []finding{{level: "ok", name: "后台", text: fmt.Sprintf("%s（pid %d，版本 %s）", name(stateNames, r.State), r.PID, r.Version)}}
 	case errors.Is(err, control.ErrNotRunning):
-		return false, []finding{{level: "fail", name: "后台", text: "没有运行", fix: "运行 agentrelay start，或双击 AgentRelay.app"}}
+		return false, []finding{{level: "fail", name: "后台", text: "没有运行", fix: appmode.Start()}}
 	case control.IsRefused(err):
 		return false, []finding{{level: "fail", name: "后台", text: "control.sock 拒绝了这个进程（" + err.Error() + "）",
 			fix: "在「终端」里直接运行 agentrelay doctor，不要在 AI 助手或沙箱里运行"}}
@@ -83,7 +84,7 @@ func (c *cli) checkBackground(dir string) (bool, []finding) {
 func checkDatabase(dir string) finding {
 	path := app.DatabasePath(dir)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return finding{level: "warn", name: "数据库", text: "还没有数据库（后台从来没有启动过）", fix: "双击 AgentRelay.app"}
+		return finding{level: "warn", name: "数据库", text: "还没有数据库（后台从来没有启动过）", fix: appmode.Open()}
 	}
 	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err == nil {
@@ -110,19 +111,19 @@ func (c *cli) checkLoginItem() finding {
 		return finding{level: "warn", name: "登录项", text: "查不到：" + err.Error()}
 	case !loaded && !fileExists(c.agentPlist):
 		return finding{level: "fail", name: "登录项", text: "后台还没有添加为后台项目，开机后不会自动启动",
-			fix: "双击 AgentRelay.app，它会添加后台项目并启动后台"}
+			fix: appmode.Install() + "，它会添加后台项目并启动后台"}
 	case !loaded:
 		return finding{level: "fail", name: "登录项", text: "后台项目没有加载，可能在「系统设置 → 通用 → 登录项」里被关掉了，开机后不会自动启动",
-			fix: "打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，再双击 AgentRelay.app"}
+			fix: "打开「系统设置 → 通用 → 登录项」，在「允许在后台」里打开 AgentRelay，然后" + appmode.Open()}
 	case svc.Path != c.agentPlist:
 		return finding{level: "warn", name: "登录项", text: "后台还是旧版本的注册方式（" + svc.Path + "），覆盖安装后可能启动不了",
-			fix: "双击 AgentRelay.app，它会改用 " + c.agentPlist}
+			fix: appmode.Install() + "，它会改用 " + c.agentPlist}
 	}
 	if exe, err := c.executable(); err == nil {
 		if exe, err = filepath.EvalSymlinks(exe); err == nil {
 			if _, inApp := app.AppBundle(exe); inApp && svc.Program != exe {
 				return finding{level: "warn", name: "登录项", text: "后台项目启动的是 " + svc.Program + "，不是这个应用里的 agentrelay",
-					fix: "双击要用的那个 AgentRelay.app，它会把后台项目改到自己的位置"}
+					fix: appmode.Install() + "，它会把后台项目改到这个位置"}
 			}
 		}
 	}
@@ -148,16 +149,19 @@ func (c *cli) checkLocation() finding {
 func locationFinding(exe, home string) finding {
 	bundle, ok := app.AppBundle(exe)
 	switch {
+	case !ok && scriptInstall(exe):
+		// The script mode (scripts/install-cli.sh) has no app, so nothing to move.
+		return finding{level: "ok", name: "应用位置", text: "没有 AgentRelay.app，程序在 " + exe + "（脚本安装）"}
 	case !ok:
 		return finding{level: "warn", name: "应用位置", text: "这个 agentrelay 不在 AgentRelay.app 里（开发构建：" + exe + "）"}
 	case strings.Contains(bundle, "/AppTranslocation/"):
 		return finding{level: "fail", name: "应用位置", text: "应用正从 macOS 的临时隔离位置运行（App Translocation），重启后登录项和钩子都会失效",
-			fix: "双击 AgentRelay.app，在引导页第一步把它移到「应用程序」文件夹"}
+			fix: appmode.Open() + "，在引导页第一步把它移到「应用程序」文件夹"}
 	case bundle == "/Applications/AgentRelay.app" || (home != "" && bundle == filepath.Join(home, "Applications", "AgentRelay.app")):
 		return finding{level: "ok", name: "应用位置", text: bundle}
 	}
 	return finding{level: "warn", name: "应用位置", text: bundle + "，不是推荐的位置",
-		fix: "移到「应用程序」文件夹（/Applications）后，公司的安全软件更容易按固定路径放行；双击应用，在引导页第一步可以一键移过去"}
+		fix: "移到「应用程序」文件夹（/Applications）后，公司的安全软件更容易按固定路径放行；" + appmode.Open() + "，在引导页第一步可以一键移过去"}
 }
 
 func checkPermissions(dir string, running bool) finding {
@@ -176,4 +180,9 @@ func checkPermissions(dir string, running bool) finding {
 		return finding{level: "ok", name: "文件权限", text: "数据目录只有你能访问（后台没有运行，没有检查 socket）"}
 	}
 	return finding{level: "ok", name: "文件权限", text: "数据目录 0700，control.sock、guard.sock 和密钥文件 secrets.json 0600"}
+}
+
+// scriptInstall is the program scripts/install-cli.sh puts in place.
+func scriptInstall(exe string) bool {
+	return strings.HasSuffix(filepath.ToSlash(filepath.Dir(exe)), "/Application Support/AgentRelay/bin")
 }

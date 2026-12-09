@@ -125,7 +125,7 @@ func replyCases() []scheduler.Reply {
 func TestReplyTexts(t *testing.T) {
 	exact := map[string]string{
 		"intake_paused": "已暂停接单，发 /resume 恢复",
-		"line_paused":   "AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay，按页面提示处理。",
+		"line_paused":   "AI 助手的登录过期了，还没恢复，这条也处理不了。回到电脑后双击 AgentRelay.app，按页面提示处理。",
 		"stopped":       "好，#18 已停下。已做的改动留在工作区，没有推送。\n还在做：#16、#17。",
 		"not_found":     "这里没有 #30。发 /status 看看现在在做的事。",
 	}

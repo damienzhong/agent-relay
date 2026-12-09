@@ -1,6 +1,7 @@
 package main
 
 import (
+	"agentrelay/internal/appmode"
 	"context"
 	"database/sql"
 	"errors"
@@ -20,10 +21,10 @@ import (
 // lineFixes say what to do about a paused line, by pause reason (design
 // 「线路暂停」 and 「需要你回到电脑前」).
 var lineFixes = map[string]string{
-	"login_expired":          "双击 AgentRelay.app，在引导页「连接 AI 助手」重新登录，点「我已登录，检查一下」",
+	"login_expired":          appmode.Open() + "，在引导页「连接 AI 助手」重新登录，点「我已登录，检查一下」",
 	"version_unverified":     "装回已验证的版本（kiro-cli 3.8.2、codex-cli 0.174.0），再在引导页重新做一次真实运行验证",
-	"guard_selfcheck_failed": "双击 AgentRelay.app，在引导页重新做一次真实运行验证；应用移动过的话先确认它在「应用程序」里",
-	"config_check_failed":    "双击 AgentRelay.app，在引导页重新做一次真实运行验证",
+	"guard_selfcheck_failed": appmode.Open() + "，在引导页重新做一次真实运行验证；应用移动过的话先确认它在「应用程序」里",
+	"config_check_failed":    appmode.Open() + "，在引导页重新做一次真实运行验证",
 	"dependency_missing":     "程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过；依赖恢复后会自动恢复接单",
 }
 
@@ -55,7 +56,7 @@ func (c *cli) checkSetup(dir string, st *control.Status) []finding {
 	fs = append(fs, checkWorkspaces(ctx, db)...)
 	if st != nil && st.DevChat != "" {
 		fs = append(fs, finding{level: "warn", name: "模拟渠道", text: "已启用（" + st.DevChat + "）：后台以 --dev 运行，真实的 Lark 和钉钉没有连接",
-			fix: "开发和走查结束后停掉这个后台，用 agentrelay start 或双击 AgentRelay.app 启动正式的后台"})
+			fix: "开发和走查结束后停掉这个后台，" + appmode.Start() + " 启动正式的后台"})
 	} else {
 		fs = append(fs, finding{level: "ok", name: "模拟渠道", text: "没有启用"})
 	}
@@ -83,7 +84,7 @@ func (c *cli) checkLines(ctx context.Context, db *sql.DB, st *control.Status) []
 		}
 	}
 	if len(lines) == 0 {
-		return []finding{{level: "warn", name: "线路", text: "还没有配置好的线路", fix: "双击 AgentRelay.app，按引导页配置聊天工具和 AI 助手"}}
+		return []finding{{level: "warn", name: "线路", text: "还没有配置好的线路", fix: appmode.Open() + "，按引导页配置聊天工具和 AI 助手"}}
 	}
 	intake := ""
 	if st != nil {
@@ -104,11 +105,11 @@ func (c *cli) checkLines(ctx context.Context, db *sql.DB, st *control.Status) []
 			f.text += "（" + name(pauseReasons, l.PauseReason) + "）"
 			f.fix = lineFixes[l.PauseReason]
 			if f.fix == "" {
-				f.fix = "双击 AgentRelay.app，按引导页提示处理"
+				f.fix = appmode.Open() + "，按引导页提示处理"
 			}
 		case l.State != "active":
 			f.level = "warn"
-			f.fix = "双击 AgentRelay.app，把这条线路配置完"
+			f.fix = appmode.Open() + "，把这条线路配置完"
 		}
 		if l.Connection != "" {
 			f.text += "，连接 " + l.Connection
@@ -119,7 +120,7 @@ func (c *cli) checkLines(ctx context.Context, db *sql.DB, st *control.Status) []
 			case "secret_missing", "bad_credentials", "refused":
 				f.text += "（" + l.ConnectionCode + "）"
 				if f.fix == "" {
-					f.fix = "双击 AgentRelay.app，在「已配置」里这条线路点「重新配置应用」，重新贴一次应用凭据"
+					f.fix = appmode.Open() + "，在「已配置」里这条线路点「重新配置应用」，重新贴一次应用凭据"
 				}
 			}
 		}
@@ -240,7 +241,7 @@ func checkWorkspaces(ctx context.Context, db *sql.DB) []finding {
 		fs = append(fs, f)
 	}
 	if len(fs) == 0 {
-		fs = append(fs, finding{level: "warn", name: "工作区", text: "还没有添加", fix: "双击 AgentRelay.app，在引导页添加一个文件夹"})
+		fs = append(fs, finding{level: "warn", name: "工作区", text: "还没有添加", fix: appmode.Open() + "，在引导页添加一个文件夹"})
 	}
 	return fs
 }
