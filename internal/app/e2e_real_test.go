@@ -172,7 +172,7 @@ func realFlows(t *testing.T, home, exe, ex, cli string) {
 		})
 		time.Sleep(20 * time.Second) // let the model start the command
 		c := b.cardMsg(n, "task")
-		b.click(c.ID, "停止")
+		b.click(c.ID, "中止")
 		b.taskCard(n, "stopped")
 		// Kiro may raise an approval card before the sleep; its run then ends
 		// paused_for_approval before the stop arrives. Either way the task is not done.

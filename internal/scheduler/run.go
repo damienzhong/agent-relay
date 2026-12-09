@@ -178,8 +178,9 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 			}
 			s.editRound(rs.info.RoundID, func(m *roundMem) {
 				m.steps = append(m.steps, st.Text)
-				if len(m.steps) > 4 {
-					m.steps = append([]string(nil), m.steps[len(m.steps)-4:]...)
+				m.stepsN++
+				if len(m.steps) > shownSteps {
+					m.steps = append([]string(nil), m.steps[len(m.steps)-shownSteps:]...)
 				}
 			})
 			s.runningCard(context.Background(), rs)

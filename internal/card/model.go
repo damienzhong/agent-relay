@@ -76,8 +76,10 @@ type taskView struct {
 	// Refused: the 附件没发出去 card of the round's files is queued.
 	Refused bool     `json:"refused,omitempty"`
 	Steps   []string `json:"steps,omitempty"`
-	Waiting string   `json:"waiting,omitempty"`
-	Stop    bool     `json:"stop,omitempty"`
+	// StepCount is all the steps the round took; Steps are the last few.
+	StepCount int    `json:"step_count,omitempty"`
+	Waiting   string `json:"waiting,omitempty"`
+	Stop      bool   `json:"stop,omitempty"`
 	// The reply: its first page (card markdown), how many pages it has in
 	// all, the cards of the others, and whether it was cut at maxPages.
 	First     string    `json:"first,omitempty"`
@@ -230,7 +232,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	if v.ended() {
 		v.Quote = ""
 	}
-	v.Steps = nil
+	v.Steps, v.StepCount = nil, in.StepCount
 	for _, s := range in.Steps {
 		if s = strings.TrimSpace(screen(s)); s != "" {
 			v.Steps = append(v.Steps, oneLine(s, 120))

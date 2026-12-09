@@ -41,6 +41,10 @@ func elapsed(r task.RoundSummary, now time.Time) time.Duration {
 	return now.Sub(r.StartedAt)
 }
 
+// shownSteps is how many of a running round's latest steps its card lists
+// (R3.6, kiro-bridge).
+const shownSteps = 6
+
 // runningCard shows the run's round as 正在做, with its last steps and the
 // approval waiting for the owner.
 func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
@@ -53,7 +57,7 @@ func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 	}
 	s.notify(ctx, TaskCard{Chat: rs.chat, CardID: card, TaskID: info.Task.ID, Number: info.Task.Number, RoundID: info.RoundID,
 		Executor: info.Task.Executor, Kind: info.Workspace.Kind, State: CardRunning, FollowUp: info.RoundKind == "follow_up",
-		Steps: m.steps, Waiting: m.waiting, Stop: true, Kept: true, Notes: m.notes, Elapsed: spent})
+		Steps: m.steps, StepCount: m.stepsN, Waiting: m.waiting, Stop: true, Kept: true, Notes: m.notes, Elapsed: spent})
 }
 
 // roundEnded shows a round that ended (done, not done, needs owner): in a

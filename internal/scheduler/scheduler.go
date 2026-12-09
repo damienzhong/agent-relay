@@ -351,6 +351,7 @@ type roundMem struct {
 	cardID  int64
 	replyTo string
 	steps   []string
+	stepsN  int // all the steps the round took; steps keeps the last few
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push

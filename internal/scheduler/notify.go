@@ -101,9 +101,10 @@ type TaskCard struct {
 	// owner's stop: the end shows there, the task card points to it.
 	Result int64
 	// Running.
-	Steps   []string // the last 4 steps, oldest first
-	Waiting string   // the approval waiting for the owner ("等你确认"), "" when none
-	Stop    bool     // Lark: show the 停止 button (task_id, stop)
+	Steps     []string // the last shownSteps steps, oldest first
+	StepCount int      // all the steps the round took (R3.6: 共 N 步)
+	Waiting   string   // the approval waiting for the owner ("等你确认"), "" when none
+	Stop      bool     // Lark: show the 停止 button (task_id, stop)
 	// Done.
 	Reply   string       // the full final reply; the renderer pages and screens it
 	Files   []FileChange // the round's file list

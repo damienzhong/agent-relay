@@ -148,7 +148,7 @@ func flows(t *testing.T, b *backend) {
 		n := b.lastTask()
 		c := b.taskCard(n, "running")
 		if b.lark() {
-			b.click(c.ID, "停止")
+			b.click(c.ID, "中止")
 		} else {
 			b.send("停止", sendOpts{quote: c.ID})
 		}

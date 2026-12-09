@@ -62,14 +62,6 @@ func (p pen) quote(v *taskView) string {
 	return strings.Join(ls, "\n")
 }
 
-// where is the card's first line: the work happens in the folder itself.
-func (v *taskView) where() string {
-	if v.Workspace == "" {
-		return "直接在文件夹里做"
-	}
-	return "直接在「" + v.Workspace + "」里做"
-}
-
 func (p pen) context(v *taskView) string {
 	if !v.FollowUp {
 		return ""
@@ -78,6 +70,7 @@ func (p pen) context(v *taskView) string {
 }
 
 func (p pen) queued(v *taskView) im.Card {
+	d := p.d
 	lines := []string{p.context(v)}
 	// A round the restart (or a graceful stop) requeued was running, so it is
 	// first in its task's queue: it waits behind no round.
@@ -85,8 +78,31 @@ func (p pen) queued(v *taskView) im.Card {
 		lines = append(lines, fmt.Sprintf("排在 #%d 正在做的那一轮之后，那一轮做完就开始。", v.Number))
 	}
 	body := p.d.lines(lines...)
-	return im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.quote(v), p.notes(v)),
+	c := im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.quote(v), p.notes(v)),
 		Footer: joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor))}
+	if d.buttons {
+		c.Buttons = []im.Button{stopButton(v.TaskID)}
+	}
+	return c
+}
+
+// stopButton is 中止 on a queued or running card (R2.1): the task's stop.
+func stopButton(taskID int64) im.Button {
+	return im.Button{Text: "中止", Danger: true, Callback: im.Callback{Object: im.CallbackTask, ID: itoa(taskID), Option: im.OptionStop}}
+}
+
+// stepLines is the 「最近步骤」 block of a running card (R3.6, kiro-bridge):
+// the count of all steps, then the last ones as plain list items.
+func (p pen) stepLines(v *taskView) string {
+	head := p.d.bold("最近步骤") + fmt.Sprintf("（共 %d 步）", max(v.StepCount, len(v.Steps)))
+	if len(v.Steps) == 0 {
+		return p.d.lines(head, "（还没有工具调用）")
+	}
+	ls := []string{head}
+	for _, s := range v.Steps {
+		ls = append(ls, "- "+p.d.esc(s))
+	}
+	return p.d.lines(ls...)
 }
 
 func (p pen) running(v *taskView) im.Card {
@@ -95,22 +111,7 @@ func (p pen) running(v *taskView) im.Card {
 	if v.Waiting != "" {
 		title, status = "等你确认", "ask"
 	}
-	done, now := d.color("green", "✓"), d.color("blue", "●")
-	ls := []string{p.context(v)}
-	if !v.FollowUp {
-		ls = append(ls, done+" "+d.esc(v.where()))
-	}
-	steps := v.Steps
-	if len(steps) > 3 {
-		steps = steps[len(steps)-3:]
-	}
-	for i, s := range steps {
-		mark := done
-		if i == len(steps)-1 && v.Waiting == "" {
-			mark = now
-		}
-		ls = append(ls, mark+" "+d.esc(s))
-	}
+	ls := []string{p.context(v), p.stepLines(v)}
 	if v.Waiting != "" {
 		ls = append(ls, d.color("orange", "●")+" "+d.bold("等你确认：")+d.esc(v.Waiting)+"（确认卡片另发了一条）")
 	}
@@ -118,7 +119,7 @@ func (p pen) running(v *taskView) im.Card {
 	hint := ""
 	switch {
 	case d.buttons && v.Stop:
-		c.Buttons = []im.Button{{Text: "停止", Danger: true, Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionStop}}}
+		c.Buttons = []im.Button{stopButton(v.TaskID)}
 	case d.buttons:
 		hint = "发「停止」可停下"
 	default:

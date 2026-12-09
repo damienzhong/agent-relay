@@ -14,7 +14,7 @@ import (
 const (
 	// progressGap is the least time between a send and the progress update
 	// after it.
-	progressGap = time.Second
+	progressGap = 20 * time.Second
 	// larkKeyWindow is how long after the first attempt a Lark send may be
 	// retried with the same uuid: the platform keeps a uuid for an hour.
 	larkKeyWindow = 50 * time.Minute

@@ -54,8 +54,9 @@ func TestTerminalUpdateReplacesQueuedProgress(t *testing.T) {
 	}
 }
 
-// Progress updates are at least a second apart.
-func TestProgressUpdatesAreASecondApart(t *testing.T) {
+// Progress updates are at least 20 seconds apart (kiro-bridge), and the
+// latest step still arrives when the gap is over.
+func TestProgressUpdatesAreTwentySecondsApart(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 5, 1, "kiro")
 	steps := []string{"第一步"}
@@ -65,10 +66,10 @@ func TestProgressUpdatesAreASecondApart(t *testing.T) {
 		f.notify(running(1, taskID, roundID, cardID, steps...))
 		f.advance(300*time.Millisecond, 100*time.Millisecond)
 	}
-	f.advance(2*time.Second, 100*time.Millisecond)
+	f.advance(25*time.Second, 100*time.Millisecond)
 	calls := f.outs[Lark].ok()
 	for i := 1; i < len(calls); i++ {
-		if gap := calls[i].at.Sub(calls[i-1].at); gap < time.Second {
+		if gap := calls[i].at.Sub(calls[i-1].at); gap < progressGap {
 			t.Fatalf("progress updates %d and %d are %s apart", i-1, i, gap)
 		}
 	}
@@ -127,7 +128,7 @@ func TestSystemClockDelivers(t *testing.T) {
 	n.Notify(ctx, running(1, taskID, roundID, cardID, "第一步"))
 	time.Sleep(50 * time.Millisecond)
 	n.Notify(ctx, running(1, taskID, roundID, cardID, "第一步", "第二步"))
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(progressGap + 5*time.Second) // the second progress update waits a progress gap
 	for time.Now().Before(deadline) && len(f.outs[Lark].ok()) < 2 {
 		time.Sleep(20 * time.Millisecond)
 	}

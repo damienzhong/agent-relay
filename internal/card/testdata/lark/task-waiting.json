@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "<font color='green'>✓</font> 直接在「工作资料」里做\n<font color='green'>✓</font> 整理好了 4 张发票\n<font color='orange'>●</font> **等你确认：**上传到网络服务（curl）（确认卡片另发了一条）"
+        "content": "**最近步骤**（共 1 步）\n- 整理好了 4 张发票\n<font color='orange'>●</font> **等你确认：**上传到网络服务（curl）（确认卡片另发了一条）"
       },
       {
         "tag": "column_set",
@@ -33,7 +33,7 @@
                 "tag": "button",
                 "text": {
                   "tag": "plain_text",
-                  "content": "停止"
+                  "content": "中止"
                 },
                 "type": "danger",
                 "size": "small",
