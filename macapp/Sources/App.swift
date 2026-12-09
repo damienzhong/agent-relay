@@ -102,6 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         } else if !job!.running {
             Agent.kickstart(kill: false)
+        } else if let running = try? client.call(["op": "ping"], timeout: 5)["version"] as? String,
+                  let mine = bundledVersion(), running != mine {
+            // The app was replaced while the old background kept running
+            // (dragged over in Finder): stop it the normal way, so running
+            // tasks end cleanly, and start the program now in the bundle.
+            stopBackground()
+            Agent.kickstart(kill: false)
         }
         if waitRunning(30) { return }
         Agent.kickstart(kill: true)
@@ -116,6 +123,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             Thread.sleep(forTimeInterval: 0.25)
         }
         return false
+    }
+
+    /// The version of the agentrelay program in this bundle, as
+    /// `agentrelay version` prints it; nil when it cannot be run.
+    func bundledVersion() -> String? {
+        let out = runAgentrelay(["version"])
+        guard out.status == 0 else { return nil }
+        let words = out.text.split(separator: " ")
+        return words.count == 2 && words[0] == "agentrelay" ? String(words[1]) : nil
+    }
+
+    /// `agentrelay stop`: the background stops taking work, ends running
+    /// tasks and exits 0, which KeepAlive does not restart.
+    func stopBackground() {
+        _ = runAgentrelay(["stop"])
+    }
+
+    func runAgentrelay(_ args: [String]) -> (status: Int32, text: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: Bundle.main.bundlePath + "/Contents/MacOS/agentrelay")
+        p.arguments = args
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return (-1, "") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (p.terminationStatus, text)
     }
 
     func state() throws -> String? {
