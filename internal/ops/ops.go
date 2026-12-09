@@ -166,6 +166,9 @@ func (o *Ops) Beat(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if first { // every start says so (kiro-bridge 已上线)
+		o.send(ctx, scheduler.NoticeStarted, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。")
+	}
 	if !last.Valid {
 		return nil // the first start ever
 	}
@@ -177,7 +180,10 @@ func (o *Ops) Beat(ctx context.Context) error {
 	if first {
 		requeued = o.cfg.Requeued
 	}
-	o.send(ctx, scheduler.NoticeOnline, fmt.Sprintf("恢复在线：中断了 %s，%d 个轮次已自动重新入队", Duration(gap), requeued))
+	from := time.UnixMilli(last.Int64).In(o.loc).Format("01-02 15:04")
+	to := now.In(o.loc).Format("01-02 15:04")
+	o.send(ctx, scheduler.NoticeOnline, fmt.Sprintf("离线了约 **%s**（%s → %s）。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 %d 个轮次。",
+		Duration(gap), from, to, requeued))
 	return nil
 }
 
@@ -433,7 +439,11 @@ func (o *Ops) daily(ctx context.Context, lines []line, problems map[string]strin
 	if err != nil {
 		return err
 	}
-	o.notify(ctx, chat, scheduler.NoticeDaily, text)
+	kind := scheduler.NoticeDaily
+	if len(problems) > 0 {
+		kind = scheduler.NoticeDailyMissing // red while a dependency is missing
+	}
+	o.notify(ctx, chat, kind, text)
 	return nil
 }
 
@@ -453,16 +463,16 @@ func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, proble
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "每日状态（过去 24 小时）\n任务：%d 个\nKiro credits：%s\n", tasks, credit(credits))
+	fmt.Fprintf(&b, "**任务**：%d 个（过去 24 小时）\n**Kiro credits**：%s\n", tasks, credit(credits))
 	if intake == "paused" {
-		b.WriteString("接单：已暂停（发 /resume 恢复）\n")
+		b.WriteString("**接单**：已暂停（发 /resume 恢复）\n")
 	} else {
-		b.WriteString("接单：开着\n")
+		b.WriteString("**接单**：开着\n")
 	}
 	if len(lines) == 0 {
-		b.WriteString("线路：还没有配置好的线路\n")
+		b.WriteString("**线路**：还没有配置好的线路\n")
 	} else {
-		b.WriteString("线路：\n")
+		b.WriteString("**线路**：\n")
 		for _, l := range lines {
 			state := lineStates[l.state]
 			if state == "" {
@@ -475,13 +485,13 @@ func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, proble
 		}
 	}
 	if len(problems) == 0 {
-		b.WriteString("依赖：都在")
+		b.WriteString("**依赖**：都在")
 	} else {
 		var parts []string
 		for _, k := range strings.Split(Key(problems), ",") {
 			parts = append(parts, itemNames[k]+" "+problems[k])
 		}
-		b.WriteString("依赖：" + strings.Join(parts, "；"))
+		b.WriteString("**依赖**：缺 " + strings.Join(parts, "；"))
 	}
 	return b.String(), nil
 }

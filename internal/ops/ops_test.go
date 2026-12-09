@@ -308,14 +308,14 @@ func TestHeartbeatGap(t *testing.T) {
 	}
 	f.clock.Advance(4 * time.Minute)
 	f.beat(o)
-	if texts := f.rec.texts(); len(texts) != 0 {
+	if texts := notOnline(f.rec.texts()); len(texts) != 0 {
 		t.Fatalf("notices after 4 minutes: %q", texts)
 	}
 	f.clock.Advance(6 * time.Minute)
 	f.beat(o)
 	f.clock.Advance(time.Minute)
 	f.beat(o)
-	if texts := f.rec.texts(); len(texts) != 1 || texts[0] != "恢复在线：中断了 6 分钟，0 个轮次已自动重新入队" {
+	if texts := notOnline(f.rec.texts()); len(texts) != 1 || texts[0] != "离线了约 **6 分钟**（12-07 08:57 → 12-07 09:03）。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 0 个轮次。" {
 		t.Fatalf("notices %q", texts)
 	}
 	// Stopped for 2 hours 5 minutes, restarted with 3 rounds requeued.
@@ -324,7 +324,7 @@ func TestHeartbeatGap(t *testing.T) {
 	f.beat(o2)
 	f.clock.Advance(time.Minute)
 	f.beat(o2)
-	if texts := f.rec.texts(); len(texts) != 2 || texts[1] != "恢复在线：中断了 2 小时 5 分钟，3 个轮次已自动重新入队" {
+	if texts := notOnline(f.rec.texts()); len(texts) != 2 || !strings.Contains(texts[1], "**2 小时 5 分钟**") || !strings.Contains(texts[1], "自动重新入队 3 个轮次") {
 		t.Fatalf("notices %q", texts)
 	}
 	if got := f.count(`SELECT heartbeat_at FROM ops_state`); int64(got) != f.clock.Now().UnixMilli() {
@@ -371,7 +371,7 @@ func TestDailyStatusOncePerDay(t *testing.T) {
 	if len(texts) != 1 {
 		t.Fatalf("%d notices: %q", len(texts), texts)
 	}
-	want := "每日状态（过去 24 小时）\n任务：1 个\nKiro credits：1.25\n接单：开着\n线路：\n· 钉钉 → Codex：可以接单\n· Lark → Kiro：可以接单\n依赖：都在"
+	want := "**任务**：1 个（过去 24 小时）\n**Kiro credits**：1.25\n**接单**：开着\n**线路**：\n· 钉钉 → Codex：可以接单\n· Lark → Kiro：可以接单\n**依赖**：都在"
 	if texts[0] != want {
 		t.Fatalf("daily status:\n%s\nwant\n%s", texts[0], want)
 	}
@@ -440,4 +440,15 @@ func (f *fixture) str(query string, args ...any) string {
 		f.t.Fatalf("%s: %v", query, err)
 	}
 	return v.String
+}
+
+// notOnline drops the startup card, which every start sends.
+func notOnline(ts []string) []string {
+	var out []string
+	for _, t := range ts {
+		if !strings.HasPrefix(t, "AgentRelay 已在这台 Mac 上线") {
+			out = append(out, t)
+		}
+	}
+	return out
 }

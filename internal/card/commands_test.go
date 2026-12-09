@@ -25,3 +25,23 @@ func TestCommandCardColorsAndTitles(t *testing.T) {
 		t.Errorf("/use usage card %+v", c)
 	}
 }
+
+// A notice keeps its **bold** labels and escapes the rest; the daily status
+// is red while a dependency is missing (kiro-bridge).
+func TestNoticeBoldAndDailyColor(t *testing.T) {
+	bracket := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		return "[" + s + "]"
+	}
+	if got := noticeBody("**任务**：2 个 *x*\n**依赖**：缺 Lark", bracket); got != "**[任务]**[：2 个 *x*]\n**[依赖]**[：缺 Lark]" {
+		t.Errorf("noticeBody = %q", got)
+	}
+	same := func(s string) string { return s }
+	c, _ := replyCard(scheduler.Reply{Chat: scheduler.Chat{Channel: Lark, ChatID: "chat-a"}, Kind: scheduler.ReplyNotice,
+		Word: scheduler.NoticeDailyMissing, Text: "**依赖**：缺 Lark"}, same)
+	if c.Title != "每日状态" || c.Status != replyError {
+		t.Errorf("daily status with a missing dependency: %q %q", c.Title, c.Status)
+	}
+}

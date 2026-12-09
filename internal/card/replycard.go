@@ -48,10 +48,12 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 // noticeTitles are the titles and colors of the status notices (design
 // 「运行状态通知」), by Reply.Word.
 var noticeTitles = map[string][2]string{
-	scheduler.NoticeOnline:   {"恢复在线", replyWarn},
-	scheduler.NoticeMissing:  {"依赖程序不见了", replyError},
-	scheduler.NoticeRestored: {"依赖已恢复", replyOK},
-	scheduler.NoticeDaily:    {"每日状态", replyInfo},
+	scheduler.NoticeOnline:       {"恢复在线", replyWarn},
+	scheduler.NoticeMissing:      {"依赖程序不见了", replyError},
+	scheduler.NoticeRestored:     {"依赖已恢复", replyOK},
+	scheduler.NoticeDaily:        {"每日状态", replyInfo},
+	scheduler.NoticeDailyMissing: {"每日状态", replyError},
+	scheduler.NoticeStarted:      {"已上线", replyOK},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -107,7 +109,7 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		if !ok {
 			t = [2]string{"AgentRelay", replyInfo}
 		}
-		return textCard(t[0], t[1], replyText(r), e), true
+		return im.Card{Title: t[0], Status: t[1], Body: noticeBody(replyText(r), e)}, true
 	}
 	if t, ok := replyTitles[r.Kind]; ok {
 		return textCard(t[0], t[1], replyText(r), e), true
@@ -118,6 +120,24 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 // textCard is a reply text under a header.
 func textCard(title, status, text string, e func(string) string) im.Card {
 	return im.Card{Title: title, Status: status, Body: escapeLines(text, e)}
+}
+
+// noticeBody escapes a notice's lines but keeps its **bold** labels, which
+// the operations writer puts around the labels and figures (kiro-bridge).
+func noticeBody(text string, e func(string) string) string {
+	ls := strings.Split(strings.TrimSpace(text), "\n")
+	for i, l := range ls {
+		parts := strings.Split(l, "**")
+		for j, part := range parts {
+			if j%2 == 1 {
+				parts[j] = "**" + e(part) + "**"
+			} else {
+				parts[j] = e(part)
+			}
+		}
+		ls[i] = strings.Join(parts, "")
+	}
+	return strings.Join(ls, "\n")
 }
 
 func escapeLines(text string, e func(string) string) string {

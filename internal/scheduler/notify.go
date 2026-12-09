@@ -201,6 +201,11 @@ const (
 	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
 	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
 	NoticeDaily    = "daily"     // the daily status (R10.4)
+	// NoticeDailyMissing is the daily status when a dependency is missing:
+	// red (kiro-bridge).
+	NoticeDailyMissing = "daily_missing"
+	// NoticeStarted is the card of every start (kiro-bridge 已上线).
+	NoticeStarted = "started"
 )
 
 // Reply is a text reply in the chat.
