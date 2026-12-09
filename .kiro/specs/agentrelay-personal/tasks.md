@@ -282,6 +282,13 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 依赖任务 14、21。按 design「macOS 分发及启动」：GUI 进程写 `~/Library/LaunchAgents/com.agentrelay.agent.plist`（绝对路径 `ProgramArguments`，内容不变不重写）并用 `launchctl bootstrap` 加载，不再用 `SMAppService`；已加载但后台不应答时 `kickstart -k`，定义或程序路径和当前应用不一致时先 `bootout` 再加载；`login_item` 的 `status`、`register`、`unregister` 按定义文件和加载状态回答；以前的 `SMAppService` 注册注销一次；「帮我移过去」改写定义文件；`--unregister-login-item` 改为卸下服务、删定义文件并注销旧注册。`scripts/build-app.sh --install` 去掉只为 `SMAppService` 存在的等待和旧副本注销，等到新装的 `agentrelay status` 报告 `/Applications` 的程序和刚构建的版本。`start`、`doctor`、引导页「后台运行」一步、卸载说明和 EDR 放行说明按新做法改。
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；`swiftc -typecheck` 应用源码；真机连续三次 `scripts/build-app.sh --install`（版本各不相同），每次不做任何手动操作：后台在脚本等待内应答，`agentrelay status` 显示 `/Applications` 的程序和新版本，`launchctl print gui/<uid>/com.agentrelay.agent` 为 `state = running` 且路径在 `/Applications`，`agentrelay doctor` 的后台和登录项为 ✓；第一次安装从旧 `SMAppService` 注册迁移过来；`agentrelay stop` 后 `start` 能拉起，出错退出时 `KeepAlive` 拉起，退出 GUI 进程不影响后台。记录到 `verification/task-26-v4.md`。
   - _Requirements: R1.2, R4.2_
+- [ ] 27. Lark 指令回复改成卡片，`/list` 和 `/ws` 带按钮；指令回复只说这条线路
+  - 依赖任务 18、24。起因：主人真机看到 Lark 上 `/status`、`/list` 是纯文本，比旧桥接的卡片难看，`/status` 还列出钉钉 · Codex 线路。按 requirements R5.11、R5.12、R9.1、R9.2 和 design「卡片」的「指令回复」、「按钮回调」，分两步，各自提交：
+    1. `/status` 只列这个私聊所在的线路；暂停原因、`/ws` 没有工作区、帮助里的「AI 助手」「AI」在知道执行器时写执行器名。
+    2. Lark 上的指令回复发成卡片（`im.Card` 加副标题和逐行列表，`internal/card/lark` 画成旧桥接的样式），不记入 `card` 表，带幂等键重试，超过请求体上限退回文本分页；`scheduler.Sessions.List` 改为返回结构化列表；按钮值 `session_id`、`workspace_id` 和对应的路由；「接着做」只认最新 `/list` 里的会话；当前任务就是从同一会话接手的时不再接手。钉钉照旧发文本。
+  - 守护测试：Lark 私聊的 `/status` 回复不出现「钉钉」「Codex」；每种指令回复的 Lark 卡片 JSON 存快照（`internal/card/testdata/lark/replies/`），钉钉文本快照不变（除第 1 步的改动）；按钮值只接受这两种单键形状；旧列表的「接着做」、已移除工作区的「切换」不生效；连点两次「接着做」只建一个任务；他人点击、重复投递不生效（沿用适配器和去重键）。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；真机（Lark 私聊）：`/status`、`/list`、点「接着做」、`/ws`、点「切换」、`/new`、`/help` 各一次截图，记录到 `verification/task-27-v4.md`。
+  - _Requirements: R5.9, R5.11, R5.12, R9.1, R9.2_
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
