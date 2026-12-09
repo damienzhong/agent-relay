@@ -105,7 +105,7 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 		return h.reply(ctx, Reply{Kind: ReplyNotFound, Number: a.Number})
 	case errors.Is(err, task.ErrNothingToStop):
 		busy, _ := h.s.store.BusyTasks(ctx, h.chat.BindingID)
-		return h.reply(ctx, Reply{Kind: ReplyNothingToStop, Number: res.Number, Running: busy})
+		return h.stopReply(ctx, a, Reply{Kind: ReplyNothingToStop, Number: res.Number, Running: busy})
 	case err != nil:
 		return err
 	}
@@ -120,7 +120,18 @@ func (h handler) stop(ctx context.Context, a router.Action) error {
 			running = append(running, n)
 		}
 	}
-	return h.reply(ctx, Reply{Kind: ReplyStopped, Number: res.Number, CancelledQueued: res.CancelledQueued, Running: running})
+	return h.stopReply(ctx, a, Reply{Kind: ReplyStopped, Number: res.Number, CancelledQueued: res.CancelledQueued, Running: running})
+}
+
+// stopReply answers a stop with a reply message, except for a stop button:
+// its card shows the stop, and a reply would arrive as a new message
+// because a card callback has no message to reply under (kiro-bridge only
+// patches the card).
+func (h handler) stopReply(ctx context.Context, a router.Action, r Reply) error {
+	if a.Source == router.SourceButton {
+		return nil
+	}
+	return h.reply(ctx, r)
 }
 
 // stopped carries out a stop or timeout the store applied: running runs

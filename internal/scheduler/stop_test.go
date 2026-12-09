@@ -58,8 +58,12 @@ func TestStopTargets(t *testing.T) {
 	t5 := f.startHeld(chatA, task.Kiro, "五")
 	f.send(f.text(chatA, fmt.Sprintf("停止 #%d", t4.Number)))
 	stopped("停止 #n", t4, []int64{t5.Number})
+	before := len(f.rec.replies())
 	f.send(f.button(chatA, im.Callback{Object: im.CallbackTask, ID: fmt.Sprint(t5.ID), Option: im.OptionStop}))
-	stopped("stop button", t5, nil)
+	f.waitRound(t5.LatestRoundID, task.RoundNotDone+"/"+task.ReasonCancelled)
+	if n := len(f.rec.replies()) - before; n != 0 {
+		t.Errorf("stop button: %d reply(ies), want none: its card shows the stop", n)
+	}
 
 	// The other chat's task: by number, by button and by quoting its card.
 	f.send(f.text(chatA, fmt.Sprintf("停止 #%d", other.Number)))
@@ -185,5 +189,21 @@ func TestStopKeepsChangesAndPushesNothing(t *testing.T) {
 				t.Errorf("reply %+v", rep)
 			}
 		})
+	}
+}
+
+// TestStopButtonAnswersInPlace: a stop button changes its task card and
+// sends no reply. A callback has no message to reply under, so a reply
+// would arrive as a new message; kiro-bridge only patches the card.
+func TestStopButtonAnswersInPlace(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	t1 := f.startHeld(chatA, task.Kiro, "长任务")
+	round := f.lastRound(chatA)
+	before := len(f.rec.replies())
+	f.stopTask(combo{"lark", task.Kiro}, t1)
+	f.waitRound(round, task.RoundNotDone+"/"+task.ReasonCancelled)
+	f.idle()
+	if n := len(f.rec.replies()) - before; n != 0 {
+		t.Errorf("a stop button sent %d reply(ies), want none:\n%s", n, f.rec.dump())
 	}
 }

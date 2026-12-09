@@ -76,9 +76,14 @@ func flowStop(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	f.exec[c.ex].then(hold(nil))
 	r := f.followUp(t2, "跑很久的测试", false)
 	f.started(c.ex)
+	before := len(f.rec.replies())
 	f.stopTask(c, t2)
-	rep := f.lastReply()
-	checkf(t, rep.Kind == ReplyStopped && rep.Number == t2.Number, "stop reply %+v", rep)
+	if c.ch == "lark" { // a stop button changes its card only (no reply message)
+		checkf(t, len(f.rec.replies()) == before, "a stop button sent a reply:\n%s", f.rec.dump())
+	} else {
+		rep := f.lastReply()
+		checkf(t, rep.Kind == ReplyStopped && rep.Number == t2.Number, "stop reply %+v", rep)
+	}
 	f.waitRound(r, task.RoundNotDone+"/"+task.ReasonCancelled)
 	end := f.endCard(r)
 	checkf(t, end.State == CardNotDone && end.Reason == task.ReasonCancelled && end.Kept, "stop card %+v", end)
