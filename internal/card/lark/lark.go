@@ -78,6 +78,7 @@ var templates = map[string]string{
 	"ask":         "orange",
 	"done":        "green",
 	"not_done":    "grey",
+	"stopped":     "grey",
 	"needs_owner": "orange",
 	"decided":     "grey",
 	"page":        "blue",

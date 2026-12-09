@@ -150,7 +150,7 @@ func (b *backend) cardMsg(n int64, kind string) devchat.Message {
 }
 
 // waitCard waits until the newest card of kind of task n has status
-// (im.Card.Status: queued, running, ask, done, not_done, needs_owner, put,
+// (im.Card.Status: queued, running, ask, done, error, stopped, needs_owner, put,
 // conflict) and returns it.
 func (b *backend) waitCard(n int64, kind, status string) devchat.Message {
 	b.t.Helper()

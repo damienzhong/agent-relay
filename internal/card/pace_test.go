@@ -36,7 +36,7 @@ func TestTerminalUpdateReplacesQueuedProgress(t *testing.T) {
 		if len(calls) != 2 || calls[1].op != "update_card" || !calls[1].at.Equal(calls[0].at) {
 			t.Fatalf("%s: the terminal update did not go out at once: %+v", ch, ops(calls))
 		}
-		if calls[1].card.Title != "做完了" {
+		if calls[1].card.Title != "已完成" {
 			t.Fatalf("%s: the update shows %q", ch, calls[1].card.Title)
 		}
 		f.advance(3*time.Second, 100*time.Millisecond)
@@ -256,7 +256,7 @@ func TestLarkTooOldCardSendsText(t *testing.T) {
 		Notes: []string{scheduler.NotePushUnknown}, Elapsed: time.Minute})
 	calls := f.outs[Lark].snapshot()
 	last := calls[len(calls)-1]
-	if last.op != "send_text" || last.replyTo != "om_1" || !strings.Contains(last.text, "#12 做完了") {
+	if last.op != "send_text" || last.replyTo != "om_1" || !strings.Contains(last.text, "#12 已完成") {
 		t.Fatalf("calls %v, last %+v", ops(calls), last)
 	}
 	if r := f.row(cardID); r.state != StateExpired || r.sent != r.desired {
@@ -276,7 +276,7 @@ func TestLarkTooOldCardSendsText(t *testing.T) {
 		Kind: task.KindPlain, State: scheduler.CardNotDone, Reason: task.ReasonCancelled, Kept: true, Elapsed: time.Minute})
 	f2.settle()
 	calls = f2.outs[Lark].snapshot()
-	if last := calls[len(calls)-1]; last.op != "send_text" || !strings.Contains(last.text, "#13 没做完") {
+	if last := calls[len(calls)-1]; last.op != "send_text" || !strings.Contains(last.text, "#13 已中止") {
 		t.Fatalf("calls %v", ops(calls))
 	}
 }

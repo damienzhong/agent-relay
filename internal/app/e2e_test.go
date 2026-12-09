@@ -152,7 +152,7 @@ func flows(t *testing.T, b *backend) {
 		} else {
 			b.send("停止", sendOpts{quote: c.ID})
 		}
-		b.taskCard(n, "not_done")
+		b.taskCard(n, "stopped")
 		if got := b.one(`SELECT reason FROM round r JOIN task t ON t.id=r.task_id WHERE t.number=? ORDER BY r.id DESC LIMIT 1`, n); got != "cancelled" {
 			b.t.Errorf("round reason %q, want cancelled", got)
 		}

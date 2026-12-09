@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "做完了"
+      "content": "已完成"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "做完了"
+      "content": "已完成"
     },
     "template": "green"
   },

@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "正在做｜把这周的会议记录整理成一页周报， 按 *进展*…"
+      "content": "执行中｜把这周的会议记录整理成一页周报， 按 *进展*、"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "正在做｜把这周的会议记录整理成一页周报， 按 *进展*…"
+      "content": "执行中｜把这周的会议记录整理成一页周报， 按 *进展*、"
     },
     "template": "blue"
   },

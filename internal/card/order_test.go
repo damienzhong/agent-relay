@@ -40,8 +40,8 @@ func TestResultMessageAndPagesFollowIt(t *testing.T) {
 	for _, c := range calls {
 		switch {
 		case c.op == "update_card" && c.ref.ID == "om_1":
-			brief = c.card.Body == "结果在下面一条消息。" && len(c.card.Buttons) == 0 && strings.HasPrefix(c.card.Title, "做完了")
-		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了"):
+			brief = c.card.Body == "结果在下面一条消息。" && len(c.card.Buttons) == 0 && strings.HasPrefix(c.card.Title, "已完成")
+		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "已完成"):
 			res = c
 		case strings.Contains(c.card.Title, "续"):
 			if res.ref.ID == "" {
@@ -93,7 +93,7 @@ func TestStoppedRoundEndsInPlace(t *testing.T) {
 			sends++
 		}
 	}
-	if sends != 1 || last.op != "update_card" || !strings.HasPrefix(last.card.Title, "没做完") || len(last.card.Buttons) != 1 ||
+	if sends != 1 || last.op != "update_card" || !strings.HasPrefix(last.card.Title, "已中止") || len(last.card.Buttons) != 1 ||
 		last.card.Buttons[0].Text != "接着这件事" {
 		t.Fatalf("stopped round: %d sends, last %+v", sends, last)
 	}
@@ -121,7 +121,7 @@ func TestRestartResumesUndeliveredCard(t *testing.T) {
 	f.advance(2*time.Second, 250*time.Millisecond)
 	calls := f.outs[Lark].ok()
 	last := calls[len(calls)-1]
-	if last.op != "update_card" || last.ref.ID != "om_1" || last.card.Title != "做完了" {
+	if last.op != "update_card" || last.ref.ID != "om_1" || last.card.Title != "已完成" {
 		t.Fatalf("after the restart: %v", ops(calls))
 	}
 	if n := countOp(calls, "send_card"); n != 1 {
@@ -135,7 +135,7 @@ func TestRestartResumesUndeliveredCard(t *testing.T) {
 	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 22, RoundID: roundID, Executor: task.Kiro,
 		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "好了。", Notes: []string{scheduler.NotePushUnknown}, Elapsed: time.Minute})
 	calls = f.outs[Lark].ok()
-	if last := calls[len(calls)-1]; last.card.Title != "做完了" || !strings.Contains(last.card.Body, "好了。") ||
+	if last := calls[len(calls)-1]; last.card.Title != "已完成" || !strings.Contains(last.card.Body, "好了。") ||
 		!strings.Contains(last.card.Body, "推送结果不明") {
 		t.Fatalf("update after restart: %q\n%s", last.card.Title, last.card.Body)
 	}
@@ -307,7 +307,7 @@ func TestEndedCardsKeepOnlyTheTitle(t *testing.T) {
 	in := running(1, taskID, roundID, cardID, "读了合同")
 	in.Prompt = prompt
 	f.notify(in)
-	if c := f.outs[Lark].ok()[0].card; !strings.HasPrefix(c.Title, "正在做｜请把第三季度") || !strings.Contains(decode(c.Body), "MARKER-AFTER-THE-TITLE") {
+	if c := f.outs[Lark].ok()[0].card; !strings.HasPrefix(c.Title, "执行中｜请把第三季度") || !strings.Contains(decode(c.Body), "MARKER-AFTER-THE-TITLE") {
 		t.Fatalf("running card %+v", c)
 	}
 	result := f.card(1, task.CardReminder, taskID)
@@ -330,7 +330,7 @@ func TestResultGivenUpWritesBackInPlace(t *testing.T) {
 	taskID, roundID, cardID := f.newTask(1, 21, 1, "kiro")
 	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
 	f.outs[Lark].fail = func(c call, attempt int) error {
-		if c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了") {
+		if c.op == "send_card" && strings.HasPrefix(c.card.Title, "已完成") {
 			return errSynthetic("synthetic: 502")
 		}
 		return nil
@@ -366,7 +366,7 @@ func TestRefusedFilesGetARedCard(t *testing.T) {
 		switch {
 		case c.op == "send_card" && c.card.Title == "附件没发出去":
 			refused = c
-		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了"):
+		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "已完成"):
 			res = c
 		}
 	}

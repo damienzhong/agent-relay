@@ -82,11 +82,11 @@ func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 	for _, c := range f.outs[Lark].ok() {
 		name := ""
 		switch {
-		case c.card.Title == "正在做":
+		case c.card.Title == "执行中":
 			name = "running"
 		case strings.HasPrefix(c.card.Title, "等你确认："):
 			name = "approval"
-		case c.card.Title == "做完了":
+		case c.card.Title == "已完成":
 			name = "done"
 		case strings.HasPrefix(c.card.Title, "验通"):
 			name = "verify"

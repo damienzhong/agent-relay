@@ -128,7 +128,7 @@ func numbers(ns []int64) string {
 	return strings.Join(out, "、")
 }
 
-var roundStates = map[string]string{"accepted": "准备开始", "running": "正在做", "waiting_approval": "等你确认", "queued": "排队中"}
+var roundStates = map[string]string{"accepted": "准备开始", "running": "执行中", "waiting_approval": "等你确认", "queued": "排队中"}
 
 var lineStates = map[string]string{"active": "正常", "paused": "暂停", "draft": "还没配置好", "waiting_for_owner": "还没配置好",
 	"verifying": "正在验证"}

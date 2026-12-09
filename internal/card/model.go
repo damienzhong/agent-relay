@@ -225,7 +225,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.TaskID, v.Number, v.RoundID = in.TaskID, in.Number, in.RoundID
 	v.Executor, v.Kind, v.State, v.FollowUp = string(in.Executor), in.Kind, string(in.State), in.FollowUp
 	if p := strings.TrimSpace(screen(in.Prompt)); p != "" && v.Title == "" {
-		v.Title, v.Quote = oneLine(p, titleRunes), cutRunes(p, quoteRunes)
+		v.Title, v.Quote = titleOf(p), cutRunes(p, quoteRunes)
 	}
 	if v.ended() {
 		v.Quote = ""
@@ -293,6 +293,16 @@ const (
 func (v *taskView) ended() bool {
 	return v.State == string(scheduler.CardDone) || v.State == string(scheduler.CardNotDone) ||
 		v.State == string(scheduler.CardNeedsOwner)
+}
+
+// titleOf is the start of the owner's message in a card title (kiro-bridge):
+// line breaks become spaces, nothing else changes, and there is no ellipsis.
+func titleOf(p string) string {
+	r := []rune(strings.NewReplacer("\r\n", " ", "\n", " ").Replace(p))
+	if len(r) > titleRunes {
+		r = r[:titleRunes]
+	}
+	return string(r)
 }
 
 // cutRunes keeps at most n characters of s, lines and all.

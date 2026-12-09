@@ -91,9 +91,9 @@ func (p pen) queued(v *taskView) im.Card {
 
 func (p pen) running(v *taskView) im.Card {
 	d := p.d
-	title, status := "正在做", "running"
+	title, status := "执行中", "running"
 	if v.Waiting != "" {
-		title, status = "等你确认 ↓", "ask"
+		title, status = "等你确认", "ask"
 	}
 	done, now := d.color("green", "✓"), d.color("blue", "●")
 	ls := []string{p.context(v)}
@@ -263,7 +263,7 @@ func (p pen) done(v *taskView) im.Card {
 	if v.Kind == task.KindGit {
 		tail = p.gitBlock(v)
 	}
-	return im.Card{Title: "做完了", Status: "done",
+	return im.Card{Title: "已完成", Status: "done",
 		Body:   blocks(p.replyBlock(v), p.filesBlock(v), p.unsentBlock(v), tail, p.skipped(v), p.notes(v)),
 		Footer: p.footer(v)}
 }
@@ -296,7 +296,11 @@ func (p pen) notDone(v *taskView) im.Card {
 	if v.Kind == task.KindGit {
 		tech = p.gitBlock(v)
 	}
-	return im.Card{Title: "没做完", Status: "not_done",
+	title, status := "出错了", "error"
+	if v.Reason == task.ReasonCancelled {
+		title, status = "已中止", "stopped"
+	}
+	return im.Card{Title: title, Status: status,
 		Body:   blocks(d.lines(ls...), p.replyBlock(v), p.unsentBlock(v), tech, p.skipped(v), p.notes(v)),
 		Footer: p.footer(v)}
 }
