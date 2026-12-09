@@ -61,9 +61,9 @@ func TestLongReplyPagesFitLarkLimits(t *testing.T) {
 			}
 		}
 		text := c.card.Body
-		if i == 0 {
-			text = strings.SplitN(text, "\n\n<font color='grey'>回复较长", 2)[0]
-		} else if want := fmt.Sprintf("#9 续 %d/%d", i+1, len(calls)); c.card.Title != want {
+		if i == 0 { // the task card's first page: the reply, before the files note
+			text = strings.SplitN(text, "\n\n这一轮没有用文件工具改文件", 2)[0]
+		} else if want := fmt.Sprintf("已完成｜续 %d/%d", i+1, len(calls)); c.card.Title != want {
 			t.Fatalf("page title %q, want %q", c.card.Title, want)
 		} else if c.replyTo != "om_1" {
 			t.Fatalf("page %d answers %q, not the task card", i+1, c.replyTo)

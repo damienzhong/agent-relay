@@ -121,10 +121,10 @@ func (p pen) verify(v *verifyView) im.Card {
 	return c
 }
 
-// page draws a continuation page of a long reply: 「#n 续 k/m」.
+// page draws a continuation page of a long reply (kiro-bridge): 「<状态>｜续 k/N」
+// in the state's color, the text, and no footer or button.
 func (p pen) page(v *pageView) im.Card {
-	return im.Card{Title: fmt.Sprintf("#%d 续 %d/%d", v.Number, v.Page, v.Pages), Status: "page", Body: v.Text,
-		Footer: joinDot(fmt.Sprintf("#%d", v.Number), "长按回复可接着改")}
+	return im.Card{Title: fmt.Sprintf("%s｜续 %d/%d", v.Title, v.Page, v.Pages), Status: v.Status, Body: v.Text}
 }
 
 // notice draws a page of an IDE completion push (R9.3).

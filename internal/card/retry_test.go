@@ -124,12 +124,12 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 			last = c
 		}
 	}
-	if !strings.HasPrefix(last.card.Title, "已完成") || last.card.Body != "结果在下面一条消息。" {
+	if !isResultTitle(last.card.Title) || last.card.Body != "结果在下面一条消息。" {
 		t.Fatalf("the task card ends as %q:\n%s", last.card.Title, last.card.Body)
 	}
 	results := 0
 	for _, c := range sent {
-		if c.err == nil && c.op == "send_card" && strings.HasPrefix(c.card.Title, "已完成") && strings.Contains(c.card.Body, "周报改好了。") {
+		if c.err == nil && c.op == "send_card" && isResultTitle(c.card.Title) && strings.Contains(c.card.Body, "周报改好了。") {
 			results++
 		}
 	}

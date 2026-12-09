@@ -172,9 +172,6 @@ func (p pen) replyBlock(v *taskView) string {
 		first = p.d.grey("（没有回复）")
 	}
 	var more string
-	if v.Pages > 1 {
-		more = p.d.grey(fmt.Sprintf("回复较长，后面还有 %d 页，接着发在下面。", v.Pages-1))
-	}
 	if v.Cut > 0 {
 		more = p.d.lines(more, p.d.grey(fmt.Sprintf("回复太长，后面还有 %d 页没有发，回到电脑上看完整的回复。", v.Cut)))
 	}

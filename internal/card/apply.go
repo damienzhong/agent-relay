@@ -230,6 +230,7 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 		pages[i] = n.screen(pages[i])
 	}
 	v.First, v.Pages, v.Cut = pages[0], len(pages), cut
+	state, status := stateOf(in)
 	after, afterRev := s.id, s.desired+1
 	for k := 1; k < len(pages); k++ {
 		id, err := n.store.RegisterCard(ctx, task.CardInput{Kind: task.CardPage, TaskID: in.TaskID, Channel: string(s.channel), ChatID: s.chatID})
@@ -243,11 +244,27 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 			return
 		}
 		ps.env.ReplyCard, ps.env.After, ps.env.AfterRev = s.id, after, afterRev
-		ps.env.Page = &pageView{TaskID: in.TaskID, Number: in.Number, Text: pages[k], Page: k + 1, Pages: len(pages)}
+		ps.env.Page = &pageView{TaskID: in.TaskID, Number: in.Number, Text: pages[k], Page: k + 1, Pages: len(pages),
+			Title: state, Status: status}
 		n.want(ctx, ps, false, false)
 		v.PageCards = append(v.PageCards, id)
 		after, afterRev = id, 1
 	}
+}
+
+// stateOf is the state word and the color of a round's card, for the
+// continuation pages of its reply (R4.3).
+func stateOf(in scheduler.TaskCard) (title, status string) {
+	switch in.State {
+	case scheduler.CardDone:
+		return "已完成", "done"
+	case scheduler.CardNeedsOwner:
+		return "需要你回到电脑前", "needs_owner"
+	}
+	if in.Reason == task.ReasonCancelled {
+		return "已中止", "stopped"
+	}
+	return "出错了", "error"
 }
 
 // taskLimits are the page limits of a task card's reply on its platform:
@@ -258,7 +275,7 @@ func (n *Notifier) taskLimits(s *slot, v *taskView) (first, rest limit) {
 	probe := *v
 	probe.First, probe.Pages, probe.Cut = "x", 99, 0
 	c := p.task(&probe)
-	pc := p.page(&pageView{Number: v.Number, Text: "x", Page: 99, Pages: 99})
+	pc := p.page(&pageView{Number: v.Number, Text: "x", Page: 99, Pages: 99, Title: "已完成", Status: "done"})
 	return n.limitsOf(s, c, pc)
 }
 

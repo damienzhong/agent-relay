@@ -132,6 +132,10 @@ type pageView struct {
 	Text   string `json:"text"` // card markdown
 	Page   int    `json:"page"` // 2…Pages
 	Pages  int    `json:"pages"`
+	// Title is the round's state word and Status its color (R4.3): the
+	// page's title is 「<状态>｜续 k/N」.
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 type pushView struct {
