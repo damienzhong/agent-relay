@@ -177,6 +177,8 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		switch a.Value {
 		case "pick":
 			return s.pickFolder(s.flow().Executor, 0)
+		case "pickpath": // script mode: the folder's full path typed in
+			return s.pathFolder(s.flow().Executor, a.Args["path"], 0)
 		case "add":
 			return s.addPending(ctx, a.Args["name"], a.Args["branch"])
 		case "cancel":
@@ -426,6 +428,8 @@ func (s *Service) workspaceAction(ctx context.Context, args map[string]string) e
 	switch args["op"] {
 	case "pick": // a new workspace of args executor, or (id) one more folder of a Kiro workspace
 		return s.pickFolder(args["executor"], id)
+	case "path": // the same, the folder's full path typed in (script mode, no window)
+		return s.pathFolder(args["executor"], args["path"], id)
 	case "add":
 		return s.addPending(ctx, args["name"], args["branch"])
 	case "cancel":

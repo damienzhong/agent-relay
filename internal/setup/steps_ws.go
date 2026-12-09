@@ -3,11 +3,17 @@ package setup
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 )
 
 func (s *Service) viewPick(ctx context.Context) StepView {
 	v := s.base(stepPick, StageWS)
 	v.Actions = []Action{{ID: "pick", Label: "选择文件夹…", Kind: "pri"}}
+	noWindow := s.headless()
+	if noWindow {
+		v.Actions = []Action{{ID: "pickpath", Label: "用这个文件夹", Kind: "pri"}}
+	}
 	exec := s.flow().Executor
 	var ws []Workspace
 	if exec != "" {
@@ -16,7 +22,7 @@ func (s *Service) viewPick(ctx context.Context) StepView {
 	s.mu.Lock()
 	folder := s.folder
 	s.mu.Unlock()
-	v.Data = map[string]any{"workspaces": ws, "folder": folder, "executor": exec, "name": displayName(exec)}
+	v.Data = map[string]any{"workspaces": ws, "folder": folder, "executor": exec, "name": displayName(exec), "no_window": noWindow}
 	if folder != nil {
 		r := withFixes(folder.Result, "")
 		v.Result = &r
@@ -44,6 +50,28 @@ func (s *Service) pickFolder(exec string, into int64) error {
 			s.logf("pick folder: %v", err)
 			return
 		}
+		s.analyse(ctx, path, exec, into)
+	}) {
+		return ErrWorkspace{"正在选文件夹"}
+	}
+	return nil
+}
+
+// pathFolder is the script-mode 「添加工作区」: the folder's full path typed
+// in the setup page instead of a window (see HeadlessGUI). It is analysed
+// the same way as a picked folder.
+func (s *Service) pathFolder(exec, path string, into int64) error {
+	if !validExecutor(exec) {
+		return ErrWorkspace{"先选好给哪个 AI 助手用"}
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ErrWorkspace{"先写上文件夹的完整路径"}
+	}
+	if !filepath.IsAbs(path) {
+		return ErrWorkspace{"要写完整路径，以 / 开头，例如 /Users/你/项目"}
+	}
+	if !s.goCheck(stepPick, func(ctx context.Context) {
 		s.analyse(ctx, path, exec, into)
 	}) {
 		return ErrWorkspace{"正在选文件夹"}

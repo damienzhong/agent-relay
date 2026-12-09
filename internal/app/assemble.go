@@ -17,6 +17,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/devchat"
 	"agentrelay/internal/kiroauth"
+	"agentrelay/internal/launchd"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/redact"
@@ -254,6 +255,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 
 	var gui setup.GUI = &guiBridge{q: d.GUI}
+	if _, inBundle := AppBundle(d.Executable); !inBundle {
+		// Script mode: no window process will ever answer, so the setup page
+		// takes folders typed in and uses the LaunchAgent the script wrote.
+		gui = scriptGUI()
+	}
 	if sys.Dev != nil {
 		gui = sys.Dev.GUI()
 	}
@@ -359,5 +365,21 @@ func (sys *System) components() Components {
 		Setup:     setupPart{sys},
 		Ops:       sys.Ops,
 		IDENotify: sys.Sessions.IDENotify,
+	}
+}
+
+// scriptGUI is the setup GUI of an install without AgentRelay.app.
+func scriptGUI() setup.GUI {
+	home, _ := os.UserHomeDir()
+	uid := os.Getuid()
+	return setup.HeadlessGUI{
+		PlistWritten: func() bool {
+			_, err := os.Stat(launchd.PlistPath(home))
+			return err == nil
+		},
+		Loaded: func(ctx context.Context) bool {
+			_, ok, err := launchd.Lookup(ctx, launchd.Exec, uid)
+			return err == nil && ok
+		},
 	}
 }

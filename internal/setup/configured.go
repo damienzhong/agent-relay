@@ -14,10 +14,12 @@ type Configured struct {
 	Workspaces []Workspace `json:"workspaces"`
 	Folder     *FolderInfo `json:"folder,omitempty"` // a picked folder waiting for 「添加」
 	Picking    bool        `json:"picking"`
-	Intake     string      `json:"intake"` // open or paused
-	Kiro       *ModelView  `json:"kiro,omitempty"`
-	NotifyChat int64       `json:"notify_chat"`
-	Features   Features    `json:"features"`
+	// NoWindow: no AgentRelay.app, so folders are typed in (script mode).
+	NoWindow   bool       `json:"no_window,omitempty"`
+	Intake     string     `json:"intake"` // open or paused
+	Kiro       *ModelView `json:"kiro,omitempty"`
+	NotifyChat int64      `json:"notify_chat"`
+	Features   Features   `json:"features"`
 	// Hooks are the IDE completion push's hook files, one per folder of a
 	// Kiro workspace: listed before 开启, and while it is on for folders
 	// still to write.
@@ -199,6 +201,7 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 		c.Folder = &f
 	}
 	s.mu.Unlock()
+	c.NoWindow = s.headless()
 	c.Picking = s.isRunning(stepPick)
 	c.Busy = c.Busy || c.Picking
 	st := s.Settings()

@@ -190,7 +190,9 @@ AgentRelay 脚本模式（不用 AgentRelay.app）
 3. 不用管理员密码；程序装在 ~/Library/Application Support/AgentRelay/bin。
 4. 诊断：~/Library/Application Support/AgentRelay/bin/agentrelay doctor
 
-app 的登录项、通知这些功能没有；后台、引导页和 agentrelay 命令都照常。
+没有 app 的窗口，所以添加工作区时在引导页里直接输入文件夹的完整路径（例如 /Users/你/项目）。
+通知由 macOS 通知中心发出；如果没有弹出来，结果和提醒仍然会发到 Lark。
+后台、引导页和 agentrelay 命令都照常。
 NOTE
 ditto -c -k --norsrc --keepParent "$cli_stage" "$cli_zip"
 cli_verify=$work/cli-verify

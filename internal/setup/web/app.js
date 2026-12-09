@@ -151,6 +151,7 @@
   function argsFor(s, value) {
     const val = (sel) => { const el = $(sel); return el ? el.value : ""; };
     if (s && s.key === "ws-pick" && value === "add") return { name: val("#f-name"), branch: val("#f-branch") };
+    if (s && s.key === "ws-pick" && value === "pickpath") return { path: val("#f-path") };
     return undefined;
   }
 

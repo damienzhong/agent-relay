@@ -85,7 +85,9 @@
   function folder(s) {
     const d = s.data || {};
     let h = "";
-    if (!d.folder) {
+    if (!d.folder && d.no_window) {
+      h += `<div class="fld"><label>文件夹的完整路径</label><input id="f-path" placeholder="例如 /Users/你/项目" size="40"></div>`;
+    } else if (!d.folder) {
       h += SYS("文件夹在「桌面」「文稿」「下载」里时，macOS 会问一次。请点<b>「允许」</b>。点了「不允许」，AI 就看不到这个文件夹。", MAC("📁", "“AgentRelay”想访问“文稿”文件夹中的文件。", "", ["不允许", "允许"], "允许"));
     } else {
       h += folderCard(d.folder, "wizard");

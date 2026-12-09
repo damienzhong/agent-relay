@@ -54,12 +54,12 @@
   function workspaces(c, ex, name) {
     const list = (c.workspaces || []).filter((w) => w.executor === ex);
     const kiro = ex === "kiro";
-    let h = `<div class="card"><div class="ct"><span>${esc(name)} 的工作区</span>${btn(c.picking ? "正在打开…" : "添加工作区…", { action: "workspace", args: { op: "pick", executor: ex } })}</div>`;
+    let h = `<div class="card"><div class="ct"><span>${esc(name)} 的工作区</span>${c.no_window ? `<input id="wsp-${ex}" placeholder="文件夹的完整路径，例如 /Users/你/项目" size="32">${btn("添加工作区", { action: "workspace", args: { op: "path", executor: ex } }, "", "path=#wsp-" + ex)}` : btn(c.picking ? "正在打开…" : "添加工作区…", { action: "workspace", args: { op: "pick", executor: ex } })}</div>`;
     h += `<div class="small muted">${kiro ? "一个工作区可以有几个文件夹，和 Kiro IDE 里一个窗口打开几个文件夹一样：AI 在第一个文件夹里开工，其他文件夹也能直接改。" : "Codex 的一个工作区就是一个文件夹。"}${list.length ? "" : `还没有工作区，用 ${esc(name)} 的线路不接单。`}</div>`;
     h += list.map((w) => {
       const many = kiro && w.folders.length > 1;
       return `<div class="card"><div class="ws"><div class="grow"><b>${esc(w.name)}</b></div><input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
-${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>${w.folders.map((f) => folderRow(w, f, many)).join("")}${kiro ? `<div class="row">${btn("添加文件夹…", { action: "workspace", args: { op: "pick", executor: ex, id: String(w.id) } }, "link")}</div>` : ""}${pending(c, ex, w.id)}</div>`;
+${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>${w.folders.map((f) => folderRow(w, f, many)).join("")}${kiro ? `<div class="row">${c.no_window ? `<input id="wsf-${w.id}" placeholder="文件夹的完整路径" size="32">${btn("添加文件夹", { action: "workspace", args: { op: "path", executor: ex, id: String(w.id) } }, "link", "path=#wsf-" + w.id)}` : btn("添加文件夹…", { action: "workspace", args: { op: "pick", executor: ex, id: String(w.id) } }, "link")}</div>` : ""}${pending(c, ex, w.id)}</div>`;
     }).join("");
     h += pending(c, ex, 0);
     return h + `<div class="small muted">移除只是不再接这个工作区的任务，文件夹里的文件不动；它的任务不能再接着做。</div></div>`;
