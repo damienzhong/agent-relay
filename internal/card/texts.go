@@ -323,6 +323,12 @@ func replyText(r scheduler.Reply) string {
 			ls = append(ls, "· "+f.Name+"（"+attachments.ReasonText(f.Reason)+"）")
 		}
 		return strings.Join(ls, "\n")
+	case scheduler.ReplyFilesNotSent:
+		ls := make([]string, 0, len(r.Files))
+		for _, f := range r.Files {
+			ls = append(ls, "- "+f.Name+"："+attachments.ReasonText(f.Reason))
+		}
+		return strings.Join(ls, "\n")
 	case scheduler.ReplyWorkspaceMoved:
 		if r.Workspace == nil {
 			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后双击 AgentRelay，在引导页添加一个。"

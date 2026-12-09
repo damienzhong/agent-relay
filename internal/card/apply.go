@@ -99,7 +99,28 @@ func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
 	} else if paged && !v.Paged {
 		n.pageReply(ctx, s, v, in)
 	}
+	if len(in.NotSent) > 0 && !v.Refused {
+		v.Refused = true
+		n.refusedCard(in, n.known(ctx, v.ResultCard))
+	}
 	n.want(ctx, s, in.State == scheduler.CardQueued || in.State == scheduler.CardRunning, false)
+}
+
+// refusedCard queues the 附件没发出去 card (R4.6) once the result message
+// is delivered, so it follows the result. Without a result message, or when
+// the result is given up, it replies under the owner's message.
+func (n *Notifier) refusedCard(in scheduler.TaskCard, rs *slot) {
+	r := scheduler.Reply{Chat: in.Chat, Kind: scheduler.ReplyFilesNotSent, Files: in.NotSent, ReplyTo: in.ReplyTo}
+	if rs == nil {
+		n.applyReply(r)
+		return
+	}
+	n.onResult(rs, func(ok bool, platform string) {
+		if ok {
+			r.ReplyTo = platform
+		}
+		n.push(item{fn: func(context.Context) { n.applyReply(r) }})
+	})
 }
 
 // applyResult shows the end of a round in its result message (design

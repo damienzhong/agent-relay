@@ -178,6 +178,7 @@ const (
 	ReplySessions          ReplyKind = "sessions"           // Sessions (/list) or Text (/use and IDE replies), rendered by Sessions (task 18)
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
 	ReplyFilesNotReceived  ReplyKind = "files_not_received" // Number, Files: the owner's files not received and why (attachments.ReasonText)
+	ReplyFilesNotSent      ReplyKind = "files_not_sent"     // Files: the round's files not sent and why (attachments.ReasonText), a red card under the result
 	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
 	ReplyContinue          ReplyKind = "continue"           // Number: 接着这件事 made #n the current task
 	// ReplyNotice is a message of internal/ops in the notification chat

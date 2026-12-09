@@ -1,6 +1,7 @@
 package card
 
 import (
+	"agentrelay/internal/attachments"
 	"context"
 	"strings"
 	"sync"
@@ -346,5 +347,37 @@ func TestResultGivenUpWritesBackInPlace(t *testing.T) {
 	}
 	if !strings.Contains(decode(last.card.Body), "最后的回复正文") || strings.Contains(last.card.Body, "结果在下面一条消息") {
 		t.Fatalf("task card after the result gave up: %+v", last.card)
+	}
+}
+
+// Files the round could not send are listed on a red card under the result
+// message (kiro-bridge「附件没发出去」); nothing shows them otherwise.
+func TestRefusedFilesGetARedCard(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 23, 1, "kiro")
+	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
+	result := f.card(1, task.CardReminder, taskID)
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 23, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "做完了", Elapsed: time.Minute, Result: result,
+		NotSent: []attachments.Refusal{{Name: "big.bin", Kind: "file", Reason: attachments.ReasonTooLarge}}})
+	f.advance(20*time.Second, 250*time.Millisecond)
+	var refused, res call
+	for _, c := range f.outs[Lark].ok() {
+		switch {
+		case c.op == "send_card" && c.card.Title == "附件没发出去":
+			refused = c
+		case c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了"):
+			res = c
+		}
+	}
+	if refused.ref.ID == "" {
+		t.Fatalf("no 附件没发出去 card: %+v", f.outs[Lark].ok())
+	}
+	if refused.replyTo != res.ref.ID || refused.card.Status != replyError {
+		t.Errorf("refused card replies to %q (result %q), status %q", refused.replyTo, res.ref.ID, refused.card.Status)
+	}
+	body := decode(refused.card.Body)
+	if !strings.Contains(body, "big.bin") || !strings.Contains(body, attachments.ReasonText(attachments.ReasonTooLarge)) {
+		t.Errorf("refused card body %q", body)
 	}
 }

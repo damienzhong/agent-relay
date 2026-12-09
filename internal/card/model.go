@@ -72,10 +72,12 @@ type taskView struct {
 	ResultCard int64 `json:"result_card,omitempty"`
 	// ResultLost: the result message was given up and its reply is in this
 	// card, so a later update must not point to a result message again.
-	ResultLost bool     `json:"result_lost,omitempty"`
-	Steps      []string `json:"steps,omitempty"`
-	Waiting    string   `json:"waiting,omitempty"`
-	Stop       bool     `json:"stop,omitempty"`
+	ResultLost bool `json:"result_lost,omitempty"`
+	// Refused: the 附件没发出去 card of the round's files is queued.
+	Refused bool     `json:"refused,omitempty"`
+	Steps   []string `json:"steps,omitempty"`
+	Waiting string   `json:"waiting,omitempty"`
+	Stop    bool     `json:"stop,omitempty"`
 	// The reply: its first page (card markdown), how many pages it has in
 	// all, the cards of the others, and whether it was cut at maxPages.
 	First     string    `json:"first,omitempty"`

@@ -39,6 +39,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyAlreadyDecided:    {"已经处理过了", replyQuiet},
 	scheduler.ReplyUnavailable:       {"还不能用", replyQuiet},
 	scheduler.ReplyFilesNotReceived:  {"有文件没收到", replyWarn},
+	scheduler.ReplyFilesNotSent:      {"附件没发出去", replyError},
 	scheduler.ReplyWorkspaceMoved:    {"换了文件夹", replyWarn},
 	scheduler.ReplyContinue:          {"接着这件事", replyOK},
 }
