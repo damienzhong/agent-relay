@@ -57,7 +57,7 @@ func larkValues(t *testing.T, c im.Card) []map[string]string {
 
 // Guard test (design「按钮回调」): every Lark button carries only the
 // object ID and the option: approval_id and decision; task_id and stop;
-// verify_id. A done card has 接着这件事: task_id and action continue.
+// verify_id. A done card has 在这个会话里继续: task_id and action continue.
 func TestButtonValuesCarryOnlyDesignFields(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 12, 1, "kiro")

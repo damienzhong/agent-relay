@@ -17,51 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**你让我停下了。**\n已做的改动留在工作区（分支 contract-check），没有推送，记录到 1 个文件。\n长按这张卡片回复，可以接着做。"
-      },
-      {
-        "tag": "column_set",
-        "flex_mode": "none",
-        "horizontal_spacing": "8px",
-        "columns": [
-          {
-            "tag": "column",
-            "width": "auto",
-            "vertical_align": "center",
-            "elements": [
-              {
-                "tag": "button",
-                "text": {
-                  "tag": "plain_text",
-                  "content": "接着这件事"
-                },
-                "type": "primary_filled",
-                "size": "small",
-                "behaviors": [
-                  {
-                    "type": "callback",
-                    "value": {
-                      "action": "continue",
-                      "task_id": "1"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "tag": "column",
-            "width": "weighted",
-            "weight": 1,
-            "vertical_align": "center",
-            "elements": [
-              {
-                "tag": "markdown",
-                "content": " "
-              }
-            ]
-          }
-        ]
+        "content": "已中止。\n已做的改动留在工作区（分支 contract-check），没有推送，记录到 1 个文件。\n长按这张卡片回复，可以接着做。"
       },
       {
         "tag": "hr"

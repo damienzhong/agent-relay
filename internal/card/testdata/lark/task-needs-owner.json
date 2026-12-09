@@ -33,7 +33,7 @@
                 "tag": "button",
                 "text": {
                   "tag": "plain_text",
-                  "content": "接着这件事"
+                  "content": "在这个会话里继续"
                 },
                 "type": "primary_filled",
                 "size": "small",

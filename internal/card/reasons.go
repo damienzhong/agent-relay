@@ -39,9 +39,9 @@ func errorText(code string) string {
 func notDoneReason(reason, code string) string {
 	switch reason {
 	case task.ReasonCancelled:
-		return "你让我停下了。"
+		return "已中止。"
 	case task.ReasonTimedOut:
-		return "超时停下了：30 分钟没有进展，或者一共做了超过 6 小时。"
+		return "30 分钟没有任何输出，或者超过 6 小时，已结束。"
 	case task.ReasonInterrupted:
 		return "后台重启了两次，这一轮没能做完。"
 	case task.ReasonInvalidConfig:

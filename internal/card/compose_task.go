@@ -41,12 +41,24 @@ func (p pen) task(v *taskView) im.Card {
 	switch {
 	case !v.ended():
 	case v.ResultCard != 0:
-		c.Body, c.Buttons = "结果在下面一条消息。", nil
-	case p.d.ch == Lark:
-		c.Buttons = []im.Button{{Text: "接着这件事", Primary: true,
+		c.Body, c.Buttons = pointer(v), nil
+	case p.d.ch == Lark && (v.State == "done" || v.State == "needs_owner"):
+		// 在这个会话里继续 is for a round with a session to go on (kiro-bridge);
+		// an error or a stop has no button.
+		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionContinue}}}
 	}
 	return c
+}
+
+// pointer is the collapsed task card of a round whose result message is
+// elsewhere (kiro-bridge): the step count when there were steps.
+func pointer(v *taskView) string {
+	n := max(v.StepCount, len(v.Steps))
+	if n == 0 {
+		return "结果在下面一条消息。"
+	}
+	return fmt.Sprintf("结果在下面一条消息（%d 步）。", n)
 }
 
 // quote is the owner's message as a Lark quote under a queued or running
@@ -157,7 +169,7 @@ func (p pen) replyBlock(v *taskView) string {
 	}
 	first := v.First
 	if strings.TrimSpace(first) == "" && v.State == "done" && v.Pages <= 1 {
-		first = p.d.grey("（AI 没有写说明）")
+		first = p.d.grey("（没有回复）")
 	}
 	var more string
 	if v.Pages > 1 {
@@ -292,25 +304,32 @@ func (p pen) kept(v *taskView) string {
 
 func (p pen) notDone(v *taskView) im.Card {
 	d := p.d
-	ls := []string{d.bold(d.esc(notDoneReason(v.Reason, v.ErrorCode)))}
+	var head string
 	switch {
 	case v.ElapsedMs == 0 && v.Total == 0 && v.Reason == task.ReasonCancelled:
-		ls = append(ls, "这一条还没开始做就取消了。")
+		head = "已中止，没有执行。"
+	case v.Reason == task.ReasonCancelled:
+		head = d.lines("已中止。", p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	case v.Reason == task.ReasonInvalidConfig:
-		ls = append(ls, "可以长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
+		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), "可以长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
 	default:
-		ls = append(ls, p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
+		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	}
 	tech := ""
 	if v.Kind == task.KindGit {
 		tech = p.gitBlock(v)
+	}
+	// The partial reply comes after a rule (kiro-bridge's 出错了 layout).
+	part := p.replyBlock(v)
+	if part != "" {
+		head = blocks(head, "---", part)
 	}
 	title, status := "出错了", "error"
 	if v.Reason == task.ReasonCancelled {
 		title, status = "已中止", "stopped"
 	}
 	return im.Card{Title: title, Status: status,
-		Body:   blocks(d.lines(ls...), p.replyBlock(v), p.unsentBlock(v), tech, p.skipped(v), p.notes(v)),
+		Body:   blocks(head, p.unsentBlock(v), tech, p.skipped(v), p.notes(v)),
 		Footer: p.footer(v)}
 }
 

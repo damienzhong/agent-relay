@@ -77,7 +77,7 @@ func TestResultMessageAndPagesFollowIt(t *testing.T) {
 }
 
 // A round the owner stopped has no result message: its task card shows
-// the end in place, with 接着这件事 on Lark.
+// the end in place, with no button.
 func TestStoppedRoundEndsInPlace(t *testing.T) {
 	f := newFixture(t)
 	taskID, roundID, cardID := f.newTask(1, 22, 1, "kiro")
@@ -93,8 +93,7 @@ func TestStoppedRoundEndsInPlace(t *testing.T) {
 			sends++
 		}
 	}
-	if sends != 1 || last.op != "update_card" || !strings.HasPrefix(last.card.Title, "已中止") || len(last.card.Buttons) != 1 ||
-		last.card.Buttons[0].Text != "接着这件事" {
+	if sends != 1 || last.op != "update_card" || !strings.HasPrefix(last.card.Title, "已中止") || len(last.card.Buttons) != 0 {
 		t.Fatalf("stopped round: %d sends, last %+v", sends, last)
 	}
 }
