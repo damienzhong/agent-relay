@@ -1,0 +1,102 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "没找到这个文件夹"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "没找到这个文件夹"
+    },
+    "template": "red"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "没找到叫「资料」的文件夹，或者有重名。点下面的「切换」，或者发 /ws 编号。"
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**1. 工作资料**　<font color='green'>当前</font>"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>普通文件夹</font>",
+                "text_size": "notation"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": "**2. repo**"
+              },
+              {
+                "tag": "markdown",
+                "content": "<font color='grey'>git 仓库</font>",
+                "text_size": "notation"
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "切换"
+                },
+                "type": "primary_text",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "workspace_id": "2"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -58,7 +58,15 @@ const (
 	KeyTask     = "task_id"
 	KeyAction   = "action" // stop
 	KeyVerify   = "verify_id"
+	// Lark's command reply cards (task 27): a /list item's 接着做 and a
+	// /ws item's 切换.
+	KeySession   = "session_id"
+	KeyWorkspace = "workspace_id"
 )
+
+// MaxSessionID bounds a session_id value; Kiro session and Codex thread
+// IDs are far shorter.
+const MaxSessionID = 128
 
 // templates maps im.Card.Status to the header's color template.
 var templates = map[string]string{
@@ -73,6 +81,12 @@ var templates = map[string]string{
 	"notice":      "blue",
 	"verify":      "blue",
 	"verified":    "green",
+	// command replies (task 27)
+	"info":  "blue",
+	"ok":    "green",
+	"warn":  "orange",
+	"error": "red",
+	"quiet": "grey",
 }
 
 type cardJSON struct {
@@ -92,8 +106,9 @@ type summary struct {
 }
 
 type header struct {
-	Title    plainText `json:"title"`
-	Template string    `json:"template"`
+	Title    plainText  `json:"title"`
+	Subtitle *plainText `json:"subtitle,omitempty"`
+	Template string     `json:"template"`
 }
 
 type plainText struct {
@@ -134,14 +149,38 @@ type button struct {
 	Behaviors []behavior `json:"behaviors"`
 }
 
+// listColumn is a column of a card row: the text on the left (weighted),
+// the button on the right (auto).
+type listColumn struct {
+	Tag           string `json:"tag"`
+	Width         string `json:"width"`
+	Weight        int    `json:"weight,omitempty"`
+	VerticalAlign string `json:"vertical_align"`
+	Elements      []any  `json:"elements"`
+}
+
+type rowButton struct {
+	Tag       string     `json:"tag"`
+	Text      plainText  `json:"text"`
+	Type      string     `json:"type"`
+	Size      string     `json:"size"`
+	Disabled  bool       `json:"disabled,omitempty"`
+	Behaviors []behavior `json:"behaviors"`
+}
+
+type rule struct {
+	Tag string `json:"tag"`
+}
+
 type behavior struct {
 	Type  string            `json:"type"`
 	Value map[string]string `json:"value"`
 }
 
-// layout builds the card: header (title, color by Status), the body as
-// one markdown component, the buttons side by side, and the footer as small
-// grey text.
+// layout builds the card: header (title, subtitle, color by Status), the
+// body as one markdown component, the rows (text, grey note, a small
+// button on the right; a line between rows and after the body), the buttons
+// side by side, and the footer as small grey text.
 func layout(c im.Card) (cardJSON, error) {
 	t, ok := templates[c.Status]
 	if !ok {
@@ -152,9 +191,22 @@ func layout(c im.Card) (cardJSON, error) {
 	if c.Title != "" {
 		out.Config.Summary = &summary{Content: c.Title}
 	}
+	if c.Subtitle != "" {
+		out.Header.Subtitle = &plainText{Tag: "plain_text", Content: c.Subtitle}
+	}
 	els := []any{}
 	if c.Body != "" {
 		els = append(els, markdown{Tag: "markdown", Content: c.Body})
+	}
+	for i, r := range c.Rows {
+		if i > 0 || c.Body != "" {
+			els = append(els, rule{Tag: "hr"})
+		}
+		row, err := listRow(r)
+		if err != nil {
+			return out, err
+		}
+		els = append(els, row)
 	}
 	if len(c.Buttons) > 0 {
 		set := columnSet{Tag: "column_set", FlexMode: "none", HorizontalSpacing: "8px"}
@@ -179,6 +231,39 @@ func layout(c im.Card) (cardJSON, error) {
 	}
 	out.Body.Elements = els
 	return out, nil
+}
+
+// listRow is one row of a card's list as a column set.
+func listRow(r im.CardRow) (rowSet, error) {
+	left := []any{markdown{Tag: "markdown", Content: r.Text}}
+	if r.Note != "" {
+		left = append(left, markdown{Tag: "markdown", Content: Font("grey", r.Note), TextSize: "notation"})
+	}
+	set := rowSet{Tag: "column_set", FlexMode: "none", HorizontalSpacing: "8px",
+		Columns: []listColumn{{Tag: "column", Width: "weighted", Weight: 1, VerticalAlign: "center", Elements: left}}}
+	if b := r.Button; b != nil {
+		v, err := Value(b.Callback)
+		if err != nil {
+			return set, err
+		}
+		kind := "primary_text"
+		if b.Disabled {
+			kind = "default"
+		}
+		set.Columns = append(set.Columns, listColumn{Tag: "column", Width: "auto", VerticalAlign: "center", Elements: []any{rowButton{
+			Tag: "button", Text: plainText{Tag: "plain_text", Content: b.Text}, Type: kind, Size: "small",
+			Disabled: b.Disabled, Behaviors: []behavior{{Type: "callback", Value: v}},
+		}}})
+	}
+	return set, nil
+}
+
+// rowSet is the column set of a card row.
+type rowSet struct {
+	Tag               string       `json:"tag"`
+	FlexMode          string       `json:"flex_mode"`
+	HorizontalSpacing string       `json:"horizontal_spacing"`
+	Columns           []listColumn `json:"columns"`
 }
 
 // Card returns the card JSON 2.0 of c: the content of an interactive
@@ -321,6 +406,14 @@ func Value(cb im.Callback) (map[string]string, error) {
 		}
 	case im.CallbackVerify:
 		return map[string]string{KeyVerify: cb.ID}, nil
+	case im.CallbackSession:
+		if cb.Option == "" && len(cb.ID) <= MaxSessionID {
+			return map[string]string{KeySession: cb.ID}, nil
+		}
+	case im.CallbackWorkspace:
+		if n, err := strconv.ParseInt(cb.ID, 10, 64); cb.Option == "" && err == nil && n > 0 && strconv.FormatInt(n, 10) == cb.ID {
+			return map[string]string{KeyWorkspace: cb.ID}, nil
+		}
 	}
 	return nil, bad
 }
@@ -369,6 +462,10 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 		cb = im.Callback{Object: im.CallbackTask, ID: s[KeyTask], Option: im.OptionStop}
 	case has(KeyVerify):
 		cb = im.Callback{Object: im.CallbackVerify, ID: s[KeyVerify]}
+	case has(KeySession):
+		cb = im.Callback{Object: im.CallbackSession, ID: s[KeySession]}
+	case has(KeyWorkspace):
+		cb = im.Callback{Object: im.CallbackWorkspace, ID: s[KeyWorkspace]}
 	default:
 		return im.Callback{}, ErrValue
 	}

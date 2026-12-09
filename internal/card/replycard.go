@@ -1,0 +1,219 @@
+package card
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"agentrelay/internal/card/lark"
+	"agentrelay/internal/im"
+	"agentrelay/internal/scheduler"
+	"agentrelay/internal/task"
+)
+
+// Status hints of command reply cards (lark.templates): the header's
+// color by the outcome, as the old bridge colored them.
+const (
+	replyInfo  = "info"  // blue: an answer
+	replyOK    = "ok"    // green: done as asked
+	replyWarn  = "warn"  // orange: something to sort out
+	replyError = "error" // red: refused, nothing found
+	replyQuiet = "quiet" // grey: nothing happened
+)
+
+// replyTitles are the card titles and colors of the replies drawn as the
+// text of replyText under a header.
+var replyTitles = map[scheduler.ReplyKind][2]string{
+	scheduler.ReplyUsage:             {"用法", replyWarn},
+	scheduler.ReplyNewNext:           {"新的事", replyInfo},
+	scheduler.ReplyWorkspaceSwitched: {"已换文件夹", replyOK},
+	scheduler.ReplyIntakePaused:      {"已暂停接单", replyWarn},
+	scheduler.ReplyLinePaused:        {"线路暂停了", replyWarn},
+	scheduler.ReplyKindUnverified:    {"还没试跑验证", replyWarn},
+	scheduler.ReplyWorkspaceRemoved:  {"文件夹已移除", replyError},
+	scheduler.ReplyNoWorkspace:       {"还没有文件夹", replyWarn},
+	scheduler.ReplyNotFound:          {"没找到", replyError},
+	scheduler.ReplyStopped:           {"已停下", replyQuiet},
+	scheduler.ReplyNothingToStop:     {"没有在做的事", replyQuiet},
+	scheduler.ReplyNoApproval:        {"没有要确认的事", replyQuiet},
+	scheduler.ReplyAlreadyDecided:    {"已经处理过了", replyQuiet},
+	scheduler.ReplyUnavailable:       {"还不能用", replyQuiet},
+}
+
+// replyCard is the Lark card of a command reply (design「卡片」指令回复),
+// in the old bridge's layout: a colored header, one item per line with
+// bold labels, notes in small grey and hints in the footer; /list and /ws
+// items one row each with a button. screen screens a plain text for
+// credentials; the card's text is screened before it is escaped. ok is
+// false for a reply that is not drawn as a card.
+func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
+	e := func(s string) string { return lark.Escape(screen(s)) }
+	switch r.Kind {
+	case scheduler.ReplyStatus:
+		if r.Status == nil {
+			break
+		}
+		return statusCard(r.Status, r.Chat.Channel, e), true
+	case scheduler.ReplySessions:
+		if r.Sessions != nil && len(r.Sessions.Items) > 0 {
+			return sessionsCard(r.Sessions, e, screen), true
+		}
+		title := "接手会话"
+		if r.Sessions != nil {
+			title = "最近的会话"
+			if r.Sessions.Executor != "" {
+				title = "最近的 " + r.Sessions.Executor + " 会话"
+			}
+		}
+		return textCard(title, replyInfo, replyText(r), e), true
+	case scheduler.ReplyWorkspaces:
+		if len(r.Workspaces) == 0 {
+			return textCard("文件夹", replyWarn, replyText(r), e), true
+		}
+		return im.Card{Title: "文件夹", Status: replyInfo, Rows: workspaceRows(r.Workspaces, r.Current, e),
+			Footer: "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事"}, true
+	case scheduler.ReplyWorkspaceUnknown:
+		head := "没找到叫「" + e(r.Text) + "」的文件夹，或者有重名。点下面的「切换」，或者发 /ws 编号。"
+		if r.Text == "" {
+			head = "这个文件夹已经不在列表里了。现在的文件夹："
+		}
+		return im.Card{Title: "没找到这个文件夹", Status: replyError, Body: head, Rows: workspaceRows(r.Workspaces, r.Current, e)}, true
+	case scheduler.ReplyHelp:
+		return helpCard(replyText(r), e), true
+	case scheduler.ReplyPaused:
+		return textCard("暂停接单", replyWarn, replyText(r), e), true
+	case scheduler.ReplyResumed:
+		return textCard("恢复接单", replyOK, replyText(r), e), true
+	}
+	if t, ok := replyTitles[r.Kind]; ok {
+		return textCard(t[0], t[1], replyText(r), e), true
+	}
+	return im.Card{}, false
+}
+
+// textCard is a reply text under a header.
+func textCard(title, status, text string, e func(string) string) im.Card {
+	return im.Card{Title: title, Status: status, Body: escapeLines(text, e)}
+}
+
+func escapeLines(text string, e func(string) string) string {
+	ls := strings.Split(strings.TrimSpace(text), "\n")
+	for i, l := range ls {
+		ls[i] = e(l)
+	}
+	return strings.Join(ls, "\n")
+}
+
+// helpCard is /help with the command or gesture of each 「· X：Y」 line in
+// bold.
+func helpCard(text string, e func(string) string) im.Card {
+	ls := strings.Split(strings.TrimSpace(text), "\n")
+	for i, l := range ls {
+		item, ok := strings.CutPrefix(l, "· ")
+		label, rest, found := strings.Cut(item, "：")
+		if ok && found && runeCount(label) <= 16 {
+			ls[i] = "· **" + e(label) + "**：" + e(rest)
+		} else {
+			ls[i] = e(l)
+		}
+	}
+	return im.Card{Title: "用法", Status: replyInfo, Body: strings.Join(ls, "\n")}
+}
+
+func runeCount(s string) int { return len([]rune(s)) }
+
+// statusCard is /status: the chat's folder, tasks, intake and its own line
+// (R5.12), one bold label per line.
+func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
+	label := func(k, v string) string { return "**" + k + "**：" + v }
+	var ls []string
+	if st.Workspace.ID != 0 {
+		ls = append(ls, label("文件夹", e(st.Workspace.Name)+lark.Font("grey", "（"+e(folderKinds(st.Workspace))+"）")))
+	} else {
+		ls = append(ls, label("文件夹", "现在没有可用的文件夹"))
+	}
+	if st.CurrentTask != 0 {
+		ls = append(ls, label("当前的事", fmt.Sprintf("&#35;%d", st.CurrentTask)))
+	}
+	if len(st.Tasks) == 0 {
+		ls = append(ls, label("在做", "没有在做或排队的事"))
+	} else {
+		var ts []string
+		for _, t := range st.Tasks {
+			s := fmt.Sprintf("&#35;%d %s", t.Number, roundStates[t.State])
+			if t.Queued > 0 {
+				s += fmt.Sprintf("，后面排着 %d 条", t.Queued)
+			}
+			ts = append(ts, s)
+		}
+		ls = append(ls, label("在做", strings.Join(ts, "；")))
+	}
+	status := replyInfo
+	if st.IntakePaused {
+		ls = append(ls, label("接单", lark.Font("orange", "已暂停")+"（发 /resume 恢复）"))
+		status = replyWarn
+	} else {
+		ls = append(ls, label("接单", "开着"))
+	}
+	for _, l := range st.Lines {
+		if l.Channel != string(ch) {
+			continue
+		}
+		s := lineStates[l.State]
+		if s == "" {
+			s = e(l.State)
+		}
+		if l.State == "active" {
+			s = lark.Font("green", s)
+		}
+		if l.State == "paused" {
+			s = lark.Font("orange", s) + "（" + e(pauseText(l.Reason, l.Executor)) + "）"
+			status = replyWarn
+		}
+		ls = append(ls, label("线路", channelName(l.Channel)+" · "+execName(string(l.Executor))+" "+s))
+	}
+	return im.Card{Title: "当前状态", Status: status, Body: strings.Join(ls, "\n")}
+}
+
+// sessionsCard is /list: one row per session with 接着做; the workspace's
+// name goes into the subtitle when every session is in one workspace, else
+// into each row's note.
+func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Card {
+	one := true
+	for _, it := range l.Items {
+		one = one && it.Workspace == l.Items[0].Workspace
+	}
+	c := im.Card{Title: "最近的 " + l.Executor + " 会话", Status: replyInfo,
+		Footer: "也可以发 /use 编号；原来的会话记录不会被改动"}
+	if l.Executor == "" {
+		c.Title = "最近的会话"
+	}
+	if one {
+		c.Subtitle = screen(l.Items[0].Workspace) // plain text: shown as it is
+	}
+	for _, it := range l.Items {
+		note := e(it.When)
+		if !one {
+			note = e(it.Workspace) + " · " + note
+		}
+		c.Rows = append(c.Rows, im.CardRow{Text: "**" + strconv.Itoa(it.N) + ". " + e(oneLine(it.Title, 40)) + "**", Note: note,
+			Button: &im.Button{Text: "接着做", Callback: im.Callback{Object: im.CallbackSession, ID: it.ID}}})
+	}
+	return c
+}
+
+// workspaceRows are /ws's rows: the current workspace marked 当前, the
+// others with 切换.
+func workspaceRows(list []task.WorkspaceInfo, current int64, e func(string) string) []im.CardRow {
+	rows := make([]im.CardRow, 0, len(list))
+	for _, w := range list {
+		r := im.CardRow{Text: "**" + strconv.FormatInt(w.ID, 10) + ". " + e(w.Name) + "**", Note: e(folderKinds(w))}
+		if w.ID == current {
+			r.Text += "　" + lark.Font("green", "当前")
+		} else {
+			r.Button = &im.Button{Text: "切换", Callback: im.Callback{Object: im.CallbackWorkspace, ID: strconv.FormatInt(w.ID, 10)}}
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}

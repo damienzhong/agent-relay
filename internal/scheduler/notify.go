@@ -182,7 +182,7 @@ const (
 	ReplyNothingToStop     ReplyKind = "nothing_to_stop"    // Number (0: nothing runs in this chat), Running
 	ReplyNoApproval        ReplyKind = "no_approval"        // Number: nothing waits for the owner
 	ReplyAlreadyDecided    ReplyKind = "already_decided"    // Number, Decision, Source
-	ReplySessions          ReplyKind = "sessions"           // Text: /list, /use and IDE replies, rendered by Sessions (task 18)
+	ReplySessions          ReplyKind = "sessions"           // Sessions (/list) or Text (/use and IDE replies), rendered by Sessions (task 18)
 	ReplyUnavailable       ReplyKind = "unavailable"        // Word: /list, /use or an IDE reply before task 18
 	ReplyFilesNotReceived  ReplyKind = "files_not_received" // Number, Files: the owner's files not received and why (attachments.ReasonText)
 	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
@@ -213,6 +213,33 @@ type Reply struct {
 	Source          task.Source
 	Text            string
 	Files           []attachments.Refusal
+	Sessions        *SessionList
+}
+
+// SessionList is the answer to /list (R9.1). Text is the whole list as a
+// text reply; Items are its entries, for a card with a button per entry
+// (Lark, task 27). Items is empty when Text says why there is no list.
+type SessionList struct {
+	Executor string // the display name: Kiro, Codex
+	Items    []SessionItem
+	Text     string
+}
+
+// SessionItem is one entry of /list.
+type SessionItem struct {
+	N         int    // the number /use takes
+	ID        string // the session (Kiro) or thread (Codex)
+	Title     string
+	Workspace string // the workspace's name
+	When      string // the update time as shown
+}
+
+// SessionPick is the session /use takes: number N of the chat's last
+// /list, or (a /list card's button) the session ID, which must be in that
+// list.
+type SessionPick struct {
+	N  int
+	ID string
 }
 
 // IDENotice is an IDE completion push (R9.3), a new message in the

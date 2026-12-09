@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "用法"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "用法"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "/use 后面写 /list 里的编号，例如「/use 2」。"
+      }
+    ]
+  }
+}

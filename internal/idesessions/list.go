@@ -27,20 +27,21 @@ type listed struct {
 // List implements scheduler.Sessions: the latest sessions in the folders
 // of the workspaces of the chat's executor (Kiro: Kiro's own records; Codex:
 // app-server's thread/list), numbered in the chat's /list cache.
-func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error) {
+func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.SessionList, error) {
+	note := func(text string) (scheduler.SessionList, error) { return scheduler.SessionList{Text: text}, nil }
 	exec, err := s.lineExecutor(ctx, chat.BindingID)
 	if err != nil {
-		return "", err
+		return scheduler.SessionList{}, err
 	}
 	if exec == "" {
-		return textNoLine, nil
+		return note(textNoLine)
 	}
 	live, err := s.store.Workspaces(ctx, exec)
 	if err != nil {
-		return "", err
+		return scheduler.SessionList{}, err
 	}
 	if len(live) == 0 {
-		return "还没有添加工作区，先在引导页添加。", nil
+		return note("还没有添加工作区，先在引导页添加。")
 	}
 	var items []listed
 	switch exec {
@@ -48,18 +49,18 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error)
 		items, err = s.kiroList(live)
 	case task.Codex:
 		if s.cfg.Codex == nil {
-			return "这台 Mac 上现在列不出 Codex 会话。", nil
+			return note("这台 Mac 上现在列不出 Codex 会话。")
 		}
 		items, err = s.codexList(ctx, live)
 		if err != nil {
 			s.logf("idesessions: codex thread/list: %v", err)
-			return "现在列不出 Codex 会话，稍后再试一次。", nil
+			return note("现在列不出 Codex 会话，稍后再试一次。")
 		}
 	default:
-		return textNoLine, nil
+		return note(textNoLine)
 	}
 	if err != nil {
-		return "", err
+		return scheduler.SessionList{}, err
 	}
 	if len(items) > maxList {
 		items = items[:maxList]
@@ -69,19 +70,24 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (string, error)
 		cache.Items = append(cache.Items, cacheItem{N: i + 1, ID: it.id, Title: it.title, Cwd: it.cwd})
 	}
 	if err := s.saveCache(ctx, chat.BindingID, cache); err != nil {
-		return "", err
+		return scheduler.SessionList{}, err
 	}
 	name := executorNames[exec]
+	out := scheduler.SessionList{Executor: name}
 	if len(items) == 0 {
-		return "已添加的工作区里还没有 " + name + " 会话。", nil
+		out.Text = "已添加的工作区里还没有 " + name + " 会话。"
+		return out, nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
 	for i, it := range items {
-		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, s.when(it.updated))
+		when := s.when(it.updated)
+		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, when)
+		out.Items = append(out.Items, scheduler.SessionItem{N: i + 1, ID: it.id, Title: it.title, Workspace: it.workspace, When: when})
 	}
 	b.WriteString("发 /use 编号 接手一个会话，在同一个文件夹里接着做，原来的会话记录不会被改动。")
-	return b.String(), nil
+	out.Text = b.String()
+	return out, nil
 }
 
 // when formats an update time for the list.

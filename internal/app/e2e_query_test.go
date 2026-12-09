@@ -3,6 +3,8 @@ package app_test
 import (
 	"database/sql"
 	"errors"
+	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -170,13 +172,24 @@ func (b *backend) taskCard(n int64, status string) devchat.Message {
 	return b.waitCard(n, "task", status)
 }
 
-// waitText waits for a bot text after seq that contains sub.
+// waitText waits for a bot reply after seq that contains sub: a text,
+// or on Lark a command reply card (its statuses are only theirs), read
+// without markup.
 func (b *backend) waitText(after int64, sub string) devchat.Message {
 	b.t.Helper()
 	var found devchat.Message
 	b.eventually("a text with "+sub, func() bool {
 		for _, m := range b.messages() {
-			if m.Seq > after && m.From == "bot" && m.Kind == "text" && strings.Contains(m.Text, sub) {
+			if m.Seq <= after || m.From != "bot" {
+				continue
+			}
+			text := m.Text
+			if m.Kind == "card" && m.Card != nil && replyStatuses[m.Card.Status] {
+				text = cardText(m.Card)
+			} else if m.Kind != "text" {
+				continue
+			}
+			if strings.Contains(text, sub) {
 				found = m
 				return true
 			}
@@ -184,6 +197,45 @@ func (b *backend) waitText(after int64, sub string) devchat.Message {
 		return false
 	})
 	return found
+}
+
+// replyStatuses are the statuses of Lark's command reply cards.
+var replyStatuses = map[string]bool{"info": true, "ok": true, "warn": true, "error": true, "quiet": true}
+
+var markup = regexp.MustCompile(`\*\*|</?font[^>]*>`)
+
+// cardText is what a card shows, without markdown and entities.
+func cardText(c *devchat.CardView) string {
+	parts := []string{c.Title, c.Subtitle, c.Body}
+	for _, r := range c.Rows {
+		parts = append(parts, r.Text, r.Note)
+	}
+	parts = append(parts, c.Footer)
+	return html.UnescapeString(markup.ReplaceAllString(strings.Join(parts, "\n"), ""))
+}
+
+// clickRow presses the button of the first row of card m whose text
+// contains sub.
+func (b *backend) clickRow(m devchat.Message, sub string) {
+	b.t.Helper()
+	i := len(m.Card.Buttons)
+	for _, r := range m.Card.Rows {
+		if r.Button == nil {
+			continue
+		}
+		if strings.Contains(html.UnescapeString(r.Text), sub) {
+			var out struct {
+				Result string `json:"result"`
+			}
+			b.post("/api/click", map[string]any{"channel": b.style, "message_id": m.ID, "index": i}, &out)
+			if out.Result != devchat.ResultAdmitted {
+				b.t.Fatalf("click the row %q on %s: %s", sub, m.ID, out.Result)
+			}
+			return
+		}
+		i++
+	}
+	b.t.Fatalf("no row with %q and a button on %s", sub, m.ID)
 }
 
 // seq is the newest message's sequence number.

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/im"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -144,5 +145,42 @@ func TestPushInSecondFolder(t *testing.T) {
 	}
 	if _, ok := remoteRefs(f)["refs/heads/feature"]; !ok {
 		t.Fatalf("remote refs %v", remoteRefs(f))
+	}
+}
+
+// Guard (R5.11, design「按钮回调」): a /ws card's 切换 switches by
+// workspace ID only; a workspace of the other executor or one removed
+// since is not switched to and the reply lists the workspaces; a
+// redelivered tap answers nothing more.
+func TestWorkspaceButton(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	tap := func(id string) im.Event {
+		return f.send(f.button(chatA, im.Callback{Object: im.CallbackWorkspace, ID: id}))
+	}
+	ev := tap("2")
+	if r := f.lastReply(); r.Kind != ReplyWorkspaceSwitched || r.Workspace == nil || r.Workspace.ID != 2 {
+		t.Fatalf("tap 2: %+v", r)
+	}
+	if c, _ := f.store.Chat(f.ctx, chatA); c.CurrentWorkspaceID != 2 {
+		t.Fatalf("current workspace %d", c.CurrentWorkspaceID)
+	}
+	n := len(f.rec.replies())
+	f.send(ev)
+	if len(f.rec.replies()) != n {
+		t.Fatalf("redelivered tap answered: %+v", f.lastReply())
+	}
+	tap("3") // chat B's Kiro workspace
+	if r := f.lastReply(); r.Kind != ReplyWorkspaceUnknown || r.Text != "" || len(r.Workspaces) != 2 {
+		t.Fatalf("tap 3: %+v", r)
+	}
+	if err := f.store.RemoveWorkspace(f.ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	tap("1")
+	if r := f.lastReply(); r.Kind != ReplyWorkspaceUnknown || len(r.Workspaces) != 1 {
+		t.Fatalf("tap removed 1: %+v", r)
+	}
+	if c, _ := f.store.Chat(f.ctx, chatA); c.CurrentWorkspaceID != 2 {
+		t.Fatalf("current workspace %d after the refused taps", c.CurrentWorkspaceID)
 	}
 }

@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "没有在做的事"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "没有在做的事"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "现在没有在跑的任务。"
+      }
+    ]
+  }
+}

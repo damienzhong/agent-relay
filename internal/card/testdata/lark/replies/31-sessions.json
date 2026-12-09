@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "接手会话"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "接手会话"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "1. repo · 重构支付回调 · 12月7日 10&#58;02"
+      }
+    ]
+  }
+}

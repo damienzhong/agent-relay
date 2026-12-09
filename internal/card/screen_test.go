@@ -80,7 +80,10 @@ func TestRepliesNeverCarryCredentials(t *testing.T) {
 		reminder := f.card(b, task.CardReminder, taskID)
 		f.notify(scheduler.Reminder{Chat: chat, CardID: reminder, TaskID: taskID, Number: 7, RoundID: roundID, Done: true,
 			Conclusion: "密钥 " + appSecret + " 已经换好"},
-			scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Text: "会话里有 " + ghpToken})
+			scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Text: "会话里有 " + ghpToken},
+			scheduler.Reply{Chat: chat, ReplyTo: "om_owner", Kind: scheduler.ReplySessions, Sessions: &scheduler.SessionList{
+				Executor: "Kiro", Text: "1. 换 " + appSecret, Items: []scheduler.SessionItem{{N: 1, ID: "s-1", Title: "换 " + appSecret,
+					Workspace: "keys-" + ghpToken, When: "今天 10:00"}}}})
 		if _, err := f.n.IDENotice(context.Background(), IDENotice{Chat: chat, Session: "s-1", Title: "换 " + appSecret,
 			Conclusion: longReply()}); err != nil {
 			t.Fatal(err)

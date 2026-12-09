@@ -40,7 +40,7 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	case router.Workspaces:
 		return h.workspaces(ctx)
 	case router.SwitchWorkspace:
-		return h.switchWorkspace(ctx, a.Text)
+		return h.switchWorkspace(ctx, a)
 	case router.Status:
 		return h.status(ctx)
 	case router.Pause, router.Resume:
@@ -270,14 +270,22 @@ func (h handler) workspaceList(ctx context.Context) ([]task.WorkspaceInfo, task.
 
 // switchWorkspace is /ws <编号或名字>: the number is the workspace ID the
 // list shows; a name must match exactly one live workspace (ignoring
-// case). Otherwise the reply lists them and asks for the number.
-func (h handler) switchWorkspace(ctx context.Context, arg string) error {
+// case). Otherwise the reply lists them and asks for the number. A /ws
+// card's 切换 names the workspace by ID only.
+func (h handler) switchWorkspace(ctx context.Context, a router.Action) error {
 	list, chat, err := h.workspaceList(ctx)
 	if err != nil {
 		return err
 	}
+	arg := a.Text
 	var match []task.WorkspaceInfo
 	for _, w := range list {
+		if a.Workspace != 0 {
+			if w.ID == a.Workspace {
+				match = []task.WorkspaceInfo{w}
+			}
+			continue
+		}
 		if fmt.Sprint(w.ID) == arg {
 			match = []task.WorkspaceInfo{w}
 			break
@@ -357,9 +365,13 @@ func (h handler) sessions(ctx context.Context, a router.Action) error {
 		if ok, err := h.once(ctx); !ok {
 			return err
 		}
-		text, err = sess.List(ctx, h.chat)
+		list, err := sess.List(ctx, h.chat)
+		if err != nil {
+			return err
+		}
+		return h.reply(ctx, Reply{Kind: ReplySessions, Sessions: &list})
 	case router.UseSession:
-		text, err = sess.Use(ctx, h.chat, a.Arg, h.ev.DedupKey)
+		text, err = sess.Use(ctx, h.chat, SessionPick{N: a.Arg, ID: a.Session}, h.ev.DedupKey)
 	case router.IDEReply:
 		var taskID int64
 		taskID, text, err = sess.FromNotice(ctx, h.chat, a.Session, h.ev.DedupKey+"#import")

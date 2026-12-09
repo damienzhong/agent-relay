@@ -84,10 +84,14 @@ func flows(t *testing.T, b *backend) {
 	b.step("ws", func() {
 		s := b.seq()
 		b.send("/ws")
-		b.waitText(s, "notes")
+		list := b.waitText(s, "notes")
 		s = b.seq()
-		b.send("/ws notes")
-		b.waitText(s, "notes")
+		if b.lark() { // the /ws card's 切换
+			b.clickRow(list, "notes")
+		} else {
+			b.send("/ws notes")
+		}
+		b.waitText(s, "换到「notes」")
 		b.send("写 n.txt 普通文件夹")
 		n := b.lastTask()
 		if got := b.one(`SELECT w.kind FROM task t JOIN workspace w ON w.id=t.workspace_id WHERE t.number=?`, n); got != "plain" {

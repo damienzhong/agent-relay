@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "已停下"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "已停下"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "好，&#35;14 已停下。已做的改动留在工作区，没有推送。排着的 2 条消息也取消了。"
+      }
+    ]
+  }
+}

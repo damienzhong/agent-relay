@@ -457,6 +457,9 @@ func (f *fixture) lastReply() string {
 	if len(rs) == 0 {
 		f.t.Fatal("no reply")
 	}
+	if l := rs[len(rs)-1].Sessions; l != nil {
+		return l.Text
+	}
 	return rs[len(rs)-1].Text
 }
 

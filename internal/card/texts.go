@@ -239,6 +239,9 @@ func replyText(r scheduler.Reply) string {
 		}
 		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
 	case scheduler.ReplyWorkspaceUnknown:
+		if r.Text == "" { // a /ws card's 切换 on a workspace no longer listed
+			return "这个文件夹已经不在列表里了。现在的文件夹：" + workspaceList(r.Workspaces, r.Current)
+		}
 		return "没找到叫「" + r.Text + "」的文件夹，或者有重名。请用编号：" + workspaceList(r.Workspaces, r.Current)
 	case scheduler.ReplyStatus:
 		return status(r.Status, ch)
@@ -304,6 +307,9 @@ func replyText(r scheduler.Reply) string {
 		}
 		return fmt.Sprintf("#%d 的这个确认已经失效了。", n)
 	case scheduler.ReplySessions:
+		if r.Sessions != nil {
+			return r.Sessions.Text
+		}
 		return r.Text
 	case scheduler.ReplyUnavailable:
 		switch r.Word {

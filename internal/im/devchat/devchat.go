@@ -299,11 +299,20 @@ type Message struct {
 
 // CardView is a card's content.
 type CardView struct {
-	Title   string       `json:"title"`
-	Status  string       `json:"status"`
-	Body    string       `json:"body"`
-	Footer  string       `json:"footer,omitempty"`
-	Buttons []ButtonView `json:"buttons,omitempty"`
+	Title    string       `json:"title"`
+	Subtitle string       `json:"subtitle,omitempty"`
+	Status   string       `json:"status"`
+	Body     string       `json:"body"`
+	Rows     []RowView    `json:"rows,omitempty"`
+	Footer   string       `json:"footer,omitempty"`
+	Buttons  []ButtonView `json:"buttons,omitempty"`
+}
+
+// RowView is a row of a card's list (im.CardRow).
+type RowView struct {
+	Text   string      `json:"text"`
+	Note   string      `json:"note,omitempty"`
+	Button *ButtonView `json:"button,omitempty"`
 }
 
 // ButtonView is a card button with its callback value.
@@ -324,7 +333,15 @@ type FileInfo struct {
 }
 
 func viewOf(c im.Card) *CardView {
-	v := &CardView{Title: c.Title, Status: c.Status, Body: c.Body, Footer: c.Footer}
+	v := &CardView{Title: c.Title, Subtitle: c.Subtitle, Status: c.Status, Body: c.Body, Footer: c.Footer}
+	for _, r := range c.Rows {
+		rv := RowView{Text: r.Text, Note: r.Note}
+		if b := r.Button; b != nil {
+			rv.Button = &ButtonView{Text: b.Text, Primary: b.Primary, Disabled: b.Disabled,
+				Object: b.Callback.Object, ID: b.Callback.ID, Option: b.Callback.Option}
+		}
+		v.Rows = append(v.Rows, rv)
+	}
 	for _, b := range c.Buttons {
 		v.Buttons = append(v.Buttons, ButtonView{Text: b.Text, Primary: b.Primary, Disabled: b.Disabled,
 			Object: b.Callback.Object, ID: b.Callback.ID, Option: b.Callback.Option})

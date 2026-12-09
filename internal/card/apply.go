@@ -276,9 +276,34 @@ func isPause(reason string) bool {
 	return false
 }
 
-// applyReply queues a text reply.
+// applyReply queues a reply: a card on Lark (design「卡片」指令回复),
+// text otherwise and when the card would not fit one message.
 func (n *Notifier) applyReply(r scheduler.Reply) {
+	if r.Chat.Channel == Lark && n.queueCard(r) {
+		return
+	}
 	n.queueText(r.Chat, r.ReplyTo, replyText(r))
+}
+
+// queueCard queues the Lark card of a command reply; false when r has
+// none or it is over one page or the request body budget. The card is not
+// registered: it is never updated, and its buttons name what they act on.
+func (n *Notifier) queueCard(r scheduler.Reply) bool {
+	c, ok := replyCard(r, n.screen)
+	if !ok {
+		return false
+	}
+	runes := lark.Runes(c.Body)
+	for _, row := range c.Rows {
+		runes += lark.Runes(row.Text) + lark.Runes(row.Note)
+	}
+	key := newKey()
+	if size, err := lark.BodySize(r.Chat.ChatID, key, c); err != nil || size > lark.BodyBudget || runes > lark.MaxPageRunes {
+		return false
+	}
+	n.texts = append(n.texts, &textJob{channel: r.Chat.Channel, chatID: r.Chat.ChatID, replyTo: r.ReplyTo, card: &c,
+		pages: []string{""}, keys: []string{key}, first: n.clock.Now()})
+	return true
 }
 
 // queueText screens a text and queues it, paged to the platform's length.

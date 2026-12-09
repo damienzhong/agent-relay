@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "没找到"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "没找到"
+    },
+    "template": "red"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "没找到你说的那件事。发 /status 看看现在在做的事。"
+      }
+    ]
+  }
+}

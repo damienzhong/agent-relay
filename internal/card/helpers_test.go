@@ -413,9 +413,15 @@ func (f *fixture) row(id int64) cardRow {
 
 // texts are every string a call put on the platform.
 func (c call) texts() []string {
-	out := []string{c.text, c.card.Title, c.card.Body, c.card.Footer}
+	out := []string{c.text, c.card.Title, c.card.Subtitle, c.card.Body, c.card.Footer}
 	for _, b := range c.card.Buttons {
 		out = append(out, b.Text, b.Callback.ID, b.Callback.Option)
+	}
+	for _, r := range c.card.Rows {
+		out = append(out, r.Text, r.Note)
+		if r.Button != nil {
+			out = append(out, r.Button.Text, r.Button.Callback.ID)
+		}
 	}
 	return out
 }

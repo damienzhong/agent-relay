@@ -35,10 +35,13 @@ type imported struct {
 	title     string
 }
 
-// Use implements scheduler.Sessions: /use <n> takes over session n of the
-// chat's last /list as a new task (task.Store.ImportSession with the
-// event's dedup key), once its folder is an added workspace.
-func (s *Service) Use(ctx context.Context, chat scheduler.Chat, n int, dedupKey string) (string, error) {
+// Use implements scheduler.Sessions: /use <n> (or a /list card's 接着做,
+// by session ID) takes over that session of the chat's last /list as a new
+// task (task.Store.ImportSession with the event's dedup key), once its
+// folder is an added workspace. A button tap on the session the chat's
+// current task was imported from takes nothing over (R9.2: a second tap);
+// /use <n> on it imports it again.
+func (s *Service) Use(ctx context.Context, chat scheduler.Chat, pick scheduler.SessionPick, dedupKey string) (string, error) {
 	cache, ok, err := s.loadCache(ctx, chat.BindingID)
 	if err != nil {
 		return "", err
@@ -46,15 +49,17 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, n int, dedupKey 
 	var item cacheItem
 	found := false
 	for _, it := range cache.Items {
-		if it.N == n {
+		if pick.ID != "" && it.ID == pick.ID || pick.ID == "" && it.N == pick.N {
 			item, found = it, true
 		}
 	}
 	switch {
+	case !ok && pick.ID != "", !found && pick.ID != "":
+		return s.once(ctx, dedupKey, textStaleList)
 	case !ok:
 		return s.once(ctx, dedupKey, textNoList)
 	case !found:
-		return s.once(ctx, dedupKey, textNotInList(n))
+		return s.once(ctx, dedupKey, textNotInList(pick.N))
 	}
 	exec, err := s.lineExecutor(ctx, chat.BindingID)
 	switch {
@@ -64,6 +69,15 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, n int, dedupKey 
 		return s.once(ctx, dedupKey, textNoLine)
 	case exec != cache.Executor:
 		return s.once(ctx, dedupKey, textRelist)
+	}
+	if pick.ID != "" {
+		number, err := s.currentImport(ctx, chat.BindingID, item.ID)
+		if err != nil {
+			return "", err
+		}
+		if number != 0 {
+			return s.once(ctx, dedupKey, fmt.Sprintf("已经接手过「%s」了，就是 #%d。发消息接着做。", item.Title, number))
+		}
 	}
 	var res imported
 	switch exec {
@@ -129,6 +143,18 @@ func (s *Service) FromNotice(ctx context.Context, chat scheduler.Chat, session, 
 		return 0, res.reply, nil
 	}
 	return res.out.TaskID, fmt.Sprintf("已接手「%s」，#%d。", res.title, res.out.Number), nil
+}
+
+// currentImport is the number of the chat's current task when it was
+// imported from session id, else 0.
+func (s *Service) currentImport(ctx context.Context, bindingID int64, id string) (int64, error) {
+	var number int64
+	err := s.db.QueryRowContext(ctx, `SELECT t.number FROM chat_state c JOIN task t ON t.id = c.current_task_id
+		JOIN session_import si ON si.task_id = t.id WHERE c.binding_id = ? AND si.source_session_id = ?`, bindingID, id).Scan(&number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return number, err
 }
 
 // once answers an event that makes no task, unless it was answered before.

@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "用法"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "用法"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "直接说要做什么就行，我在「repo」里干活。\n· Kiro 直接在当前分支上改，可以提交；推送和开 PR 会先问你\n· 装软件、上传到网上、改文件夹以外的东西、丢掉没提交的改动，会先问你\n· **发「停止」**：停下最近一件\n· **长按卡片回复**：接着改\n· **发出后没出卡片**：Mac 没开或没联网\n· **/new**：下一条消息开一件新的事；/new 内容：直接开\n· **/ws**：看有哪些文件夹；/ws 编号：换一个文件夹\n· **/status**：看现在在做什么\n· **/list**：看电脑上最近的会话；/use 编号：在手机上接着做\n· **/pause、/resume**：暂停、恢复接单"
+      }
+    ]
+  }
+}

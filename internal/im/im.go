@@ -48,9 +48,9 @@ type Attachment struct {
 // chosen option (design「按钮回调」). Values are strings as the platform
 // returns them; the router parses them.
 type Callback struct {
-	Object string // CallbackApproval, CallbackTask or CallbackVerify
-	ID     string // approval_id, task_id or verify_id
-	Option string // OptionApprove, OptionDecline, OptionStop; empty for verify
+	Object string // CallbackApproval, CallbackTask, CallbackVerify, CallbackSession or CallbackWorkspace
+	ID     string // approval_id, task_id, verify_id, session_id or workspace_id
+	Option string // OptionApprove, OptionDecline, OptionStop; empty for the others
 }
 
 // Callback objects and options.
@@ -58,6 +58,10 @@ const (
 	CallbackApproval = "approval"
 	CallbackTask     = "task"
 	CallbackVerify   = "verify"
+	// The buttons of Lark's command reply cards (task 27): 接着做 on a
+	// /list item, 切换 on a /ws item.
+	CallbackSession   = "session"
+	CallbackWorkspace = "workspace"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
@@ -218,11 +222,22 @@ func (g *Gate) Dropped() map[string]int {
 // 17, 22). A DingTalk StandardCard has no buttons and shows reply hints in
 // Body instead.
 type Card struct {
-	Title   string
-	Status  string // a style hint: queued, running, done, not_done, needs_owner, ask, conflict
-	Body    string // Markdown, already paged and screened for credentials
-	Footer  string
-	Buttons []Button
+	Title    string
+	Subtitle string // Lark: the header's second line
+	Status   string // a style hint: queued, running, done, not_done, needs_owner, ask, conflict
+	Body     string // Markdown, already paged and screened for credentials
+	Rows     []CardRow
+	Footer   string
+	Buttons  []Button
+}
+
+// CardRow is one item of a card's list, after Body (Lark command replies,
+// task 27): markdown text, a small grey note under it and an optional
+// button on its right. Rows are divided by lines.
+type CardRow struct {
+	Text   string
+	Note   string
+	Button *Button
 }
 
 // Button is a card button; Callback comes back in Event.Callback.

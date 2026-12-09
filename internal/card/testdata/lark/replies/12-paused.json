@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "暂停接单"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "暂停接单"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "好，暂停接单了。正在做和排队的事照常做完；停止、确认照常。发 /resume 恢复。"
+      }
+    ]
+  }
+}

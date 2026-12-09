@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "用法"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "用法"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "要接着某件事做，发「&#35;编号 内容」，例如「&#35;12 再加一段下周计划」。"
+      }
+    ]
+  }
+}

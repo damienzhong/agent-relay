@@ -76,8 +76,11 @@ type Action struct {
 	// Text is the prompt (Message, NewTask, IDEReply) or the /ws argument.
 	Text     string
 	Arg      int    // UseSession: the /list number
-	Session  string // IDEReply: the IDE session
+	Session  string // IDEReply: the IDE session; UseSession: the session of a /list button
 	VerifyID string
+	// Workspace is the workspace of a /ws button (SwitchWorkspace); 0 for
+	// /ws <编号或名字>.
+	Workspace int64
 }
 
 // Parse maps ev to its action. q is the card ev quotes, nil when it quotes
@@ -107,11 +110,22 @@ func Parse(ev im.Event, q *Quote) Action {
 
 func callback(cb im.Callback) Action {
 	id, ok := positive(cb.ID)
-	if cb.Object == im.CallbackVerify {
+	switch cb.Object {
+	case im.CallbackVerify:
 		if cb.ID == "" {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: Verify, VerifyID: cb.ID}
+	case im.CallbackSession: // 接着做 on a /list card: /use that session
+		if cb.ID == "" || cb.Option != "" {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: UseSession, Session: cb.ID, Source: SourceButton}
+	case im.CallbackWorkspace: // 切换 on a /ws card
+		if !ok || cb.Option != "" {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: SwitchWorkspace, Workspace: id, Source: SourceButton}
 	}
 	if !ok {
 		return Action{Kind: Ignore}

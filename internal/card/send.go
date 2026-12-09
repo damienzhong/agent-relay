@@ -302,6 +302,9 @@ type textJob struct {
 	chatID  string
 	replyTo string
 	pages   []string
+	// card is a Lark command reply drawn as a card (applyReply): sent
+	// instead of the one page.
+	card *im.Card
 	// keys are the pages' idempotency keys: a retry of a page sends the
 	// same key (Lark uuid), so an unsure send does not post it twice.
 	keys     []string
@@ -334,9 +337,12 @@ func (n *Notifier) startText(ctx context.Context, j *textJob, now time.Time) {
 	go func() {
 		defer n.wg.Done()
 		r := result{text: j, op: opText}
-		if out == nil {
+		switch {
+		case out == nil:
 			r.err = errNoChannel
-		} else {
+		case j.card != nil:
+			r.ref, r.err = out.SendCard(ctx, im.CardMessage{ChatID: m.ChatID, ReplyTo: m.ReplyTo, Key: m.Key, Card: *j.card})
+		default:
 			r.ref, r.err = out.SendText(ctx, m)
 		}
 		n.report(r)

@@ -273,6 +273,7 @@ const (
 	textNoList       = "先发 /list 看看有哪些会话，再用 /use 编号 接手。"
 	textRelist       = "这个私聊换了执行器，先重新发 /list。"
 	textGone         = "找不到这个会话了，先重新发 /list。"
+	textStaleList    = "这个会话不在最新的列表里了，先重新发 /list。"
 	textNoNoticeGone = "找不到这个会话了。"
 )
 

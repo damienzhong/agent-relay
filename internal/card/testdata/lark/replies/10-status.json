@@ -1,0 +1,24 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "当前状态"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "当前状态"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**文件夹**：工作资料<font color='grey'>（普通文件夹）</font>\n**当前的事**：&#35;12\n**在做**：&#35;12 正在做，后面排着 1 条；&#35;13 等你确认\n**接单**：开着\n**线路**：Lark · Kiro <font color='green'>正常</font>"
+      }
+    ]
+  }
+}
