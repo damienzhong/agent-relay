@@ -73,8 +73,6 @@ func (s *Service) checkMove(ctx context.Context) Result {
 	switch {
 	case err != nil:
 		return Result{Items: chain(moveLabels, 0, Fail, "move_failed")}
-	case !m.Moved && m.Code == "cancelled":
-		return Result{Items: chain(moveLabels, 0, Fail, "move_cancelled")}
 	case !m.Moved && m.Code == "no_permission":
 		return Result{Items: chain(moveLabels, 0, Fail, "move_no_permission")}
 	case !m.Moved:

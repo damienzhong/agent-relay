@@ -50,8 +50,6 @@ func (g *guiBridge) MoveApp(ctx context.Context) (setup.MoveResult, error) {
 	err := g.submit(ctx, control.GUIMoveApp, nil, &r)
 	var ge *control.GUIError
 	switch {
-	case errors.Is(err, setup.ErrCancelled):
-		return setup.MoveResult{Code: "cancelled"}, nil
 	case errors.As(err, &ge) && ge.Code == control.GUITargetExists:
 		return setup.MoveResult{Code: "target_exists", Dest: ge.Message}, nil
 	case err != nil:
