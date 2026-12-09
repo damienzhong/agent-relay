@@ -160,7 +160,9 @@ echo "安装到 ${dest}："
 
 # Stop the background that runs now, wherever it was installed: it ends its
 # running tasks and exits; KeepAlive does not restart a clean exit.
-running=$(launchctl print "gui/$uid/$label" 2>/dev/null | awk '$1 == "program" {print $3; exit}')
+# Not loaded yet (a Mac that never ran AgentRelay): launchctl exits 113, and
+# with pipefail the assignment would end the script without a word.
+running=$(launchctl print "gui/$uid/$label" 2>/dev/null | awk '$1 == "program" {print $3; exit}' || true)
 for p in "$running" "$dest/Contents/MacOS/agentrelay"; do
 	if [ -n "$p" ] && [ -x "$p" ]; then
 		"$p" stop >/dev/null 2>&1 || true
