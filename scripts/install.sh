@@ -69,10 +69,10 @@ fi
 
 if [ -w "$system_apps" ]; then
 	dest_dir=$system_apps
-	pass "能写「应用程序」（$system_apps），装到这里"
+	pass "能写「应用程序」（${system_apps}），装到这里"
 else
 	dest_dir=$user_apps
-	pass "不能写「应用程序」（$system_apps），装到你个人的「应用程序」（$user_apps），不需要管理员"
+	pass "不能写「应用程序」（${system_apps}），装到你个人的「应用程序」（${user_apps}），不需要管理员"
 	if [ -e "$user_apps" ] && [ ! -w "$user_apps" ]; then
 		fail "不能写 $user_apps" "检查这个文件夹的权限，它应该属于你自己"
 	fi
@@ -88,11 +88,11 @@ for d in "$system_apps" "$user_apps"; do
 	fi
 done
 if [ -n "$other" ]; then
-	warn "$other 还有一份 AgentRelay" "安装后后台用新装的 $dest；不用的那份可以拖到废纸篓（在「应用程序」里的要管理员删，不删也不影响）"
+	warn "$other 还有一份 AgentRelay" "安装后后台用新装的 ${dest}；不用的那份可以拖到废纸篓（在「应用程序」里的要管理员删，不删也不影响）"
 fi
 
 if mkdir -p "$agents" 2>/dev/null && [ -w "$agents" ]; then
-	pass "能写 $agents（后台的启动定义放在这里）"
+	pass "能写 ${agents}（后台的启动定义放在这里）"
 else
 	fail "不能写 $agents" "这个文件夹应该属于你自己；公司的管理软件可能锁住了它，请联系 IT"
 fi
@@ -156,7 +156,7 @@ if [ -n "$check_only" ]; then
 fi
 
 echo
-echo "安装到 $dest："
+echo "安装到 ${dest}："
 
 # Stop the background that runs now, wherever it was installed: it ends its
 # running tasks and exits; KeepAlive does not restart a clean exit.
@@ -185,7 +185,7 @@ echo "  已打开 AgentRelay，等后台从新装的应用运行……"
 for _ in $(seq 90); do
 	st=$("$dest/Contents/MacOS/agentrelay" status 2>/dev/null || true)
 	if grep -qF "程序：$dest/Contents/MacOS/agentrelay" <<<"$st" && grep -qF "版本 ${new_version}，" <<<"$st"; then
-		echo "  后台已运行（版本 $new_version）"
+		echo "  后台已运行（版本 ${new_version}）"
 		echo
 		echo "装好了。浏览器会打开引导页；以后升级，解压新版后再运行一次 bash install.sh。"
 		echo "诊断：$dest/Contents/MacOS/agentrelay doctor"

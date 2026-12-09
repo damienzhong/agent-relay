@@ -29,7 +29,7 @@ xcrun stapler validate /Applications/AgentRelay.app
 
 ## 2. 安装路径
 
-- 固定安装路径：`/Applications/AgentRelay.app`。使用者没有管理员权限时为 `~/Applications/AgentRelay.app`（`/Users/<用户>/Applications/AgentRelay.app`）。
+- 固定安装路径：`/Applications/AgentRelay.app`。使用者没有管理员权限时为 `~/Applications/AgentRelay.app`（`/Users/<用户>/Applications/AgentRelay.app`）。安装和升级都不需要管理员权限：压缩包里的 `install.sh` 以当前用户身份运行，只做这些事：用旧应用的 `agentrelay stop` 停后台、`ditto` 复制应用、`xattr -dr com.apple.quarantine` 去掉这份应用的隔离标记、`codesign --verify` 校验、`open` 打开应用；检查环境时只读（`launchctl print`、`launchctl print-disabled`、`profiles show -type configuration`、`xcode-select -p`），不运行 `/usr/bin/git`。
 - 首次从「下载」里直接双击时，macOS 会让应用从临时的隔离位置运行（App Translocation，路径形如 `/private/var/folders/…/AppTranslocation/<随机>/d/AgentRelay.app`）。这时应用要求先移到上面的固定路径，移过去之前不配置、不接任务。
 - 应用内的路径都取应用的实际位置：Kiro 钩子命令、登录项、IDE 完成推送的钩子文件都指向 `<安装路径>/Contents/MacOS/agentrelay`。
 
@@ -68,7 +68,6 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 进程 | 什么时候 |
 | --- | --- |
 | `/bin/launchctl print`、`print-disabled`、`bootstrap gui/<uid> ~/Library/LaunchAgents/com.agentrelay.agent.plist`、`bootout gui/<uid>/com.agentrelay.agent`、`kickstart [-k] gui/<uid>/com.agentrelay.agent` | 每次打开应用时确认后台在运行：没加载就加载；定义文件或程序路径和当前应用不一致时先卸下再加载；已加载但没在运行时启动，不应答时重启。移动应用前卸下 |
-| AppleScript `do shell script "/bin/mv -n <旧位置> /Applications/AgentRelay.app" with administrator privileges` | 普通用户点「帮我移过去」时，弹出 macOS 的管理员授权框；管理员用户直接移动，不弹框 |
 | `/bin/sh -c '…; /usr/bin/xattr -d -r com.apple.quarantine <新位置>; /usr/bin/open <新位置>'` | 移动之后：等旧进程退出，**去掉新位置应用自身的 `com.apple.quarantine` 属性**，再从新位置打开。目的是避免移动后的副本再次被 App Translocation 隔离运行（做法同 LetsMove）。只作用于 AgentRelay.app 自己 |
 
 除此之外，这个版本的 `agentrelay` 还带着上一版的命令行子命令 `dingtalk-setup`、`codex-login`、`run`（只读的钉钉 → `codex exec` 链路）。它们只在有人手动在终端里运行时生效，不由应用、登录项或引导页调用，计划在钉钉新链路真机验收后删除。
