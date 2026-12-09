@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "文件夹"
+      "content": "工作区"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "文件夹"
+      "content": "工作区"
     },
     "template": "orange"
   },

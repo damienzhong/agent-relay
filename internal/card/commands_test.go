@@ -1,0 +1,27 @@
+package card
+
+import (
+	"strings"
+	"testing"
+
+	"agentrelay/internal/scheduler"
+)
+
+// An unknown "/" word gets a red card with the help text (kiro-bridge); the
+// paused intake reply is grey; the /use usage is a red card naming /list.
+func TestCommandCardColorsAndTitles(t *testing.T) {
+	same := func(s string) string { return s }
+	r := scheduler.Reply{Chat: scheduler.Chat{Channel: Lark, ChatID: "chat-a"}, Kind: scheduler.ReplyUnknown, Word: "/xxx"}
+	c, ok := replyCard(r, same)
+	if !ok || c.Title != "不认识的命令" || c.Status != replyError || !strings.Contains(decode(c.Body), "/new") {
+		t.Errorf("unknown command card %+v", c)
+	}
+	r = scheduler.Reply{Chat: scheduler.Chat{Channel: Lark, ChatID: "chat-a"}, Kind: scheduler.ReplyIntakePaused}
+	if c, _ := replyCard(r, same); c.Status != replyQuiet {
+		t.Errorf("paused reply status %q, want grey", c.Status)
+	}
+	r = scheduler.Reply{Chat: scheduler.Chat{Channel: Lark, ChatID: "chat-a"}, Kind: scheduler.ReplyUsage, Word: "/use"}
+	if c, _ := replyCard(r, same); c.Title != "编号不对" || c.Status != replyError || !strings.Contains(decode(c.Body), "/list") {
+		t.Errorf("/use usage card %+v", c)
+	}
+}

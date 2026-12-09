@@ -55,6 +55,8 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.stop(ctx, a)
 	case router.StopAll:
 		return h.stopAll(ctx)
+	case router.Unknown:
+		return h.reply(ctx, Reply{Kind: ReplyUnknown, Word: a.Word})
 	case router.ListSessions, router.UseSession, router.IDEReply, router.UseNotice:
 		return h.sessions(ctx, a)
 	case router.Continue:

@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "最近的 Kiro 会话"
+      "content": "会话列表"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "最近的 Kiro 会话"
+      "content": "会话列表"
     },
     "template": "blue"
   },
@@ -46,7 +46,7 @@
                 "tag": "button",
                 "text": {
                   "tag": "plain_text",
-                  "content": "接着做"
+                  "content": "接着用"
                 },
                 "type": "primary_text",
                 "size": "small",
@@ -97,7 +97,7 @@
                 "tag": "button",
                 "text": {
                   "tag": "plain_text",
-                  "content": "接着做"
+                  "content": "接着用"
                 },
                 "type": "primary_text",
                 "size": "small",

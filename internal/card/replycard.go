@@ -27,7 +27,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyUsage:             {"用法", replyWarn},
 	scheduler.ReplyNewNext:           {"新的事", replyInfo},
 	scheduler.ReplyWorkspaceSwitched: {"已换文件夹", replyOK},
-	scheduler.ReplyIntakePaused:      {"已暂停接单", replyWarn},
+	scheduler.ReplyIntakePaused:      {"已暂停接单", replyQuiet},
 	scheduler.ReplyLinePaused:        {"线路暂停了", replyWarn},
 	scheduler.ReplyKindUnverified:    {"还没试跑验证", replyWarn},
 	scheduler.ReplyWorkspaceRemoved:  {"文件夹已移除", replyError},
@@ -72,19 +72,23 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		if r.Sessions != nil && len(r.Sessions.Items) > 0 {
 			return sessionsCard(r.Sessions, e, screen), true
 		}
-		title := "接手会话"
-		if r.Sessions != nil {
-			title = "最近的会话"
-			if r.Sessions.Executor != "" {
-				title = "最近的 " + r.Sessions.Executor + " 会话"
-			}
+		if r.Sessions == nil { // the reply to /use
+			return textCard("接着用这个会话", replyInfo, replyText(r), e), true
 		}
-		return textCard(title, replyInfo, replyText(r), e), true
+		return textCard("会话列表", replyInfo, replyText(r), e), true
+	case scheduler.ReplyUsage:
+		if r.Word == "/use" { // kiro-bridge: 编号不对, red
+			return textCard("编号不对", replyError, "先发 /list，再 /use 列表里的编号。", e), true
+		}
+	case scheduler.ReplyUnknown:
+		c := helpCard(replyText(scheduler.Reply{Kind: scheduler.ReplyHelp, Chat: r.Chat}), e)
+		c.Title, c.Status = "不认识的命令", replyError
+		return c, true
 	case scheduler.ReplyWorkspaces:
 		if len(r.Workspaces) == 0 {
-			return textCard("文件夹", replyWarn, replyText(r), e), true
+			return textCard("工作区", replyWarn, replyText(r), e), true
 		}
-		return im.Card{Title: "文件夹", Status: replyInfo, Rows: workspaceRows(r.Workspaces, r.Current, e),
+		return im.Card{Title: "工作区", Status: replyInfo, Rows: workspaceRows(r.Workspaces, r.Current, e),
 			Footer: "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事"}, true
 	case scheduler.ReplyWorkspaceUnknown:
 		head := "没找到叫「" + e(r.Text) + "」的文件夹，或者有重名。点下面的「切换」，或者发 /ws 编号。"
@@ -168,10 +172,9 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 		}
 		ls = append(ls, label("在做", strings.Join(ts, "；")))
 	}
-	status := replyInfo
+	status := replyInfo // blue always (kiro-bridge)
 	if st.IntakePaused {
 		ls = append(ls, label("接单", lark.Font("orange", "已暂停")+"（发 /resume 恢复）"))
-		status = replyWarn
 	} else {
 		ls = append(ls, label("接单", "开着"))
 	}
@@ -188,7 +191,6 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 		}
 		if l.State == "paused" {
 			s = lark.Font("orange", s) + "（" + e(pauseText(l.Reason, l.Executor)) + "）"
-			status = replyWarn
 		}
 		ls = append(ls, label("线路", channelName(l.Channel)+" · "+execName(string(l.Executor))+" "+s))
 	}
@@ -203,11 +205,8 @@ func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Ca
 	for _, it := range l.Items {
 		one = one && it.Workspace == l.Items[0].Workspace
 	}
-	c := im.Card{Title: "最近的 " + l.Executor + " 会话", Status: replyInfo,
+	c := im.Card{Title: "会话列表", Status: replyInfo,
 		Footer: "也可以发 /use 编号；原来的会话记录不会被改动"}
-	if l.Executor == "" {
-		c.Title = "最近的会话"
-	}
 	if one {
 		c.Subtitle = screen(l.Items[0].Workspace) // plain text: shown as it is
 	}
@@ -216,8 +215,8 @@ func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Ca
 		if !one {
 			note = e(it.Workspace) + " · " + note
 		}
-		c.Rows = append(c.Rows, im.CardRow{Text: "**" + strconv.Itoa(it.N) + ". " + e(oneLine(it.Title, 40)) + "**", Note: note,
-			Button: &im.Button{Text: "接着做", Callback: im.Callback{Object: im.CallbackSession, ID: it.ID}}})
+		c.Rows = append(c.Rows, im.CardRow{Text: "**" + strconv.Itoa(it.N) + ". " + e(oneLine(screen(it.Title), 28)) + "**", Note: note,
+			Button: &im.Button{Text: "接着用", Callback: im.Callback{Object: im.CallbackSession, ID: it.ID}}})
 	}
 	return c
 }

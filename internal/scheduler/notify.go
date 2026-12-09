@@ -178,6 +178,7 @@ const (
 	ReplyNotFound          ReplyKind = "not_found"          // Number: no such task in this chat
 	ReplyStopped           ReplyKind = "stopped"            // Number, CancelledQueued, Running
 	ReplyStopAll           ReplyKind = "stop_all"           // Count: the tasks /stop stopped (0: none was running or queued)
+	ReplyUnknown           ReplyKind = "unknown"            // Word: the "/" word that is no command; the help follows in a red card
 	ReplyNothingToStop     ReplyKind = "nothing_to_stop"    // Number (0: nothing runs in this chat), Running
 	ReplyNoApproval        ReplyKind = "no_approval"        // Number: nothing waits for the owner
 	ReplyAlreadyDecided    ReplyKind = "already_decided"    // Number, Decision, Source

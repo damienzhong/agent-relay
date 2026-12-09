@@ -32,6 +32,7 @@ const (
 	Decide          Kind = "decide"           // 同意, 不同意, approval buttons
 	Stop            Kind = "stop"             // 停止, the stop button
 	StopAll         Kind = "stop_all"         // /stop: every running and queued task of the chat (R5.7)
+	Unknown         Kind = "unknown"          // a "/" word that is no command: the help in a red card (kiro-bridge)
 	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
 	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
 	Continue        Kind = "continue"         // 接着这件事 on a result message (task 29)
@@ -232,6 +233,9 @@ func command(text string, files bool) (Action, bool) {
 		return Action{Kind: Help}, true
 	case "/stop":
 		return Action{Kind: StopAll}, true
+	}
+	if strings.HasPrefix(text, "/") && len(name) > 1 {
+		return Action{Kind: Unknown, Word: name}, true
 	}
 	return Action{}, false
 }

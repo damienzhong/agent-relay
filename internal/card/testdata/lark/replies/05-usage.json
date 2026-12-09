@@ -3,21 +3,21 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "用法"
+      "content": "编号不对"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "用法"
+      "content": "编号不对"
     },
-    "template": "orange"
+    "template": "red"
   },
   "body": {
     "elements": [
       {
         "tag": "markdown",
-        "content": "/use 后面写 /list 里的编号，例如「/use 2」。"
+        "content": "先发 /list，再 /use 列表里的编号。"
       }
     ]
   }

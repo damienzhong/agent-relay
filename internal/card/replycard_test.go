@@ -95,11 +95,11 @@ func TestLarkReplyCardContent(t *testing.T) {
 	n := len(cs)
 	status, _ := replyCard(cs[n-5], same)
 	if s := decode(status.Body); strings.Contains(s, "钉钉") || strings.Contains(s, "Codex") ||
-		!strings.Contains(s, "Lark · Kiro") || !strings.Contains(s, "Kiro 的登录过期了") || status.Status != replyWarn {
+		!strings.Contains(s, "Lark · Kiro") || !strings.Contains(s, "Kiro 的登录过期了") || status.Status != replyInfo {
 		t.Errorf("status card %+v", status)
 	}
 	one, _ := replyCard(cs[n-4], same)
-	if one.Title != "最近的 Kiro 会话" || one.Subtitle != "huiying" || len(one.Rows) != 2 ||
+	if one.Title != "会话列表" || one.Subtitle != "huiying" || len(one.Rows) != 2 ||
 		one.Rows[1].Button == nil || one.Rows[1].Button.Callback != (im.Callback{Object: im.CallbackSession, ID: "sess-2"}) ||
 		strings.Contains(one.Rows[0].Note, "huiying") || !strings.Contains(decode(one.Rows[1].Text), "*收盘日报*") {
 		t.Errorf("one-workspace list %+v", one)

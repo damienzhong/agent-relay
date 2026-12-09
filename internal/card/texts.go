@@ -115,7 +115,7 @@ func usage(ch im.ID, word string) string {
 	case "#":
 		return "要接着某件事做，发「#编号 内容」，例如「#12 再加一段下周计划」。"
 	case "/use":
-		return "/use 后面写 /list 里的编号，例如「/use 2」。"
+		return "先发 /list，再 /use 列表里的编号。"
 	}
 	return "这个指令要写上编号，例如「" + word + " #12」。"
 }
