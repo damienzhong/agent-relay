@@ -167,6 +167,42 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 echo "unpacked and checked: signature, the two executables, Info.plist, images, notes"
+# The script-mode package for Macs where the app is not allowed: the program
+# alone (no AgentRelay.app in it), the installer that runs it without the app,
+# and a note. Same program as the app's, copied out of the built bundle.
+cli_zip=${zip/AgentRelay-macOS/AgentRelay-cli-macOS}
+cli_stage=$work/cli/AgentRelay
+rm -rf "$work/cli"
+mkdir -p "$cli_stage"
+cp "$app/Contents/MacOS/agentrelay" "$cli_stage/agentrelay"
+chmod 755 "$cli_stage/agentrelay"
+cp scripts/install-cli.sh "$cli_stage/install-cli.sh"
+chmod 755 "$cli_stage/install-cli.sh"
+cat >"$cli_stage/先看我-脚本模式.txt" <<'NOTE'
+AgentRelay 脚本模式（不用 AgentRelay.app）
+
+这个包只有程序本身和一个安装脚本，没有 AgentRelay.app。给不能运行 app 的电脑用。
+
+1. 在这个文件夹里打开「终端」，运行：
+     bash install-cli.sh --check      先检查，只看结果，不安装
+     bash install-cli.sh              安装，并打开引导页
+2. 后台用 ~/Library/LaunchAgents/com.agentrelay.agent.plist 登录时自动运行。
+3. 不用管理员密码；程序装在 ~/Library/Application Support/AgentRelay/bin。
+4. 诊断：~/Library/Application Support/AgentRelay/bin/agentrelay doctor
+
+app 的登录项、通知这些功能没有；后台、引导页和 agentrelay 命令都照常。
+NOTE
+ditto -c -k --norsrc --keepParent "$cli_stage" "$cli_zip"
+cli_verify=$work/cli-verify
+mkdir -p "$cli_verify"
+ditto -x -k "$cli_zip" "$cli_verify"
+for f in agentrelay install-cli.sh 先看我-脚本模式.txt; do
+	[ -f "$cli_verify/AgentRelay/$f" ] || { echo "the script-mode package lacks $f" >&2; exit 1; }
+done
+[ -x "$cli_verify/AgentRelay/agentrelay" ] && [ -x "$cli_verify/AgentRelay/install-cli.sh" ] || { echo "script-mode files are not executable" >&2; exit 1; }
+[ -e "$cli_verify/AgentRelay/AgentRelay.app" ] && { echo "the script-mode package holds the app" >&2; exit 1; }
+echo "script-mode package: $cli_zip"
+shasum -a 256 "$cli_zip"
 
 # The ZIP is the result. A second AgentRelay.app on this Mac has the
 # installed one's bundle identifier, which Launch Services may then resolve
