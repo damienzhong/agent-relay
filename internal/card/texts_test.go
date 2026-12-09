@@ -59,15 +59,15 @@ func TestApprovalDecisions(t *testing.T) {
 	for _, c := range []struct {
 		state, source, title, body string
 	}{
-		{"approved", "button", "已同意 · 16:05", "你在 16:05 同意了。"},
-		{"declined", "reply", "没同意 · 16:05", "你在 16:05 没同意，这一步不做。"},
-		{"expired", "timeout", "超时，按不同意处理", "30 分钟内没回，按不同意处理，这一步不做。"},
-		{"expired", "stop", "已失效", "任务停下了，这个确认已失效。"},
-		{"expired", "restart", "已失效", "后台重启过，这个确认已失效。AI 需要时会重新问你。"},
+		{"approved", "button", "等你确认", "**已同意，正在继续**\n\n你在 16:05 同意了。"},
+		{"declined", "reply", "等你确认", "**已不同意**\n\n你在 16:05 不同意，这一步不做。"},
+		{"expired", "timeout", "等你确认", "**已不同意**\n\n30 分钟内没回，按不同意处理，这一步不做。"},
+		{"expired", "stop", "等你确认", "**已失效**\n\n任务停下了，这个确认已失效。"},
+		{"expired", "restart", "等你确认", "**已失效**\n\n后台重启过，这个确认已失效。AI 需要时会重新问你。"},
 	} {
 		got := p.approval(&approvalView{ApprovalID: 1, Number: 15, State: c.state, Source: c.source, DecidedAtMs: at,
 			Summary: "新增依赖（npm install）", RuleID: "ask.dependency"})
-		if got.Title != c.title || !strings.Contains(got.Body, c.body) || len(got.Buttons) != 1 || !got.Buttons[0].Disabled {
+		if got.Title != c.title || !strings.Contains(got.Body, c.body) || len(got.Buttons) != 0 || got.Status != "decided" {
 			t.Errorf("%s/%s: %q %q %+v", c.state, c.source, got.Title, got.Body, got.Buttons)
 		}
 	}

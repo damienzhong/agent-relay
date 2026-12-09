@@ -156,6 +156,8 @@ type approvalView struct {
 	RuleID      string    `json:"rule,omitempty"`
 	Push        *pushView `json:"push,omitempty"`
 	ExpiresAtMs int64     `json:"expires_at,omitempty"`
+	// Title is the round's task title: the first 24 characters of its message.
+	Title string `json:"title,omitempty"`
 }
 
 type verifyView struct {

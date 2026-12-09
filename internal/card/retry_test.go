@@ -110,7 +110,7 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 		if c.op == "update_card" && c.err != nil {
 			failedUpdates++
 		}
-		if c.op == "send_card" && strings.HasPrefix(c.card.Title, "等你确认：") {
+		if c.op == "send_card" && strings.HasPrefix(c.card.Title, "等你确认") {
 			approvalCards++
 		}
 	}

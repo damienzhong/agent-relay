@@ -234,7 +234,7 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
 		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt,
-		ReplyTo: s.round(rs.info.RoundID).replyTo})
+		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID})
 	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
 	s.runningCard(ctx, rs)
 }

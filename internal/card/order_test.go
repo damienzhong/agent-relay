@@ -236,7 +236,7 @@ func TestLatestAndRetry(t *testing.T) {
 	in.State, in.Source, in.DecidedAt = task.Declined, task.SourceButton, f.clock.Now()
 	f.n.Notify(context.Background(), in)
 	c, err := f.n.Latest(context.Background(), "om_1")
-	if err != nil || !strings.HasPrefix(c.Title, "没同意") || len(c.Buttons) != 1 || !c.Buttons[0].Disabled {
+	if err != nil || !strings.HasPrefix(c.Title, "等你确认") || len(c.Buttons) != 0 || c.Status != "decided" {
 		t.Fatalf("Latest %+v %v", c, err)
 	}
 	f.settle()
@@ -246,7 +246,7 @@ func TestLatestAndRetry(t *testing.T) {
 	f.n.Retry()
 	f.settle()
 	calls := f.outs[Lark].snapshot()
-	if len(calls) == before || calls[len(calls)-1].err != nil || !strings.HasPrefix(calls[len(calls)-1].card.Title, "没同意") {
+	if len(calls) == before || calls[len(calls)-1].err != nil || !strings.HasPrefix(calls[len(calls)-1].card.Title, "等你确认") {
 		t.Fatalf("Retry did not send: %v", ops(calls))
 	}
 }

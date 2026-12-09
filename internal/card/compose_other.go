@@ -23,8 +23,12 @@ func (p pen) approval(v *approvalView) im.Card {
 	}
 	what = append(what, "影响　"+d.esc(ruleImpact(v.RuleID)), "原因　"+d.esc(ruleWhy(v.RuleID)))
 	at := clockOf(v.DecidedAtMs, p.loc)
+	title := "等你确认"
+	if v.Title != "" {
+		title += "｜" + v.Title
+	}
 	if v.State == "pending" || v.State == "" {
-		c := im.Card{Title: "等你确认：" + oneLine(v.Summary, 40), Status: "ask",
+		c := im.Card{Title: title, Status: "ask",
 			Body: blocks(d.lines(what...), "同意后，这一轮里其他需要确认的动作也会直接做。"),
 			Footer: joinDot(fmt.Sprintf("#%d", v.Number),
 				fmt.Sprintf("30 分钟内没回就当不同意（%s 前）", clockOf(v.ExpiresAtMs, p.loc)))}
@@ -40,37 +44,25 @@ func (p pen) approval(v *approvalView) im.Card {
 		}
 		return c
 	}
-	var title, result string
+	// Decided (kiro-bridge): the title stays, the card is grey, the state and
+	// who decided when are in the body, and the buttons are gone.
+	var state, result string
 	switch {
 	case v.State == string(task.Approved):
-		title, result = "已同意 · "+at, "你在 "+at+" 同意了。"
+		state, result = "已同意，正在继续", "你在 "+at+" 同意了。"
 	case v.State == string(task.Declined):
-		title, result = "没同意 · "+at, "你在 "+at+" 没同意，这一步不做。"
+		state, result = "已不同意", "你在 "+at+" 不同意，这一步不做。"
 	case v.Source == string(task.SourceTimeout):
-		title, result = "超时，按不同意处理", "30 分钟内没回，按不同意处理，这一步不做。"
+		state, result = "已不同意", "30 分钟内没回，按不同意处理，这一步不做。"
 	case v.Source == string(task.SourceStop):
-		title, result = "已失效", "任务停下了，这个确认已失效。"
+		state, result = "已失效", "任务停下了，这个确认已失效。"
 	case v.Source == string(task.SourceRestart):
-		title, result = "已失效", "后台重启过，这个确认已失效。AI 需要时会重新问你。"
+		state, result = "已失效", "后台重启过，这个确认已失效。AI 需要时会重新问你。"
 	default:
-		title, result = "已失效", "这个确认已失效。"
+		state, result = "已失效", "这个确认已失效。"
 	}
-	c := im.Card{Title: title, Status: "decided", Body: blocks(d.lines(what...), d.bold(result)),
+	return im.Card{Title: title, Status: "decided", Body: blocks(d.lines(what...), d.bold(state), result),
 		Footer: fmt.Sprintf("#%d", v.Number)}
-	if d.buttons {
-		c.Buttons = []im.Button{{Text: trimStop(result), Disabled: true,
-			Callback: im.Callback{Object: im.CallbackApproval, ID: itoa(v.ApprovalID), Option: im.OptionApprove}}}
-	}
-	return c
-}
-
-// trimStop drops a sentence's full stop for a button.
-func trimStop(s string) string {
-	r := []rune(s)
-	if n := len(r); n > 0 && r[n-1] == '。' {
-		r = r[:n-1]
-	}
-	return oneLine(string(r), 40)
 }
 
 // when is a file's change time on the computer, with the date.

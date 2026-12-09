@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "已同意 · 14:35"
+      "content": "等你确认"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "已同意 · 14:35"
+      "content": "等你确认"
     },
     "template": "grey"
   },
@@ -17,52 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**#15 想做：**上传到网络服务（curl）\n影响　文件会离开这台 Mac\n原因　上传到网上要先问你\n\n**你在 14:35 同意了。**"
-      },
-      {
-        "tag": "column_set",
-        "flex_mode": "none",
-        "horizontal_spacing": "8px",
-        "columns": [
-          {
-            "tag": "column",
-            "width": "auto",
-            "vertical_align": "center",
-            "elements": [
-              {
-                "tag": "button",
-                "text": {
-                  "tag": "plain_text",
-                  "content": "你在 14:35 同意了"
-                },
-                "type": "default",
-                "size": "small",
-                "disabled": true,
-                "behaviors": [
-                  {
-                    "type": "callback",
-                    "value": {
-                      "approval_id": "7",
-                      "decision": "approve"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "tag": "column",
-            "width": "weighted",
-            "weight": 1,
-            "vertical_align": "center",
-            "elements": [
-              {
-                "tag": "markdown",
-                "content": " "
-              }
-            ]
-          }
-        ]
+        "content": "**#15 想做：**上传到网络服务（curl）\n影响　文件会离开这台 Mac\n原因　上传到网上要先问你\n\n**已同意，正在继续**\n\n你在 14:35 同意了。"
       },
       {
         "tag": "hr"

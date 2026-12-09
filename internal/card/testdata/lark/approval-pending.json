@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "等你确认：推送和 PR（git push）"
+      "content": "等你确认"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "等你确认：推送和 PR（git push）"
+      "content": "等你确认"
     },
     "template": "orange"
   },

@@ -48,6 +48,9 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 			s.env.Approval = &approvalView{}
 		}
 		s.env.Approval.merge(in, n.screen)
+		if ts := n.known(ctx, n.byRound[in.RoundID]); ts != nil && ts.env.Task != nil {
+			s.env.Approval.Title = ts.env.Task.Title
+		}
 		n.want(ctx, s, false, false)
 	case scheduler.Reply:
 		n.applyReply(in)
