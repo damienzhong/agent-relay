@@ -90,7 +90,7 @@ func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
 		v.Workspace = n.workspaceName(ctx, in.TaskID)
 	}
 	v.mergeTask(in, n.screen)
-	if v.ended() && v.ResultCard == 0 {
+	if v.ended() && v.ResultCard == 0 && !v.ResultLost {
 		v.ResultCard = in.Result
 	}
 	paged := in.State == scheduler.CardDone || in.State == scheduler.CardNotDone
@@ -131,6 +131,41 @@ func (n *Notifier) applyResult(ctx context.Context, s *slot, v *taskView, in sch
 		n.pageReply(ctx, rs, &cp, in)
 	}
 	n.want(ctx, rs, false, false)
+	taskSlot := s.id
+	n.onResult(rs, func(ok bool, _ string) {
+		if !ok {
+			n.push(item{fn: func(ctx context.Context) { n.resultLost(ctx, taskSlot, in) }})
+		}
+	})
+}
+
+// onResult calls fn once the card s is delivered (ok) or given up (not ok).
+// A card that is settled already calls fn at once.
+func (n *Notifier) onResult(s *slot, fn func(ok bool, platform string)) {
+	switch {
+	case s.state == StateFailed:
+		go fn(false, "")
+	case s.sent > 0 && s.sent >= s.desired:
+		go fn(true, s.platform)
+	default:
+		s.hooks = append(s.hooks, hook{rev: s.desired, fn: fn})
+	}
+}
+
+// resultLost writes the reply of a result message that was given up into
+// its task card, paged as before a result message existed (kiro-bridge).
+func (n *Notifier) resultLost(ctx context.Context, taskSlot int64, in scheduler.TaskCard) {
+	s := n.known(ctx, taskSlot)
+	if s == nil || s.env.Task == nil {
+		return
+	}
+	v := s.env.Task
+	v.ResultCard, v.ResultLost = 0, true
+	v.First, v.Paged, v.Pages, v.PageCards, v.Cut = "", false, 0, nil, 0
+	if in.State == scheduler.CardDone || in.State == scheduler.CardNotDone {
+		n.pageReply(ctx, s, v, in)
+	}
+	n.want(ctx, s, false, false)
 }
 
 func (n *Notifier) workspaceName(ctx context.Context, taskID int64) string {

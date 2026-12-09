@@ -9,6 +9,7 @@ import (
 
 	"agentrelay/internal/card/lark"
 	"agentrelay/internal/im"
+	"agentrelay/internal/task"
 )
 
 // Delivery operations.
@@ -281,7 +282,7 @@ func (n *Notifier) failed(ctx context.Context, s *slot, r result, now time.Time)
 		d = wait.RetryAfter()
 	}
 	s.retryAt = now.Add(d)
-	if now.Sub(s.failSince) > giveUp {
+	if s.kind == task.CardReminder && s.failures >= resultTries || now.Sub(s.failSince) > giveUp {
 		s.state = StateFailed
 		n.saveState(ctx, s)
 		n.logf("card %d: gave up after a day of failures", s.id)

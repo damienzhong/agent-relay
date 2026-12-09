@@ -320,3 +320,31 @@ func TestEndedCardsKeepOnlyTheTitle(t *testing.T) {
 		}
 	}
 }
+
+// A result message that keeps failing is given up after five tries, and
+// its reply is written back into the task card (kiro-bridge), so the task
+// card does not point to a message that never came.
+func TestResultGivenUpWritesBackInPlace(t *testing.T) {
+	f := newFixture(t)
+	taskID, roundID, cardID := f.newTask(1, 21, 1, "kiro")
+	f.notify(running(1, taskID, roundID, cardID, "读了文件"))
+	f.outs[Lark].fail = func(c call, attempt int) error {
+		if c.op == "send_card" && strings.HasPrefix(c.card.Title, "做完了") {
+			return errSynthetic("synthetic: 502")
+		}
+		return nil
+	}
+	result := f.card(1, task.CardReminder, taskID)
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, TaskID: taskID, Number: 21, RoundID: roundID, Executor: task.Kiro,
+		Kind: task.KindPlain, State: scheduler.CardDone, Reply: "最后的回复正文", Elapsed: time.Minute, Result: result})
+	f.advance(3*time.Minute, 250*time.Millisecond)
+	var last call
+	for _, c := range f.outs[Lark].ok() {
+		if c.op == "update_card" && c.ref.ID == "om_1" {
+			last = c
+		}
+	}
+	if !strings.Contains(decode(last.card.Body), "最后的回复正文") || strings.Contains(last.card.Body, "结果在下面一条消息") {
+		t.Fatalf("task card after the result gave up: %+v", last.card)
+	}
+}

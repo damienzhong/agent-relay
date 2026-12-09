@@ -69,7 +69,10 @@ type taskView struct {
 	Quote string `json:"quote,omitempty"`
 	// ResultCard is the round's result message: the task card then only
 	// points to it.
-	ResultCard int64    `json:"result_card,omitempty"`
+	ResultCard int64 `json:"result_card,omitempty"`
+	// ResultLost: the result message was given up and its reply is in this
+	// card, so a later update must not point to a result message again.
+	ResultLost bool     `json:"result_lost,omitempty"`
 	Steps      []string `json:"steps,omitempty"`
 	Waiting    string   `json:"waiting,omitempty"`
 	Stop       bool     `json:"stop,omitempty"`

@@ -23,6 +23,9 @@ const (
 	giveUp = 24 * time.Hour
 	// maxBackoff caps the wait between retries.
 	maxBackoff = time.Minute
+	// resultTries is how many failed sends give up a result message (its
+	// reply then goes into the task card, kiro-bridge's fallback).
+	resultTries = 5
 )
 
 // slot is a card the Run goroutine knows: its row, its view and its
