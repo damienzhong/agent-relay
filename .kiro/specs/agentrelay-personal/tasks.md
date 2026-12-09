@@ -287,7 +287,7 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 验证：`shellcheck` 或 `bash -n`；`swiftc -typecheck`；`go test ./...`；`package.sh` 打包后解压，在本机用 `install.sh --check` 和 `install.sh` 各跑一次（覆盖已装的版本），后台从新装的应用运行；用一个不能写的目标位置模拟没有管理员权限，确认装到 `~/Applications` 且全程没有授权框。记录到 `verification/task-27-v4.md`。
   - _Requirements: R1.5, R8.4, R8.5_
 
-- [ ] 28. Lark 指令回复改成卡片，`/list` 和 `/ws` 带按钮；指令回复只说这条线路
+- [x] 28. Lark 指令回复改成卡片，`/list` 和 `/ws` 带按钮；指令回复只说这条线路
   - 依赖任务 18、24。起因：主人真机看到 Lark 上 `/status`、`/list` 是纯文本，比旧桥接的卡片难看，`/status` 还列出钉钉 · Codex 线路。按 requirements R5.11、R5.12、R9.1、R9.2 和 design「卡片」的「指令回复」、「按钮回调」，分两步，各自提交：
     1. `/status` 只列这个私聊所在的线路；暂停原因、`/ws` 没有工作区、帮助里的「AI 助手」「AI」在知道执行器时写执行器名。
     2. Lark 上的指令回复发成卡片（`im.Card` 加副标题和逐行列表，`internal/card/lark` 画成旧桥接的样式），不记入 `card` 表，带幂等键重试，超过请求体上限退回文本分页；`scheduler.Sessions.List` 改为返回结构化列表；按钮值 `session_id`、`workspace_id` 和对应的路由；「接着做」只认最新 `/list` 里的会话；当前任务就是从这个会话接手的时，点按钮不再接手（`/use <编号>` 照旧）。钉钉照旧发文本。
