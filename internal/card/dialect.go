@@ -2,7 +2,6 @@ package card
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -160,37 +159,14 @@ func clockOf(msTime int64, loc *time.Location) string {
 	return time.UnixMilli(msTime).In(loc).Format("15:04")
 }
 
-// spent is a finished round's time: 40 秒, 2 分 40 秒, 1 小时 5 分.
-func spent(msLen int64) string {
+// clock is a time on a task card (kiro-bridge): 20秒, 2分40秒, 1时5分.
+func clock(msLen int64) string {
 	s := int((time.Duration(msLen)*time.Millisecond + 500*time.Millisecond) / time.Second)
 	switch {
 	case s < 60:
-		return fmt.Sprintf("%d 秒", s)
-	case s < 3600 && s%60 == 0:
-		return fmt.Sprintf("%d 分钟", s/60)
+		return fmt.Sprintf("%d秒", s)
 	case s < 3600:
-		return fmt.Sprintf("%d 分 %d 秒", s/60, s%60)
-	case s%3600/60 == 0:
-		return fmt.Sprintf("%d 小时", s/3600)
+		return fmt.Sprintf("%d分%d秒", s/60, s%60)
 	}
-	return fmt.Sprintf("%d 小时 %d 分", s/3600, s%3600/60)
-}
-
-// sofar is a running round's time, coarse so a card is not redrawn every
-// second: 已 20 秒, 已 3 分钟, 已 1 小时 5 分.
-func sofar(msLen int64) string {
-	s := int(time.Duration(msLen) * time.Millisecond / time.Second)
-	switch {
-	case s < 10:
-		return "刚开始"
-	case s < 60:
-		return fmt.Sprintf("已 %d 秒", s/10*10)
-	case s < 3600:
-		return fmt.Sprintf("已 %d 分钟", s/60)
-	}
-	return fmt.Sprintf("已 %d 小时 %d 分", s/3600, s%3600/60)
-}
-
-func credits(c float64) string {
-	return strconv.FormatFloat(math.Round(c*100)/100, 'f', -1, 64) + " credits"
+	return fmt.Sprintf("%d时%d分", s/3600, s%3600/60)
 }

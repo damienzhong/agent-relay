@@ -64,8 +64,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#12 · Kiro · 已 1 分钟</font>",
+        "content": "新会话 · - · 默认 · 1分10秒 · 0.00 credits",
         "text_size": "notation"
       }
     ]

@@ -65,8 +65,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#15</font>",
+        "content": "#15",
         "text_size": "notation"
       }
     ]

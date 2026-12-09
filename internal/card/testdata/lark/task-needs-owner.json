@@ -64,8 +64,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#19 · Kiro</font>",
+        "content": "#19 · Kiro",
         "text_size": "notation"
       }
     ]

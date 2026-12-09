@@ -352,6 +352,8 @@ type roundMem struct {
 	replyTo string
 	steps   []string
 	stepsN  int // all the steps the round took; steps keeps the last few
+	model   string
+	effort  string
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push

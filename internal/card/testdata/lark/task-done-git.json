@@ -64,8 +64,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#14 · Codex · 6 分 12 秒 · 长按回复可接着改</font>",
+        "content": "新会话 · - · 默认 · 6分12秒",
         "text_size": "notation"
       }
     ]

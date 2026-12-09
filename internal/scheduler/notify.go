@@ -123,6 +123,8 @@ type TaskCard struct {
 	Notes     []string
 	Elapsed   time.Duration // wall time of the round so far
 	Credits   float64       // Kiro credits of the round
+	Model     string        // the run's model and effort; empty for the defaults
+	Effort    string
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:

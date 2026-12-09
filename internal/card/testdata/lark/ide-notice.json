@@ -63,8 +63,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>IDE · 长按回复可以在手机上接着做</font>",
+        "content": "IDE · 长按回复可以在手机上接着做",
         "text_size": "notation"
       }
     ]

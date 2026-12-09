@@ -106,7 +106,7 @@ func TestLarkAtMostFiveUpdatesPerSecond(t *testing.T) {
 	if len(calls) < 6 {
 		t.Fatalf("only %d sends: the limiter should hold the 6th back, not drop it", len(calls))
 	}
-	if last := calls[len(calls)-1].card.Footer; !strings.Contains(last, "1 分 51 秒") {
+	if last := calls[len(calls)-1].card.Footer; !strings.Contains(last, "1分51秒") {
 		t.Fatalf("the last update was lost: %q", last)
 	}
 }

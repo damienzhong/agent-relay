@@ -124,6 +124,10 @@ type bodyJSON struct {
 	Elements []any `json:"elements"`
 }
 
+type hr struct {
+	Tag string `json:"tag"`
+}
+
 type markdown struct {
 	Tag      string `json:"tag"`
 	Content  string `json:"content"`
@@ -216,7 +220,7 @@ func layout(c im.Card) (cardJSON, error) {
 		els = append(els, set)
 	}
 	if c.Footer != "" {
-		els = append(els, markdown{Tag: "markdown", Content: Font("grey", c.Footer), TextSize: "notation"})
+		els = append(els, hr{Tag: "hr"}, markdown{Tag: "markdown", Content: c.Footer, TextSize: "notation"})
 	}
 	out.Body.Elements = els
 	return out, nil

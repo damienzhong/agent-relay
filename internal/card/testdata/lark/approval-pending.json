@@ -89,8 +89,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#15 · 30 分钟内没回就当不同意（15:00 前）</font>",
+        "content": "#15 · 30 分钟内没回就当不同意（15:00 前）",
         "text_size": "notation"
       }
     ]

@@ -29,11 +29,12 @@ func TestCardIsJSON2SharedCard(t *testing.T) {
 		t.Fatalf("header %v", head)
 	}
 	els := got["body"].(map[string]any)["elements"].([]any)
-	if len(els) != 3 || els[0].(map[string]any)["tag"] != "markdown" || els[1].(map[string]any)["tag"] != "column_set" {
+	if len(els) != 4 || els[0].(map[string]any)["tag"] != "markdown" || els[1].(map[string]any)["tag"] != "column_set" ||
+		els[2].(map[string]any)["tag"] != "hr" {
 		t.Fatalf("elements %s", raw)
 	}
-	foot := els[2].(map[string]any)
-	if foot["text_size"] != "notation" || foot["content"] != "<font color='grey'>#12 · 40 秒</font>" {
+	foot := els[3].(map[string]any)
+	if foot["text_size"] != "notation" || foot["content"] != "#12 · 40 秒" {
 		t.Fatalf("footer %v", foot)
 	}
 	b := els[1].(map[string]any)["columns"].([]any)[1].(map[string]any)["elements"].([]any)[0].(map[string]any)

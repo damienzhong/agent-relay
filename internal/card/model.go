@@ -104,6 +104,8 @@ type taskView struct {
 	Notes     []string    `json:"notes,omitempty"`
 	ElapsedMs int64       `json:"elapsed_ms,omitempty"`
 	Credits   float64     `json:"credits,omitempty"`
+	Model     string      `json:"model,omitempty"`
+	Effort    string      `json:"effort,omitempty"`
 	Total     int         `json:"total,omitempty"`
 }
 
@@ -261,6 +263,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.Reason, v.ErrorCode = in.Reason, in.ErrorCode
 	v.Notes = append([]string(nil), in.Notes...)
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
+	v.Model, v.Effort = in.Model, in.Effort
 }
 
 func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) string) {

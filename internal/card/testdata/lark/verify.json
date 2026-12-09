@@ -63,8 +63,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>AgentRelay 验通</font>",
+        "content": "AgentRelay 验通",
         "text_size": "notation"
       }
     ]

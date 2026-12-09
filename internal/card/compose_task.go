@@ -78,8 +78,7 @@ func (p pen) queued(v *taskView) im.Card {
 		lines = append(lines, fmt.Sprintf("排在 #%d 正在做的那一轮之后，那一轮做完就开始。", v.Number))
 	}
 	body := p.d.lines(lines...)
-	c := im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.quote(v), p.notes(v)),
-		Footer: joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor))}
+	c := im.Card{Title: "排队中", Status: "queued", Body: blocks(body, p.quote(v), p.notes(v)), Footer: p.footer(v)}
 	if d.buttons {
 		c.Buttons = []im.Button{stopButton(v.TaskID)}
 	}
@@ -125,21 +124,30 @@ func (p pen) running(v *taskView) im.Card {
 	default:
 		hint = "长按回复「停止」可停下"
 	}
-	c.Footer = joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor), sofar(v.ElapsedMs), hint)
+	c.Footer = joinDot(p.footer(v), hint)
 	return c
 }
 
-// footer is the small print under a finished round: number, executor,
-// time and Kiro's credits, and how to continue.
+// footer is the small print under a task card (R3.8, kiro-bridge): the
+// session title (新会话 before the first round), the model, the effort, the
+// time and, for Kiro, the credits with two decimals.
 func (p pen) footer(v *taskView) string {
-	var t, cr string
-	if v.ElapsedMs > 0 {
-		t = spent(v.ElapsedMs)
-		if v.Executor == string(task.Kiro) {
-			cr = credits(v.Credits)
-		}
+	title := "新会话"
+	if v.FollowUp && v.Title != "" {
+		title = v.Title
 	}
-	return joinDot(fmt.Sprintf("#%d", v.Number), execName(v.Executor), t, cr, "长按回复可接着改")
+	model, effort := v.Model, v.Effort
+	if model == "" {
+		model = "-"
+	}
+	if effort == "" {
+		effort = "默认"
+	}
+	parts := []string{title, model, effort, clock(v.ElapsedMs)}
+	if v.Executor == string(task.Kiro) {
+		parts = append(parts, fmt.Sprintf("%.2f credits", v.Credits))
+	}
+	return joinDot(parts...)
 }
 
 // replyBlock is the reply's first page, and where the rest went.

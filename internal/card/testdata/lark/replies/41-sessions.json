@@ -119,8 +119,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>也可以发 /use 编号；原来的会话记录不会被改动</font>",
+        "content": "也可以发 /use 编号；原来的会话记录不会被改动",
         "text_size": "notation"
       }
     ]

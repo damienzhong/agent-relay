@@ -64,8 +64,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#18 · Kiro · 30 秒 · 0.1 credits · 长按回复可接着改</font>",
+        "content": "新会话 · - · 默认 · 30秒 · 0.10 credits",
         "text_size": "notation"
       }
     ]

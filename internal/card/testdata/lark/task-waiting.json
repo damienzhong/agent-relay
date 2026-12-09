@@ -64,8 +64,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>#15 · Codex · 已 2 分钟</font>",
+        "content": "新会话 · - · 默认 · 2分0秒",
         "text_size": "notation"
       }
     ]

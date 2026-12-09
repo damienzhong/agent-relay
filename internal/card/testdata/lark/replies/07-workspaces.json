@@ -142,8 +142,11 @@
         ]
       },
       {
+        "tag": "hr"
+      },
+      {
         "tag": "markdown",
-        "content": "<font color='grey'>也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事</font>",
+        "content": "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事",
         "text_size": "notation"
       }
     ]
