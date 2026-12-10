@@ -177,6 +177,8 @@ type noticeView struct {
 	Pages     int    `json:"pages"`
 	// Ask: the conclusion ends with a question (「等你回复」, kiro-bridge).
 	Ask bool `json:"ask,omitempty"`
+	// Model is the session's model for the footer; "" shows a dash.
+	Model string `json:"model,omitempty"`
 }
 
 // lineView is a one-line text message (a completion reminder).

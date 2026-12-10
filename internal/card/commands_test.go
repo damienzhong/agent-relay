@@ -3,6 +3,7 @@ package card
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"agentrelay/internal/scheduler"
 )
@@ -43,5 +44,16 @@ func TestNoticeBoldAndDailyColor(t *testing.T) {
 		Word: scheduler.NoticeDailyMissing, Text: "**依赖**：缺 Lark"}, same)
 	if c.Title != "每日状态" || c.Status != replyError {
 		t.Errorf("daily status with a missing dependency: %q %q", c.Title, c.Status)
+	}
+}
+
+// The IDE push's footer shows the session's model, or a dash when unknown
+// (kiro-bridge: IDE · workspace · session title · model).
+func TestIDEFooterShowsTheModel(t *testing.T) {
+	p := pen{d: larkDialect, loc: time.UTC}
+	with := p.notice(&noticeView{Title: "修登录页", Text: "好了", Page: 1, Pages: 1, Workspace: "kiro-default-workspace", Model: "claude-opus-5.5"})
+	without := p.notice(&noticeView{Title: "修登录页", Text: "好了", Page: 1, Pages: 1, Workspace: "kiro-default-workspace"})
+	if !strings.HasSuffix(with.Footer, "· claude-opus-5.5") || !strings.HasSuffix(without.Footer, "· -") {
+		t.Errorf("footers %q / %q", with.Footer, without.Footer)
 	}
 }

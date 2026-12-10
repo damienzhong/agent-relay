@@ -287,6 +287,7 @@ type IDENotice struct {
 	Workspace  string // the workspace's name, for the footer
 	Title      string // the session's title
 	Conclusion string // the last assistant reply
+	Model      string // the session's model, for the footer; "" shows -
 }
 
 // IDENotice sends 「IDE 做完了｜<标题>」 with the conclusion as cards, paged and

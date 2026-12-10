@@ -96,6 +96,7 @@ func (s *Service) Push(ctx context.Context, event []byte) error {
 	s.cfg.Notifier.Notify(ctx, scheduler.IDENotice{
 		Chat:   scheduler.Chat{BindingID: set.NotifyBinding, Channel: im.ID(c.Channel), ChatID: c.ChatID},
 		CardID: card, SessionID: ks.ID, Workspace: w.Name, Title: displayTitle(ks.Title, ks.ID), Conclusion: reply,
+		Model: ks.Model,
 	})
 	return nil
 }

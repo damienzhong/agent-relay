@@ -55,7 +55,7 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 	case scheduler.Reply:
 		n.applyReply(in)
 	case scheduler.IDENotice: // from internal/idesessions, which registered the first card
-		if _, err := n.applyNotice(ctx, IDENotice{Chat: in.Chat, CardID: in.CardID, Session: in.SessionID, Workspace: in.Workspace,
+		if _, err := n.applyNotice(ctx, IDENotice{Chat: in.Chat, CardID: in.CardID, Session: in.SessionID, Workspace: in.Workspace, Model: in.Model,
 			Title: in.Title, Conclusion: in.Conclusion}); err != nil {
 			n.logf("card: IDE push of %s: %v", in.SessionID, err)
 		}
@@ -435,7 +435,7 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 			}
 			ps.env.After, ps.env.AfterRev = prev, 1
 		}
-		ps.env.Notice = &noticeView{Session: in.Session, Workspace: oneLine(n.screen(in.Workspace), 40), CardID: firstID, Title: title,
+		ps.env.Notice = &noticeView{Session: in.Session, Workspace: oneLine(n.screen(in.Workspace), 40), CardID: firstID, Title: title, Model: oneLine(n.screen(in.Model), 60),
 			Text: n.screen(text), Page: k + 1, Pages: len(pages)}
 		n.want(ctx, ps, false, false)
 		prev = ps.id

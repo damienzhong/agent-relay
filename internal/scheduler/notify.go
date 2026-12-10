@@ -270,6 +270,7 @@ type IDENotice struct {
 	Workspace  string // the workspace's name
 	Title      string
 	Conclusion string // the session's last assistant reply
+	Model      string // the session's model; "" when unknown
 }
 
 func (TaskCard) intent()     {}

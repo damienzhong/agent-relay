@@ -134,7 +134,11 @@ func (p pen) notice(v *noticeView) im.Card {
 		body = blocks(body, p.d.grey(fmt.Sprintf("后面还有 %d 页，接着发在下面。", v.Pages-1)))
 	}
 	// The footer (kiro-bridge): IDE, the workspace, the session title, the model.
-	c := im.Card{Title: title, Status: status, Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), p.d.esc(v.Title), "-")}
+	model := v.Model
+	if model == "" {
+		model = "-"
+	}
+	c := im.Card{Title: title, Status: status, Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), p.d.esc(v.Title), p.d.esc(model))}
 	if p.d.ch == Lark && v.Page == 1 && v.CardID != 0 {
 		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackNotice, ID: itoa(v.CardID)}}}
