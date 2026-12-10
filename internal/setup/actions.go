@@ -442,6 +442,10 @@ func (s *Service) workspaceAction(ctx context.Context, args map[string]string) e
 	case "remove_folder":
 		folder, _ := strconv.ParseInt(args["folder"], 10, 64)
 		return s.RemoveFolder(ctx, id, folder)
+	case "trust_config":
+		return s.TrustConfig(ctx, id, args["path"], args["sha256"])
+	case "untrust_config":
+		return s.UntrustConfig(ctx, id, args["path"])
 	}
 	return ErrWorkspace{"不认识的操作"}
 }

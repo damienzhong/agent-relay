@@ -42,6 +42,29 @@
   function folderRow(w, f, many) {
     return `<div class="ws"><span class="fic"></span><div class="grow"><span class="small mono">${esc(f.path)}</span> ${pill(kindText(f.kind))}${f.default_branch && f.kind === "git" ? " " + pill("默认分支 " + f.default_branch) : ""}${f.icloud ? `<div class="small muted">在 iCloud 云盘里：只在云端的文件 AI 可能看不到</div>` : ""}</div>${many ? btn("移除这个文件夹", { action: "workspace", args: { op: "remove_folder", id: String(w.id), folder: String(f.id) } }, "link") : ""}</div>`;
   }
+  // The first folder's Kiro hook and MCP configuration files: kiro-cli loads
+  // them in phone tasks and runs them outside the sandbox, so Kiro starts
+  // there only when every file is let run with the content it has now.
+  function configFiles(w) {
+    const files = (w.folders[0] || {}).config || [];
+    if (!files.length) return "";
+    const blocking = files.some((f) => f.state !== "trusted");
+    const st = { trusted: pill("已放行", "ok"), new: pill("没放行", "bad"), changed: pill("放行后改过", "bad"), blocked: pill("不能放行", "bad") };
+    let h = `<div class="card"><div class="ct"><span>Kiro 钩子和 MCP 配置</span>${blocking ? pill("有没放行的文件，Kiro 不在这里开工", "bad") : pill("都已放行", "ok")}</div>`;
+    h += `<div class="small muted">手机派的任务里，Kiro 会加载 <code>.kiro/hooks</code> 和 <code>.kiro/settings</code> 里的文件，并在沙箱外、用你的全部权限运行它们。只放行你看过、信任的文件；文件一改就要重新放行。</div>`;
+    h += files.map((f) => {
+      let d = `<div class="ws"><div class="grow"><span class="small mono">${esc(f.rel)}</span> ${st[f.state] || ""}`;
+      if (f.problem) d += `<div class="small">${esc(f.problem)}</div>`;
+      else if ((f.commands || []).length) d += `<div class="small">会运行：</div><ul class="small">${f.commands.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ul>`;
+      else d += `<div class="small muted">看不出它会运行什么，先在电脑上打开这个文件看一下。</div>`;
+      if ((f.refs || []).length) d += `<div class="small"><b>注意：</b>它用到了这个文件夹里的 ${f.refs.map((r) => `<code>${esc(r)}</code>`).join("、")}。AI 能改这些文件，借这个钩子在沙箱外执行命令，确认真的需要再放行。</div>`;
+      d += `</div>`;
+      if (f.state === "new" || f.state === "changed") d += btn("放行", { action: "workspace", args: { op: "trust_config", id: String(w.id), path: f.path, sha256: f.sha256 } }, "");
+      else if (f.state === "trusted") d += btn("取消放行", { action: "workspace", args: { op: "untrust_config", id: String(w.id), path: f.path } }, "link");
+      return d + `</div>`;
+    }).join("");
+    return h + `</div>`;
+  }
   function pending(c, ex, into) {
     const f = c.folder;
     if (!f || f.executor !== ex || (f.into || 0) !== into) return "";
@@ -59,7 +82,7 @@
     h += list.map((w) => {
       const many = kiro && w.folders.length > 1;
       return `<div class="card"><div class="ws"><div class="grow"><b>${esc(w.name)}</b></div><input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}
-${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>${w.folders.map((f) => folderRow(w, f, many)).join("")}${kiro ? `<div class="row">${c.no_window ? `<input id="wsf-${w.id}" placeholder="文件夹的完整路径" size="32">${btn("添加文件夹", { action: "workspace", args: { op: "path", executor: ex, id: String(w.id) } }, "link", "path=#wsf-" + w.id)}` : btn("添加文件夹…", { action: "workspace", args: { op: "pick", executor: ex, id: String(w.id) } }, "link")}</div>` : ""}${pending(c, ex, w.id)}</div>`;
+${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } }, "link")}</div>${w.folders.map((f) => folderRow(w, f, many)).join("")}${kiro ? configFiles(w) : ""}${kiro ? `<div class="row">${c.no_window ? `<input id="wsf-${w.id}" placeholder="文件夹的完整路径" size="32">${btn("添加文件夹", { action: "workspace", args: { op: "path", executor: ex, id: String(w.id) } }, "link", "path=#wsf-" + w.id)}` : btn("添加文件夹…", { action: "workspace", args: { op: "pick", executor: ex, id: String(w.id) } }, "link")}</div>` : ""}${pending(c, ex, w.id)}</div>`;
     }).join("");
     h += pending(c, ex, 0);
     return h + `<div class="small muted">移除只是不再接这个工作区的任务，文件夹里的文件不动；它的任务不能再接着做。</div></div>`;

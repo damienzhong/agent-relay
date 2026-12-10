@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"agentrelay/internal/kiroconfig"
 )
 
 // Limits of the workspace checks; a workspace over them is refused, since
@@ -23,23 +25,25 @@ var errOverLimit = errors.New("kiro: too many entries to check")
 // IDEHookFile is the IDE completion hook AgentRelay itself writes into a
 // workspace when the owner turns on IDE completion pushes (R9.3). The check
 // below skips it, so it never keeps kiro-cli from starting.
-const IDEHookFile = ".kiro/hooks/agentrelay-ide-done.json"
+const IDEHookFile = kiroconfig.IDEHookFile
 
 // checkWorkspace returns "" when kiro-cli may start in workspace, otherwise
 // the ErrorCode of why not (design「Kiro 执行器」):
 //
-//   - ErrConfigInWorkspace: .kiro/hooks/ or .kiro/settings/ holds any file
-//     other than IDEHookFile. A
-//     non-interactive run loads them whatever the agent says and runs the
-//     hooks and MCP servers outside the sandbox (verification/task-1-v4.md
-//     P6). A symlink in their place counts as a file.
+//   - ErrConfigInWorkspace: .kiro/hooks/ or .kiro/settings/ holds a file
+//     other than IDEHookFile that trusted does not map, by its absolute
+//     path, to its current SHA-256: one the owner has not let run on the
+//     setup page, or one changed since. A non-interactive run loads them
+//     whatever the agent says and runs the hooks and MCP servers outside
+//     the sandbox (verification/task-1-v4.md P6). A symlink in their place
+//     is never trusted.
 //   - ErrAgentOverride: .kiro/agents/ has a file whose name, or whose
 //     declared agent name, starts with "agentrelay" (any case): it would
 //     replace the dedicated agent and its hook (task-1-v3.md).
 //
 // .kiro itself being a symlink counts as ErrConfigInWorkspace: kiro-cli would
 // follow it to configuration this check never sees.
-func checkWorkspace(workspace string) string {
+func checkWorkspace(workspace string, trusted map[string]string) string {
 	kiroDir := filepath.Join(workspace, ".kiro")
 	fi, err := os.Lstat(kiroDir)
 	switch {
@@ -52,47 +56,14 @@ func checkWorkspace(workspace string) string {
 	case !fi.IsDir():
 		return ""
 	}
-	for _, sub := range []string{"hooks", "settings"} {
-		has, err := hasFiles(filepath.Join(kiroDir, sub), filepath.Join(workspace, IDEHookFile))
-		if err != nil || has {
-			return ErrConfigInWorkspace
-		}
+	files, err := kiroconfig.Scan(workspace)
+	if err != nil || len(kiroconfig.Untrusted(files, trusted)) > 0 {
+		return ErrConfigInWorkspace
 	}
 	if override, err := agentOverride(filepath.Join(kiroDir, "agents")); err != nil || override {
 		return ErrAgentOverride
 	}
 	return ""
-}
-
-// hasFiles reports whether dir (not followed if it is a symlink) holds
-// anything but directories and the regular file skip.
-func hasFiles(dir, skip string) (bool, error) {
-	fi, err := os.Lstat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !fi.IsDir() {
-		return true, nil
-	}
-	n := 0
-	found := false
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if n++; n > maxCheckEntries {
-			return errOverLimit
-		}
-		if d.IsDir() || (path == skip && d.Type().IsRegular()) {
-			return nil
-		}
-		found = true
-		return fs.SkipAll
-	})
-	return found, err
 }
 
 // agentOverride reports whether dir has an agent named agentrelay*. Files

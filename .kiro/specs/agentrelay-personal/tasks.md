@@ -303,6 +303,11 @@ main 上的钉钉 → Codex 只读最小链路（`verification/probe-dingtalk-co
   - 守护测试：运行状态通知每种都有文字；结果卡片回复在本人消息下面、续页跟在结果卡片后、原卡片只剩一行；本人停止时不另发；长按结果卡片回复接着那个任务；轮次结束后 `card.content` 里没有原消息全文；按钮值只接受规定形状；别的私聊的任务、推送卡片不生效；重复投递不生效。Lark 卡片快照更新，钉钉快照只随第 1、2 步变化。
   - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`；真机（Lark 私聊）：一件 1 分钟内做完的事（结果消息响提醒）、一件中途点停止的事、点「接着这件事」、IDE 推送点「在手机上接着做」，截图记录到 `verification/task-29-v4.md`。
   - _Requirements: R5.6, R5.7, R5.8, R9.3, R10.2, R10.3, R10.4_
+- [ ] 30. 工作区里的 Kiro 钩子和 MCP 配置由本人逐个放行
+  - 起因（2026-12-10）：原来工作区第一个文件夹的 `.kiro/hooks/`、`.kiro/settings/` 里有任何文件就不运行，带团队钩子或 MCP 配置的仓库都不能交给 Kiro。按 requirements R6.2 和 design「Kiro 执行器」的「工作区里的钩子和 MCP 配置」：`internal/kiroconfig` 列文件、算 SHA-256、取出命令和命令里用到的文件夹内路径；迁移 0005 的 `kiro_config_trust`；`executor.Request.TrustedConfig` 由调度器每轮带上，Kiro 执行器启动前比对；「已配置」页面列出文件、命令和提醒，「放行」「取消放行」；`doctor` 报告没放行的文件。
+  - 守护测试：`kiroconfig` 的列举、符号链接和超大文件、比对、命令里的路径；Kiro 执行器放行后启动，少放一个、放行后改过、多一个文件、符号链接都不启动；引导页放行只认页面显示的内容，改过后要重新放行，取消放行生效，工作区外的路径不能放行；调度器把放行记录带给执行器。
+  - 验证：`go test ./...`；`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...`。真机：在带钩子的 Kiro 工作区里，放行前手机派活卡片说明原因、放行后开工、改一下钩子文件后再次被挡，记录到 `verification/task-30-v4.md`。
+  - _Requirements: R6.2_
 ## 已定事项
 
 - 重启时 `pending` 运行的绑定或执行器配置已失效：运行记 `cancelled`，轮次记 `not_done(invalid_config)`（2026-12-07 定，已写进 design「状态」和「重启恢复」）。
