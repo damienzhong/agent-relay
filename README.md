@@ -79,7 +79,7 @@ AI 的每个动作，AgentRelay 先判定再放行，AI 的命令还跑在 macOS
 /Applications/AgentRelay.app/Contents/MacOS/agentrelay doctor
 ```
 
-它逐项检查后台、线路、AI 助手、文件夹和权限，并写出怎么办。手机上看到「需要你回到电脑前」时，双击 AgentRelay，按页面提示处理。安全软件拦下或隔离了应用时，把 [安全团队放行说明](docs/EDR-allowlist.md) 发给公司安全团队，不要自己重装绕过。
+它逐项检查后台、线路、AI 助手、文件夹和权限，并写出怎么办。手机上看到「需要你回到电脑前」时，双击 AgentRelay，按页面提示处理。Lark 上发了消息或点了按钮没反应时，先确认没有别的程序（例如以前的桥接）连着同一个 Lark 应用：Lark 只把消息发给其中一个。安全软件拦下或隔离了应用时，把 [安全团队放行说明](docs/EDR-allowlist.md) 发给公司安全团队，不要自己重装绕过。
 
 ## 更多
 
