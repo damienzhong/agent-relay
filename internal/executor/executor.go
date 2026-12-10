@@ -72,6 +72,12 @@ type Request struct {
 	// flag out. Codex runs its default model.
 	Model  string
 	Effort string
+	// TrustedConfig maps the absolute path of each Kiro hook or MCP
+	// configuration file the owner let run (setup page) to the SHA-256 of
+	// the content the owner saw. The Kiro executor starts only when every
+	// such file in Workspace is in it with its current content
+	// (internal/kiroconfig). Codex ignores it.
+	TrustedConfig map[string]string
 }
 
 // Step is a redacted progress step, for example "在跑 go test".

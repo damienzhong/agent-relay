@@ -79,7 +79,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
 		return rep, nil
 	}
-	if code := checkWorkspace(req.Workspace); code != "" {
+	if code := checkWorkspace(req.Workspace, req.TrustedConfig); code != "" {
 		rep.Result, rep.Check = fail(code, ""), "workspace"
 		return rep, nil
 	}

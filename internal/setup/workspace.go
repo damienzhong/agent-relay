@@ -287,6 +287,9 @@ type Folder struct {
 	Kind          string `json:"kind"`
 	DefaultBranch string `json:"default_branch,omitempty"`
 	ICloud        bool   `json:"icloud"`
+	// Config are the Kiro hook and MCP configuration files of the first
+	// folder of a Kiro workspace, for the owner to read and let run.
+	Config []ConfigFile `json:"config,omitempty"`
 }
 
 // ErrWorkspace is a workspace change the owner has to correct (a taken
@@ -412,7 +415,23 @@ func (s *Service) Workspaces(ctx context.Context, exec string) ([]Workspace, err
 		w.Folders = []Folder{f}
 		out = append(out, w)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var trusted map[string]string
+	for i := range out {
+		if out[i].Executor != Kiro {
+			continue
+		}
+		if trusted == nil {
+			var err error
+			if trusted, err = s.trustedConfig(ctx); err != nil {
+				return nil, err
+			}
+		}
+		out[i].Folders[0].Config = configFiles(out[i].Folders[0].Path, trusted)
+	}
+	return out, nil
 }
 
 // RenameWorkspace gives a live workspace another name, unique among its

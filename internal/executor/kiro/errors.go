@@ -34,7 +34,7 @@ var reasons = map[string]string{
 	ErrConfigChanged:     "AgentRelay 写给 Kiro 的配置被改动了",
 	ErrSandboxInactive:   "Kiro 的本地命令沙箱没有激活",
 	ErrEngine:            "kiro-cli 没有使用经过验证的 v3 引擎",
-	ErrConfigInWorkspace: "这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex",
+	ErrConfigInWorkspace: "这个文件夹里有还没放行的 Kiro 钩子或 MCP 配置（或者放行后改过），它们会在沙箱外运行，所以没有运行。回到电脑上打开 AgentRelay，在「已配置」的工作区里看过后放行；也可以改用 Codex",
 	ErrAgentOverride:     "这个文件夹里有和 AgentRelay 专属配置同名的 Kiro agent，会让拦截失效，所以没有运行",
 	ErrPathUnsupported:   "工作文件夹或主目录的路径里有 Kiro 规则无法表示的字符（* ? [ ] { } \\），所以没有运行",
 	ErrBadRequest:        "模型、effort 或会话标识的写法不对",

@@ -14,6 +14,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/control"
+	"agentrelay/internal/kiroconfig"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/task"
 )
@@ -54,6 +55,7 @@ func (c *cli) checkSetup(dir string, st *control.Status) []finding {
 	fs = append(fs, c.checkLines(ctx, db, st)...)
 	fs = append(fs, c.checkExecutors(ctx, db)...)
 	fs = append(fs, checkWorkspaces(ctx, db)...)
+	fs = append(fs, checkKiroConfig(ctx, db)...)
 	if st != nil && st.DevChat != "" {
 		fs = append(fs, finding{level: "warn", name: "模拟渠道", text: "已启用（" + st.DevChat + "）：后台以 --dev 运行，真实的 Lark 和钉钉没有连接",
 			fix: "开发和走查结束后停掉这个后台，" + appmode.Start() + " 启动正式的后台"})
@@ -242,6 +244,51 @@ func checkWorkspaces(ctx context.Context, db *sql.DB) []finding {
 	}
 	if len(fs) == 0 {
 		fs = append(fs, finding{level: "warn", name: "工作区", text: "还没有添加", fix: appmode.Open() + "，在引导页添加一个文件夹"})
+	}
+	return fs
+}
+
+// checkKiroConfig warns about each live Kiro workspace whose first folder
+// has hook or MCP configuration files the owner has not let run, or changed
+// since: the Kiro executor does not start there (design「Kiro 执行器」工作区
+// 里的钩子和 MCP 配置). Workspaces without such files are not listed.
+func checkKiroConfig(ctx context.Context, db *sql.DB) []finding {
+	trusted := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT path, sha256 FROM kiro_config_trust`)
+	if err != nil {
+		return []finding{{level: "warn", name: "Kiro 钩子和 MCP 配置", text: "读不到放行记录：" + err.Error()}}
+	}
+	for rows.Next() {
+		var p, sum string
+		if rows.Scan(&p, &sum) == nil {
+			trusted[p] = sum
+		}
+	}
+	rows.Close()
+	rows, err = db.QueryContext(ctx, `SELECT w.name, r.real_path FROM workspace w JOIN workspace_root r ON r.workspace_id = w.id
+		WHERE w.removed_at IS NULL AND w.executor = 'kiro' AND r.removed_at IS NULL
+		AND r.ordinal = (SELECT MIN(ordinal) FROM workspace_root WHERE workspace_id = w.id AND removed_at IS NULL)
+		ORDER BY w.id`)
+	if err != nil {
+		return []finding{{level: "warn", name: "Kiro 钩子和 MCP 配置", text: "读不到工作区：" + err.Error()}}
+	}
+	defer rows.Close()
+	var fs []finding
+	for rows.Next() {
+		var name, path string
+		if err := rows.Scan(&name, &path); err != nil {
+			continue
+		}
+		files, err := kiroconfig.Scan(path)
+		if err != nil {
+			fs = append(fs, finding{level: "fail", name: "工作区 " + name, text: "检查不了 .kiro/hooks 和 .kiro/settings，Kiro 不会在这里开工"})
+			continue
+		}
+		if n := len(kiroconfig.Untrusted(files, trusted)); n > 0 {
+			fs = append(fs, finding{level: "fail", name: "工作区 " + name,
+				text: fmt.Sprintf("有 %d 个 Kiro 钩子或 MCP 配置没放行（或放行后改过），Kiro 不会在这里开工", n),
+				fix:  appmode.Open() + "，在「已配置」的工作区里看过后放行，或者改用 Codex"})
+		}
 	}
 	return fs
 }

@@ -185,7 +185,14 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 - **版本。** 只接受已验证的 kiro-cli 版本，首期为 `3.8.2`。每轮启动前用解析过符号链接的真实路径读取版本；不在列表中时这一轮不启动，线路进入暂停（原因 `version_unverified`，卡片为「需要你回到电脑前」）。AgentRelay 运行 kiro-cli 时在专属 `KIRO_HOME/settings/cli.json` 设 `app.disableAutoupdates: true`，只影响专属 `KIRO_HOME`；用户自己使用时把它更新到新版本，同样停止接单，直到新版本通过契约测试加入列表。
 - **启动。** 每一轮在任务所属的工作区目录中运行：
   `kiro-cli chat --no-interactive --agent agentrelay-<编号> --trust-all-tools --output-format stream-json --wrap never [--model <模型>] [--effort <effort>] [--resume-id <会话>]`
-  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`，钩子和专属 agent 不需要它。实测无交互运行不论加不加，都会加载工作区里的 `.kiro/` 配置：steering、agent、钩子和 MCP 配置，其中钩子和 MCP 服务器在沙箱外执行，`includeMcpJson: false` 挡不住工作区里的 MCP 配置（`verification/task-1-v4.md` P6）。所以每轮启动前检查工作区里的 `.kiro/hooks/` 和 `.kiro/settings/`：有任何文件（AgentRelay 自己写入的 `.kiro/hooks/agentrelay-ide-done.json` 除外，R9.3）就不启动这一轮，记为「没做完」，卡片说明「这个文件夹里有 Kiro 钩子或 MCP 配置，手机任务会在沙箱外执行它们，所以没有运行；可以改用 Codex」，并在 `doctor` 报告。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。旧桥接用用户自己的 `~/.kiro` 并加 `--trust-workspace`，所以 steering、skills 和 MCP 都生效；AgentRelay 用专属 `KIRO_HOME`，steering 和 skills 靠下面的同步生效，MCP 关闭。
+  prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`，钩子和专属 agent 不需要它。实测无交互运行不论加不加，都会加载工作区里的 `.kiro/` 配置：steering、agent、钩子和 MCP 配置，其中钩子和 MCP 服务器在沙箱外执行，`includeMcpJson: false` 挡不住工作区里的 MCP 配置（`verification/task-1-v4.md` P6）。所以每轮启动前检查工作区第一个文件夹（kiro-cli 的工作目录）里的 `.kiro/hooks/` 和 `.kiro/settings/`：每个文件（AgentRelay 自己写入的 `.kiro/hooks/agentrelay-ide-done.json` 除外，R9.3）都要是本人在引导页放行过的、内容没变的文件，否则不启动这一轮，记为「没做完」，卡片说明「这个文件夹里有还没放行的 Kiro 钩子或 MCP 配置（或者放行后改过），它们会在沙箱外运行，所以没有运行。回到电脑上打开 AgentRelay，在「已配置」的工作区里看过后放行；也可以改用 Codex」，并在 `doctor` 报告。
+
+  **工作区里的钩子和 MCP 配置（2026-12-10 改）。** 原来有任何文件就不运行，结果带团队钩子或 MCP 配置的仓库都不能交给 Kiro。改为由本人逐个放行（`internal/kiroconfig`，迁移 0005 的 `kiro_config_trust`）：
+  - 「已配置」页面在每个 Kiro 工作区下列出第一个文件夹的这些文件，每个文件写明会运行的命令（钩子的 `command`、MCP 服务器的 `command` 和 `args`），并标出命令里用到的、在这个文件夹里的文件或目录：AI 能改它们，借这个钩子在沙箱外执行，页面上专门提醒。看不出命令的文件提示先在电脑上打开看。
+  - 放行时记下文件的绝对路径和页面上显示的那份内容的 SHA-256；提交时内容已经变了就不放行，要本人看新内容。可以随时取消放行。
+  - 每轮启动前重新计算，路径或 SHA-256 对不上（新文件、改过的文件）都不启动。符号链接（包括 `.kiro` 本身、`hooks` 或 `settings` 目录、单个文件）、非普通文件、超过 1 MB 的文件不能放行。
+  - 放行后的钩子和 MCP 服务器照旧在沙箱外、用本人的全部权限运行，AgentRelay 管不到它们做什么，页面说明这一点。判定和沙箱照旧禁止 AI 写 `.kiro/`，所以 AI 改不了放行过的配置文件本身。
+  - 已知边界：命令里没有写出文件名、但会读文件夹内容的命令（例如 `npm run lint`、`make`）不会被标出，AI 改 `package.json`、`Makefile` 就能改变它们在沙箱外做的事。`--trust-all-tools` 只是让允许的工具不再弹交互确认，所有工具仍经过钩子和沙箱。旧桥接用用户自己的 `~/.kiro` 并加 `--trust-workspace`，所以 steering、skills 和 MCP 都生效；AgentRelay 用专属 `KIRO_HOME`，steering 和 skills 靠下面的同步生效，MCP 关闭。
 - **effort。** 引导页设了 effort 时加 `--effort`。可选值取 `kiro-cli chat --help` 列出的 `low`、`medium`、`high`、`xhigh`、`max`，`--list-models` 不列 effort。实测 3.8.2 上模型不接受所设的 effort 时，运行照常完成，stderr 出现 `[warn] failed to set effort '<值>': … (offers: <可选值>)`。验证时看到这一行，引导页说明所选模型支持哪些值，并不再传这个参数（R2.3）。
 - **专属 agent 配置** `KIRO_HOME/agents/agentrelay-<编号>.json`：
   - `tools` 只开放 `read`、`write`、`shell`；`includeMcpJson: false`，不开子 agent、powers 和网页工具。
