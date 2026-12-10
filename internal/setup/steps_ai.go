@@ -148,8 +148,8 @@ func (s *Service) viewInstall(ctx context.Context, ex string) StepView {
 func selfInstallFixes(r Result, name, ver string) Result {
 	texts := map[string]Fix{
 		"not_found": {Title: "没找到 " + name, Text: "点「我自己装」，按官方说明装好后点「重新检测」。装在别的地方的话，点「选择可执行文件…」指给我。"},
-		"version_unverified": {Title: "你装的版本没经过验证",
-			Text: "AgentRelay 只用经过验证的版本：" + name + " " + ver + "。按官方说明装这个版本，装好后点「重新检测」；装在别的地方的话，点「选择可执行文件…」指给我。"},
+		"version_unverified": {Title: "你装的 " + name + " 版本太旧",
+			Text: "AgentRelay 需要 " + ver + " 或更新的版本。按官方说明装好后点「重新检测」；装在别的地方的话，点「选择可执行文件…」指给我。"},
 		"version_unreadable": {Title: "读不出版本", Text: "这个文件好像不是 AI 助手的命令行程序。点「选择可执行文件…」换一个，或者点「我自己装」。"},
 	}
 	out := r
