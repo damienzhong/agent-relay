@@ -45,15 +45,15 @@ func TestDetectFindsFakeCLIs(t *testing.T) {
 	if b := c.Best(); b == nil || b.Source != "path" || b.Version != "0.174.0" || !b.Verified {
 		t.Fatalf("codex found through the recorded PATH: %+v", c)
 	}
-	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "9.9.9"))
-	if b := f.svc.Detect(ctx, Kiro).Best(); b == nil || b.Verified || b.Version != "9.9.9" {
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "3.7.0"))
+	if b := f.svc.Detect(ctx, Kiro).Best(); b == nil || b.Verified || b.Version != "3.7.0" {
 		t.Fatalf("an unverified version must not be accepted: %+v", b)
 	}
 	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
 	f.do(ActionRequest{Action: "check", Step: stepInstall})
 	s := f.step(stepInstall)
 	if s.Done || s.Result.Failure() == nil || s.Result.Failure().Code != "version_unverified" {
-		t.Fatalf("install step with 9.9.9: %+v", s.Result)
+		t.Fatalf("install step with 3.7.0: %+v", s.Result)
 	}
 }
 
@@ -306,7 +306,7 @@ func TestLoginNoteIsAnAccountKind(t *testing.T) {
 // the fixes pointing at the missing button).
 func TestInstallTextsWithoutOneClick(t *testing.T) {
 	f := newFixture(t)
-	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "9.9.9"))
+	writeScript(t, filepath.Join(f.bin, "kiro-cli"), kiroScript(f.cli, "3.7.0"))
 	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
 	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
 	f.settled()

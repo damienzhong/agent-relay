@@ -123,7 +123,7 @@ var reasons = map[string]Fix{
 	"login_item_missing":     {Title: "后台项目还没添加", Text: "退出 AgentRelay，然后" + appmode.Open() + "。"},
 	"gui_unavailable":        {Title: "AgentRelay 的窗口进程没在运行", Text: "退出 AgentRelay，然后" + appmode.Open() + "。"},
 	"not_found":              {Title: "没找到", Text: "点「一键安装」，或者自己装好后点「重新检测」。装在别的地方的话，点「选择可执行文件…」指给我。"},
-	"version_unverified":     {Title: "你装的版本没经过验证", Text: "AgentRelay 只用经过验证的版本。点「一键安装」装一份，放在 AgentRelay 自己的目录，不影响你已有的那份。"},
+	"version_unverified":     {Title: "你装的 Kiro 版本太旧", Text: "AgentRelay 需要 3.8.2 或更新的版本。点「一键安装」装一份，放在 AgentRelay 自己的目录，不影响你已有的那份。"},
 	"version_unreadable":     {Title: "读不出版本", Text: "这个文件好像不是 AI 助手的命令行程序。换一个，或者点「一键安装」。"},
 	"install_not_offered":    {Title: "这个版本还不能一键安装", Text: "点「我自己装」，装好后点「重新检测」。"},
 	"download_failed":        {Title: "下载没成功", Text: "检查网络后再试。公司网络拦了官网的话，点「我自己装」。"},
@@ -188,7 +188,7 @@ func withFixes(r Result, exec string) Result {
 // pauseText is the reason of a paused line in everyday words.
 var pauseText = map[string]string{
 	"login_expired":          "AI 助手的登录过期了",
-	"version_unverified":     "AI 助手的版本没经过验证",
+	"version_unverified":     "AI 助手的版本太旧",
 	"guard_selfcheck_failed": "安全检查没通过",
 	"config_check_failed":    "配置检查没通过",
 	"dependency_missing":     "缺少需要的程序（可能被安全软件隔离了）",

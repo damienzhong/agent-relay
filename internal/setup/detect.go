@@ -78,12 +78,7 @@ func verifiedVersion(exec string) string {
 
 func isVerified(exec, version string) bool {
 	if exec == Kiro {
-		for _, v := range kiro.VerifiedVersions {
-			if v == version {
-				return true
-			}
-		}
-		return false
+		return kiro.Accepts(version)
 	}
 	return codexapp.Verified(version)
 }

@@ -123,7 +123,7 @@ func TestWorkspaceChecksAllow(t *testing.T) {
 func TestStartChecks(t *testing.T) {
 	t.Run("version not verified", func(t *testing.T) {
 		e := newEnv(t, executor.WorkspaceGit)
-		e.script(fakeScript{Version: "kiro-cli 3.9.0", Stream: "stream-success.jsonl"})
+		e.script(fakeScript{Version: "kiro-cli 3.7.0", Stream: "stream-success.jsonl"})
 		e.refused(e.run().Result, ErrVersionUnverified, executor.VersionUnverified)
 	})
 	t.Run("kiro-cli missing", func(t *testing.T) {

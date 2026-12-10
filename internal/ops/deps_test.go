@@ -44,7 +44,7 @@ func TestProberExecutors(t *testing.T) {
 	}{
 		{"kiro ok", func() {}, task.Kiro, link, ""},
 		{"codex ok", func() {}, task.Codex, codexCLI, ""},
-		{"kiro other version", func() { script(t, kiroCLI, `echo "kiro-cli 3.9.0"`) }, task.Kiro, link, "版本 3.9.0 不在已验证的版本里"},
+		{"kiro other version", func() { script(t, kiroCLI, `echo "kiro-cli 3.7.0"`) }, task.Kiro, link, "版本 3.7.0 不在已验证的版本里"},
 		{"kiro no version", func() { script(t, kiroCLI, `exit 3`) }, task.Kiro, link, ProblemNoVersion},
 		{"kiro not executable", func() { os.Chmod(kiroCLI, 0o644) }, task.Kiro, link, ProblemNotExecutable},
 		{"kiro removed (quarantined)", func() { os.Remove(kiroCLI) }, task.Kiro, link, ProblemMissing},

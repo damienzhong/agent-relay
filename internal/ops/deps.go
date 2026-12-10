@@ -87,9 +87,7 @@ func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir
 			extra = append(extra, "KIRO_HOME="+homeDir)
 		}
 		_, version, err = kiro.Resolve(ctx, real, p.env(extra...))
-		for _, v := range kiro.VerifiedVersions {
-			verified = verified || v == version
-		}
+		verified = kiro.Accepts(version)
 	case task.Codex:
 		_, version, err = codexapp.Resolve(real)
 		verified = codexapp.Verified(version)
