@@ -142,13 +142,9 @@ func (p pen) running(v *taskView) im.Card {
 }
 
 // footer is the small print under a task card (R3.8, kiro-bridge): the
-// session title (新会话 before the first round), the model, the effort, the
-// time and, for Kiro, the credits with two decimals.
+// model, the effort, the time and, for Kiro, the credits with two decimals.
+// The session title is not repeated here: the card's title shows it.
 func (p pen) footer(v *taskView) string {
-	title := "新会话"
-	if v.FollowUp && v.Title != "" {
-		title = v.Title
-	}
 	model, effort := v.Model, v.Effort
 	if model == "" {
 		model = "-"
@@ -156,7 +152,7 @@ func (p pen) footer(v *taskView) string {
 	if effort == "" {
 		effort = "默认"
 	}
-	parts := []string{title, model, effort, clock(v.ElapsedMs)}
+	parts := []string{model, effort, clock(v.ElapsedMs)}
 	if v.Executor == string(task.Kiro) {
 		parts = append(parts, fmt.Sprintf("%.2f credits", v.Credits))
 	}
