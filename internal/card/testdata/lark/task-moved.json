@@ -1,0 +1,32 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "等你确认｜把这周的会议记录整理成一页周报"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "等你确认｜把这周的会议记录整理成一页周报"
+    },
+    "template": "grey"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "已同意，进度在下面的卡片里 ↓（之前 1 步）"
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "markdown",
+        "content": "- · 默认 · 1分10秒 · 0.00 credits",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

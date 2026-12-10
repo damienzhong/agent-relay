@@ -84,18 +84,39 @@ func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
 		n.logf("card: task card of round %d: %v", in.RoundID, err)
 		return
 	}
-	n.byRound[in.RoundID] = s.id
+	if s.env.Task != nil && s.env.Task.Moved {
+		return // the round went on in a new card (R1.4); this one stays collapsed
+	}
+	if !in.Moved {
+		n.byRound[in.RoundID] = s.id
+	}
 	if s.env.ReplyTo == "" {
 		s.env.ReplyTo = in.ReplyTo
+	}
+	if s.env.ReplyCard == 0 && in.Under != 0 {
+		s.env.ReplyCard = in.Under // answers the approval card once it is delivered
 	}
 	if s.env.Task == nil {
 		s.env.Task = &taskView{}
 	}
 	v := s.env.Task
+	if v.Title == "" && in.From != 0 { // a moved round's new card: the old card's title and quote
+		if from := n.known(ctx, in.From); from != nil && from.env.Task != nil {
+			v.Title, v.Quote = from.env.Task.Title, from.env.Task.Quote
+			if v.Workspace == "" {
+				v.Workspace = from.env.Task.Workspace
+			}
+		}
+	}
 	if v.Workspace == "" {
 		v.Workspace = n.workspaceName(ctx, in.TaskID)
 	}
 	v.mergeTask(in, n.screen)
+	if in.Moved {
+		v.Moved, v.Stop, v.Waiting = true, false, ""
+		n.want(ctx, s, false, false)
+		return
+	}
 	if v.ended() && v.ResultCard == 0 && !v.ResultLost {
 		v.ResultCard = in.Result
 	}

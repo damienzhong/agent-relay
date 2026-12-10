@@ -118,13 +118,27 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 	if failedUpdates == 0 || approvalCards != 1 {
 		t.Fatalf("%d failed updates, %d approval cards sent", failedUpdates, approvalCards)
 	}
-	var last call
-	for _, c := range sent {
-		if c.err == nil && c.op == "update_card" && c.ref.ID == "om_1" {
-			last = c
-		}
+	// After the approval the round went on in a new task card (R1.4): the
+	// first one points down to it, the new one to the result message.
+	var current string
+	if err := f.db.QueryRow(`SELECT platform_id FROM card WHERE id=(SELECT card_id FROM round)`).Scan(&current); err != nil || current == "om_1" {
+		t.Fatalf("the round's card is %q (%v), want a new card", current, err)
 	}
-	if !isResultTitle(last.card.Title) || last.card.Body != "结果在下面一条消息。" {
+	lastOf := func(id string) call {
+		var last call
+		for _, c := range sent {
+			// the card's latest content: an update, or its first send when
+			// the round had ended before it went out
+			if c.err == nil && (c.op == "update_card" || c.op == "send_card") && c.ref.ID == id {
+				last = c
+			}
+		}
+		return last
+	}
+	if first := lastOf("om_1"); !strings.HasPrefix(first.card.Title, "等你确认｜") || !strings.Contains(first.card.Body, "进度在下面的卡片里") {
+		t.Fatalf("the first task card ends as %q:\n%s", first.card.Title, first.card.Body)
+	}
+	if last := lastOf(current); !isResultTitle(last.card.Title) || last.card.Body != "结果在下面一条消息。" {
 		t.Fatalf("the task card ends as %q:\n%s", last.card.Title, last.card.Body)
 	}
 	results := 0
