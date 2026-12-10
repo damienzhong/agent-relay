@@ -74,6 +74,16 @@ var snapCases = []snapCase{
 		}
 		return c
 	}},
+	{"task-moved", func(f *fixture, b int64) im.Card {
+		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")
+		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, ReplyTo: "om_owner", TaskID: taskID, Number: 12, RoundID: roundID,
+			Executor: task.Kiro, Kind: task.KindPlain, State: scheduler.CardRunning, Prompt: "把这周的会议记录整理成一页周报", Stop: true,
+			Steps: []string{"读了 3 份会议记录"}, StepCount: 1, Waiting: "推送和 PR（git push）"})
+		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
+			Kind: task.KindPlain, State: scheduler.CardRunning, Steps: []string{"读了 3 份会议记录"}, StepCount: 1, Moved: true,
+			Elapsed: 70 * time.Second})
+		return lastCard(f, b)
+	}},
 	{"task-done-plain", func(f *fixture, b int64) im.Card {
 		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")
 		f.notify(doneCard(b, taskID, roundID, cardID))

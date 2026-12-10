@@ -243,21 +243,73 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 // waiting Codex judge, updates the approval card and the task card, and
 // starts the Kiro continuation when the decision inserted one.
 func (s *Scheduler) decided(ctx context.Context, approvalID int64, d task.Decided) {
-	s.signal(approvalID)
 	a, err := s.store.Approval(ctx, approvalID)
 	if err != nil {
 		s.logf("scheduler: approval %d: %v", approvalID, err)
+		s.signal(approvalID)
 		return
 	}
-	s.approvalCard(ctx, a)
-	s.editRound(a.RoundID, func(m *roundMem) { m.waiting = "" })
 	s.mu.Lock()
 	rs := s.runs[a.RunID]
 	s.mu.Unlock()
-	if rs != nil && rs.isClaimed() {
+	live := rs != nil && rs.isClaimed()
+	if a.State == task.Approved && (live || d.ContinueRunID != 0) {
+		// Before a waiting Codex judge wakes up: the rest of the round,
+		// its end included, must find the new card.
+		s.moveCard(ctx, a)
+	}
+	s.signal(approvalID)
+	s.approvalCard(ctx, a)
+	s.editRound(a.RoundID, func(m *roundMem) { m.waiting = "" })
+	if live {
 		s.runningCard(ctx, rs)
 	}
 	s.startRun(d.ContinueRunID)
+}
+
+// moveCard gives the round of an approved action a new task card under the
+// approval card (lark-bridge-alignment R1.4): the old task card collapses
+// to 「等你确认｜…」 pointing down, and the round's steps and result go on
+// in the new one, which shows the round as running right away.
+func (s *Scheduler) moveCard(ctx context.Context, a task.ApprovalInfo) {
+	old := s.cardOf(ctx, a.RoundID)
+	if old == 0 || a.CardID == 0 {
+		return
+	}
+	t, err := s.store.Task(ctx, a.TaskID)
+	if err != nil {
+		s.logf("scheduler: task %d: %v", a.TaskID, err)
+		return
+	}
+	chat, err := s.chat(ctx, t.BindingID)
+	if err != nil {
+		s.logf("%v", err)
+		return
+	}
+	r, err := s.store.Round(ctx, a.RoundID)
+	if err != nil {
+		s.logf("scheduler: round %d: %v", a.RoundID, err)
+		return
+	}
+	card, err := s.store.MoveRoundCard(ctx, a.RoundID, old, task.CardInput{Kind: task.CardTask, TaskID: t.ID,
+		Channel: string(chat.Channel), ChatID: chat.ChatID})
+	if err != nil {
+		s.logf("scheduler: new task card of #%d after approval %d: %v", t.Number, a.ID, err)
+		return
+	}
+	if card == old {
+		return
+	}
+	m := s.editRound(a.RoundID, func(m *roundMem) { m.cardID = card })
+	base := TaskCard{Chat: chat, TaskID: t.ID, Number: t.Number, RoundID: a.RoundID, Executor: t.Executor, Kind: t.Kind,
+		State: CardRunning, FollowUp: r.Kind == "follow_up", Steps: m.steps, StepCount: m.stepsN, Kept: true, Notes: m.notes,
+		Elapsed: elapsed(r, s.now()), Model: m.model, Effort: m.effort}
+	moved := base
+	moved.CardID, moved.Moved = old, true
+	s.notify(ctx, moved)
+	next := base
+	next.CardID, next.From, next.Under, next.ReplyTo, next.Stop = card, old, a.CardID, m.replyTo, true
+	s.notify(ctx, next)
 }
 
 func (s *Scheduler) approvalCard(ctx context.Context, a task.ApprovalInfo) {

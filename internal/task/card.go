@@ -123,3 +123,36 @@ func (s *Store) cardWhere(ctx context.Context, where string, arg any) (CardInfo,
 		Scan(&c.ID, &c.Kind, &c.Channel, &c.ChatID, &c.TaskID, &c.BindingID, &c.IDESession, &c.RoundID, &c.ApprovalID)
 	return c, notFound(err)
 }
+
+// MoveRoundCard gives a running round a new task card after the owner
+// approved an action in it (lark-bridge-alignment R1.4): the round's
+// progress and result continue on the new card, which answers the approval
+// card, and the old one only points down to it. It inserts the card and
+// moves round.card_id from old to it in one transaction. When the round's
+// card is no longer old (the move already happened), the round's current
+// card is returned and nothing is inserted.
+func (s *Store) MoveRoundCard(ctx context.Context, roundID, old int64, in CardInput) (int64, error) {
+	if roundID == 0 || old == 0 {
+		return 0, errors.New("task: moving a round card needs the round and its card")
+	}
+	var id int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var cur sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT card_id FROM round WHERE id=?`, roundID).Scan(&cur); err != nil {
+			return notFound(err)
+		}
+		if !cur.Valid || cur.Int64 != old {
+			id = cur.Int64
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO card (channel, kind, task_id, chat_id, updated_at) VALUES (?, ?, NULLIF(?, 0), ?, ?)`,
+			in.Channel, CardTask, in.TaskID, in.ChatID, s.nowMs())
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		res, err = tx.ExecContext(ctx, `UPDATE round SET card_id=? WHERE id=? AND card_id=?`, id, roundID, old)
+		return affectedOne(res, err)
+	})
+	return id, err
+}

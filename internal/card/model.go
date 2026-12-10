@@ -73,6 +73,10 @@ type taskView struct {
 	// ResultLost: the result message was given up and its reply is in this
 	// card, so a later update must not point to a result message again.
 	ResultLost bool `json:"result_lost,omitempty"`
+	// Moved: the owner approved an action in the round, which went on in a
+	// new task card under the approval card (R1.4); this card only points
+	// down and takes no more updates.
+	Moved bool `json:"moved,omitempty"`
 	// Refused: the 附件没发出去 card of the round's files is queued.
 	Refused bool     `json:"refused,omitempty"`
 	Steps   []string `json:"steps,omitempty"`

@@ -100,6 +100,16 @@ type TaskCard struct {
 	// of kind reminder), set when the round ended other than by the
 	// owner's stop: the end shows there, the task card points to it.
 	Result int64
+	// Moved: the owner approved an action in this round, and its progress
+	// and result continue on a new task card under the approval card
+	// (lark-bridge-alignment R1.4). This card collapses to 「等你确认｜…」
+	// pointing down, and gets no later updates.
+	Moved bool
+	// From, on a moved round's new card: the card it continues (the old
+	// task card: its title and quote carry over); Under: the approval card
+	// it answers.
+	From  int64
+	Under int64
 	// Running.
 	Steps     []string // the last shownSteps steps, oldest first
 	StepCount int      // all the steps the round took (R3.6: 共 N 步)

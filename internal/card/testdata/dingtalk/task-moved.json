@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "等你确认｜把这周的会议记录整理成一页周报"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "已同意，进度在下面的卡片里 ↓（之前 1 步）",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "- · 默认 · 1分10秒 · 0.00 credits",
+      "id": "markdown_2"
+    }
+  ]
+}

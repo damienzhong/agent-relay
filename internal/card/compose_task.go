@@ -23,6 +23,9 @@ type pen struct {
 // result message only points to it (design「卡片」结果消息), and the result
 // message has 接着这件事 on Lark.
 func (p pen) task(v *taskView) im.Card {
+	if v.Moved {
+		return p.moved(v)
+	}
 	var c im.Card
 	switch v.State {
 	case "queued":
@@ -50,6 +53,20 @@ func (p pen) task(v *taskView) im.Card {
 			Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionContinue}}}
 	}
 	return c
+}
+
+// moved is the collapsed task card of a round that went on in a new task
+// card after the owner approved an action (lark-bridge-alignment R1.4).
+func (p pen) moved(v *taskView) im.Card {
+	title := "等你确认"
+	if v.Title != "" {
+		title += "｜" + v.Title
+	}
+	body := "已同意，进度在下面的卡片里 ↓"
+	if n := max(v.StepCount, len(v.Steps)); n > 0 {
+		body = fmt.Sprintf("已同意，进度在下面的卡片里 ↓（之前 %d 步）", n)
+	}
+	return im.Card{Title: title, Status: "decided", Body: body, Footer: p.footer(v)}
 }
 
 // pointer is the collapsed task card of a round whose result message is

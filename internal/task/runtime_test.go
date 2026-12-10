@@ -107,6 +107,44 @@ func TestRegisterCardLinksOnceAndResolvesQuotes(t *testing.T) {
 	}
 }
 
+// TestMoveRoundCard (lark-bridge-alignment R1.4): after an approval the
+// round's card moves to a new task card once; the old card still finds its
+// task when quoted, and a second move returns the current card.
+func TestMoveRoundCard(t *testing.T) {
+	e := newEnv(t)
+	in := e.running(t, Kiro)
+	card := CardInput{Kind: CardTask, TaskID: in.TaskID, RoundID: in.RoundID, Channel: "lark", ChatID: "oc_test"}
+	old, err := e.s.RegisterCard(e.ctx, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := e.s.MoveRoundCard(e.ctx, in.RoundID, old, card)
+	if err != nil || moved == 0 || moved == old {
+		t.Fatalf("move: %d, %v (old %d)", moved, err, old)
+	}
+	r, err := e.s.Round(e.ctx, in.RoundID)
+	if err != nil || r.CardID != moved {
+		t.Fatalf("round card %d, %v; want %d", r.CardID, err, moved)
+	}
+	again, err := e.s.MoveRoundCard(e.ctx, in.RoundID, old, card)
+	if err != nil || again != moved {
+		t.Fatalf("second move: %d, %v; want %d", again, err, moved)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM card WHERE task_id=? AND kind='task'`, in.TaskID); n != 2 {
+		t.Fatalf("task cards %d, want 2", n)
+	}
+	if err := e.s.SetCardPlatformID(e.ctx, old, "card-old"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.s.CardByPlatformID(e.ctx, "card-old")
+	if err != nil || got.TaskID != in.TaskID || got.RoundID != 0 {
+		t.Fatalf("old card = %+v, %v", got, err)
+	}
+	if _, err := e.s.MoveRoundCard(e.ctx, in.RoundID, 0, card); err == nil {
+		t.Fatal("moved without the old card")
+	}
+}
+
 // TestStopTargetCurrentThenLatest: a lone 停止 stops the current task when
 // it has work, else the chat's latest task that has; other chats' tasks
 // are never targets.
