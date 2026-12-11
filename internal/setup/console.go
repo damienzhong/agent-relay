@@ -243,6 +243,9 @@ func (s *Service) Audit(ctx context.Context, filter string, before int64) (Audit
 		switch r.Type {
 		case "action_judged":
 			row.TargetText, row.TargetCode, row.TargetNote = TargetText(r.Target)
+		case task.AuditTaskCreated: // the target is the folder's kind
+			row.TargetText = "新任务"
+			row.TargetNote = map[string]string{task.KindGit: "git 仓库", task.KindPlain: "普通文件夹"}[r.Target]
 		case "approval_requested": // 「<rule title>（<target>）」, the title is in its own column
 			if _, in, ok := strings.Cut(r.Target, "（"); ok && strings.HasSuffix(in, "）") {
 				row.TargetText, row.TargetCode, row.TargetNote = TargetText(strings.TrimSuffix(in, "）"))
