@@ -49,6 +49,23 @@ func (c *Channel) deliver(ctx context.Context, in Inbound) error {
 	return nil
 }
 
+// Redeliver hands an event a hook took earlier to the gate and the
+// scheduler, as if it had just arrived without the hooks (the setup page's
+// first message, once its line is in effect). It reports whether the gate
+// admitted it.
+func (c *Channel) Redeliver(ctx context.Context, in Inbound) (bool, error) {
+	ev, ok, err := c.admit(ctx, in)
+	if err != nil || !ok {
+		return false, err
+	}
+	h := c.handler()
+	if h == nil {
+		return false, errNotReceiving
+	}
+	go h(ev)
+	return true, nil
+}
+
 // onCallback answers card.action.trigger within the platform's 3 seconds:
 // a hook's or the owner's click is answered with the card as it is after
 // the click (Latest), once the handler took it or 2 seconds passed;

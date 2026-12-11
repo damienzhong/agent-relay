@@ -6,23 +6,14 @@
   "header": {
     "title": {
       "type": "text",
-      "text": "✅ 已完成｜把这周的会议记录整理成一页周报"
+      "text": "过程｜把这周的会议记录整理成一页周报"
     }
   },
   "contents": [
     {
       "type": "markdown",
-      "text": "结果在下面一条消息。",
+      "text": "结果在下面 ↓",
       "id": "markdown_1"
-    },
-    {
-      "type": "divider",
-      "id": "divider_1"
-    },
-    {
-      "type": "markdown",
-      "text": "- · 默认 · 2分40秒 · 0.42 credits",
-      "id": "markdown_2"
     }
   ]
 }

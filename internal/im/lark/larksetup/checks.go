@@ -24,13 +24,15 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 		p.confirm(doneApp)
 		p.mu.Unlock()
 		return setup.Result{Items: []setup.Item{{ID: "app", Label: "应用已准备好", Status: setup.Recorded,
-			Detail: "凭据还没贴，查不了；下一步检查（P26）"}}}, nil
+			Detail: "凭据还没贴，查不了；下一步贴好凭据后检查"}}}, nil
 	case stepCred:
 		return p.checkCred(ctx), nil
 	case stepEvent:
 		return p.checkEvent(ctx), nil
 	case stepMenu:
 		return p.checkMenu(), nil
+	case stepOwn:
+		return p.checkOwn(ctx), nil
 	}
 	return setup.Result{}, setup.ErrUnknownStep
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentrelay/internal/card"
+	"agentrelay/internal/im"
 	"agentrelay/internal/im/lark"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
@@ -47,9 +48,26 @@ type Config struct {
 	// StateFile keeps the provider's progress (no secrets), for example
 	// <app data>/lark-setup.json.
 	StateFile string
-	// AccountsURL is the device registration's domain; empty is
-	// AccountsURL (tests use httptest).
-	AccountsURL string
+	// AccountsURL, BootstrapURL and ConfirmPage are the device
+	// registration's Lark accounts domain, the domain it begins on and the
+	// page the QR code opens; empty are the constants of the same names
+	// (tests use httptest).
+	AccountsURL  string
+	BootstrapURL string
+	ConfirmPage  string
+	// DefaultMode is the mode before the owner chose one: ModeScan (the
+	// setup page's default), ModeOwn when the earlier bridge's App ID was
+	// found; empty is ModeExisting (创建或选择应用).
+	DefaultMode string
+	// OldBridgeApp is the earlier Lark bridge's App ID (setup.OldBridgeApp),
+	// or "": 「用已有的应用」 fills it in and warns that the two would share
+	// the app's messages.
+	OldBridgeApp string
+	// OldBridgeRunning reports whether the earlier bridge runs now and how
+	// to stop it (setup.OldBridgeRunning); nil is never. While it runs,
+	// 「用已有的应用」 with its App ID does not connect: the two would share
+	// the app's messages (P48).
+	OldBridgeRunning func(context.Context) (setup.OldBridgeProc, error)
 	// MenuEnabled reports the setup page's 「Lark 机器人菜单」 option
 	// (setup.Settings.LarkMenu); nil is off.
 	MenuEnabled func() bool
@@ -62,16 +80,18 @@ type Config struct {
 // Provider implements setup.ChannelProvider for Lark. Safe for concurrent
 // use.
 type Provider struct {
-	cfg      Config
-	ch       *lark.Channel
-	secrets  SecretStore
-	cards    Cards
-	accounts string
-	loc      *time.Location
-	now      func() time.Time
-	ctx      context.Context
-	cancel   context.CancelFunc
-	unhook   []func()
+	cfg       Config
+	ch        *lark.Channel
+	secrets   SecretStore
+	cards     Cards
+	accounts  string
+	bootstrap string
+	page      string
+	loc       *time.Location
+	now       func() time.Time
+	ctx       context.Context
+	cancel    context.CancelFunc
+	unhook    []func()
 
 	mu       sync.Mutex
 	st       state
@@ -83,6 +103,12 @@ type Provider struct {
 	tried    *attempt
 	trials   map[int64]*trial
 	menuSeen time.Time
+	// The first message (firstcontact.go).
+	armedAt   time.Time
+	botNames  map[string]string
+	contacts  []*contact
+	refused   map[string]bool
+	recontact map[int64]im.Binding // drafts whose first message was lost
 }
 
 var _ setup.ChannelProvider = (*Provider)(nil)
@@ -97,10 +123,20 @@ func New(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	if st.Mode == "" && st.AppID == "" && cfg.DefaultMode != "" {
+		st.Mode = cfg.DefaultMode
+	}
 	p := &Provider{cfg: cfg, ch: cfg.Channel, secrets: cfg.Secrets, cards: cfg.Cards, accounts: cfg.AccountsURL,
 		loc: cfg.Location, now: cfg.Now, st: st, trials: map[int64]*trial{}}
+	p.bootstrap, p.page = cfg.BootstrapURL, cfg.ConfirmPage
 	if p.accounts == "" {
 		p.accounts = AccountsURL
+	}
+	if p.bootstrap == "" {
+		p.bootstrap = BootstrapURL
+	}
+	if p.page == "" {
+		p.page = ConfirmPage
 	}
 	if p.loc == nil {
 		p.loc = time.Local
@@ -114,7 +150,7 @@ func New(cfg Config) (*Provider, error) {
 			p.ch.Hold(st.AppID, sec)
 		}
 	}
-	p.unhook = []func(){p.ch.AddHook(p.onCode), p.ch.AddHook(p.onVerify), p.ch.AddHook(p.onMenu)}
+	p.unhook = []func(){p.ch.AddHook(p.onFirst), p.ch.AddHook(p.onCode), p.ch.AddHook(p.onVerify), p.ch.AddHook(p.onMenu)}
 	return p, nil
 }
 
@@ -170,8 +206,11 @@ func (p *Provider) menuOn() bool {
 
 // firstStepKey is the first step of the current mode.
 func (p *Provider) firstStepKey() string {
-	if p.st.mode() == ModeExisting {
+	switch p.st.mode() {
+	case ModeExisting:
 		return key(stepCred)
+	case ModeOwn:
+		return key(stepOwn)
 	}
 	return key(stepScan)
 }

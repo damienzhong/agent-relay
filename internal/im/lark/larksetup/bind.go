@@ -207,7 +207,7 @@ func (p *Provider) checkBind() setup.Result {
 		r := chainResult(labels, len(labels), setup.Pass, "")
 		if scanPath && c.scanner == "" {
 			r.Items[len(r.Items)-1].Status = setup.Recorded
-			r.Items[len(r.Items)-1].Detail = "扫码时没有返回可比较的 open_id，只用验证码和「是我」确认（P27）"
+			r.Items[len(r.Items)-1].Detail = "扫码时没有返回可比较的 open_id，只用验证码和「是我」确认"
 		}
 		return r
 	}
@@ -257,7 +257,7 @@ func (p *Provider) candidateLocked() *setup.Candidate {
 		if c.scanner != "" {
 			details += "\n扫码人核对：发送人就是扫码的人"
 		} else {
-			details += "\n扫码人核对：扫码时没有返回可比较的 open_id，只用验证码和「是我」确认（P27）"
+			details += "\n扫码人核对：扫码时没有返回可比较的 open_id，只用验证码和「是我」确认"
 		}
 	}
 	return &setup.Candidate{Summary: summary, Details: details, Binding: setup.BindingRecord{Platform: lark.Platform, AppID: c.app,

@@ -361,6 +361,7 @@ func TestSlowCheckDoesNotLandOnTheOtherExecutor(t *testing.T) {
 	f.login(Kiro, true)
 	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
 	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
 	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
 	f.view() // starts Kiro's login check, which takes a second
 	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
@@ -404,6 +405,7 @@ func TestSlowLoginCheckDoesNotLandOnThePickedProgram(t *testing.T) {
 	f.login(Kiro, true)
 	writeScript(t, filepath.Join(f.bin, "kiro-cli"), strings.Replace(kiroScript(f.cli, "3.8.2"), "whoami) ", "whoami) sleep 1; ", 1))
 	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
+	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
 	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
 	f.view() // detects the found kiro-cli
 	f.wait()

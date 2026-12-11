@@ -9,6 +9,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/control"
+	"agentrelay/internal/doctor"
 	"agentrelay/internal/store"
 )
 
@@ -75,10 +76,10 @@ func TestDoctorSetupChecks(t *testing.T) {
 // TestDoctorLineWithoutSecret: a line whose app secret is missing points
 // to 「重新配置应用」.
 func TestDoctorLineWithoutSecret(t *testing.T) {
-	h := newHarness(t)
-	fs := h.c.checkLines(context.Background(), nil, &control.Status{Intake: "open", Lines: []control.Line{
+	fs := doctor.CheckLines(context.Background(), nil, &control.Status{Intake: "open", Lines: []control.Line{
 		{Channel: "lark", Executor: "kiro", State: "active", Connection: "offline", ConnectionCode: "secret_missing"}}})
-	if len(fs) != 1 || fs[0].level != "warn" || !strings.Contains(fs[0].text, "secret_missing") || !strings.Contains(fs[0].fix, "重新配置应用") {
+	if len(fs) != 1 || fs[0].Level != "warn" || !strings.Contains(fs[0].Text, "secret_missing") || !strings.Contains(fs[0].Fix, "重新配置应用") ||
+		fs[0].Action != doctor.ActConn {
 		t.Fatalf("findings %+v", fs)
 	}
 }

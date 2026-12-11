@@ -168,7 +168,7 @@ func TestScanBindingChecksTheScanner(t *testing.T) {
 	g.push(appA, larktest.MessageEvent(other))
 	g.waitFor("a candidate", func() bool { c, _ := g.p.Candidate(g.ctx); return c != nil })
 	r = g.check(stepCodeScan)
-	if it := item(r, "sender"); it.Status != setup.Recorded || !strings.Contains(it.Detail, "P27") || !passed(r) {
+	if it := item(r, "sender"); it.Status != setup.Recorded || !strings.Contains(it.Detail, "只用验证码") || !passed(r) {
 		t.Fatalf("no scanner: %s", show(r))
 	}
 }

@@ -27,8 +27,14 @@ func (s *Service) viewTest(ctx context.Context, f Flow) StepView {
 			v.Result = nil
 			return finish(v)
 		}
+		if fc, ok := s.chans[f.Channel].(FirstContact); ok {
+			return s.viewContact(ctx, v, f, fc)
+		}
 		v.Block = "先连接聊天工具"
 		return finish(v)
+	}
+	if fc, ok := s.chans[f.Channel].(FirstContact); ok {
+		return s.viewContactBound(ctx, v, f, fc, d)
 	}
 	ready, missing := false, []string(nil)
 	if d.ProfileID != 0 {
@@ -160,6 +166,9 @@ func (s *Service) doneSummary(ctx context.Context, f Flow) map[string]any {
 	out := map[string]any{}
 	if l, _ := s.effectiveFor(ctx, f.Channel); l != nil {
 		out["line"] = s.lineView(ctx, *l)
+		if ft := s.firstTask(ctx, l.BindingID); ft != nil {
+			out["first"] = ft
+		}
 	}
 	ws, _ := s.Workspaces(ctx, f.Executor)
 	out["workspaces"] = ws

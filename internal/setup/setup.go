@@ -83,6 +83,10 @@ type Config struct {
 	Now          func() time.Time
 	Logf         func(format string, args ...any) // never gets tickets, sessions or credentials
 	PollInterval time.Duration
+	// Console is the running background's side of the console (控制台):
+	// decisions, stops, the round grant and notices. Nil until set
+	// (SetConsole); the console then shows its data without those actions.
+	Console ConsoleBackend
 }
 
 // Service holds the setup state. It is safe for concurrent use.
@@ -103,6 +107,8 @@ type Service struct {
 	detect  map[string]Detection
 	gui     *guiCache
 	trials  map[int64]*trial // draft line ID → 「试一下」 state
+	env     *envCache        // the first screen's detections
+	doctor  *DoctorView      // the console's last 「一键体检」
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).
@@ -195,6 +201,15 @@ func (s *Service) Settings() Settings {
 }
 
 func (s *Service) logf(format string, args ...any) { s.cfg.Logf("setup: "+format, args...) }
+
+// SetConsole sets the console's backend once the scheduler and ops exist,
+// and applies the saved console settings to them.
+func (s *Service) SetConsole(b ConsoleBackend) {
+	s.mu.Lock()
+	s.cfg.Console = b
+	s.mu.Unlock()
+	s.ApplyConsoleSettings()
+}
 
 func (s *Service) nowMs() int64 { return s.now().UnixMilli() }
 

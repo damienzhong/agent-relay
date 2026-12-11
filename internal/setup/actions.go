@@ -116,6 +116,8 @@ func (s *Service) Do(ctx context.Context, a ActionRequest) error {
 		return s.workspaceAction(ctx, a.Args)
 	case "line":
 		return s.lineAction(ctx, a.Args)
+	case "approve", "stop_task", "perm", "console_setting", "test_notify", "doctor":
+		return s.consoleAction(ctx, a)
 	}
 	return ErrWorkspace{"不认识的操作"}
 }
@@ -152,6 +154,8 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		return s.cfg.GUI.OpenSettings(ctx, pane)
 	}
 	switch a.Step {
+	case stepEnv:
+		return s.envAct(ctx, a)
 	case stepMove:
 		if a.Value == "skipmove" {
 			return s.state.update(func(p *persisted) { p.Settings.SkipMove = true })
@@ -187,6 +191,17 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		}
 	case stepTest:
 		switch a.Value {
+		case "yes", "no": // the first message: 「是我」 / 「不是我」 on the page
+			ch := s.flow().Channel
+			if _, ok := s.chans[ch].(FirstContact); !ok {
+				return ErrWorkspace{"不认识的操作"}
+			}
+			if a.Value == "no" {
+				return s.chans[ch].Reject(ctx)
+			}
+			bindMu.Lock()
+			defer bindMu.Unlock()
+			return s.confirmBinding(ctx, ch)
 		case "seen":
 			return s.seen(ctx)
 		case "not_seen":

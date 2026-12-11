@@ -112,6 +112,9 @@ type Channel struct {
 	sent    map[string]sentMsg // message ID → app and when this channel created it
 	updates map[string]*window // message ID → recent updates
 	chats   map[string]*window // chat ID → recent sends
+	// pending are private chats whose app is known before any binding
+	// has them (the setup page's first message): chat ID → app ID.
+	pending map[string]string
 	kick    chan struct{}
 }
 
@@ -130,7 +133,7 @@ func New(cfg Config) (*Channel, error) {
 	c := &Channel{cfg: cfg, base: cfg.BaseURL, hc: cfg.HTTPClient, now: cfg.Now,
 		hooks: map[int]Hook{}, conns: map[string]*conn{}, held: map[string]string{}, secrets: map[string]string{}, missing: map[string]string{},
 		clients: map[string]*client{}, sent: map[string]sentMsg{}, updates: map[string]*window{}, chats: map[string]*window{},
-		kick: make(chan struct{}, 1)}
+		pending: map[string]string{}, kick: make(chan struct{}, 1)}
 	if c.base == "" {
 		c.base = BaseURL
 	}

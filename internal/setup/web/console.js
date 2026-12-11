@@ -1,0 +1,292 @@
+"use strict";
+// The console (控制台): what the owner sees after setup. 概览、任务、权限、
+// 连接、通知、记录、帮助. The configured view (/api/state) carries lines,
+// workspaces and settings; /api/console carries tasks, approvals and
+// permissions; /api/console/audit the records.
+(function () {
+  const W = window.ARW, C = window.ARC;
+  const { esc, req, pill } = W;
+  const K = { tab: "home", data: null, audit: null, filter: "all", folder: 0, modal: null, toast: "", loading: false };
+
+  const TABS = [["home", "概览"], ["tasks", "任务"], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["log", "记录"], ["help", "帮助"]];
+
+  // ---- formatting
+  const pad = (n) => String(n).padStart(2, "0");
+  function when(ms) {
+    if (!ms) return "";
+    const d = new Date(ms), now = new Date();
+    const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  }
+  function dur(sec) {
+    if (!sec) return "—";
+    if (sec < 60) return sec + " 秒";
+    const m = Math.floor(sec / 60), s = sec % 60;
+    if (m < 60) return s ? `${m} 分 ${s} 秒` : `${m} 分钟`;
+    return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+  }
+  const credits = (c) => (c ? (Math.round(c * 100) / 100).toString() : "0");
+  const left = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分钟` : `${m} 分钟`; };
+  function result(r) {
+    if (r.state === "done") return pill("做完了", "ok");
+    if (r.state === "needs_owner") return pill("要你回到电脑前", "bad");
+    if (r.state === "not_done") return pill({ cancelled: "已中止", timed_out: "超时了", interrupted: "中断了", invalid_config: "配置有问题" }[r.reason] || "出错了", r.reason === "cancelled" ? "" : "bad");
+    if (r.stopping) return pill("正在停下");
+    if (r.state === "waiting_approval") return pill("等你确认", "wa");
+    if (r.state === "queued") return pill("排队中");
+    return pill("正在做", "blue");
+  }
+  const title = (r) => `#${r.number} ${esc(r.title || "（没有标题）")}`;
+
+  // ---- data
+  async function load(render) {
+    if (K.loading) return;
+    K.loading = true;
+    try {
+      const r = await fetch("/api/console", { credentials: "same-origin" });
+      if (r.ok) K.data = await r.json();
+      if (K.tab === "log") await loadAudit(false);
+    } catch (e) { /* the state request reports a lost connection */ }
+    K.loading = false;
+    render();
+  }
+  async function loadAudit(more) {
+    const rows = more && K.audit ? K.audit.rows : [];
+    const before = more && rows.length ? rows[rows.length - 1].id : 0;
+    const r = await fetch(`/api/console/audit?filter=${encodeURIComponent(K.filter)}&before=${before}`, { credentials: "same-origin" });
+    if (!r.ok) return;
+    const v = await r.json();
+    K.audit = { rows: rows.concat(v.rows || []), more: v.more };
+  }
+
+  // ---- status
+  function status(v) {
+    const c = v.configured, lines = c.lines || [];
+    const bad = lines.find((l) => l.state === "paused" || l.reconfigure_text || l.no_workspace);
+    if (bad) {
+      const what = bad.state === "paused" ? (bad.reason_text || "需要回到电脑前处理") : bad.reconfigure_text ? "连不上 " + bad.channel_name : "还没有给 AI 选文件夹";
+      return { kind: "bad", title: what, text: bad.state === "paused" ? "手机上派的活会先排着，处理好以后接着做。" : "处理好之前不接新的活。", line: bad };
+    }
+    if (c.intake !== "open") return { kind: "off", title: "已暂停接活", text: "手机上发来的新活会回一句「暂停中」，不会去做。停止和确认照常处理。" };
+    const l = lines[0] || {};
+    const folders = (c.workspaces || []).reduce((n, w) => n + (w.folders || []).length, 0);
+    return { kind: "ok", title: `正在运行，可以在 ${esc(l.channel_name || "聊天工具")} 上派活了`, text: `${esc(l.channel_name || "")} · ${esc(l.executor_name || "")} · ${folders} 个文件夹` };
+  }
+
+  function header(v) {
+    const s = status(v), c = v.configured;
+    const dot = s.kind === "ok" ? "" : s.kind;
+    const on = c.intake === "open";
+    return `<div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="k-hs"><span class="k-dot ${dot}"></span>${s.kind === "ok" ? "正在运行" : esc(s.title)}</div><label class="k-take">接活 <input type="checkbox" class="k-sw" data-c="req" data-req="${req({ action: "settings" })}" data-arg="intake" data-on="open" data-off="paused" ${on ? "checked" : ""}></label></div>`;
+  }
+  function nav() {
+    const n = K.data ? K.data.counts.pending : 0;
+    return `<nav class="k-nav">${TABS.map(([k, t], i) => `${i === 2 || i === 5 ? '<div class="k-sep"></div>' : ""}<button class="${K.tab === k ? "on" : ""}" data-a="ktab:${k}">${t}${k === "tasks" && n ? `<span class="k-bd">${n}</span>` : ""}</button>`).join("")}</nav>`;
+  }
+
+  // ---- shared blocks
+  function approvalCard(p) {
+    return `<div class="k-appr"><div class="k-ah">${pill("等你确认", "wa")}<b>${title(p)}</b><span class="small muted">还剩 ${left(p.expires_at)}，没回就当不同意</span></div>
+      <p>AI 想做：${esc(p.rule_title)}${p.proxied ? "（同意后由 AgentRelay 代为执行）" : ""}</p><div class="k-what mono">${esc(p.workspace)} · ${esc(p.summary)}</div>
+      <div class="row"><button class="b pri" data-a="kappr:${p.approval_id}:approved">同意</button><button class="b" data-a="kappr:${p.approval_id}:declined">不同意</button><span class="small muted">在这里点和在聊天工具里点一样，只认第一次。</span></div></div>`;
+  }
+  function runningCard(r) {
+    return `<div class="card k-run"><div class="row">${result(r)}<b class="grow">${title(r)}</b><span class="small muted">${esc(r.workspace)} · ${r.stopping ? "等 AI 停下来，停好后显示「已中止」" : r.state === "queued" ? "排队中" : "已经做了 " + dur(r.seconds)}</span>${r.state === "queued" || r.stopping ? "" : `<button class="b k-danger" data-a="kstop:${r.task_id}">中止</button>`}</div></div>`;
+  }
+  function table(rows) {
+    if (!rows.length) return `<div class="small muted">还没有做完的事。</div>`;
+    return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
+  }
+
+  // ---- tabs
+  function home(v) {
+    const d = K.data, s = status(v);
+    let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
+    if (!d) return h + `<div class="small muted">正在读取…</div>`;
+    const c = d.counts;
+    h += `<div class="k-stats"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div></div>`;
+    if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
+    const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
+    if (run.length) h += `<h3>正在做</h3>` + run.map(runningCard).join("");
+    h += `<h3>最近做完的 <button class="b link" data-a="ktab:tasks">全部任务 →</button></h3><div class="card">${table((d.recent || []).slice(0, 3))}</div>`;
+    h += `<h3>健康状态</h3><div class="k-health">${health(v)}</div>`;
+    return h;
+  }
+  function health(v) {
+    const c = v.configured;
+    const cells = [];
+    for (const l of c.lines || []) {
+      const ok = !l.reconfigure_text && !l.offline;
+      cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(l.channel_name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "连接在线" : "连不上"}</span></div>`);
+    }
+    for (const e of c.executors || []) {
+      if (!(c.lines || []).some((l) => l.executor === e.executor)) continue;
+      const paused = (c.lines || []).some((l) => l.executor === e.executor && l.state === "paused");
+      const ok = e.ready && !paused;
+      cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(e.name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "已登录" + (e.found && e.found.version ? " · " + esc(e.found.version) : "") : paused ? "需要处理" : "没登录"}</span></div>`);
+    }
+    cells.push(`<div class="${c.intake === "open" ? "" : "wa"}"><b>接活</b><span class="${c.intake === "open" ? "okc" : "wac"}">● ${c.intake === "open" ? "开着" : "暂停中"}</span></div>`);
+    // The model services and the power (checked in the background, a minute old at most).
+    for (const f of (K.data && K.data.health) || []) {
+      const model = f.name.startsWith("模型服务"), cls = f.level === "fail" ? "bad" : f.level === "warn" ? "wa" : "";
+      const text = model ? (f.level === "ok" ? "连得上" : "连不上") : f.text;
+      cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span></div>`);
+    }
+    return cells.join("");
+  }
+  function tasks() {
+    const d = K.data;
+    if (!d) return `<div class="small muted">正在读取…</div>`;
+    let h = `<h1>任务</h1><p class="lead">在聊天工具里派的活都在这里。</p><h3>等你确认</h3>`;
+    h += (d.pending || []).length ? d.pending.map(approvalCard).join("") : `<div class="card small muted">没有要你确认的事。</div>`;
+    const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
+    h += `<h3>正在做</h3>` + (run.length ? run.map(runningCard).join("") : `<div class="card small muted">现在没有在做的事。</div>`);
+    return h + `<h3>最近 30 天</h3><div class="card">${table(d.recent || [])}</div>`;
+  }
+  function perm() {
+    const d = K.data;
+    if (!d) return `<div class="small muted">正在读取…</div>`;
+    let h = `<h1>权限</h1><p class="lead">AI 的每个动作先由 AgentRelay 判定，再在 macOS 的沙箱里执行。这里决定哪些事要先问你。</p>`;
+    const fs = d.folders || [];
+    if (!fs.length) return h + `<div class="card small muted">还没有文件夹。在「连接」里添加一个。</div>`;
+    if (!fs.some((f) => f.root_id === K.folder)) K.folder = fs[0].root_id;
+    const both = new Set(fs.map((f) => f.executor)).size > 1;
+    h += `<div class="k-tabs">${fs.map((f) => `<button class="${f.root_id === K.folder ? "on" : ""}" data-a="kfold:${f.root_id}">${esc(f.workspace)}${both ? `<small>${f.executor === "kiro" ? "Kiro" : "Codex"}</small>` : ""}</button>`).join("")}</div>`;
+    const f = fs.find((x) => x.root_id === K.folder);
+    h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 可以改成直接做</span><span class="small muted">只对「${esc(f.workspace)}」生效 · <span class="mono">${esc(f.path)}</span></span></div>`;
+    for (const p of d.perms) {
+      const gitOnly = p.key !== "dependency";
+      if (gitOnly && f.kind !== "git") continue;
+      const on = !!f.allowed[p.key];
+      h += `<div class="k-sw-row"><div class="grow"><b>${esc(p.title)}</b><span>${esc(p.text)}</span></div><span class="k-lv ${on ? "a" : "q"}">${on ? "直接做" : "先问你"}</span><input type="checkbox" class="k-sw" data-c="kperm" data-root="${f.root_id}" data-key="${esc(p.key)}" ${on ? "checked" : ""}></div>`;
+    }
+    if (f.kind !== "git") h += `<div class="small muted">这是普通文件夹，没有分支和推送，只有「安装新的依赖包」可以放开。</div>`;
+    h += `</div>`;
+    const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><input type="checkbox" class="k-sw" disabled></div>`;
+    h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 只能先问你</span><span class="small muted">🔒 不能改</span></div>${locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。")}${locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。")}${locked("改这个文件夹以外的文件、sudo", "会影响这台 Mac 上的其他东西。")}${locked("看不出会做什么的命令（例如内联脚本）", "判断不了的，一律先问你。")}</div>`;
+    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 永远不做</span><span class="small muted">🔒 这是安全底线，不能放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。</div></div>`;
+    const g = d.global;
+    h += `<h3>所有文件夹通用</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="round_grant" ${g.round_grant ? "checked" : ""}></div>
+      <div class="k-sw-row"><div class="grow"><b>确认卡片多久没回，就当不同意</b><span>到时间后 AI 跳过这一步，接着做别的。已经发出的确认不受影响。</span></div><select data-c="kset" data-key="approval_wait">${g.waits.map((m) => `<option value="${m}" ${m === g.wait ? "selected" : ""}>${m >= 60 ? m / 60 + " 小时" : m + " 分钟"}</option>`).join("")}</select></div></div>`;
+    return h;
+  }
+  function conn(v) {
+    const c = v.configured;
+    let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + C.modelCard(c);
+    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
+    return h + C.moreCard(c);
+  }
+  function notify(v) {
+    const c = v.configured;
+    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}`;
+  }
+  const LV = { allow: ["a", "直接做"], ask: ["q", "先问你"], deny: ["n", "不做"] };
+  const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", task_stopped: "中止", session_imported: "接手会话",
+    line_paused: "暂停接活（自动）", line_resumed: "恢复接活（自动）", intake_paused: "暂停接活", intake_resumed: "恢复接活", file_received: "收到文件", file_sent: "发回文件" };
+  function auditResult(r) {
+    switch (r.type) {
+      case "action_judged":
+        return { auto_allowed: "直接做", owner_allowed: "直接做（你放开了）", denied: "不做，已拦下", round_approved: "这一轮已同意过", blocked: "等你确认", executor_auto: "直接做" }[r.decision] || r.decision;
+      case "approval_requested": return "问你了";
+      case "approval_decided":
+        if (r.decision === "approved") return r.source === "console" ? "你在电脑上同意了" : "你同意了";
+        if (r.decision === "declined") return r.source === "console" ? "你在电脑上不同意" : "你不同意";
+        return { timeout: "没回，按不同意处理", stop: "任务停了，确认失效", restart: "后台重启，确认失效" }[r.source] || "确认失效";
+      case "setting_changed": return r.decision === "allow" ? "放开了" : r.decision === "ask" ? "改回先问你" : "改成：" + r.decision;
+    }
+    return TYPE[r.type] || r.type;
+  }
+  // targetHTML is the 动作 column: the target in words (a command as code,
+  // what it touched after it), the raw target on hover.
+  function targetHTML(r) {
+    if (!r.target) return esc(TYPE[r.type] || "");
+    if (!r.target_text && !r.target_code) return `<code>${esc(r.target)}</code>`;
+    const parts = [r.target_text ? esc(r.target_text) : "", r.target_code ? `<code>${esc(r.target_code)}</code>` : ""].filter(Boolean).join(" ");
+    return `<span title="${esc(r.target)}">${parts}${r.target_note ? `<span class="small muted">（${esc(r.target_note)}）</span>` : ""}</span>`;
+  }
+  function log() {
+    const fs = [["all", "全部"], ["denied", "被拦下的"], ["asked", "问过你的"], ["settings", "改了设置"]];
+    let h = `<h1>记录</h1><p class="lead">AI 做过的事、被拦下的事、你同意和拒绝过的事，以及设置的改动。只记动作，不记消息原文和文件内容，保留 90 天。</p>`;
+    h += `<div class="row k-filter">${fs.map(([k, t]) => `<button class="b ${K.filter === k ? "pri" : ""}" data-a="kfilter:${k}">${t}</button>`).join("")}<span class="sp" style="flex:1"></span><a class="b" href="/api/console/audit.csv?filter=${K.filter}" download>导出</a></div>`;
+    const a = K.audit;
+    if (!a) return h + `<div class="small muted">正在读取…</div>`;
+    if (!a.rows.length) return h + `<div class="card small muted">没有记录。</div>`;
+    h += `<div class="card"><table class="k-t"><tr><th>时间</th><th>文件夹</th><th>动作</th><th>级别</th><th>结果</th><th>规则</th></tr>${a.rows.map((r) => {
+      const lv = r.type === "setting_changed" ? `<span class="k-lv s">设置</span>` : LV[r.level] ? `<span class="k-lv ${LV[r.level][0]}">${LV[r.level][1]}</span>` : "";
+      return `<tr><td>${when(r.at)}</td><td>${esc(r.workspace || "—")}</td><td>${targetHTML(r)}${r.task_number ? ` <span class="small muted">#${r.task_number}</span>` : ""}</td><td>${lv}</td><td>${esc(auditResult(r))}</td><td class="small muted">${esc(r.rule_title || r.rule || "")}</td></tr>`;
+    }).join("")}</table>${a.more ? `<div class="row"><button class="b" data-a="kmore">再多看一些</button></div>` : ""}</div>`;
+    return h;
+  }
+  // doctorHTML is the last 「一键体检」: each check with ✓ or what to do.
+  function doctorHTML() {
+    if (K.doctoring) return `<div class="small muted">正在体检，大约要半分钟…</div>`;
+    const d = K.data && K.data.doctor;
+    if (!d) return "";
+    const mark = { ok: ["okc", "✓"], warn: ["wac", "!"], fail: ["badc", "✗"] };
+    const rows = d.findings.map((f) => {
+      const [cls, m] = mark[f.level] || mark.warn;
+      const fix = f.level === "ok" ? "" : `${f.hint || f.fix ? `<div class="small muted">${esc(f.hint || f.fix)}</div>` : ""}${f.action ? `<button class="b" data-a="ktab:conn">去处理</button>` : ""}`;
+      return `<div class="k-sw-row k-dr"><span class="k-mk ${cls}">${m}</span><div class="grow"><b>${esc(f.name)}</b><span>${esc(f.text)}</span>${fix}</div></div>`;
+    }).join("");
+    const warned = d.findings.some((f) => f.level === "warn");
+    const head = d.failed ? "有几项要处理，按每一项下面的提示做。" : warned ? "没有要处理的，标 ! 的是提醒。" : "都正常。";
+    return `<div class="small muted">${when(d.at)} 体检：${head}</div>${rows}`;
+  }
+  function help() {
+    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>
+      <div class="card"><div class="k-sw-row"><div class="grow"><b>一键体检</b><span>检查后台、聊天工具、AI 助手的登录和模型服务、文件夹、登录项、电源。只读，不改任何设置。</span></div><button class="b pri" data-a="kdoctor" ${K.doctoring ? "disabled" : ""}>${K.data && K.data.doctor ? "再查一次" : "开始体检"}</button></div>${doctorHTML()}</div><div class="card">
+      <div class="k-sw-row"><div class="grow"><b>复制诊断信息</b><span>已经去掉密钥和消息内容，可以发给技术支持。</span></div><button class="b" data-a="diag">复制</button></div>
+      <div class="k-sw-row"><div class="grow"><b>重新检测这台 Mac</b><span>装了新的 AI 助手之后用。</span></div><button class="b" data-a="req" data-req="${req({ action: "line", args: { op: "detect" } })}">重新检测</button></div></div>`;
+  }
+
+  // ---- modal and toast
+  function modal() {
+    const m = K.modal;
+    if (!m) return "";
+    return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
+  }
+
+  function page(v, error) {
+    const body = { home, tasks, perm, conn, notify, log, help }[K.tab](v);
+    return `<div class="k-wrap">${header(v)}<div class="k-body">${nav()}<main class="k-main">${error ? `<div class="err">${esc(error)}</div>` : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
+  }
+
+  // ---- events; act posts /api/action and re-renders, render redraws.
+  function click(k, val, act, render) {
+    switch (k) {
+      case "ktab": K.tab = val; K.toast = ""; if (val === "log") { K.audit = null; loadAudit(false).then(render); } render(); return true;
+      case "kfold": K.folder = Number(val); render(); return true;
+      case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
+      case "kmore": loadAudit(true).then(render); return true;
+      case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
+      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
+      case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
+      case "kmodal":
+        if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
+        else { K.modal = null; render(); }
+        return true;
+    }
+    return false;
+  }
+  function change(el, act, render) {
+    if (el.dataset.c === "kperm") {
+      const root = Number(el.dataset.root), key = el.dataset.key;
+      if (!el.checked) { act({ action: "perm", args: { root_id: String(root), key, allowed: "0" } }).then(() => { K.toast = "已改回先问你。"; load(render); }); return true; }
+      el.checked = false;
+      const f = (K.data.folders || []).find((x) => x.root_id === root), p = K.data.perms.find((x) => x.key === key);
+      K.modal = { root, key, folder: f ? f.workspace : "", title: p ? p.title : key };
+      render();
+      return true;
+    }
+    if (el.dataset.c === "kset") {
+      const value = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
+      act({ action: "console_setting", args: { key: el.dataset.key, value } }).then(() => { K.toast = "已保存。"; load(render); });
+      return true;
+    }
+    return false;
+  }
+
+  window.ARK = { K, page, load, click, change };
+})();

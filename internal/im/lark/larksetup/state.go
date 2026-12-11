@@ -37,8 +37,8 @@ type state struct {
 }
 
 func (s state) mode() string {
-	if s.Mode == ModeScan {
-		return ModeScan
+	if s.Mode == ModeScan || s.Mode == ModeOwn {
+		return s.Mode
 	}
 	return ModeExisting
 }

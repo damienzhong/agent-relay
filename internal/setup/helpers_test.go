@@ -219,9 +219,41 @@ func (f *fixture) step(key string) StepView {
 	f.t.Helper()
 	s := findStep(f.settled(), key)
 	if s == nil {
+		// The steps the three screens fold in (the welcome, the AI stage's
+		// choice and model, the folder stage) keep their views and checks.
+		s = f.innerStep(key)
+	}
+	if s == nil {
 		f.t.Fatalf("no step %s", key)
 	}
 	return *s
+}
+
+// innerStep finds key among the steps of the earlier five stages.
+func (f *fixture) innerStep(key string) *StepView {
+	f.t.Helper()
+	ctx := context.Background()
+	for i := 0; i < 50; i++ {
+		var found *StepView
+		busy := false
+		for _, st := range stageOrder {
+			steps, _, err := f.svc.stageSteps(ctx, st, f.svc.flow())
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			for j := range steps {
+				busy = busy || steps[j].Running
+				if steps[j].Key == key && found == nil {
+					found = &steps[j]
+				}
+			}
+		}
+		f.wait()
+		if !busy || found == nil {
+			return found
+		}
+	}
+	return nil
 }
 
 func (f *fixture) count(q string, args ...any) int {
@@ -249,8 +281,9 @@ func (f *fixture) plainFolder(name string) string {
 func (f *fixture) walkToWorkspace() {
 	f.t.Helper()
 	f.login(Kiro, true)
-	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
-	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	f.confirmEnv("lark", Kiro, f.plainFolder("work"))
+	f.do(ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"model": "claude-haiku-5.5", "effort": "high"}})
+	f.do(ActionRequest{Action: "check", Step: stepLogin})
 	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -259,9 +292,15 @@ func (f *fixture) walkToWorkspace() {
 	f.do(ActionRequest{Action: "check", Step: "lark/code"})
 	f.do(ActionRequest{Action: "act", Step: "lark/code", Value: "yes"})
 	f.settled()
-	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Kiro})
-	f.settled()
-	f.do(ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"model": "claude-haiku-5.5", "effort": "high"}})
+}
+
+// confirmEnv is the first screen's 「下一步」 with the chat app, the AI
+// helper and the folder.
+func (f *fixture) confirmEnv(channel, exec, folder string) {
+	f.t.Helper()
+	f.do(ActionRequest{Action: "check", Step: stepAI})
+	f.do(ActionRequest{Action: "act", Step: stepEnv, Value: "confirm",
+		Args: map[string]string{"channel": channel, "executor": exec, "folder": folder}})
 }
 
 // addFolder picks and adds a folder through the fake panel.

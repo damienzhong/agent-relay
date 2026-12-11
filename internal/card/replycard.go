@@ -54,6 +54,8 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeDaily:        {"每日状态", replyInfo},
 	scheduler.NoticeDailyMissing: {"每日状态", replyError},
 	scheduler.NoticeStarted:      {"已上线", replyOK},
+	scheduler.NoticeTest:         {"测试消息", replyOK},
+	scheduler.NoticeSetting:      {"设置改了", replyWarn},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),

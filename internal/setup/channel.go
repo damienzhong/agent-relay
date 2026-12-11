@@ -90,6 +90,9 @@ type ChannelStep struct {
 	Done bool `json:"done"`
 	// Skipped: the step is not needed, with the reason shown instead.
 	Skipped string `json:"skipped,omitempty"`
+	// Optional: the wizard's 「下一步」 does not wait for it (publishing
+	// a scanned app, which only some companies require).
+	Optional bool `json:"optional,omitempty"`
 	// Data is the widget's data (JSON), for example {"code": "验证 4M8D"}
 	// for widget "code" or {"image": "data:image/png;base64,…", "url": …}
 	// for widget "qr".
@@ -103,6 +106,31 @@ type Candidate struct {
 	Summary string        `json:"summary"`
 	Details string        `json:"details,omitempty"`
 	Binding BindingRecord `json:"-"`
+	// The first message (FirstContact channels): its text (the first 40
+	// characters), when it arrived, whether the owner tapped 「是我」 under
+	// it on the phone, and Auto when that tap is enough (the sender is the
+	// person who scanned the QR code); otherwise the setup page's 「是我」
+	// is needed too.
+	Text  string `json:"text,omitempty"`
+	At    int64  `json:"at,omitempty"`
+	Phone bool   `json:"phone,omitempty"`
+	Auto  bool   `json:"auto,omitempty"`
+}
+
+// FirstContact is a channel whose binding and verification happen on the
+// owner's first real message (Lark, the third screen 「发消息试试」): the
+// message is answered with a card asking 「是你本人吗？」, Candidate
+// returns it, and once the line is in effect the message becomes the
+// first task. The channel's step with the one-time code is then not part
+// of the wizard.
+type FirstContact interface {
+	// OpenChat is how the page opens the private chat with the bot: a
+	// link (Lark applink) and the bot's name; ok is false before there is
+	// an app.
+	OpenChat(ctx context.Context) (link, name string, ok bool)
+	// Activated: bindingID's line is now in effect; the first message goes
+	// to the scheduler.
+	Activated(ctx context.Context, bindingID int64)
 }
 
 // BindingRecord is a verified binding (the binding table).

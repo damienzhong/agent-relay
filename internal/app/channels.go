@@ -25,6 +25,7 @@ type ChannelFactory interface {
 type ChannelEnv struct {
 	DB      *sql.DB
 	DataDir string // the real path of the application data directory
+	Home    string // the owner's home folder (the earlier Lark bridge's configuration)
 	Secrets SecretStore
 	// Cards is the card renderer: verification cards, the welcome text,
 	// the card a button callback is answered with, retries after a
@@ -80,8 +81,20 @@ func (larkFactory) New(env ChannelEnv) (*Channel, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The setup page's default is the QR code; with the earlier bridge's
+	// configuration on this Mac, 「用我已经有的 Lark 应用」 with its App ID.
+	mode, bridge := larksetup.ModeScan, ""
+	if env.Home != "" {
+		if bridge = setup.OldBridgeApp(env.Home); bridge != "" {
+			mode = larksetup.ModeOwn
+		}
+	}
 	prov, err := larksetup.New(larksetup.Config{Channel: ch, DB: env.DB, Secrets: env.Secrets, Cards: env.Cards,
 		StateFile:   filepath.Join(env.DataDir, "lark-setup.json"),
+		DefaultMode: mode, OldBridgeApp: bridge,
+		OldBridgeRunning: func(ctx context.Context) (setup.OldBridgeProc, error) {
+			return setup.OldBridgeRunning(ctx, env.Home)
+		},
 		MenuEnabled: func() bool { return env.Settings().LarkMenu }, Logf: env.Logf})
 	if err != nil {
 		ch.Close()

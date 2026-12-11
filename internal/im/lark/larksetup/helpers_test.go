@@ -154,7 +154,7 @@ func (f *fx) start() {
 	if f.p != nil {
 		f.p.Close()
 	}
-	p, err := New(Config{Channel: f.ch, DB: f.db, Secrets: f.kc, Cards: f.n, StateFile: f.state, AccountsURL: f.srv.URL,
+	p, err := New(Config{Channel: f.ch, DB: f.db, Secrets: f.kc, Cards: f.n, StateFile: f.state, AccountsURL: f.srv.URL, BootstrapURL: f.srv.URL, ConfirmPage: f.srv.URL + "/page/cli",
 		Location: time.UTC, Now: f.clock.Now, MenuEnabled: func() bool {
 			f.mu.Lock()
 			defer f.mu.Unlock()

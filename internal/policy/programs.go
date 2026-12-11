@@ -55,6 +55,7 @@ func (e *eval) deployScript(path string) {
 
 // program applies the rules of one (unwrapped) program.
 func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
+	e.cmdCwd = cx.st.cwd
 	e.deployScript(raw)
 	switch {
 	case strings.EqualFold(prog, "agentrelay") || e.inBundle(raw, cx.st.cwd):

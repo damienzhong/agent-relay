@@ -2,6 +2,7 @@ package setup
 
 import (
 	"agentrelay/internal/appmode"
+	"agentrelay/internal/task"
 	"context"
 	"embed"
 	"encoding/json"
@@ -226,6 +227,34 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	ctx := r.Context()
 	var err error
 	switch {
+	case r.URL.Path == "/api/console" && r.Method == http.MethodGet:
+		v, err := s.svc.Console(ctx)
+		if err != nil {
+			s.svc.logf("console: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "出错了，刷新页面再试一次。"})
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
+		return
+	case r.URL.Path == "/api/console/audit" && r.Method == http.MethodGet:
+		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+		v, err := s.svc.Audit(ctx, auditFilter(r), before)
+		if err != nil {
+			s.svc.logf("console audit: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "出错了，刷新页面再试一次。"})
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
+		return
+	case r.URL.Path == "/api/console/audit.csv" && r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="agentrelay-audit.csv"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("\ufeff")) // so spreadsheet apps read it as UTF-8
+		if err := s.svc.WriteAuditCSV(ctx, w, auditFilter(r)); err != nil {
+			s.svc.logf("console audit csv: %v", err)
+		}
+		return
 	case r.URL.Path == "/api/state" && r.Method == http.MethodGet:
 	case r.URL.Path == "/api/action" && r.Method == http.MethodPost:
 		var a ActionRequest
@@ -310,4 +339,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// auditFilter is the 「记录」 filter of a request; unknown values are all.
+func auditFilter(r *http.Request) string {
+	switch f := r.URL.Query().Get("filter"); f {
+	case task.AuditFilterDenied, task.AuditFilterAsked, task.AuditFilterSettings:
+		return f
+	}
+	return task.AuditFilterAll
 }

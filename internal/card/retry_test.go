@@ -138,7 +138,7 @@ func TestCardRetryDoesNotRerunOrReask(t *testing.T) {
 	if first := lastOf("om_1"); !strings.HasPrefix(first.card.Title, "等你确认｜") || !strings.Contains(first.card.Body, "进度在下面的卡片里") {
 		t.Fatalf("the first task card ends as %q:\n%s", first.card.Title, first.card.Body)
 	}
-	if last := lastOf(current); !isResultTitle(last.card.Title) || last.card.Body != "结果在下面一条消息。" {
+	if last := lastOf(current); !isPointer(last.card) || last.card.Body != PointerBody {
 		t.Fatalf("the task card ends as %q:\n%s", last.card.Title, last.card.Body)
 	}
 	results := 0

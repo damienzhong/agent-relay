@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentRelay 引导页 · 原型 v2（3 屏）</title>
+<style>
+:root{--pri:#2f6bff;--pri-d:#1f55db;--ok:#16a34a;--ok-bg:#e9f8ef;--warn-bg:#fff7e6;--bad:#dc2626;--bad-bg:#fdecec;--ink:#1d2129;--sub:#4e5969;--mute:#86909c;--line:#e5e6eb;--bg:#f5f6f8}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--ink);background:var(--bg)}
+button{font:inherit;cursor:pointer}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#f2f3f5;border-radius:4px;padding:1px 5px}
+/* prototype bar */
+.ctl{max-width:1140px;margin:14px auto 0;background:#1d2129;color:#fff;border-radius:14px;padding:12px 16px;font-size:13px}
+.ctl .r{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}
+.ctl .r > span{color:#a9aeb8;font-size:12px;min-width:64px}
+.ctl button{border:0;border-radius:7px;padding:5px 10px;background:#333a46;color:#fff;font-size:12px}
+.ctl button:hover{background:#465063}
+.ctl button.hot{background:var(--pri)}
+.ctl button.sel{outline:2px solid #7aa2ff}
+.ctl label{display:inline-flex;gap:6px;align-items:center;color:#c9cdd4;font-size:12px;margin-left:8px}
+/* shell */
+.app{max-width:1140px;margin:14px auto 60px;background:#fff;border-radius:18px;box-shadow:0 2px 12px #0000000f;overflow:hidden}
+header{display:flex;align-items:center;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.logo i{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-style:normal;font-size:13px;display:grid;place-items:center}
+.prog{flex:1;display:flex;justify-content:center;gap:8px}
+.prog span{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);padding:6px 12px;border-radius:99px}
+.prog span b{width:20px;height:20px;border-radius:50%;background:#eef0f3;display:grid;place-items:center;font-size:12px;font-weight:600}
+.prog span.on{color:var(--pri);background:#eef3ff;font-weight:600}
+.prog span.on b{background:var(--pri);color:#fff}
+.prog span.done{color:var(--ok)}
+.prog span.done b{background:var(--ok);color:#fff}
+.saved{font-size:12px;color:var(--mute)}
+.banner{background:var(--warn-bg);border-bottom:1px solid #fde3b0;padding:12px 28px;display:flex;align-items:center;gap:12px;font-size:14px;color:#7c4a03}
+.banner .btn{padding:7px 14px;font-size:13px;margin-left:auto}
+.body{display:grid;grid-template-columns:1fr 340px;min-height:660px}
+.main{padding:38px 56px 44px}
+.side{background:#f7f8fa;border-left:1px solid var(--line);padding:28px 20px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.side .cap{font-size:12px;color:var(--mute)}
+h1{font-size:26px;margin:0 0 6px}
+.lead{color:var(--sub);margin:0 0 22px}
+.btn{border:0;border-radius:10px;padding:12px 26px;font-size:15px;font-weight:600;background:var(--pri);color:#fff}
+.btn:hover{background:var(--pri-d)}
+.btn:disabled{background:#c9d6f8;cursor:not-allowed}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.btn.sm{padding:7px 14px;font-size:13px}
+.link{border:0;background:none;color:var(--pri);padding:0;font-size:14px}
+.link:hover{text-decoration:underline}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.spin{width:16px;height:16px;border:2px solid #c9d6f8;border-top-color:var(--pri);border-radius:50%;animation:sp .8s linear infinite;flex:none;display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+.scanline{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sub);margin:0 0 16px}
+.scanline.ok{color:#166534}
+/* detection rows */
+.det{border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}
+.det .h{display:flex;align-items:center;gap:14px;padding:16px 18px}
+.det .k{width:64px;font-size:13px;color:var(--mute);flex:none}
+.ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:700;flex:none}
+.ic.lark{background:#3370ff}.ic.ding{background:#1890ff}.ic.kiro{background:#7c3aed}.ic.codex{background:#10a37f}.ic.none{background:#e5e6eb;color:#86909c}
+.ic.folder{background:linear-gradient(#7fb2ff,#4d8dff)}
+.det .t{flex:1;min-width:0}
+.det .t b{display:block;font-size:16px}
+.det .t .path{font:13px ui-monospace,Menlo,monospace;color:var(--ink);background:#f2f6ff;border-radius:6px;padding:2px 8px;display:inline-block;margin:3px 0}
+.det .t small{display:block;font-size:13px;color:var(--sub)}
+.det .t small.w{color:#9a5b00}
+.det .t small.bad{color:var(--bad)}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;background:#f2f3f5;color:var(--sub);white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:#166534}
+.pill.w{background:var(--warn-bg);color:#9a5b00}
+.det .opts{border-top:1px solid var(--line);background:#fafbfc;padding:10px 18px 14px}
+.opt{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:10px;cursor:pointer}
+.opt:hover{background:#f0f4ff}
+.opt input{margin:0}
+.opt .t{flex:1}
+.opt .t b{font-size:14px}
+.opt .t span{display:block;font:12px ui-monospace,Menlo,monospace;color:var(--mute)}
+.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#f0f1f3,#f8f9fa,#f0f1f3);background-size:200% 100%;animation:sk 1.2s linear infinite;width:60%}
+@keyframes sk{to{background-position:-200% 0}}
+.sys{font-size:13px;color:var(--mute);margin:4px 0 22px}
+.rules{font-size:13px;color:var(--sub);margin:14px 0 0}
+details summary{color:var(--pri);cursor:pointer;font-size:13px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+.cols div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+.cols h4{margin:0 0 4px;font-size:13px}
+.cols ul{margin:0;padding-left:16px;color:var(--sub)}
+.tip{border-radius:12px;padding:12px 16px;margin:0 0 14px;font-size:14px}
+.tip.w{background:var(--warn-bg);color:#7c4a03;border:1px solid #fde3b0}
+.tip.bad{background:var(--bad-bg);color:#991b1b;border:1px solid #f8c9c9}
+.tip.info{background:#f2f6ff;color:#1e3a8a;border:1px solid #dbe5ff}
+.tip b{display:block;margin-bottom:2px}
+.tip ol{margin:6px 0 8px;padding-left:20px}
+/* screen 2 */
+.steps{margin:0 0 16px;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:10px;margin:0 0 10px}
+.steps li::before{content:counter(s);flex:none;width:22px;height:22px;border-radius:50%;background:#eef3ff;color:var(--pri);font-size:12px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+.steps li.ok{color:var(--mute)}
+.steps li.ok::before{content:"✓";background:var(--ok);color:#fff}
+.qrwrap{display:flex;gap:26px;align-items:center;padding:22px;border:1px solid var(--line);border-radius:14px;margin-bottom:14px}
+.qr{width:160px;height:160px;flex:none;padding:10px;background:#fff;border:1px solid var(--line);border-radius:10px;position:relative}
+.qr svg{width:100%;height:100%;display:block}
+.qr .mark{position:absolute;inset:0;margin:auto;width:32px;height:32px;border-radius:8px;background:#fff;display:grid;place-items:center}
+.qr .mark i{width:24px;height:24px;border-radius:6px;background:#3370ff;color:#fff;font-style:normal;font-size:11px;font-weight:700;display:grid;place-items:center}
+.done-line{display:flex;align-items:center;gap:10px;padding:12px 16px;border-radius:12px;background:var(--ok-bg);color:#166534;margin-bottom:14px;font-weight:500}
+.done-line::before{content:"✓";width:22px;height:22px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-size:13px;flex:none}
+.mini{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:10px;font-size:14px}
+.mini .ic{width:30px;height:30px;border-radius:8px;font-size:12px}
+.mini .grow{flex:1}
+.mi{border:1px solid var(--line);border-radius:12px;padding:13px 16px;margin-bottom:10px}
+.mi .h{display:flex;align-items:center;gap:10px}
+.mi .h b{flex:1}
+.mi p{margin:6px 0 0;font-size:14px;color:var(--sub)}
+.chip{display:inline-flex;align-items:center;gap:6px;font:12px ui-monospace,Menlo,monospace;background:#f2f3f5;border:0;border-radius:6px;padding:4px 8px;margin:6px 6px 0 0;color:var(--ink)}
+.chip::after{content:"复制";font:11px -apple-system,sans-serif;color:var(--pri)}
+.chip.copied::after{content:"已复制";color:var(--ok)}
+.field{display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:13px;color:var(--sub)}
+.field input{font:14px ui-monospace,Menlo,monospace;padding:9px 12px;border:1px solid var(--line);border-radius:8px}
+.foot{display:flex;align-items:center;gap:16px;margin-top:24px}
+.foot .hint{font-size:13px;color:var(--mute)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 18px}
+.seg button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 16px;display:flex;gap:10px;align-items:flex-start}
+.seg button i{width:18px;height:18px;border-radius:50%;border:2px solid #c9cdd4;flex:none;margin-top:3px}
+.seg button.on{border-color:var(--pri);background:#f5f8ff}
+.seg button.on i{border:5px solid var(--pri)}
+.seg button b{display:block;font-size:15px}
+.seg button span{font-size:13px;color:var(--sub)}
+.ck{list-style:none;margin:0 0 14px;padding:0;border:1px solid var(--line);border-radius:12px}
+.ck li{padding:11px 16px;border-bottom:1px solid var(--line);font-size:14px}
+.ck li:last-child{border-bottom:0}
+.ck .l{display:flex;align-items:center;gap:10px}
+.ck .l b{font-weight:500;flex:1}
+.ck .s{font-size:12px;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.ck .s.ok{background:var(--ok-bg);color:#166534}.ck .s.bad{background:var(--bad-bg);color:#991b1b}.ck .s.later{background:#f2f3f5;color:var(--sub)}.ck .s.run{background:#eef3ff;color:var(--pri)}
+.ck .fix{margin:8px 0 2px 0;padding:10px 12px;background:#fff8f0;border-radius:8px;color:#7c4a03;font-size:13px}
+.ck .fix .row{margin-top:8px}
+/* screen 3 */
+.say{display:flex;flex-direction:column;gap:8px;margin:0 0 18px}
+.say button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 16px;font-size:15px;display:flex;justify-content:space-between;align-items:center}
+.say button:hover{border-color:var(--pri);background:#fafbff}
+.say button em{font-style:normal;font-size:12px;color:var(--mute)}
+.tl{list-style:none;margin:0 0 20px;padding:0}
+.tl li{display:flex;gap:12px;align-items:center;padding:8px 0;color:var(--mute)}
+.tl li i{width:22px;height:22px;border-radius:50%;border:2px solid #d9dce1;flex:none;position:relative}
+.tl li.on{color:var(--ink);font-weight:500}
+.tl li.on i{border-color:var(--pri);border-top-color:transparent;animation:sp .8s linear infinite}
+.tl li.ok{color:var(--ink)}
+.tl li.ok i{border:0;background:var(--ok)}
+.tl li.ok i::after{content:"✓";color:#fff;font-size:12px;position:absolute;inset:0;display:grid;place-items:center}
+.open{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:16px}
+.open .qr{width:84px;height:84px;padding:5px}
+.open .grow{flex:1;font-size:14px;color:var(--sub)}
+.open .grow b{display:block;color:var(--ink);font-size:15px}
+/* home */
+.status-big{display:flex;gap:16px;align-items:center;padding:22px 24px;border-radius:16px;background:var(--ok-bg);margin-bottom:20px}
+.status-big.bad{background:var(--bad-bg)}
+.status-big .dot{width:14px;height:14px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 6px #16a34a26;flex:none}
+.status-big.bad .dot{background:var(--bad);box-shadow:0 0 0 6px #dc262626}
+.status-big b{font-size:18px;display:block}
+.status-big span{font-size:14px;color:var(--sub)}
+.list{border:1px solid var(--line);border-radius:14px;padding:0 20px}
+.list .it{display:flex;align-items:center;gap:14px;padding:15px 0;border-bottom:1px solid var(--line)}
+.list .it:last-child{border-bottom:0}
+.list .it .k{width:56px;color:var(--mute);font-size:14px;flex:none}
+.list .it .v{flex:1}
+.list .it .v small{display:block;color:var(--mute);font-size:13px}
+.list .it.bad .v{color:var(--bad)}
+.switch{width:44px;height:26px;border-radius:99px;background:var(--ok);position:relative;border:0;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:21px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
+.switch.off{background:#c9cdd4}.switch.off::after{left:3px}
+/* notes */
+.note{background:#fffbea;border:1px dashed #e8c95a;border-radius:12px;padding:12px 16px;margin:0 0 24px;font-size:13px;color:#6b5200}
+.note b{display:block;margin-bottom:4px;color:#4d3a00}
+.note ul{margin:0;padding-left:18px}
+body.nonotes .note{display:none}
+/* phone */
+.phone{width:280px;height:560px;border-radius:40px;background:#111;padding:10px;box-shadow:0 10px 30px #0003}
+.scr{width:100%;height:100%;border-radius:31px;background:#f3f4f6;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.notch{height:26px;display:flex;justify-content:center;align-items:flex-end;font-size:11px;color:#333;font-weight:600;background:#fff}
+.ph-top{background:#fff;padding:8px 14px 10px;font-size:14px;font-weight:600;border-bottom:1px solid #eee;display:flex;align-items:center;gap:8px}
+.ph-top .av{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-size:9px;display:grid;place-items:center}
+.ph-body{flex:1;padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden;font-size:12.5px}
+.ph-in{background:#fff;padding:8px 10px;border-top:1px solid #eee}
+.ph-in div{background:#f3f4f6;border-radius:16px;padding:7px 12px;color:#999;font-size:12px}
+.bub{max-width:80%;padding:8px 11px;border-radius:12px;line-height:1.45}
+.bub.me{align-self:flex-end;background:#cfe0ff}
+.pcard{background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px #0000001a;max-width:92%}
+.pcard .hd{padding:8px 11px;font-weight:600;color:#fff;font-size:12.5px}
+.pcard .hd.blue{background:#3370ff}.pcard .hd.green{background:#16a34a}.pcard .hd.orange{background:#f59e0b}
+.pcard .bd{padding:9px 11px;color:#333}
+.pcard .bd p{margin:0 0 6px}
+.pcard .bt{display:block;margin:4px 11px 11px;border:0;border-radius:6px;background:#3370ff;color:#fff;padding:6px;font-size:12px;width:calc(100% - 22px)}
+.pcard .bt.dis{background:#e5e7eb;color:#6b7280}
+.pcard .bt.stop{background:#fff;color:#dc2626;border:1px solid #f3c4c4}
+.tap{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #3370ff66}50%{box-shadow:0 0 0 6px #3370ff00}}
+.scan{flex:1;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;gap:14px;font-size:12px}
+.scan .fr{width:170px;height:170px;border:2px solid #3370ff;border-radius:12px;position:relative;overflow:hidden}
+.scan .fr::after{content:"";position:absolute;left:0;right:0;height:2px;background:#3370ff;box-shadow:0 0 8px #3370ff;animation:scan 1.8s ease-in-out infinite}
+@keyframes scan{0%{top:6%}50%{top:92%}100%{top:6%}}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:18px 18px 0 0;padding:18px 16px 22px;box-shadow:0 -4px 20px #0003;font-size:13px}
+.sheet .av{width:44px;height:44px;border-radius:11px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;display:grid;place-items:center;font-weight:700;margin:0 auto 8px}
+.sheet h5{margin:0;text-align:center;font-size:15px}
+.sheet p{color:#666;text-align:center;margin:6px 0 14px}
+.sheet .bt{display:block;width:100%;border:0;border-radius:8px;background:#3370ff;color:#fff;padding:10px;font-size:14px}
+.home-ph{flex:1;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#999;font-size:12px;gap:8px}
+@media (max-width:1000px){.body{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid var(--line)}.main{padding:28px}}
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl"></div>
+<div class="app">
+  <div id="banner"></div>
+  <header>
+    <div class="logo"><i>AR</i>AgentRelay</div>
+    <div class="prog" id="prog"></div>
+    <div class="saved" id="saved"></div>
+  </header>
+  <div class="body">
+    <div class="main" id="main"></div>
+    <div class="side"><div class="cap" id="phcap">你的手机上会看到</div><div class="phone"><div class="scr" id="phone"></div></div></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const FOLDERS = [
+  { n: "my-app", p: "~/Projects/my-app", k: "git 仓库", when: "Kiro IDE 里最近打开 · 今天" },
+  { n: "data-tools", p: "~/Projects/data-tools", k: "git 仓库", when: "Kiro IDE 里打开过 · 3 天前" },
+  { n: "周报", p: "~/Documents/周报", k: "普通文件夹", when: "Kiro IDE 里打开过 · 上周" },
+];
+const S0 = { scr: 1, scanning: true, env: "ready", chat: "lark", ai: "kiro", folder: 0, open: null, dirty: false, notApps: false,
+  s2: "qr", manual: false, src: "new", own: "form", ownCase: "ok", oldBridge: false, m: [false, false, false, false], aiLogin: false, trial: "running", s3: "wait", prompt: "", paused: false, broken: false };
+let S = JSON.parse(JSON.stringify(S0));
+let timers = [];
+const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+function set(p) { Object.assign(S, p); render(); }
+function go(n) { clearTimers(); S.scr = n; S.open = null; if (n === 2 && S.trial !== "ok") later(5000, () => set({ trial: "ok" })); render(); window.scrollTo(0, 0); }
+function rescan(env) { clearTimers(); const keep = { notApps: S.notApps, dirty: S.dirty }; S = JSON.parse(JSON.stringify(S0)); Object.assign(S, keep, { env: env || "ready" }); applyEnv(); render(); later(1400, () => set({ scanning: false })); }
+function applyEnv() {
+  S.chat = S.env === "feishu" || S.env === "nolark" ? "none" : "lark";
+  S.ai = S.env === "noai" ? "none" : "kiro";
+}
+const aiReady = () => S.aiLogin || (S.ai === "kiro" && S.env !== "nologin" && S.env !== "noai");
+
+function qr(seed) {
+  const n = 25, c = 6; let r = seed, out = "";
+  const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+  const f = (x, y) => `<rect x="${x * c}" y="${y * c}" width="${7 * c}" height="${7 * c}" fill="#111"/><rect x="${(x + 1) * c}" y="${(y + 1) * c}" width="${5 * c}" height="${5 * c}" fill="#fff"/><rect x="${(x + 2) * c}" y="${(y + 2) * c}" width="${3 * c}" height="${3 * c}" fill="#111"/>`;
+  const inF = (x, y) => (x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!inF(x, y) && rnd() > 0.52) out += `<rect x="${x * c}" y="${y * c}" width="${c}" height="${c}" fill="#111"/>`;
+  return `<svg viewBox="0 0 ${n * c} ${n * c}">${out}${f(0, 0)}${f(n - 7, 0)}${f(0, n - 7)}</svg>`;
+}
+const qrBox = (seed) => `<div class="qr">${qr(seed)}<div class="mark"><i>L</i></div></div>`;
+const note = (t, items) => `<div class="note"><b>设计说明 · ${t}</b><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul></div>`;
+
+/* ---------- progress ---------- */
+function prog() {
+  if (S.scr === 4) return `<span class="done"><b>✓</b>已设好</span>`;
+  return ["确认环境", "连上 Lark", "发消息试试"].map((t, i) => { const k = i + 1; return `<span class="${k < S.scr ? "done" : k === S.scr ? "on" : ""}"><b>${k < S.scr ? "✓" : k}</b>${t}</span>`; }).join("");
+}
+
+/* ---------- screen 1: welcome + detection ---------- */
+function rowSkel(k) { return `<div class="det"><div class="h"><span class="k">${k}</span><span class="ic none"></span><div class="t"><div class="skel"></div><div class="skel" style="width:40%;margin-top:8px"></div></div><span class="spin"></span></div></div>`; }
+function chatRow() {
+  let ic, b, sm, pill;
+  if (S.chat === "lark") { ic = `<span class="ic lark">L</span>`; b = "Lark"; sm = S.env === "both" ? `<small>这台 Mac 上装了 Lark 和钉钉。默认用 Lark，钉钉要找管理员开权限</small>` : `<small>这台 Mac 上装了 Lark</small>`; pill = `<span class="pill ok">✓ 已选好</span>`; }
+  else if (S.chat === "ding") { ic = `<span class="ic ding">钉</span>`; b = "钉钉"; sm = `<small class="w">要在钉钉开发者后台建应用，一般要公司管理员开权限，约 15 分钟</small>`; pill = `<span class="pill ok">✓ 已选好</span>`; }
+  else { ic = `<span class="ic none">?</span>`; b = S.env === "feishu" ? "检测到飞书" : "没检测到 Lark"; sm = S.env === "feishu" ? `<small class="w">AgentRelay 只支持 Lark 国际版，飞书暂不支持。手机上有 Lark 国际版的话，选它就行</small>` : `<small class="w">手机上有 Lark 国际版也可以，电脑上不装没关系</small>`; pill = `<span class="pill w">请选一个</span>`; }
+  let h = `<div class="det"><div class="h"><span class="k">聊天工具</span>${ic}<div class="t"><b>${b}</b>${sm}</div>${pill}<button class="link" onclick="toggle('chat')">${S.chat === "none" ? "选一个" : "换一个"}</button></div>`;
+  if (S.open === "chat" || S.chat === "none") h += `<div class="opts">${opt("chat", "lark", "Lark 国际版", "推荐 · 约 2 分钟")}${opt("chat", "ding", "钉钉", "要公司管理员开权限 · 约 15 分钟")}</div>`;
+  return h + `</div>`;
+}
+function aiRow() {
+  let ic, b, sm, pill;
+  if (S.ai === "kiro") { ic = `<span class="ic kiro">K</span>`; b = "Kiro"; sm = S.env === "nologin" ? `<small class="w">已经装好，还没登录。下一步在浏览器里登录一次</small>` : `<small>已经装好、登录好了（公司账号）</small>`; pill = S.env === "nologin" ? `<span class="pill w">下一步登录</span>` : `<span class="pill ok">✓ 已选好</span>`; }
+  else if (S.ai === "codex") { ic = `<span class="ic codex">C</span>`; b = "OpenAI Codex"; sm = `<small class="w">下一步自动安装，再用 ChatGPT 账号登录</small>`; pill = `<span class="pill w">下一步安装</span>`; }
+  else { ic = `<span class="ic none">?</span>`; b = "没找到 AI 助手"; sm = `<small class="w">选一个你有账号的，下一步自动装好</small>`; pill = `<span class="pill w">请选一个</span>`; }
+  let h = `<div class="det"><div class="h"><span class="k">AI 助手</span>${ic}<div class="t"><b>${b}</b>${sm}</div>${pill}<button class="link" onclick="toggle('ai')">${S.ai === "none" ? "选一个" : "换一个"}</button></div>`;
+  if (S.open === "ai" || S.ai === "none") h += `<div class="opts">${opt("ai", "kiro", "Kiro", S.env === "noai" ? "没装 · 下一步自动安装，用 Kiro 账号登录" : "已装好")}${opt("ai", "codex", "OpenAI Codex", "没装 · 下一步自动安装，用 ChatGPT 账号登录")}</div>`;
+  return h + `</div>`;
+}
+function folderRow() {
+  const f = FOLDERS[S.folder];
+  let h = `<div class="det" style="border-color:#c9d6f8"><div class="h"><span class="k">干活的<br>文件夹</span><span class="ic folder"></span><div class="t"><b>${f.n}</b><span class="path">${f.p}</span><small>${f.k} · ${f.when}</small></div><span class="pill ok">✓ 已选好</span><button class="link" onclick="toggle('folder')">换一个</button></div>`;
+  if (S.open === "folder") h += `<div class="opts">${FOLDERS.map((x, i) => `<label class="opt"><input type="radio" name="f" ${i === S.folder ? "checked" : ""} onchange="set({folder:${i},open:null})"><div class="t"><b>${x.n}</b><span>${x.p} · ${x.k}</span></div><small style="color:var(--mute);font-size:12px">${x.when}</small></label>`).join("")}<div style="padding:6px 10px"><button class="btn ghost sm">选别的文件夹…</button></div></div>`;
+  h += `</div>`;
+  if (S.dirty && f.k === "git 仓库") h += `<div class="tip w"><b>${f.n} 里有 3 个改动还没提交</b>AI 的改动会和它们混在一起，分不清。建议先提交，或者不管它直接用。<div class="row" style="margin-top:8px"><button class="btn ghost sm" onclick="set({dirty:false})">我提交了，再看一眼</button><button class="link" onclick="set({dirty:false})">不管它，直接用</button></div></div>`;
+  return h;
+}
+function opt(key, val, name, desc) { return `<label class="opt"><input type="radio" name="${key}" ${S[key] === val ? "checked" : ""} onchange="set({${key}:'${val}',open:null})"><div class="t"><b>${name}</b><span style="font-family:inherit">${desc}</span></div></label>`; }
+function toggle(k) { set({ open: S.open === k ? null : k }); }
+function s1() {
+  let h = note("第 1 屏：欢迎 + 检测", [
+    "打开就开始检查，每查完一项就填一项，不单独做一个等待屏。原来的欢迎、放到应用程序、后台运行、选聊天工具、选 AI 助手、安装、选模型、选文件夹，都并到这一屏。",
+    "三样东西都替用户选好，没问题就点「下一步」；想换就点那一项的「换一个」，在原地展开选项。",
+    "文件夹默认选 Kiro IDE 里最近打开的项目，名字和路径写得醒目（AI 会直接改它）。有没提交的改动时才提醒。",
+    "应用位置、后台运行只在出问题时出顶部提示条，正常时只留一行小字。",
+    "顶部「原型操作」可以切换各种检测结果：没登录、没装 AI、装的是飞书、同时装了 Lark 和钉钉等。",
+  ]);
+  h += `<h1>欢迎使用 AgentRelay</h1><p class="lead">在手机 Lark 里说一句话，这台 Mac 上的 AI 就会去干活，做完把结果发回手机。</p>`;
+  if (S.scanning) {
+    h += `<div class="scanline"><span class="spin"></span>正在检查这台 Mac 上装了什么…</div>${rowSkel("聊天工具")}${rowSkel("AI 助手")}${rowSkel("干活的<br>文件夹")}`;
+    return h;
+  }
+  const ok = S.chat !== "none" && S.ai !== "none";
+  h += `<div class="scanline ok">✓ 检查好了，已经替你选好。${ok ? "没问题就点「下一步」。" : "还差一项要你选。"}</div>`;
+  h += chatRow() + aiRow() + folderRow();
+  h += S.notApps ? "" : `<div class="sys">✓ 应用位置、后台运行都正常</div>`;
+  h += `<div class="foot"><button class="btn" ${ok ? "" : "disabled"} onclick="go(2)">下一步</button><span class="hint">下一步：${S.chat === "ding" ? "连上钉钉" : "连上 Lark"}${S.ai === "codex" || S.ai === "none" || S.env === "noai" ? "、安装 AI 助手" : S.env === "nologin" ? "、登录 Kiro" : ""}</span></div>`;
+  h += `<p class="rules">AI 会直接看、改这个文件夹里的文件，跑测试和构建。推送代码、删东西、装新软件、连服务器这类要紧的事，会先在手机上问你。密码和密钥它碰不到。</p>`;
+  h += `<details style="margin-top:6px"><summary>看完整规则</summary><div class="cols"><div><h4 style="color:var(--ok)">直接做</h4><ul><li>看、改、新建、删除文件夹里的文件</li><li>跑测试、构建、检查</li><li>git 仓库：在当前分支上提交</li></ul></div><div><h4 style="color:#b45309">先问你</h4><ul><li>推送和开 PR</li><li>丢掉没提交的改动、切换分支</li><li>安装新的软件包</li><li>上传、发布、连服务器</li><li>改文件夹以外的文件</li></ul></div><div><h4 style="color:var(--bad)">不做</h4><ul><li>读写密码、密钥、登录信息</li><li>推送到主分支</li><li>改 AgentRelay 自己的设置</li><li>关掉安全限制</li></ul></div></div></details>`;
+  return h;
+}
+
+/* ---------- screen 2: connect Lark (+ AI login) ---------- */
+function aiCard() {
+  if (S.env === "noai" || S.ai === "codex") {
+    const name = S.ai === "codex" ? "OpenAI Codex" : "Kiro";
+    if (S.aiLogin) return `<div class="mini"><span class="ic ${S.ai === "codex" ? "codex" : "kiro"}">${name[0]}</span><div class="grow">${name} 装好并登录了</div><span class="pill ok">✓</span></div>`;
+    return `<div class="mini"><span class="ic ${S.ai === "codex" ? "codex" : "kiro"}">${name[0]}</span><div class="grow"><b>正在安装 ${name}</b>，装好后会在浏览器里打开登录页</div><span class="spin"></span></div>`;
+  }
+  if (S.env === "nologin" && !S.aiLogin) return `<div class="mini"><span class="ic kiro">K</span><div class="grow"><b>Kiro 还没登录</b>：在浏览器里登录一次，登录完这里自动打勾</div><button class="btn ghost sm" onclick="set({aiLogin:true})">在浏览器里登录</button></div>`;
+  return `<div class="mini"><span class="ic kiro">K</span><div class="grow">Kiro ${S.trial === "ok" ? "安全检查通过：只能在你选的文件夹里干活" : "正在做安全检查（约 1 分钟），不用等"}</div>${S.trial === "ok" ? `<span class="pill ok">✓</span>` : `<span class="spin"></span>`}</div>`;
+}
+function s2() {
+  let h = note("第 2 屏：连上 Lark", [
+    "首选扫码建机器人，用户什么都不用填。扫码这条路要先查清「链接失效」的原因。",
+    "扫了没反应就走手动创建：4 件事放在一屏，每件给直达链接和复制按钮，凭据在这里贴，贴完当场连上 Lark，后面的事件订阅才保存得了。",
+    "AI 助手要登录或安装的，放在这一屏下面一起做；安全检查在后台跑，不让用户等。",
+    "已经有 Lark 应用的，选「用我已经有的 Lark 应用」：只填 App ID 和 App Secret，AgentRelay 当场连上并逐项检查，只把缺的那几项列出来，每项给直达链接和复制按钮，改好点「再查一次」。",
+    "第 1 屏检测时如果在本机找到旧桥接（kiro-bridge）的配置，这里默认选「用已有的应用」并预填 App ID；同时提醒一个应用只能给一个程序用，旧桥接连着时消息会漏收（顶部可模拟）。",
+  ].concat(S.src === "own" ? ["查不到的项（例如事件订阅、发布状态）不拦着用户，标成「发消息时确认」，到第 3 屏收到消息就算通过。哪些能查到要实测。"] : []).concat(S.manual && S.src === "new" ? ["「做完自己打勾」要靠接口查得到权限、事件和发布状态，现在代码里写着「查不到」，需要实测；查不到就退回到每件后面点一下「好了」。"] : []));
+  h += `<h1>连上 Lark</h1><p class="lead">AgentRelay 通过一个 Lark 机器人和你私聊，以后就在这个私聊里派活。</p>`;
+  if (S.chat === "ding") return h + `<div class="tip info">（本原型只画了 Lark 的路径。钉钉是分步向导，做完一样进入「发消息试试」。）</div><div class="foot"><button class="btn" onclick="go(3)">下一步</button></div>`;
+  const done2 = S.s2 === "done";
+  if (!done2) h += `<div class="seg"><button class="${S.src === "new" ? "on" : ""}" onclick="set({src:'new'})"><i></i><div><b>新建一个机器人</b><span>手机扫码就建好，什么都不用填 · 约 2 分钟</span></div></button><button class="${S.src === "own" ? "on" : ""}" onclick="set({src:'own'})"><i></i><div><b>用我已经有的 Lark 应用</b><span>填 App ID 和 App Secret，缺什么这里会告诉你</span></div></button></div>`;
+  if (done2) h += S.src === "own" ? `<div class="done-line">已经连上你的应用（App ID cli_a5f3…9c21）</div>` + own().replace(/<div class="field">[\s\S]*?<\/p>/, "") : `<div class="done-line">机器人建好了，名字叫 AgentRelay</div>`;
+  else if (S.src === "own") h += own();
+  else if (S.manual) h += manual();
+  else if (S.s2 === "qr") {
+    h += `<div class="qrwrap">${qrBox(7)}<div><ul class="steps" style="margin:0 0 10px"><li>打开手机 Lark，点右上角 <b>＋</b> → <b>扫一扫</b></li><li>扫左边的码，在手机上点「确认创建」</li></ul><div class="scanline" style="margin:0"><span class="spin"></span>等你扫码…</div></div></div>`;
+    h += `<button class="link" onclick="set({manual:true})">扫了没反应？改用手动创建（约 10 分钟）</button>`;
+  }
+  h += `<div style="margin-top:22px;font-size:13px;color:var(--mute)">AI 助手</div><div style="margin-top:6px">${aiCard()}</div>`;
+  const ready = S.s2 === "done" && aiReady();
+  h += `<div class="foot"><button class="btn" ${ready ? "" : "disabled"} onclick="go(3)">下一步</button><span class="hint">${ready ? "下一步：在 Lark 里发一句话试试" : S.s2 !== "done" ? (S.src === "own" ? "连上你的应用后就能继续" : "机器人建好后就能继续") : "AI 助手登录好就能继续"}</span></div>`;
+  return h;
+}
+function own() {
+  let h = "";
+  if (S.oldBridge) h += `<div class="tip w"><b>找到了旧桥接（kiro-bridge）用的应用，已经替你填好 App ID</b>一个 Lark 应用只能给一个程序用。旧桥接还连着这个应用时，Lark 会把消息随机发给其中一个，AgentRelay 会漏收。用这个应用的话，请先停掉旧桥接；不想停，就新建一个机器人。</div>`;
+  h += `<div class="field">App ID<input placeholder="cli_ 开头" value="${S.oldBridge || S.own !== "form" ? "cli_a5f3e2d1b0c49c21" : ""}"></div>`;
+  h += `<div class="field">App Secret<input type="password" placeholder="贴进来就行，页面不会再显示" value="${S.own !== "form" ? "xxxxxxxxxxxxxxxx" : ""}"></div>`;
+  h += `<p style="font-size:13px;color:var(--mute);margin:8px 0 14px">在 Lark 开发者后台，打开你的应用 →「凭证与基础信息」里复制。<button class="link" style="font-size:13px">打开开发者后台 ↗</button></p>`;
+  if (S.own === "form") return h + `<button class="btn ghost" onclick="ownCheck()">连上并检查</button>`;
+  const c = S.ownCase, run = S.own === "checking";
+  const bad = (k) => !run && c === k;
+  const rows = [
+    ["App ID 和 Secret 对得上", bad("badcred") ? "bad" : "ok", bad("badcred") ? `App ID 或 App Secret 不对。到「凭证与基础信息」重新复制，注意别多复制空格。` : ""],
+    ["是 Lark 国际版的应用", bad("feishu") ? "bad" : "ok", bad("feishu") ? `这是飞书的应用（在 open.feishu.cn 建的），AgentRelay 只支持 Lark 国际版。请到 open.larksuite.com 新建一个，或者直接选「新建一个机器人」。` : ""],
+    ["已经连上 Lark", ["badcred", "feishu"].includes(c) && !run ? "skip" : "ok", ""],
+    ["应用里有机器人", ["badcred", "feishu"].includes(c) && !run ? "skip" : "ok", ""],
+    ["开了 3 个权限", bad("scope") ? "bad" : ["badcred", "feishu"].includes(c) && !run ? "skip" : "ok", bad("scope") ? `还差 1 个权限。到「权限管理」搜索开通，再发布一个新版本：<div>${["im:resource"].map((x) => `<button class="chip" onclick="this.classList.add('copied')">${x}</button>`).join("")}</div>` : ""],
+    ["订阅了收消息和按钮事件", bad("event") ? "bad" : ["badcred", "feishu"].includes(c) && !run ? "skip" : "later", bad("event") ? `还没订阅。到「事件与回调」，订阅方式选「使用长连接接收事件」，添加下面两个；现在已经连上 Lark，可以保存了：<div>${["im.message.receive_v1", "card.action.trigger"].map((x) => `<button class="chip" onclick="this.classList.add('copied')">${x}</button>`).join("")}</div>` : ""],
+    ["已发布，你在可用范围里", ["badcred", "feishu"].includes(c) && !run ? "skip" : "later", ""],
+  ];
+  const lab = { ok: ["ok", "✓ 好了"], bad: ["bad", "要改"], later: ["later", "发消息时确认"], skip: ["later", "—"] };
+  h += `<ul class="ck">${rows.map(([t, st, fix], i) => { const [cls, txt] = run && i >= S.ownStep ? ["run", "检查中…"] : lab[st]; return `<li><div class="l"><b>${t}</b><span class="s ${cls}">${txt}</span></div>${fix && !run ? `<div class="fix">${fix}<div class="row"><button class="btn ghost sm">去改 ↗</button><button class="link" onclick="ownCheck('ok')">改好了，再查一次</button></div></div>` : ""}</li>`; }).join("")}</ul>`;
+  if (run) return h;
+  if (c === "busy") h += `<div class="tip w"><b>这个应用好像还连着别的程序</b>刚才连上时，Lark 说这个应用已经有一条长连接。一个应用只能给一个程序用，请先停掉别的程序（例如旧桥接），再点「再查一次」。<div class="row" style="margin-top:8px"><button class="btn ghost sm" onclick="ownCheck('ok')">我停掉了，再查一次</button><button class="link" onclick="set({src:'new'})">改成新建一个机器人</button></div></div>`;
+  else if (["ok"].includes(c)) h += `<p style="font-size:13px;color:var(--sub);margin:0 0 6px">标「发消息时确认」的两项用应用凭据查不到，下一步你在 Lark 里发消息时，收到了就说明没问题。</p>`;
+  return h;
+}
+function ownCheck(force) { clearTimers(); if (force) S.ownCase = force; set({ own: "checking", ownStep: 0 }); [1, 2, 3, 4, 5, 6, 7].forEach((n, i) => later(250 * (i + 1), () => set({ ownStep: n }))); later(2000, () => set({ own: "result", s2: S.ownCase === "ok" ? "done" : "qr" })); }
+function manual() {
+  const items = [
+    ["建一个应用，加上机器人", "在开发者后台点「创建企业自建应用」，名字填 AgentRelay，再在「添加应用能力」里加上「机器人」。", "打开开发者后台", ""],
+    ["把两串钥匙贴过来", "在应用的「凭证与基础信息」里复制。贴好后 AgentRelay 会当场连上 Lark。", "打开「凭证与基础信息」", "cred"],
+    ["开 3 个权限、订阅 2 个事件", "在「权限管理」逐个搜索开通，在「事件与回调」选「长连接」后添加。", "打开「权限管理」", "scope"],
+    ["发布，只给自己用", "在「版本管理与发布」创建版本，可用范围选「仅自己」。公司要审核的，通过后会自动继续。", "打开「版本管理与发布」", ""],
+  ];
+  const nx = S.m.indexOf(false);
+  let h = `<div class="tip info">按顺序做下面 4 件事，每做完一件这里会自己打勾。</div>`;
+  items.forEach(([t, d, l, x], i) => {
+    const ok = S.m[i];
+    h += `<div class="mi"><div class="h"><span class="pill ${ok ? "ok" : i === nx ? "w" : ""}">${ok ? "✓ 已检测到" : i === nx ? "下一步" : "待做"}</span><b>${t}</b>${ok ? "" : `<button class="btn ghost sm">${l} ↗</button>`}</div>`;
+    if (!ok && i === nx) {
+      h += `<p>${d}</p>`;
+      if (x === "cred") h += `<div class="field">App ID<input placeholder="cli_ 开头"></div><div class="field">App Secret<input type="password" placeholder="贴进来就行，页面不会再显示"></div>`;
+      if (x === "scope") h += `<div>${["im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:resource", "im.message.receive_v1", "card.action.trigger"].map((s) => `<button class="chip" onclick="this.classList.add('copied')">${s}</button>`).join("")}</div>`;
+    }
+    h += `</div>`;
+  });
+  return h + `<button class="link" onclick="set({manual:false})">← 回到扫码</button>`;
+}
+
+/* ---------- screen 3: send a message ---------- */
+function s3() {
+  let h = note("第 3 屏：发消息试试", [
+    "第一句话就是一个真任务，同时用来确认本人：机器人先回一张卡片问「是你本人吗？」，点「是我」以后才开始干活。",
+    "点这一下同时证明了收消息、发卡片、按钮都能用，不用手打验证码，也不用再发一串「验通」。",
+    "检测到电脑上装了 Lark 时给「打开电脑上的 Lark」，手机上用就扫页面上的小码，直接打开和机器人的私聊。",
+    "页面实时显示这个任务的进度，做完才算设好。",
+  ]);
+  h += `<h1>在 Lark 里发一句话试试</h1><p class="lead">${S.s3 === "wait" ? "手机或电脑上的 Lark 都行。不知道说什么，可以照抄下面一句：" : S.s3 === "done" ? "结果已经在 Lark 上了。" : S.s3 === "run" ? "看 Lark：卡片会从「正在做」变成「做完了」。" : "看 Lark：机器人回了一张卡片，点上面的「是我，开始干活」。"}</p>`;
+  if (S.s3 === "wait") {
+    h += `<div class="open">${qrBox(23)}<div class="grow"><b>打开和 AgentRelay 的私聊</b>用手机 Lark 扫这个码；或者用这台 Mac 上的 Lark。</div><button class="btn ghost sm">打开电脑上的 Lark</button></div>`;
+    const f = FOLDERS[S.folder];
+    const says = f.k === "git 仓库" ? ["看看这个项目是做什么的，用三句话告诉我", "找找最近一次提交里有没有明显的问题"] : ["把这个文件夹里的文件列个清单，每个写一句是什么", "把最新的一份周报整理成三条要点"];
+    h += `<div class="say">${says.map((s) => `<button onclick="send('${s}')">「${s}」<em>点一下，模拟在 Lark 里发出</em></button>`).join("")}</div>`;
+  }
+  const st = { wait: -1, got: 0, confirm: 1, run: 2, done: 4 }[S.s3];
+  const items = ["收到你的消息", "在 Lark 上点「是我」，确认是你本人", "AI 正在这台 Mac 上干活", "做完了，结果已经发到 Lark"];
+  h += `<ul class="tl">${items.map((t, i) => { const cls = i < st || st === 4 ? "ok" : i === st || (st === -1 && i === 0) ? "on" : ""; return `<li class="${cls}"><i></i>${t}${i === 2 && S.s3 === "run" ? " · 已经看了 3 个文件" : ""}</li>`; }).join("")}</ul>`;
+  if (S.s3 === "done") h += `<div class="done-line">可以用了。以后在 Lark 里直接说要做什么就行。</div><div class="tip info">接着说，就是接着这件事做；发 <b style="display:inline">/new 内容</b> 开一件新的事；发 <b style="display:inline">停止</b> 停下来；忘了就发「帮助」。</div><div class="foot"><button class="btn" onclick="go(4)">完成</button></div>`;
+  else h += `<button class="link" onclick="go(4)">先跳过，以后再试</button>`;
+  return h;
+}
+function send(t) { clearTimers(); set({ s3: "got", prompt: t }); later(1200, () => set({ s3: "confirm" })); }
+function confirmMe() { set({ s3: "run" }); later(3500, () => set({ s3: "done" })); }
+
+/* ---------- home ---------- */
+function s4() {
+  let h = note("完成后（以后双击应用看到的页面）", [
+    "最上面一句话回答「现在能不能用」。出问题时变红，直接给修的按钮。",
+    "只放聊天工具、AI、文件夹和接活开关。模型、通知、IDE 推送、机器人菜单收进「更多设置」。",
+  ]);
+  const f = FOLDERS[S.folder];
+  h += `<h1>AgentRelay</h1><p class="lead">以后再双击应用，看到的就是这一页。</p>`;
+  h += S.broken ? `<div class="status-big bad"><i class="dot"></i><div><b>Kiro 的登录过期了</b><span>Lark 上派的活会先排着，重新登录后接着做。</span></div><button class="btn" style="margin-left:auto" onclick="set({broken:false})">重新登录</button></div>`
+    : S.paused ? `<div class="status-big" style="background:#f2f3f5"><i class="dot" style="background:#86909c;box-shadow:0 0 0 6px #86909c26"></i><div><b>已暂停</b><span>Lark 上发来的新活会回一句「暂停中」，不会去做。</span></div></div>`
+      : `<div class="status-big"><i class="dot"></i><div><b>正在运行，可以在 Lark 上派活了</b><span>今天做了 1 件事 · 合上电脑盖时收不到消息，打开后接着收</span></div></div>`;
+  h += `<div class="list">
+    <div class="it"><span class="k">聊天</span><div class="v">Lark · 机器人 AgentRelay<small>只处理你本人的消息</small></div><button class="link">换一个</button></div>
+    <div class="it ${S.broken ? "bad" : ""}"><span class="k">AI</span><div class="v">Kiro${S.broken ? " · 登录过期了" : ""}<small>默认模型</small></div><button class="link">换一个</button></div>
+    <div class="it"><span class="k">文件夹</span><div class="v">${f.n}<small>${f.p}</small></div><button class="link">添加文件夹</button></div>
+    <div class="it"><span class="k">接活</span><div class="v">${S.paused ? "暂停中" : "开着"}<small>不想被打扰时可以先关掉</small></div><button class="switch ${S.paused ? "off" : ""}" onclick="set({paused:!S.paused})"></button></div>
+  </div>`;
+  h += `<details style="margin-top:16px"><summary>更多设置</summary><div class="tip info" style="margin-top:10px">AI 模型和思考深度 · 通知发到哪 · 电脑上 Kiro 做完时推到 Lark · 每日小结 · Lark 机器人菜单 · 再连一个钉钉</div></details>`;
+  return h;
+}
+
+/* ---------- phone ---------- */
+function phone() {
+  const top = (t) => `<div class="notch">9:41</div><div class="ph-top"><span class="av">AR</span>${t}</div>`;
+  const input = (t) => `<div class="ph-in"><div>${t || "发消息…"}</div></div>`;
+  if (S.scr === 1) return `<div class="notch">9:41</div><div class="home-ph"><div style="font-size:30px">📱</div>这一步不用动手机</div>`;
+  if (S.scr === 2) {
+    if (S.src === "own" && S.s2 !== "done") return `<div class="notch">9:41</div><div class="home-ph"><div style="font-size:30px">💻</div>这一步在电脑上填</div>`;
+    if (S.src === "own") return `<div class="notch">9:41</div><div class="home-ph"><div style="font-size:30px">✓</div>已连上你的应用</div>`;
+    if (S.manual) return `<div class="notch">9:41</div><div class="home-ph"><div style="font-size:30px">💻</div>手动创建在电脑上做</div>`;
+    if (S.s2 === "qr") return `<div class="notch" style="background:#000;color:#fff">9:41</div><div class="scan"><div class="fr"></div>对准电脑上的二维码</div>`;
+    return `<div class="notch">9:41</div><div class="home-ph" style="background:#f3f4f6"></div><div class="sheet"><div class="av">AR</div><h5>已创建机器人 AgentRelay</h5><p>只有你能看到它</p><button class="bt" style="background:#e5e7eb;color:#6b7280">✓ 已创建</button></div>`;
+  }
+  const p = S.prompt || "看看这个项目是做什么的";
+  if (S.scr === 3) {
+    if (S.s3 === "wait") return top("AgentRelay") + `<div class="ph-body"><div style="text-align:center;color:#999;font-size:11px;margin-top:30px">机器人已创建，发一句话试试</div></div>` + input("看看这个项目是做什么的…");
+    const ask = (dis) => `<div class="pcard"><div class="hd blue">连上了你的 Mac</div><div class="bd"><p>收到。开始之前确认一下：是你本人在用吗？</p><p style="color:#888">以后只处理这个账号的消息。</p></div><button class="bt ${dis ? "dis" : "tap"}" ${dis ? "" : "onclick=\"confirmMe()\""}>${dis ? "✓ 是我 · 09:41" : "是我，开始干活"}</button></div>`;
+    if (S.s3 === "got") return top("AgentRelay") + `<div class="ph-body"><div class="bub me">${p}</div></div>` + input();
+    if (S.s3 === "confirm") return top("AgentRelay") + `<div class="ph-body"><div class="bub me">${p}</div>${ask(false)}</div>` + input();
+    const card = S.s3 === "done"
+      ? `<div class="pcard"><div class="hd green">做完了</div><div class="bd"><p>这是一个待办清单 App：Flutter 客户端 + Go 后端，支持多人共享清单。</p><p style="color:#888;font-size:11.5px">没有改任何文件 · 用时 38 秒</p></div></div>`
+      : `<div class="pcard"><div class="hd blue">正在做</div><div class="bd"><p>· 读了 README.md<br>· 读了 app/pubspec.yaml<br>· 读了 server/pom.xml</p></div><button class="bt stop">停止</button></div>`;
+    return top("AgentRelay") + `<div class="ph-body"><div class="bub me">${p}</div>${ask(true)}${card}</div>` + input();
+  }
+  if (S.broken) return top("AgentRelay") + `<div class="ph-body"><div class="pcard"><div class="hd orange">需要你回到电脑前</div><div class="bd">Kiro 的登录过期了。双击 Mac 上的 AgentRelay，按提示重新登录。</div></div></div>` + input();
+  return top("AgentRelay") + `<div class="ph-body"><div class="bub me">${p}</div><div class="pcard"><div class="hd green">做完了</div><div class="bd"><p>这是一个待办清单 App：Flutter 客户端 + Go 后端……</p></div></div></div>` + input();
+}
+
+/* ---------- prototype bar ---------- */
+function ctl() {
+  const b = (t, fn, cls) => `<button class="${cls || ""}" onclick="${fn}">${t}</button>`;
+  let act = "";
+  if (S.scr === 1) act = S.scanning ? b("模拟：检查完成", "clearTimers();set({scanning:false})", "hot") : b("下一步", "go(2)", "hot");
+  if (S.scr === 2) {
+    if (S.src === "own" && S.s2 !== "done") act = [["ok", "全部可用"], ["scope", "少一个权限"], ["event", "没订阅事件"], ["badcred", "Secret 不对"], ["feishu", "是飞书的应用"], ["busy", "还连着别的程序"]].map(([k, t]) => b("检查结果：" + t, `S.ownCase='${k}';ownCheck()`, S.ownCase === k && S.own === "result" ? "sel" : "")).join("") + b(S.oldBridge ? "本机有旧桥接配置 ✓" : "本机有旧桥接配置", "set({oldBridge:!S.oldBridge})");
+    else if (S.manual) act = b("模拟：下一件事做完了", "S.m[S.m.indexOf(false)]=true; if(!S.m.includes(false)){S.manual=false;S.s2='done'}; render()", "hot");
+    else if (S.s2 === "qr") act = b("模拟：手机扫码并确认创建", "set({s2:'done'})", "hot");
+    if ((S.env === "noai" || S.ai === "codex") && !S.aiLogin) act += b("模拟：AI 装好并登录了", "set({aiLogin:true})");
+    if (S.env === "nologin" && !S.aiLogin) act += b("模拟：浏览器里登录完了", "set({aiLogin:true})");
+  }
+  if (S.scr === 3) act = S.s3 === "wait" ? b("模拟：在 Lark 里发了一句话", "send('看看这个项目是做什么的，用三句话告诉我')", "hot") : S.s3 === "confirm" ? b("模拟：在 Lark 上点了「是我」", "confirmMe()", "hot") : b("重来这一步", "clearTimers();set({s3:'wait'})");
+  if (S.scr === 4) act = b(S.broken ? "恢复正常" : "模拟：Kiro 登录过期", "set({broken:!S.broken})");
+  const envs = [["ready", "全部就绪"], ["nologin", "Kiro 没登录"], ["noai", "没装 AI 助手"], ["both", "Lark 和钉钉都装了"], ["feishu", "装的是飞书"], ["nolark", "没装聊天工具"]];
+  return `<div class="r"><span>原型操作</span>${act}<span style="margin-left:auto;min-width:0">正式版没有这条</span></div>
+  <div class="r"><span>检测结果</span>${envs.map(([k, t]) => b(t, `rescan('${k}')`, S.env === k ? "sel" : "")).join("")}${b(S.dirty ? "文件夹：有没提交的改动 ✓" : "文件夹：有没提交的改动", "set({dirty:!S.dirty})")}${b(S.notApps ? "应用不在「应用程序」✓" : "应用不在「应用程序」", "set({notApps:!S.notApps})")}</div>
+  <div class="r"><span>跳到</span>${b("1 确认环境", "go(1)")}${b("2 连上 Lark", "go(2)")}${b("3 发消息试试", "go(3)")}${b("完成后", "go(4)")}${b("从头再来", "rescan(S.env)")}<label><input type="checkbox" ${document.body.classList.contains("nonotes") ? "" : "checked"} onchange="document.body.classList.toggle('nonotes',!this.checked)">显示设计说明</label></div>`;
+}
+
+function render() {
+  $("#prog").innerHTML = prog();
+  $("#saved").textContent = S.scr === 4 ? "✓ 设置会自动保存" : "✓ 进度会自动保存";
+  $("#main").innerHTML = [null, s1, s2, s3, s4][S.scr]();
+  $("#phone").innerHTML = phone();
+  $("#ctl").innerHTML = ctl();
+  $("#banner").innerHTML = S.notApps ? `<div class="banner">⚠️ <span><b>AgentRelay 还在「下载」文件夹里。</b>公司电脑的安全软件可能会拦下它，放进「应用程序」更稳妥。</span><button class="btn" onclick="set({notApps:false})">帮我放过去</button></div>` : "";
+}
+rescan("ready");
+</script>
+</body>
+</html>

@@ -64,22 +64,36 @@ func TestPageSmokeFullFlow(t *testing.T) {
 		}
 	}
 
-	v := expect(stepWelcome)
-	if got := strings.Join(stageKeys(v, StageWelcome), ","); got != "welcome,w-move,w-bg" {
-		t.Fatalf("welcome stage %s", got)
-	}
-	if len(v.Stages) != 5 || v.Stages[1].Name != "连接聊天工具" || v.Stages[4].Name != "试一下" {
+	v := expect(stepEnv)
+	if len(v.Stages) != 3 || v.Stages[0].Name != "确认环境" || v.Stages[2].Name != "发消息试试" {
 		t.Fatalf("stages %+v", v.Stages)
 	}
-	must(ActionRequest{Action: "ack", Step: stepWelcome})
-	v = expect(stepIM)
-	if !findStep(v, stepMove).CanNext || findStep(v, stepMove).Skipped == "" || !findStep(v, stepBG).Done {
-		t.Fatal("app already in /Applications and the login item enabled: both should pass")
+	if got := strings.Join(stageKeys(v, StageEnv), ","); got != "env" {
+		t.Fatalf("first screen %s", got)
 	}
-	must(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	if len(v.Banner) != 0 {
+		t.Fatalf("app already in /Applications and the login item enabled: no banner, got %+v", v.Banner)
+	}
+	var env EnvView
+	if err := json.Unmarshal(mustJSON(t, findStep(v, stepEnv).Data), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.SystemOK || len(env.Executors) != 2 || env.Rules == "" {
+		t.Fatalf("first screen data %+v", env)
+	}
+	f.login(Kiro, true)
+	must(ActionRequest{Action: "check", Step: stepAI})
+	if e := p.action(ActionRequest{Action: "act", Step: stepEnv, Value: "confirm", Args: map[string]string{"channel": "lark", "executor": Kiro}}); e == "" {
+		t.Fatal("「下一步」 without a folder must be refused")
+	}
+	must(ActionRequest{Action: "act", Step: stepEnv, Value: "confirm",
+		Args: map[string]string{"channel": "lark", "executor": Kiro, "folder": f.plainFolder("notes")}})
 	v = expect("lark/cred")
-	if got := strings.Join(stageKeys(v, StageChat), ","); got != "im,lark/cred,lark/code" {
-		t.Fatalf("chat stage %s", got)
+	if got := strings.Join(stageKeys(v, StageChat), ","); got != "lark/cred,lark/code,ai-inst,ai-login,ws-verify" {
+		t.Fatalf("second screen %s", got)
+	}
+	if s := findStep(v, stepInstall); !s.Done || s.Result == nil || !s.Result.Passed() {
+		t.Fatalf("install step: %+v", s)
 	}
 	if resp, b := p.do(http.MethodPost, "/api/credentials", map[string]any{"step": "lark/cred",
 		"values": map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}}); resp.StatusCode != http.StatusOK || strings.Contains(string(b), "SECRET") {
@@ -94,35 +108,12 @@ func TestPageSmokeFullFlow(t *testing.T) {
 	f.ch.sendCode()
 	must(ActionRequest{Action: "check", Step: "lark/code"})
 	must(ActionRequest{Action: "act", Step: "lark/code", Value: "yes"})
-	expect(stepAI)
-	f.login(Kiro, true)
-	must(ActionRequest{Action: "check", Step: stepAI})
-	if fl := p.f.svc.flow(); fl.Executor != Kiro {
-		t.Fatalf("Kiro is the only executor logged in and should be chosen, got %q", fl.Executor)
-	}
-	v = expect(stepModel)
-	if s := findStep(v, stepInstall); s.Skipped == "" || !strings.Contains(s.Skipped, "3.8.2") {
-		t.Fatalf("install step: %+v", s)
-	}
-	must(ActionRequest{Action: "ack", Step: stepModel, Args: map[string]string{"model": "claude-haiku-5.5"}})
-	expect(stepPick)
-	f.gui.set(func(g *fakeGUI) { g.folder = f.plainFolder("notes") })
-	must(ActionRequest{Action: "act", Step: stepPick, Value: "pick"})
-	v = expect(stepPick)
-	if folder := findStep(v, stepPick).Data.(map[string]any)["folder"]; folder == nil {
-		t.Fatal("the picked folder is not shown")
-	}
-	must(ActionRequest{Action: "act", Step: stepPick, Value: "add", Args: map[string]string{"name": "notes"}})
-	v = expect(stepRules)
-	if s := findStep(v, stepRules); !s.CanNext || s.Done {
-		// The page enables 「授权这个文件夹」 when can_next is set and the box
-		// is ticked; the button is what records the acknowledgement.
-		t.Fatalf("rules step before the acknowledgement: can_next %v, done %v", s.CanNext, s.Done)
-	}
-	must(ActionRequest{Action: "ack", Step: stepRules})
-	expect(stepRunCheck)
-	must(ActionRequest{Action: "check", Step: stepRunCheck})
+	// The real-run check started by itself once Kiro was logged in, and
+	// the third screen waits for nothing else.
 	v = expect(stepTest)
+	if s := findStep(v, stepRunCheck); !s.Done {
+		t.Fatalf("the real-run check should have run by itself: %+v", s.Result)
+	}
 	if !strings.Contains(string(mustJSON(t, findStep(v, stepTest).Data)), "验通 7KQ2") {
 		t.Fatalf("challenge not shown: %+v", findStep(v, stepTest).Data)
 	}

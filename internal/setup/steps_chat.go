@@ -25,7 +25,8 @@ func (s *Service) viewChannel(ctx context.Context, channel string) ([]StepView, 
 	bound := s.flow().Reconfigure == 0 && s.channelBound(ctx, channel)
 	var out []StepView
 	for _, cs := range steps {
-		v := StepView{Step: cs.Step, Key: channelKey(channel, cs.ID), Stage: StageChat, Done: cs.Done, Skipped: cs.Skipped, Data: cs.Data}
+		v := StepView{Step: cs.Step, Key: channelKey(channel, cs.ID), Stage: StageChat, Done: cs.Done, Skipped: cs.Skipped, Data: cs.Data,
+			Optional: cs.Optional}
 		v.Form = maskForm(cs.Form, s.maskedValues(v.Key))
 		s.fill(&v, "")
 		if cs.Widget == WidgetBind {
@@ -188,4 +189,48 @@ func (s *Service) maskedValues(key string) map[string]string {
 		}
 	})
 	return out
+}
+
+// chatScreen is the second screen 「连上 Lark / 钉钉」: the channel's steps
+// (a FirstContact channel binds on the third screen, so without its
+// one-time code step) and below them the AI helper's install, login and
+// real-run check. The install starts by itself when the helper is missing
+// and AgentRelay can install it, the check runs by itself in the
+// background once the helper is logged in (R2.6), and the screen's
+// 「下一步」 does not wait for it (R2.7): the first task does.
+func (s *Service) chatScreen(ctx context.Context, f Flow) ([]StepView, error) {
+	steps, err := s.viewChannel(ctx, f.Channel)
+	if err != nil {
+		return nil, err
+	}
+	_, first := s.chans[f.Channel].(FirstContact)
+	var out []StepView
+	for _, v := range steps {
+		if first && v.Widget == WidgetBind {
+			continue
+		}
+		out = append(out, v)
+	}
+	if f.Executor == "" {
+		return out, nil
+	}
+	p, _ := s.wizardProfile(ctx)
+	inst := s.viewInstall(ctx, f.Executor)
+	inst.Stage = StageChat
+	if _, offered := s.installSource(f.Executor); offered && !inst.Done && !inst.Running && inst.Result != nil &&
+		inst.Result.Failure() != nil && inst.Result.Failure().Code == "not_found" && !s.acked("autoinstall/"+f.Executor) {
+		if s.ack("autoinstall/"+f.Executor) == nil && s.act(ctx, ActionRequest{Action: "act", Step: stepInstall, Value: "install"}) == nil {
+			inst.Running = true
+		}
+	}
+	login := s.viewLogin(ctx, f.Executor, p)
+	login.Stage = StageChat
+	rc := s.viewRunCheck(ctx, p)
+	rc.Stage, rc.Optional = StageChat, true
+	if p != nil && p.Login == "passed" && !rc.Done && !rc.Running && rc.Block == "" && rc.Result == nil {
+		if s.Check(stepRunCheck) == nil {
+			rc.Running = true
+		}
+	}
+	return append(out, inst, login, rc), nil
 }

@@ -17,9 +17,8 @@ var credLabels = [][2]string{{"cred", "凭据有效"}, {"brand", "是 Lark 国�
 var onlineWait = 8 * time.Second
 
 // checkCred is the credential step's check: the credentials, the brand
-// (they work on open.larksuite.com) and the connection; the bot ability
-// and the scopes cannot be asked with the app's credentials (P26) and are
-// recorded, to be proven by the one-time code's message.
+// (they work on open.larksuite.com), the bot ability and the scopes (asked
+// with the app's credentials, P47) and the connection.
 func (p *Provider) checkCred(ctx context.Context) setup.Result {
 	p.mu.Lock()
 	app, existing := p.st.AppID, p.st.mode() == ModeExisting
@@ -30,12 +29,15 @@ func (p *Provider) checkCred(ctx context.Context) setup.Result {
 		return r
 	}
 	r := p.checkApp(ctx, credLabels, 0)
-	for i := 2; i <= 3; i++ {
-		if r.Items[i].Status == setup.Pass {
-			r.Items[i].Status = setup.Recorded
-			r.Items[i].Detail = "用应用凭据查不到（P26）；发验证码时由真实消息确认"
-		}
+	if r.Items[1].Status != setup.Pass {
+		return r
 	}
+	sec, err := p.secrets.Get(lark.KeychainService, app)
+	if err != nil || sec == "" {
+		return r
+	}
+	r.Items[2] = p.botItem(ctx, app, sec, credLabels[2], "重新检查")
+	r.Items[3] = p.scopesItem(ctx, app, sec, credLabels[3], "重新检查")
 	return r
 }
 
@@ -58,6 +60,9 @@ func validAppID(s string) bool {
 // app's account, the app becomes the one being configured and its long
 // connection starts; the result waits a few seconds for 「连接在线」.
 func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string]string) (setup.Result, error) {
+	if step == stepOwn {
+		return p.submitOwn(ctx, values)
+	}
 	if step != stepCred {
 		return setup.Result{}, setup.ErrUnknownStep
 	}
@@ -142,12 +147,12 @@ func (p *Provider) checkEvent(ctx context.Context) setup.Result {
 	p.confirm(doneEvent)
 	p.mu.Unlock()
 	r := chainResult(eventLabels, 1, setup.Recorded, "")
-	r.Items[1].Detail = "用应用凭据查不到（P26）；到验证码那一步收到消息时再确认"
+	r.Items[1].Detail = "订阅情况用应用凭据查不到，只记录你的确认；到验证码那一步收到消息就说明订阅好了"
 	return r
 }
 
 // checkPublish records the owner's confirmation (the version state cannot
-// be asked, P26), or waits while the owner said it is under review.
+// be asked, P47), or waits while the owner said it is under review.
 func (p *Provider) checkPublish() setup.Result {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -157,7 +162,7 @@ func (p *Provider) checkPublish() setup.Result {
 	}
 	p.confirm(donePublish)
 	return setup.Result{Items: []setup.Item{{ID: "published", Label: "已经发布，可以使用", Status: setup.Recorded,
-		Detail: "发布状态用应用凭据查不到（P26），只记录你的确认；发验证码时收到消息就说明能用了"}}}
+		Detail: "发布状态用应用凭据查不到，只记录你的确认；发验证码时收到消息就说明能用了"}}}
 }
 
 // checkMenu: the configuration is recorded; a menu click of a bound owner
@@ -186,6 +191,26 @@ func (p *Provider) cancelScanLocked() {
 // existing app, a new QR code, a new scan, and the publish confirmations.
 func (p *Provider) Act(ctx context.Context, step, action string) error {
 	switch {
+	case action == "mode_new" || action == "mode_own":
+		// The page's choice 「新建一个机器人」 / 「用我已经有的 Lark 应用」.
+		mode := ModeScan
+		if action == "mode_own" {
+			mode = ModeOwn
+		}
+		p.mu.Lock()
+		cur := p.st.mode()
+		if cur == mode || (mode == ModeScan && cur == ModeExisting) {
+			p.mu.Unlock()
+			return nil // 手动创建 is part of 「新建一个机器人」
+		}
+		p.cancelScanLocked()
+		old := p.st.AppID
+		p.setApp(mode, "", "", "")
+		p.mu.Unlock()
+		if old != "" {
+			p.ch.Release(old)
+		}
+		return nil
 	case action == "existing" && step == stepScan, action == "existing" && step == stepCodeScan:
 		p.mu.Lock()
 		p.cancelScanLocked()

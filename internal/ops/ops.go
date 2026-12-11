@@ -521,6 +521,20 @@ func (o *Ops) chat(ctx context.Context) (scheduler.Chat, bool, error) {
 	return scheduler.Chat{BindingID: id, Channel: im.ID(c.Channel), ChatID: c.ChatID}, true, nil
 }
 
+// Notice posts text, a notice of kind (scheduler.Notice*), in the
+// notification chat; false when there is none (the console's test message
+// and setting changes).
+func (o *Ops) Notice(ctx context.Context, kind, text string) bool {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.notify(ctx, chat, kind, text)
+	}
+	return ok
+}
+
 // send posts text, a notice of kind (scheduler.Notice*), in the
 // notification chat when there is one.
 func (o *Ops) send(ctx context.Context, kind, text string) {

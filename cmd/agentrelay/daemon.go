@@ -18,6 +18,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/control"
+	"agentrelay/internal/doctor"
 	"agentrelay/internal/launchd"
 )
 
@@ -44,6 +45,10 @@ type cli struct {
 	// startWait bounds the wait for the background to be ready; stopWait
 	// the wait for it to be gone.
 	startWait, stopWait time.Duration
+	// dial and power replace doctor's model service check and pmset
+	// (tests); nil is the real ones.
+	dial  func(ctx context.Context, host string) error
+	power func(ctx context.Context) (string, error)
 }
 
 func newCLI() *cli {
@@ -336,28 +341,14 @@ var stateNames = map[string]string{
 	control.StateStopping: "正在停止",
 }
 
-var channelNames = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
-var executorNames = map[string]string{"kiro": "Kiro", "codex": "Codex"}
-var lineStates = map[string]string{
-	"active": "可以接单", "paused": "已暂停", "draft": "配置中", "waiting_for_owner": "等你确认绑定", "verifying": "验通中",
-}
+var channelNames, executorNames, pauseReasons = doctor.ChannelNames, doctor.ExecutorNames, doctor.PauseReasons
 
 // intakePausedText is the intake switch turned off (R10.1).
 const intakePausedText = "已暂停：新任务和接着做只回一句「已暂停接单」。在引导页「已配置」里打开接单开关，或在私聊里发 /resume 恢复"
 
-// lineStateText is a line's state; an active line does not take tasks
-// while the intake switch is off.
-func lineStateText(state, intake string) string {
-	if state == "active" && intake == "paused" {
-		return "线路正常，接单已暂停"
-	}
-	return name(lineStates, state)
-}
+// lineStateText is a line's state (doctor.LineStateText).
+func lineStateText(state, intake string) string { return doctor.LineStateText(state, intake) }
 
-var pauseReasons = map[string]string{
-	"login_expired": "执行器登录过期", "version_unverified": "执行器版本未经验证",
-	"guard_selfcheck_failed": "钩子自检没通过", "config_check_failed": "配置检查没通过", "dependency_missing": "依赖缺失",
-}
 var taskStates = map[string]string{"running": "正在做", "waiting_approval": "等你确认", "queued": "排队中"}
 
 func name(m map[string]string, k string) string {

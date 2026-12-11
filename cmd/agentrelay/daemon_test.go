@@ -16,6 +16,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/control"
+	"agentrelay/internal/doctor"
 	"agentrelay/internal/launchd"
 )
 
@@ -382,7 +383,7 @@ func TestLocationFinding(t *testing.T) {
 		{home + "/Downloads/Agent Relay 2/AgentRelay.app/Contents/MacOS/agentrelay", "warn", "不是推荐的位置"},
 		{home + "/go/bin/agentrelay", "warn", "开发构建"},
 	} {
-		if f := locationFinding(c.exe, home); f.level != c.level || !strings.Contains(f.text, c.text) {
+		if f := doctor.LocationFinding(c.exe, home, app.AppBundle); f.Level != c.level || !strings.Contains(f.Text, c.text) {
 			t.Errorf("%s: %+v; want %s with %q", c.exe, f, c.level, c.text)
 		}
 	}

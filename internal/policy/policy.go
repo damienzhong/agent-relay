@@ -96,6 +96,33 @@ type Decision struct {
 	// (Env.Workspace or one of Env.MoreFolders, as given), set with Proxy:
 	// the one the command runs in, the primary folder when it runs in none.
 	Folder string
+
+	// Asks are every 先问你 finding of an Ask action, with the folder of
+	// the command each was found in, for the owner's per-folder
+	// permissions: an action goes through on them only when every finding
+	// is allowed in its folder.
+	Asks []AskHit
+	// Deletions are the action's literal local branch deletions and
+	// worktree removals; set only when every ask.delete finding is one of
+	// them (the owner may allow deleting branches already merged).
+	Deletions []Deletion
+}
+
+// AskHit is one 先问你 finding. Folder is the task's folder (Folder.Path)
+// the command runs in, "" when it runs in none or cannot be known.
+type AskHit struct {
+	Rule   string
+	Folder string
+}
+
+// Deletion is a local branch deletion (Kind "branch", Name the branch) or
+// a worktree removal (Kind "worktree", Name the worktree's path as
+// written, Dir the directory it is relative to) in Folder.
+type Deletion struct {
+	Kind   string
+	Name   string
+	Dir    string
+	Folder string
 }
 
 // ProxyKind is what PushProxy performs for an approved Proxy decision.
@@ -330,6 +357,21 @@ func (p *Policy) folderAt(dir string) Folder {
 		}
 	}
 	return p.folders[0]
+}
+
+// folderIn is the path of the task's folder that contains dir, "" when
+// none does (unlike folderAt, which falls back to the primary folder).
+func (p *Policy) folderIn(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	real := realPath(dir)
+	for i, r := range p.roots.workspace {
+		if r.contains(filepath.Clean(dir)) || r.contains(real) {
+			return p.folders[i].Path
+		}
+	}
+	return ""
 }
 
 // Decide grades a against the rule table.

@@ -67,6 +67,10 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	globals, sub, args := gitSplit(rest)
 	dir, loc := e.gitLocation(globals, cx)
 	e.fold = e.p.folderAt(dir)
+	e.cmdCwd = dir
+	if loc != locWorkspace || gitRedirected(globals, cx) {
+		e.cmdCwd = "" // another repository than the directory says, or an unknown or outside one
+	}
 	if sub == "" {
 		if len(args) > 0 {
 			e.hit(Ask, RuleUndecidable, "git")
@@ -285,7 +289,7 @@ func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
 	case "branch":
 		p := parseArgs(args, "-u --set-upstream-to --format --sort --contains --no-contains --merged --no-merged --points-at --column")
 		if !gitQuery(sub, args) && (p.has("--delete") || p.short('d') || p.short('D')) {
-			e.hit(Ask, RuleDelete, "git branch -d")
+			e.branchDelete(p, cx)
 		}
 	case "tag":
 		p := parseArgs(args, "-m -F -u --local-user --message --file")
@@ -296,7 +300,9 @@ func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
 		p := parseArgs(args, "-b -B --reason")
 		first, _ := p.word(0)
 		switch first {
-		case "remove", "prune":
+		case "remove":
+			e.worktreeRemove(p, cx)
+		case "prune":
 			e.hit(Ask, RuleDelete, "git worktree "+first)
 		case "add":
 			if len(p.pos) >= 2 {
@@ -440,6 +446,54 @@ func (e *eval) writesDefault(refspec string) bool {
 				strings.EqualFold(full[:len(before)], before) && strings.EqualFold(full[len(full)-len(after):], after) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// branchDelete grades git branch -d/-D. Literal local branch names are
+// recorded as deletions the owner may allow when merged; remote-tracking
+// branches (-r) and names that are not literal are plain ask.delete.
+func (e *eval) branchDelete(p parsed, cx cmdCtx) {
+	var dels []Deletion
+	ok := !p.has("-r", "--remotes", "-a", "--all") && !p.short('r') && !p.short('a') && len(p.pos) > 0
+	for _, a := range p.pos {
+		if !a.lit || a.s == "" || strings.HasPrefix(a.s, "-") || strings.ContainsAny(a.s, "*?[") {
+			ok = false
+			break
+		}
+		dels = append(dels, Deletion{Kind: "branch", Name: a.s, Folder: e.p.folderIn(e.cmdCwd)})
+	}
+	if !ok || e.cmdCwd == "" {
+		e.hit(Ask, RuleDelete, "git branch -d")
+		return
+	}
+	e.deleteHit("git branch -d", dels)
+}
+
+// worktreeRemove grades git worktree remove: without --force (which drops
+// uncommitted changes) and with a literal path it is a deletion the owner
+// may allow when the worktree's branch is merged.
+func (e *eval) worktreeRemove(p parsed, cx cmdCtx) {
+	w, _ := p.word(1)
+	if p.has("-f", "--force") || p.short('f') || len(p.pos) != 2 || !p.pos[1].lit || w == "" || e.cmdCwd == "" {
+		e.hit(Ask, RuleDelete, "git worktree remove")
+		return
+	}
+	e.deleteHit("git worktree remove", []Deletion{{Kind: "worktree", Name: w, Dir: cx.st.cwd, Folder: e.p.folderIn(e.cmdCwd)}})
+}
+
+// gitRedirected reports whether git is pointed at a repository or work
+// tree other than its directory (--git-dir, --work-tree, GIT_DIR, ...).
+func gitRedirected(globals []arg, cx cmdCtx) bool {
+	for _, g := range globals {
+		if g.s == "--git-dir" || g.s == "--work-tree" || strings.HasPrefix(g.s, "--git-dir=") || strings.HasPrefix(g.s, "--work-tree=") {
+			return true
+		}
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"} {
+		if _, ok := cx.env[k]; ok {
+			return true
 		}
 	}
 	return false

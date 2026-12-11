@@ -164,6 +164,13 @@ type ApprovalCard struct {
 	ExpiresAt  time.Time
 	ReplyTo    string // the owner's message that started the round; the card answers it (R1.1)
 	RoundID    int64  // the round the action belongs to
+	Via        string // task.ViaConsole when decided in the console
+	// Wait is how long the approval waits before it counts as declined
+	// (控制台「确认卡片多久没回」); 0 is task.ApprovalTTL.
+	Wait time.Duration
+	// NoRoundGrant: the owner turned the round grant off, approving lets
+	// only this action through.
+	NoRoundGrant bool
 }
 
 // ReplyKind says which text reply to send.
@@ -211,6 +218,8 @@ const (
 	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
 	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
 	NoticeDaily    = "daily"     // the daily status (R10.4)
+	NoticeTest     = "test"      // 发一条测试消息 in the console
+	NoticeSetting  = "setting"   // a permission or setting changed in the console
 	// NoticeDailyMissing is the daily status when a dependency is missing:
 	// red (kiro-bridge).
 	NoticeDailyMissing = "daily_missing"

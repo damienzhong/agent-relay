@@ -18,10 +18,10 @@ func (f *fixture) lineState(id int64) (string, int) {
 	return state, eff
 }
 
-// finishWizard does the folder stage and 「试一下」 for the line.
+// finishWizard does the real-run check and 「试一下」 for the line (the
+// folder came with the first screen).
 func (f *fixture) finishWizard() int64 {
 	f.t.Helper()
-	f.addFolder(f.plainFolder("notes"))
 	f.do(ActionRequest{Action: "ack", Step: stepRules})
 	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
 	f.settled() // starts the verification
@@ -38,12 +38,12 @@ func (f *fixture) finishWizard() int64 {
 func TestWizardWalksToConfiguredView(t *testing.T) {
 	f := newFixture(t)
 	v := f.settled()
-	if v.Mode != "wizard" || v.Resume != stepWelcome {
+	if v.Mode != "wizard" || v.Resume != stepEnv {
 		t.Fatalf("first open: mode %s resume %s", v.Mode, v.Resume)
 	}
 	f.walkToWorkspace()
-	if r := f.settled().Resume; r != stepPick {
-		t.Fatalf("after the AI stage resume = %s, want %s", r, stepPick)
+	if r := f.settled().Resume; r != stepTest {
+		t.Fatalf("after the second screen resume = %s, want %s", r, stepTest)
 	}
 	draft := f.finishWizard()
 	if st, eff := f.lineState(draft); st != StateActive || eff != 1 {
@@ -81,7 +81,8 @@ func TestLineStatesFollowTheTrial(t *testing.T) {
 	f := newFixture(t)
 	f.walkToWorkspace()
 	d, _ := f.svc.channelDraft(context.Background(), "lark")
-	if st, _ := f.lineState(d.ID); st != StateDraft {
+	// The third screen showed at once and started the verification.
+	if st, _ := f.lineState(d.ID); st != StateWaiting {
 		t.Fatalf("after binding: %s", st)
 	}
 	f.addFolder(f.plainFolder("notes"))
@@ -118,8 +119,7 @@ func TestLineStatesFollowTheTrial(t *testing.T) {
 // passed, including one that broke while the page was closed.
 func TestReopenResumesAtEarliestFailedCheck(t *testing.T) {
 	f := newFixture(t)
-	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
-	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	f.confirmEnv("lark", Kiro, f.plainFolder("work"))
 	if r := f.settled().Resume; r != "lark/cred" {
 		t.Fatalf("resume = %s", r)
 	}
@@ -129,27 +129,34 @@ func TestReopenResumesAtEarliestFailedCheck(t *testing.T) {
 	}
 	f.walkToWorkspace()
 	f.reopen()
-	if r := f.settled().Resume; r != stepPick {
-		t.Fatalf("after a restart resume = %s, want %s", r, stepPick)
+	if r := f.settled().Resume; r != stepTest {
+		t.Fatalf("after a restart resume = %s, want %s", r, stepTest)
 	}
 	// The Kiro login expires and the login item is turned off while the
-	// page is closed: the new page's checks find both, the earliest wins.
+	// page is closed: the new page's checks find both; the login is the
+	// step to redo, the login item a banner with its button.
 	f.login(Kiro, false)
 	f.gui.set(func(g *fakeGUI) { g.loginItem = LoginItemRequiresApproval })
 	f.reopen()
 	f.svc.Resume()
 	f.wait()
 	v := f.settled()
-	if v.Resume != stepBG {
-		t.Fatalf("resume = %s, want %s", v.Resume, stepBG)
+	if v.Resume != stepLogin {
+		t.Fatalf("resume = %s, want %s", v.Resume, stepLogin)
 	}
-	if fix := findStep(v, stepBG).Result.Failure().Fix; fix == nil || fix.Action != "open_login_items" {
-		t.Fatalf("login item failure should offer the settings button: %+v", fix)
+	var bg *Banner
+	for i := range v.Banner {
+		if v.Banner[i].Step == stepBG {
+			bg = &v.Banner[i]
+		}
+	}
+	if bg == nil || bg.Action != "open_login_items" || bg.Code != "login_item_disabled" {
+		t.Fatalf("login item banner: %+v", v.Banner)
 	}
 	f.gui.set(func(g *fakeGUI) { g.loginItem = LoginItemEnabled })
 	f.do(ActionRequest{Action: "check", Step: stepBG})
-	if r := f.settled().Resume; r != stepLogin {
-		t.Fatalf("resume = %s, want %s", r, stepLogin)
+	if v := f.settled(); v.Resume != stepLogin || len(v.Banner) != 0 {
+		t.Fatalf("resume = %s banners %+v, want %s and none", v.Resume, v.Banner, stepLogin)
 	}
 }
 

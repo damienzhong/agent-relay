@@ -162,6 +162,10 @@ type approvalView struct {
 	ExpiresAtMs int64     `json:"expires_at,omitempty"`
 	// Title is the round's task title: the first 24 characters of its message.
 	Title string `json:"title,omitempty"`
+	Via   string `json:"via,omitempty"` // console: decided on the Mac
+	// WaitMin is how many minutes the approval waits; 0 is 30.
+	WaitMin      int  `json:"wait_min,omitempty"`
+	NoRoundGrant bool `json:"no_round_grant,omitempty"`
 }
 
 type verifyView struct {
@@ -169,6 +173,9 @@ type verifyView struct {
 	State    string `json:"state"`
 	AtMs     int64  `json:"at"`
 	DoneAtMs int64  `json:"done_at,omitempty"`
+	// Contact: the card that answers the owner's first message on the
+	// setup page's third screen (「是你本人吗？」), not the 验通 card.
+	Contact bool `json:"contact,omitempty"`
 }
 
 type noticeView struct {
@@ -298,6 +305,15 @@ func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) stri
 	}
 	if !in.ExpiresAt.IsZero() {
 		v.ExpiresAtMs = ms(in.ExpiresAt)
+	}
+	if in.Via != "" {
+		v.Via = in.Via
+	}
+	if m := int(in.Wait / time.Minute); m > 0 && m != 30 {
+		v.WaitMin = m
+	}
+	if in.NoRoundGrant {
+		v.NoRoundGrant = true
 	}
 }
 

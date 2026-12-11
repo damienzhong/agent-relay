@@ -293,7 +293,7 @@ func endRound(ctx context.Context, tx *sql.Tx, roundID int64, state, reason stri
 		return Promotion{}, err
 	}
 	for _, id := range pending {
-		if _, _, err := decideTx(ctx, tx, id, Expired, SourceStop, now); err != nil {
+		if _, _, err := decideTx(ctx, tx, id, Expired, SourceStop, "", now); err != nil {
 			return Promotion{}, err
 		}
 	}

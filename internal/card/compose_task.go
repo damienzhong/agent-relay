@@ -20,8 +20,8 @@ type pen struct {
 
 // task draws a round's task card in one of the five states (R5.8). The
 // title carries the start of the owner's message; an ended round with a
-// result message only points to it (design「卡片」结果消息), and the result
-// message has 接着这件事 on Lark.
+// result message turns grey as 过程 and only points to it (design「卡片」结
+// 果消息), and the result message has 接着这件事 on Lark.
 func (p pen) task(v *taskView) im.Card {
 	if v.Moved {
 		return p.moved(v)
@@ -45,7 +45,12 @@ func (p pen) task(v *taskView) im.Card {
 	switch {
 	case !v.ended():
 	case v.ResultCard != 0:
-		c.Body, c.Buttons = pointer(v), nil
+		// The result is in its own card below; this one turns grey and
+		// says only how it went, so a single card reads 已完成.
+		c = im.Card{Title: "过程", Status: "decided", Body: pointer(v)}
+		if v.Title != "" {
+			c.Title += "｜" + v.Title
+		}
 	case p.d.ch == Lark && (v.State == "done" || v.State == "needs_owner"):
 		// 在这个会话里继续 is for a round with a session to go on (kiro-bridge);
 		// an error or a stop has no button.
@@ -69,15 +74,17 @@ func (p pen) moved(v *taskView) im.Card {
 	return im.Card{Title: title, Status: "decided", Body: body, Footer: p.footer(v)}
 }
 
-// pointer is the collapsed task card of a round whose result message is
-// elsewhere (kiro-bridge): the step count when there were steps.
+// pointer is the body of the collapsed task card of a round whose result
+// message is below (kiro-bridge): the step count when there were steps.
 func pointer(v *taskView) string {
-	n := max(v.StepCount, len(v.Steps))
-	if n == 0 {
-		return "结果在下面一条消息。"
+	if n := max(v.StepCount, len(v.Steps)); n > 0 {
+		return fmt.Sprintf("共 %d 步，结果在下面 ↓", n)
 	}
-	return fmt.Sprintf("结果在下面一条消息（%d 步）。", n)
+	return PointerBody
 }
+
+// PointerBody is the collapsed task card's body of a round without steps.
+const PointerBody = "结果在下面 ↓"
 
 // quote is the owner's message as a Lark quote under a queued or running
 // card's steps (as the old bridge).

@@ -136,7 +136,7 @@ func stopRound(ctx context.Context, tx *sql.Tx, roundID int64, reason string, no
 		return err
 	}
 	for _, id := range pending {
-		applied, _, err := decideTx(ctx, tx, id, Expired, SourceStop, now)
+		applied, _, err := decideTx(ctx, tx, id, Expired, SourceStop, "", now)
 		if err != nil {
 			return err
 		}
