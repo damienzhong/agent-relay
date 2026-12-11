@@ -1,0 +1,444 @@
+package setup
+
+import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"agentrelay/internal/policy"
+	"agentrelay/internal/task"
+)
+
+// ConsoleBackend is what the console (控制台) asks of the running
+// background: the scheduler's decisions and stops, and the notification
+// chat. Nil disables those actions (the console still shows its data).
+type ConsoleBackend interface {
+	DecideConsole(ctx context.Context, approvalID int64, approve bool) (task.Decided, error)
+	StopConsole(ctx context.Context, taskID int64) error
+	SetRoundGrant(on bool)
+	// Notice posts a notice of kind (scheduler.Notice*) in the
+	// notification chat; false when there is none.
+	Notice(ctx context.Context, kind, text string) bool
+}
+
+// ConsoleView is the data of the console's 概览, 任务 and 权限 that the
+// configured view does not carry; GET /api/console.
+type ConsoleView struct {
+	Counts  ConsoleCounts `json:"counts"`
+	Pending []PendingView `json:"pending"`
+	Running []RoundView   `json:"running"`
+	Recent  []RoundView   `json:"recent"`
+	Folders []FolderPerms `json:"folders"`
+	Global  GlobalPerms   `json:"global"`
+	Perms   []PermInfo    `json:"perms"`
+}
+
+// ConsoleCounts are the overview's numbers.
+type ConsoleCounts struct {
+	Running      int     `json:"running"`
+	Queued       int     `json:"queued"`
+	Pending      int     `json:"pending"`
+	DoneToday    int     `json:"done_today"`
+	CreditsToday float64 `json:"credits_today"`
+}
+
+// PendingView is an approval waiting for the owner.
+type PendingView struct {
+	ApprovalID int64  `json:"approval_id"`
+	TaskID     int64  `json:"task_id"`
+	Number     int64  `json:"number"`
+	Title      string `json:"title"`
+	Workspace  string `json:"workspace"`
+	Summary    string `json:"summary"`
+	Rule       string `json:"rule"`
+	RuleTitle  string `json:"rule_title"`
+	Proxied    bool   `json:"proxied"`
+	ExpiresAt  int64  `json:"expires_at"` // ms
+}
+
+// RoundView is a round in the console's lists.
+type RoundView struct {
+	TaskID    int64   `json:"task_id"`
+	Number    int64   `json:"number"`
+	RoundID   int64   `json:"round_id"`
+	Title     string  `json:"title"`
+	Workspace string  `json:"workspace"`
+	Executor  string  `json:"executor"`
+	State     string  `json:"state"`
+	Reason    string  `json:"reason,omitempty"`
+	At        int64   `json:"at"`      // ms: ended, or started, or created
+	Seconds   int64   `json:"seconds"` // active time
+	Credits   float64 `json:"credits"`
+}
+
+// FolderPerms are one folder's permissions (控制台「权限」).
+type FolderPerms struct {
+	RootID    int64           `json:"root_id"`
+	Workspace string          `json:"workspace"`
+	Executor  string          `json:"executor"`
+	Path      string          `json:"path"`
+	Kind      string          `json:"kind"`
+	Allowed   map[string]bool `json:"allowed"`
+}
+
+// GlobalPerms are the settings for every folder.
+type GlobalPerms struct {
+	RoundGrant bool  `json:"round_grant"`
+	Wait       int   `json:"wait"` // minutes
+	Waits      []int `json:"waits"`
+}
+
+// PermInfo describes a permission the owner may allow.
+type PermInfo struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+// permInfos are the four permissions, in the console's order.
+var permInfos = []PermInfo{
+	{task.PermPush, "推送当前分支、开 PR", "推到 main、master 这类默认分支仍然不做。放开后由 AgentRelay 直接代为推送，不再发确认卡片。"},
+	{task.PermDeleteMerged, "删除已经合并的分支和 worktree", "只限已经合进默认分支的本地分支；没合并的、远端的分支和 tag 仍然先问你。"},
+	{task.PermDependency, "安装新的依赖包", "例如 npm install 某个包、go get、pip install。按锁文件安装本来就直接做。"},
+	{task.PermDiscard, "切换分支、丢掉没提交的改动、改写本地提交", "会影响你在电脑上手头的改动，以及同一个文件夹里的其他任务。"},
+}
+
+func permTitle(key string) string {
+	for _, p := range permInfos {
+		if p.Key == key {
+			return p.Title
+		}
+	}
+	return key
+}
+
+// recentDays is how far back the console's task list goes.
+const recentDays = 30
+
+// Console returns the console's data.
+func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
+	now := s.now()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	var v ConsoleView
+	c, err := s.tasks.Counts(ctx, day)
+	if err != nil {
+		return v, err
+	}
+	v.Counts = ConsoleCounts{Running: c.Running, Queued: c.Queued, Pending: c.Pending, DoneToday: c.DoneToday, CreditsToday: c.CreditsToday}
+	pend, err := s.tasks.PendingApprovals(ctx)
+	if err != nil {
+		return v, err
+	}
+	for _, p := range pend {
+		v.Pending = append(v.Pending, PendingView{ApprovalID: p.ApprovalID, TaskID: p.TaskID, Number: p.Number, Title: p.Title,
+			Workspace: p.Workspace, Summary: p.Summary, Rule: p.RuleID, RuleTitle: policy.RuleTitle(p.RuleID), Proxied: p.Proxied,
+			ExpiresAt: p.ExpiresAt.UnixMilli()})
+	}
+	active, err := s.tasks.ConsoleRounds(ctx, true, time.Time{}, 0, 50)
+	if err != nil {
+		return v, err
+	}
+	v.Running = roundViews(active)
+	recent, err := s.tasks.ConsoleRounds(ctx, false, now.AddDate(0, 0, -recentDays), 0, 100)
+	if err != nil {
+		return v, err
+	}
+	v.Recent = roundViews(recent)
+	perms, err := s.tasks.AllOwnerPerms(ctx)
+	if err != nil {
+		return v, err
+	}
+	for _, exec := range []string{Kiro, Codex} {
+		ws, err := s.Workspaces(ctx, exec)
+		if err != nil {
+			return v, err
+		}
+		for _, w := range ws {
+			for _, f := range w.Folders {
+				allowed := map[string]bool{}
+				for k, on := range perms[f.ID] {
+					allowed[k] = on
+				}
+				v.Folders = append(v.Folders, FolderPerms{RootID: f.ID, Workspace: w.Name, Executor: exec, Path: f.Path,
+					Kind: f.Kind, Allowed: allowed})
+			}
+		}
+	}
+	st := s.Settings()
+	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits}
+	v.Perms = permInfos
+	return v, nil
+}
+
+func roundViews(rs []task.ConsoleRound) []RoundView {
+	out := make([]RoundView, 0, len(rs))
+	for _, r := range rs {
+		at := r.EndedAt
+		if at.IsZero() {
+			at = r.StartedAt
+		}
+		if at.IsZero() {
+			at = r.CreatedAt
+		}
+		out = append(out, RoundView{TaskID: r.TaskID, Number: r.Number, RoundID: r.RoundID, Title: r.Title, Workspace: r.Workspace,
+			Executor: string(r.Executor), State: r.State, Reason: r.Reason, At: at.UnixMilli(),
+			Seconds: int64(r.Active / time.Second), Credits: r.Credits})
+	}
+	return out
+}
+
+// AuditView is a page of the console's 「记录」.
+type AuditView struct {
+	Rows []AuditRowView `json:"rows"`
+	More bool           `json:"more"`
+}
+
+// AuditRowView is one audit record, with its rule's title.
+type AuditRowView struct {
+	ID         int64  `json:"id"`
+	At         int64  `json:"at"` // ms
+	Type       string `json:"type"`
+	TaskNumber int64  `json:"task_number,omitempty"`
+	Workspace  string `json:"workspace,omitempty"`
+	Level      string `json:"level,omitempty"`
+	Rule       string `json:"rule,omitempty"`
+	RuleTitle  string `json:"rule_title,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Decision   string `json:"decision,omitempty"`
+	Source     string `json:"source,omitempty"`
+}
+
+const auditPage = 100
+
+// Audit returns a page of audit records for the console.
+func (s *Service) Audit(ctx context.Context, filter string, before int64) (AuditView, error) {
+	rows, err := s.tasks.AuditRows(ctx, filter, before, auditPage+1)
+	if err != nil {
+		return AuditView{}, err
+	}
+	v := AuditView{Rows: []AuditRowView{}}
+	if len(rows) > auditPage {
+		rows, v.More = rows[:auditPage], true
+	}
+	for _, r := range rows {
+		title := ""
+		if r.RuleID != "" {
+			title = policy.RuleTitle(r.RuleID)
+		}
+		v.Rows = append(v.Rows, AuditRowView{ID: r.ID, At: r.At.UnixMilli(), Type: r.Type, TaskNumber: r.TaskNumber,
+			Workspace: r.Workspace, Level: r.Level, Rule: r.RuleID, RuleTitle: title, Target: r.Target, Decision: r.Decision,
+			Source: r.DecisionSource})
+	}
+	return v, nil
+}
+
+// WriteAuditCSV writes up to 90 days of audit records as CSV.
+func (s *Service) WriteAuditCSV(ctx context.Context, w io.Writer, filter string) error {
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"时间", "事件", "任务", "工作区", "级别", "规则", "目标", "决定", "来源"}); err != nil {
+		return err
+	}
+	var before int64
+	for {
+		rows, err := s.tasks.AuditRows(ctx, filter, before, 1000)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			num := ""
+			if r.TaskNumber != 0 {
+				num = "#" + strconv.FormatInt(r.TaskNumber, 10)
+			}
+			if err := cw.Write([]string{r.At.In(s.loc()).Format("2006-01-02 15:04:05"), r.Type, num, r.Workspace, r.Level,
+				r.RuleID, r.Target, r.Decision, r.DecisionSource}); err != nil {
+				return err
+			}
+		}
+		if len(rows) < 1000 {
+			break
+		}
+		before = rows[len(rows)-1].ID
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+func (s *Service) loc() *time.Location { return s.now().Location() }
+
+// consoleAction runs a console action (/api/action).
+func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
+	id := func(name string) (int64, error) {
+		n, err := strconv.ParseInt(a.Args[name], 10, 64)
+		if err != nil || n <= 0 {
+			return 0, ErrWorkspace{"没有这一项"}
+		}
+		return n, nil
+	}
+	switch a.Action {
+	case "approve":
+		if s.cfg.Console == nil {
+			return ErrWorkspace{"后台还没准备好，过一会儿再试"}
+		}
+		n, err := id("approval_id")
+		if err != nil {
+			return err
+		}
+		d, err := s.cfg.Console.DecideConsole(ctx, n, a.Args["decision"] == "approved")
+		switch {
+		case err != nil && errors.Is(err, task.ErrNotFound):
+			return ErrWorkspace{"没有这个确认"}
+		case err != nil:
+			return err
+		case !d.Applied:
+			return ErrWorkspace{"这个确认已经处理过了：" + decidedText(d)}
+		}
+		return nil
+	case "stop_task":
+		if s.cfg.Console == nil {
+			return ErrWorkspace{"后台还没准备好，过一会儿再试"}
+		}
+		n, err := id("task_id")
+		if err != nil {
+			return err
+		}
+		err = s.cfg.Console.StopConsole(ctx, n)
+		if errors.Is(err, task.ErrNothingToStop) {
+			return ErrWorkspace{"这件事已经停了"}
+		}
+		return err
+	case "perm":
+		n, err := id("root_id")
+		if err != nil {
+			return err
+		}
+		return s.setPerm(ctx, n, a.Args["key"], a.Args["allowed"] == "1")
+	case "console_setting":
+		return s.consoleSetting(ctx, a.Args["key"], a.Args["value"])
+	case "test_notify":
+		if s.cfg.Console == nil || !s.cfg.Console.Notice(ctx, "test", "这是从电脑上的 AgentRelay 控制台发的测试消息。收到了就说明通知能发到这里。") {
+			return ErrWorkspace{"还没有可以发通知的私聊"}
+		}
+		return nil
+	}
+	return ErrWorkspace{"不认识的操作"}
+}
+
+func decidedText(d task.Decided) string {
+	switch {
+	case d.State == task.Approved:
+		return "已同意"
+	case d.State == task.Declined:
+		return "已不同意"
+	case d.Source == task.SourceTimeout:
+		return "没回，按不同意处理了"
+	}
+	return "已失效"
+}
+
+// setPerm changes one folder's permission, audits it and tells the owner
+// in the notification chat (R6.5: someone else changing it would show).
+func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed bool) error {
+	var folder, name string
+	for _, exec := range []string{Kiro, Codex} {
+		ws, err := s.Workspaces(ctx, exec)
+		if err != nil {
+			return err
+		}
+		for _, w := range ws {
+			for _, f := range w.Folders {
+				if f.ID == rootID {
+					folder, name = f.Path, w.Name
+					if len(w.Folders) > 1 {
+						name += " / " + filepath.Base(f.Path)
+					}
+				}
+			}
+		}
+	}
+	if folder == "" {
+		return ErrWorkspace{"没有这个文件夹"}
+	}
+	if (key == task.PermPush || key == task.PermDeleteMerged || key == task.PermDiscard) && allowed {
+		for _, exec := range []string{Kiro, Codex} {
+			ws, _ := s.Workspaces(ctx, exec)
+			for _, w := range ws {
+				for _, f := range w.Folders {
+					if f.ID == rootID && f.Kind != KindGit {
+						return ErrWorkspace{"普通文件夹没有分支和推送，这一项不用放开"}
+					}
+				}
+			}
+		}
+	}
+	changed, err := s.tasks.SetOwnerPerm(ctx, rootID, key, allowed, name+" · "+permTitle(key))
+	if err != nil {
+		if errors.Is(err, task.ErrNotFound) {
+			return ErrWorkspace{"没有这个文件夹"}
+		}
+		return ErrWorkspace{"没有这一项"}
+	}
+	if changed && s.cfg.Console != nil {
+		text := fmt.Sprintf("你在电脑上的控制台里放开了「%s」的「%s」：AI 做这件事时不再问你，直接做。", name, permTitle(key))
+		if !allowed {
+			text = fmt.Sprintf("你在电脑上的控制台里把「%s」的「%s」改回了先问你。", name, permTitle(key))
+		}
+		s.cfg.Console.Notice(ctx, "setting", text)
+	}
+	return nil
+}
+
+// consoleSetting changes a setting for every folder (控制台「权限」所有文件夹
+// 通用), audits it, applies it to the running background and tells the
+// owner.
+func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
+	var target, shown string
+	switch key {
+	case "round_grant":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.NoRoundGrant = !on }); err != nil {
+			return err
+		}
+		if s.cfg.Console != nil {
+			s.cfg.Console.SetRoundGrant(on)
+		}
+		target, shown = "同意一次后这一轮里别的也直接做", map[bool]string{true: "开", false: "关"}[on]
+	case "approval_wait":
+		m, err := strconv.Atoi(value)
+		ok := false
+		for _, w := range ApprovalWaits {
+			ok = ok || w == m
+		}
+		if err != nil || !ok {
+			return ErrWorkspace{"没有这个时间"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.ApprovalWait = m }); err != nil {
+			return err
+		}
+		s.tasks.SetApprovalTTL(time.Duration(m) * time.Minute)
+		target, shown = "确认卡片多久没回就当不同意", strconv.Itoa(m)+" 分钟"
+	default:
+		return ErrWorkspace{"不认识的设置"}
+	}
+	if err := s.tasks.AuditSetting(ctx, key, target, shown); err != nil {
+		s.logf("audit setting: %v", err)
+	}
+	if s.cfg.Console != nil {
+		s.cfg.Console.Notice(ctx, "setting", fmt.Sprintf("你在电脑上的控制台里把「%s」改成了：%s。", target, shown))
+	}
+	return nil
+}
+
+// ApplyConsoleSettings applies the saved console settings to the running
+// background; the app calls it once at start.
+func (s *Service) ApplyConsoleSettings() {
+	st := s.Settings()
+	s.tasks.SetApprovalTTL(time.Duration(st.Wait()) * time.Minute)
+	if s.cfg.Console != nil {
+		s.cfg.Console.SetRoundGrant(!st.NoRoundGrant)
+	}
+}

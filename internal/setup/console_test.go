@@ -1,0 +1,197 @@
+package setup
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentrelay/internal/task"
+)
+
+// fakeConsole records the console's calls into the background.
+type fakeConsole struct {
+	mu        sync.Mutex
+	decisions []string
+	stops     []int64
+	grant     []bool
+	notices   []string
+	noChat    bool
+}
+
+func (c *fakeConsole) DecideConsole(_ context.Context, id int64, approve bool) (task.Decided, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.decisions = append(c.decisions, map[bool]string{true: "approved", false: "declined"}[approve])
+	if id == 99 {
+		return task.Decided{State: task.Approved, Source: task.SourceButton}, nil
+	}
+	return task.Decided{Applied: true, State: task.Approved}, nil
+}
+func (c *fakeConsole) StopConsole(_ context.Context, id int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stops = append(c.stops, id)
+	return nil
+}
+func (c *fakeConsole) SetRoundGrant(on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.grant = append(c.grant, on)
+}
+func (c *fakeConsole) Notice(_ context.Context, kind, text string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.noChat {
+		return false
+	}
+	c.notices = append(c.notices, kind+": "+text)
+	return true
+}
+
+func TestConsolePermissionsAndSettings(t *testing.T) {
+	f := newFixture(t)
+	fc := &fakeConsole{}
+	f.svc.SetConsole(fc)
+	if len(fc.grant) != 1 || !fc.grant[0] {
+		t.Fatalf("settings applied at start: %v", fc.grant)
+	}
+	f.addWorkspace(Kiro, "my-app", f.plainFolder("my-app"), KindGit)
+	f.addWorkspace(Kiro, "notes", f.plainFolder("notes"), KindPlain)
+	p := newPage(t, f)
+	p.open()
+
+	var v ConsoleView
+	resp, b := p.do(http.MethodGet, "/api/console", nil)
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil {
+		t.Fatalf("console: %d %s", resp.StatusCode, b)
+	}
+	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant || v.Global.Wait != 30 {
+		t.Fatalf("console view %+v", v)
+	}
+	var git, plain FolderPerms
+	for _, fp := range v.Folders {
+		if fp.Kind == KindGit {
+			git = fp
+		} else {
+			plain = fp
+		}
+	}
+	if e := p.action(ActionRequest{Action: "perm", Args: map[string]string{"root_id": itoa(git.RootID), "key": task.PermPush, "allowed": "1"}}); e != "" {
+		t.Fatalf("allow push: %s", e)
+	}
+	if e := p.action(ActionRequest{Action: "perm", Args: map[string]string{"root_id": itoa(plain.RootID), "key": task.PermPush, "allowed": "1"}}); !strings.Contains(e, "普通文件夹") {
+		t.Fatalf("push on a plain folder: %q", e)
+	}
+	if e := p.action(ActionRequest{Action: "perm", Args: map[string]string{"root_id": itoa(plain.RootID), "key": task.PermDependency, "allowed": "1"}}); e != "" {
+		t.Fatalf("dependency on a plain folder: %s", e)
+	}
+	if e := p.action(ActionRequest{Action: "perm", Args: map[string]string{"root_id": itoa(git.RootID), "key": "deploy", "allowed": "1"}}); e == "" {
+		t.Fatal("unknown permission accepted")
+	}
+	if len(fc.notices) != 2 || !strings.Contains(fc.notices[0], "放开了「my-app」的「推送当前分支、开 PR」") {
+		t.Fatalf("notices %v", fc.notices)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "round_grant", "value": "0"}}); e != "" {
+		t.Fatal(e)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "10"}}); e != "" {
+		t.Fatal(e)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "7"}}); e == "" {
+		t.Fatal("an unoffered wait was accepted")
+	}
+	if fc.grant[len(fc.grant)-1] {
+		t.Fatal("round grant not turned off")
+	}
+	resp, b = p.do(http.MethodGet, "/api/console", nil)
+	_ = json.Unmarshal(b, &v)
+	if v.Global.RoundGrant || v.Global.Wait != 10 {
+		t.Fatalf("global after %+v", v.Global)
+	}
+	for _, fp := range v.Folders {
+		if fp.RootID == git.RootID && !fp.Allowed[task.PermPush] {
+			t.Fatalf("push not shown allowed %+v", fp)
+		}
+	}
+	// Settings survive a restart and are applied again.
+	f.reopen()
+	fc2 := &fakeConsole{}
+	f.svc.SetConsole(fc2)
+	if len(fc2.grant) != 1 || fc2.grant[0] {
+		t.Fatalf("after restart %v", fc2.grant)
+	}
+	var av AuditView
+	p = newPage(t, f)
+	p.open()
+	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 4 {
+		t.Fatalf("audit: %d %s", resp.StatusCode, b)
+	}
+	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "setting_changed") || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/csv") {
+		t.Fatalf("csv: %d %s", resp.StatusCode, b)
+	}
+}
+
+func TestConsoleApproveStopAndTest(t *testing.T) {
+	f := newFixture(t)
+	p := newPage(t, f)
+	p.open()
+	if e := p.action(ActionRequest{Action: "approve", Args: map[string]string{"approval_id": "5", "decision": "approved"}}); !strings.Contains(e, "后台还没准备好") {
+		t.Fatalf("without a backend: %q", e)
+	}
+	fc := &fakeConsole{}
+	f.svc.SetConsole(fc)
+	if e := p.action(ActionRequest{Action: "approve", Args: map[string]string{"approval_id": "5", "decision": "approved"}}); e != "" {
+		t.Fatal(e)
+	}
+	if e := p.action(ActionRequest{Action: "approve", Args: map[string]string{"approval_id": "99", "decision": "declined"}}); !strings.Contains(e, "已经处理过了：已同意") {
+		t.Fatalf("already decided: %q", e)
+	}
+	if e := p.action(ActionRequest{Action: "stop_task", Args: map[string]string{"task_id": "3"}}); e != "" {
+		t.Fatal(e)
+	}
+	if e := p.action(ActionRequest{Action: "test_notify"}); e != "" {
+		t.Fatal(e)
+	}
+	if len(fc.decisions) != 2 || len(fc.stops) != 1 || fc.stops[0] != 3 || len(fc.notices) != 1 {
+		t.Fatalf("calls %+v", fc)
+	}
+	fc.noChat = true
+	if e := p.action(ActionRequest{Action: "test_notify"}); !strings.Contains(e, "还没有可以发通知的私聊") {
+		t.Fatalf("no chat: %q", e)
+	}
+	// Writes need the CSRF token; reads need the session.
+	resp, _ := p.do(http.MethodPost, "/api/action", ActionRequest{Action: "approve", Args: map[string]string{"approval_id": "5"}}, withCSRF(""))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("approve without csrf: %d", resp.StatusCode)
+	}
+	resp, _ = p.do(http.MethodGet, "/api/console", nil, withCookie(&http.Cookie{Name: SessionCookie, Value: "nope"}))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("console without a session: %d", resp.StatusCode)
+	}
+	_ = time.Second
+}
+
+// addWorkspace inserts a live workspace with one folder of kind.
+func (f *fixture) addWorkspace(exec, name, dir, kind string) {
+	f.t.Helper()
+	res, err := f.db.Exec(`INSERT INTO workspace (executor, name, real_path, detected_kind, kind, copy_root, added_at)
+		VALUES (?, ?, '', 'plain', 'plain', '', 0)`, exec, name)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	branch := any(nil)
+	if kind == KindGit {
+		branch = "main"
+	}
+	if _, err := f.db.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
+		VALUES (?, 0, ?, ?, ?, 0)`, id, dir, kind, branch); err != nil {
+		f.t.Fatal(err)
+	}
+}

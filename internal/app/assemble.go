@@ -312,7 +312,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	if err != nil {
 		return nil, err
 	}
+	sys.Setup.SetConsole(console{Scheduler: sched, ops: sys.Ops})
 	return sys, nil
+}
+
+// console is setup.ConsoleBackend: the scheduler's decisions and stops,
+// ops's notification chat.
+type console struct {
+	*scheduler.Scheduler
+	ops *ops.Ops
+}
+
+func (c console) Notice(ctx context.Context, kind, text string) bool {
+	return c.ops.Notice(ctx, kind, text)
 }
 
 // owner returns the owner's home directory, user name and the real path

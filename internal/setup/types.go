@@ -181,4 +181,22 @@ type Settings struct {
 	LoginPath string `json:"login_path,omitempty"`
 	Lang      string `json:"lang,omitempty"`
 	SkipMove  bool   `json:"skip_move,omitempty"` // 「先不移，继续」
+
+	// Console (控制台「权限」) settings; the zero value is the default.
+	// NoRoundGrant turns off 「同意一次后，这一轮里别的『先问你』也直接做」.
+	NoRoundGrant bool `json:"no_round_grant,omitempty"`
+	// ApprovalWait is how many minutes an approval waits before it counts
+	// as declined; 0 is 30.
+	ApprovalWait int `json:"approval_wait,omitempty"`
+}
+
+// ApprovalWaits are the waits the console offers, in minutes.
+var ApprovalWaits = []int{10, 30, 60, 120}
+
+// Wait is the approval wait in minutes.
+func (st Settings) Wait() int {
+	if st.ApprovalWait <= 0 {
+		return 30
+	}
+	return st.ApprovalWait
 }

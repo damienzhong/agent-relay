@@ -218,6 +218,8 @@ const (
 	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
 	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
 	NoticeDaily    = "daily"     // the daily status (R10.4)
+	NoticeTest     = "test"      // 发一条测试消息 in the console
+	NoticeSetting  = "setting"   // a permission or setting changed in the console
 	// NoticeDailyMissing is the daily status when a dependency is missing:
 	// red (kiro-bridge).
 	NoticeDailyMissing = "daily_missing"
