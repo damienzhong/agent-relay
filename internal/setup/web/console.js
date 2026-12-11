@@ -186,7 +186,15 @@
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
     h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + C.modelCard(c);
     h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
-    return h + C.moreCard(c);
+    return h + more() + C.moreCard(c);
+  }
+  // more is 「更多设置」 of the AI assistants.
+  function more() {
+    const g = (K.data && K.data.global) || {};
+    if (!K.data) return "";
+    const sw = (key, on, title, desc) => `<div class="k-sw-row"><div class="grow"><b>${title}</b><span>${desc}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="${key}" ${on ? "checked" : ""}></div>`;
+    return `<h3>更多设置</h3><div class="card">${sw("auto_model", g.auto_model, "自动选模型（Kiro）", "每一轮开始前先让一个便宜的模型看一眼难度：简单的用 Haiku，一般的用 Sonnet，难的用 Opus。判断本身约 10 秒、用一点 credits。消息开头写 /opus、/sonnet、/haiku 可以直接指定。")}
+      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}</div>`;
   }
   function notify(v) {
     const c = v.configured;

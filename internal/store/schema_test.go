@@ -95,7 +95,7 @@ func TestMigrateCreatesAllTablesAndIsIdempotent(t *testing.T) {
 		t.Errorf("unexpected tables %v (control_action is gone)", got)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("user_version=%d err=%v", version, err)
 	}
 	if err := Migrate(context.Background(), db); err != nil {

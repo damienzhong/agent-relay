@@ -301,6 +301,10 @@ type Result struct {
 	// Credits are what this run cost (Kiro meteringUsage with unit
 	// credit); 0 for Codex.
 	Credits float64
+	// ContextPct is the session's context usage (0–100) at the end, Kiro's
+	// contextUsagePercentage; ContextKnown is false when none was reported.
+	ContextPct   float64
+	ContextKnown bool
 	// Undelivered are Judgement messages the model never got (Codex:
 	// turn/steer failed). The scheduler adds them to the task's next
 	// prompt.

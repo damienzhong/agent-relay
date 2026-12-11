@@ -129,6 +129,8 @@ type GlobalPerms struct {
 	Waits      []int `json:"waits"`
 	DailyHour  int   `json:"daily_hour"`
 	DailyHours []int `json:"daily_hours"`
+	Handoff    bool  `json:"handoff"`
+	AutoModel  bool  `json:"auto_model"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -225,7 +227,8 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Quota = q
 	}
 	st := s.Settings()
-	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours}
+	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours,
+		Handoff: !st.NoHandoff, AutoModel: st.AutoModel}
 	v.Perms = permInfos
 	return v, nil
 }
@@ -514,6 +517,18 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		}
 		s.tasks.SetApprovalTTL(time.Duration(m) * time.Minute)
 		target, shown = "确认卡片多久没回就当不同意", strconv.Itoa(m)+" 分钟"
+	case "handoff":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.NoHandoff = !on }); err != nil {
+			return err
+		}
+		target, shown = "上下文太长时自动换新会话", map[bool]string{true: "开", false: "关"}[on]
+	case "auto_model":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.AutoModel = on }); err != nil {
+			return err
+		}
+		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]
 	case "daily_hour":
 		h, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(DailyHours, h) {

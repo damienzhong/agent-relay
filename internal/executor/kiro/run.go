@@ -284,6 +284,9 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	stderrMu.Unlock()
 
 	res := executor.Result{SessionID: st.sessionID, Reply: st.reply(), Test: st.test, Credits: st.credits}
+	if st.ctxPct != nil {
+		res.ContextPct, res.ContextKnown = *st.ctxPct, true
+	}
 	switch {
 	case !exit.Clean():
 		res.Outcome = executor.Interrupted

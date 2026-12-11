@@ -124,6 +124,10 @@ type Config struct {
 	// TickInterval is how often Run checks approvals and time limits; 0 is
 	// 15 seconds.
 	TickInterval time.Duration
+	// Options returns the console's settings the scheduler follows (the
+	// session handoff, the automatic model choice); nil is Options{}
+	// with its defaults.
+	Options func() Options
 	// Logf gets diagnostics: codes and IDs, never prompts or commands.
 	Logf func(format string, args ...any)
 }

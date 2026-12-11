@@ -68,7 +68,8 @@ type runError struct {
 }
 
 type metadata struct {
-	SessionID     string `json:"sessionId"`
+	SessionID     string   `json:"sessionId"`
+	ContextPct    *float64 `json:"contextUsagePercentage"`
 	MeteringUsage []struct {
 		Value float64 `json:"value"`
 		Unit  string  `json:"unit"`
@@ -90,6 +91,7 @@ type stream struct {
 	finished  *runFinished
 	failed    *runError
 	credits   float64
+	ctxPct    *float64 // the last contextUsagePercentage
 	test      *executor.TestResult
 
 	commands map[string]string // toolCallId → command of execute calls
@@ -198,6 +200,10 @@ func (s *stream) parse(b []byte) (abort, string) {
 		var d metadata
 		json.Unmarshal(e.Data, &d)
 		s.noteSession(d.SessionID)
+		if d.ContextPct != nil {
+			v := *d.ContextPct
+			s.ctxPct = &v
+		}
 		for _, m := range d.MeteringUsage {
 			if m.Unit == "credit" {
 				s.credits += m.Value

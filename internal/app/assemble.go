@@ -247,7 +247,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
-		TickInterval: a.TickInterval, Logf: logf})
+		TickInterval: a.TickInterval,
+		Options: func() scheduler.Options {
+			st := settings()
+			return scheduler.Options{NoHandoff: st.NoHandoff, AutoModel: st.AutoModel}
+		},
+		Logf: logf})
 	if err != nil {
 		return nil, err
 	}

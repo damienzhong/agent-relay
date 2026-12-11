@@ -198,6 +198,11 @@ type Settings struct {
 	// DailyHour is the hour (local time) from which the daily status goes
 	// out; 0 is 9.
 	DailyHour int `json:"daily_hour,omitempty"`
+	// NoHandoff turns off 「上下文太长时自动换新会话」 (Kiro, R12.1), on
+	// by default; AutoModel turns on 「自动选模型」 (Kiro, R11.1), off by
+	// default.
+	NoHandoff bool `json:"no_handoff,omitempty"`
+	AutoModel bool `json:"auto_model,omitempty"`
 }
 
 // DailyHours are the hours the console offers for the daily status.

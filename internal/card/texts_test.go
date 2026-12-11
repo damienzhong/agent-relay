@@ -181,3 +181,19 @@ func TestStatusOnlyThisLine(t *testing.T) {
 		t.Errorf("help:\n%s", help)
 	}
 }
+
+// The handoff notes carry the context usage; anything else after the
+// prefix is not shown.
+func TestHandoffNoteTexts(t *testing.T) {
+	for in, want := range map[string]string{
+		scheduler.NoteHandoffPrefix + "62":       "上下文到了 62%，先让原会话写交接说明，再换到新会话接着做。",
+		scheduler.NoteHandoffDonePrefix + "62":   "上下文到了 62%，已换到新会话接着做；原会话还在会话列表里。",
+		scheduler.NoteHandoffFailedPrefix + "62": "上下文到了 62%，交接没成功，仍在原会话里做。",
+		scheduler.NoteHandoffPrefix + "x<b>":     "",
+		scheduler.NoteResumeLost:                 "原会话无法恢复，已重新开始。",
+	} {
+		if got := noteText(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

@@ -34,6 +34,18 @@ type runState struct {
 	claimed bool
 	blocked int // Codex judge calls held on an approval
 	lastOut time.Time
+
+	// dir and msg are the owner's directives and message without them;
+	// model and effort what the run runs with; handedOff that it began a
+	// new session after a handoff; routeReason and routeCredits the
+	// automatic model choice.
+	dir          directives
+	msg          string
+	model        string
+	effort       string
+	routeReason  string
+	routeCredits float64
+	handedOff    bool
 }
 
 func (r *runState) isClaimed() bool {
@@ -159,7 +171,16 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		}
 		return
 	}
-	res, runErr := ex.Run(ctx, req, s.callbacks(rs))
+	rs.model, rs.effort = req.Model, req.Effort
+	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
+	var res executor.Result
+	var runErr error
+	if ended != nil {
+		res = *ended
+	} else {
+		res, runErr = ex.Run(ctx, req, s.callbacks(rs))
+		res.Credits += extra
+	}
 	if s.isClosed() {
 		return // left running in the database: the next Recover replays it
 	}
@@ -169,7 +190,11 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 	return executor.Callbacks{
 		Started: func(pid int, startedAt time.Time) error {
-			if err := s.store.Claim(context.Background(), rs.id, pid, startedAt); err != nil {
+			claim := s.store.Claim
+			if rs.isClaimed() {
+				claim = s.store.Reclaim // the round's process after the handoff's
+			}
+			if err := claim(context.Background(), rs.id, pid, startedAt); err != nil {
 				return err
 			}
 			rs.mu.Lock()
@@ -233,7 +258,8 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	if info.Kind == task.RunKindApprovalContinue {
 		return s.continuePrompt(ctx, rs), nil
 	}
-	prompt = info.Prompt
+	rs.dir, rs.msg = parseDirectives(info.Prompt)
+	prompt = rs.msg
 	if msgs := s.takeUndelivered(info.Task.ID); len(msgs) > 0 {
 		prompt = strings.Join(msgs, "\n") + "\n\n" + prompt
 	}
@@ -340,7 +366,9 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 		}
 	}
 	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
-		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits}
+		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits + rs.routeCredits,
+		Model: rs.model, Effort: rs.effort, RouteReason: rs.routeReason, RouteCredits: rs.routeCredits,
+		ContextPct: res.ContextPct, ContextKnown: res.ContextKnown, Handoff: rs.handedOff}
 	if res.NeedsOwner != "" {
 		// Pause first: FinishRun promotes the next queued round only on an
 		// active line, so the queue waits for the owner (R4.3).
