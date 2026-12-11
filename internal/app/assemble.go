@@ -18,6 +18,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/devchat"
 	"agentrelay/internal/kiroauth"
+	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/pushproxy"
@@ -277,6 +278,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
 		GUI: gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(&kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}),
+		Usage:       (&kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf}).Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
 		Logf:        logf})

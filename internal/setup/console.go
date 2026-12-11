@@ -57,6 +57,19 @@ type ConsoleView struct {
 	// first check runs); Doctor the last 「一键体检」.
 	Health []doctor.Finding `json:"health"`
 	Doctor *DoctorView      `json:"doctor,omitempty"`
+	// Quota is the Kiro account's credits, nil when not asked (no Kiro
+	// line); Error set when it could not be read.
+	Quota *QuotaView `json:"quota,omitempty"`
+}
+
+// QuotaView is the overview's 「Kiro 额度」.
+type QuotaView struct {
+	Known bool    `json:"known"`
+	Used  float64 `json:"used"`
+	Limit float64 `json:"limit"`
+	Plan  string  `json:"plan,omitempty"`
+	Reset int64   `json:"reset,omitempty"` // ms
+	At    int64   `json:"at,omitempty"`    // ms: when it was read
 }
 
 // ConsoleCounts are the overview's numbers.
@@ -198,10 +211,28 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Health = d.Health(ctx)
 	}
 	v.Doctor = dv
+	if s.cfg.Usage != nil && s.kiroLine(ctx) {
+		q := &QuotaView{}
+		if u, _ := s.cfg.Usage(); u != nil {
+			q = &QuotaView{Known: true, Used: u.Used, Limit: u.Limit, Plan: u.Plan, At: u.At.UnixMilli()}
+			if !u.Reset.IsZero() {
+				q.Reset = u.Reset.UnixMilli()
+			}
+		}
+		v.Quota = q
+	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits}
 	v.Perms = permInfos
 	return v, nil
+}
+
+// kiroLine reports whether an effective line runs Kiro.
+func (s *Service) kiroLine(ctx context.Context) bool {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM setup_profile p JOIN executor_profile e ON e.id = p.executor_profile_id
+		WHERE p.effective = 1 AND e.executor = 'kiro'`).Scan(&n)
+	return err == nil && n > 0
 }
 
 func roundViews(rs []task.ConsoleRound) []RoundView {

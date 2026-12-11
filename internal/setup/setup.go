@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agentrelay/internal/kirousage"
 	"agentrelay/internal/task"
 )
 
@@ -61,6 +62,9 @@ type Config struct {
 	Verifier RunVerifier
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
+	// Usage is the Kiro account's credits for the console's overview
+	// (kirousage.Cache.Get); nil shows none.
+	Usage func() (*kirousage.Usage, error)
 	// Hooks writes the IDE completion push's hook files; nil turns the
 	// push on and off without files (tests).
 	Hooks HookFiles

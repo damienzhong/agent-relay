@@ -104,13 +104,24 @@
     let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
     if (!d) return h + `<div class="small muted">正在读取…</div>`;
     const c = d.counts;
-    h += `<div class="k-stats"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div></div>`;
+    h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
     if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
     const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
     if (run.length) h += `<h3>正在做</h3>` + run.map(runningCard).join("");
     h += `<h3>最近做完的 <button class="b link" data-a="ktab:tasks">全部任务 →</button></h3><div class="card">${table((d.recent || []).slice(0, 3))}</div>`;
     h += `<h3>健康状态</h3><div class="k-health">${health(v)}</div>`;
     return h;
+  }
+  // quota is the 「Kiro 额度」 figure: what is left of the month's credits.
+  function quota(q) {
+    if (!q) return "";
+    if (!q.known) return `<div><small>Kiro 额度</small><b>—</b><span>查不到（kiro-cli 登录过期时，等它下次运行刷新）</span></div>`;
+    const reset = q.reset ? `，${new Date(q.reset).getMonth() + 1} 月 ${new Date(q.reset).getDate()} 日重置` : "";
+    if (!q.limit) return `<div><small>Kiro 额度</small><b>${credits(q.used)}<em>credits</em></b><span>本月用了${reset}</span></div>`;
+    const over = q.used > q.limit, pctUsed = Math.min(100, Math.round((q.used / q.limit) * 100));
+    const bar = `<progress class="k-bar ${over || pctUsed >= 90 ? "wa" : ""}" max="100" value="${pctUsed}"></progress>`;
+    if (over) return `<div><small>Kiro 额度</small><b class="wa">超出 ${credits(q.used - q.limit)}</b>${bar}<span>本月用了 ${credits(q.used)} / ${credits(q.limit)}${reset}</span></div>`;
+    return `<div><small>Kiro 额度</small><b>${credits(q.limit - q.used)}<em>/ ${credits(q.limit)}</em></b>${bar}<span>本月还剩${reset}</span></div>`;
   }
   function health(v) {
     const c = v.configured;

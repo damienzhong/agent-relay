@@ -2,6 +2,7 @@ package setup
 
 import (
 	"agentrelay/internal/doctor"
+	"agentrelay/internal/kirousage"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -238,5 +239,30 @@ func TestConsoleDoctor(t *testing.T) {
 	v, _ = f.svc.Console(context.Background())
 	if dc.runs != 1 || v.Doctor == nil || !v.Doctor.Failed || len(v.Doctor.Findings) != 2 || v.Doctor.Findings[1].Action != doctor.ActLogin || v.Doctor.At == 0 {
 		t.Fatalf("after: %+v", v.Doctor)
+	}
+}
+
+// 「Kiro 额度」 shows only with a Kiro line: the last read, or 查不到.
+func TestConsoleQuota(t *testing.T) {
+	var u *kirousage.Usage
+	f := newFixture(t, func(f *fixture) { f.cfg.Usage = func() (*kirousage.Usage, error) { return u, nil } })
+	if v, _ := f.svc.Console(context.Background()); v.Quota != nil {
+		t.Fatalf("no Kiro line: %+v", v.Quota)
+	}
+	for _, q := range []string{
+		`INSERT INTO binding (id, channel, platform, app_id, keychain_ref, owner_user_id, owner_chat_id, created_at) VALUES (1, 'lark', 'lark', 'app', 'kc', 'o', 'c', 0)`,
+		`INSERT INTO executor_profile (id, executor, cli_path, cli_version, home_dir, updated_at) VALUES (1, 'kiro', '/x/kiro-cli', '3.8.2', '', 0)`,
+		`INSERT INTO setup_profile (id, binding_id, executor_profile_id, effective, line_state, updated_at) VALUES (1, 1, 1, 1, 'active', 0)`,
+	} {
+		if _, err := f.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, _ := f.svc.Console(context.Background()); v.Quota == nil || v.Quota.Known {
+		t.Fatalf("not read yet: %+v", v.Quota)
+	}
+	u = &kirousage.Usage{Used: 9577.55, Limit: 10000, Plan: "KIRO POWER", Reset: time.Unix(1798761600, 0), At: time.Now()}
+	if v, _ := f.svc.Console(context.Background()); v.Quota == nil || !v.Quota.Known || v.Quota.Limit != 10000 || v.Quota.Reset != 1798761600000 {
+		t.Fatalf("read: %+v", v.Quota)
 	}
 }
