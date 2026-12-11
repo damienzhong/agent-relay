@@ -97,18 +97,18 @@ func (s *Service) banners(ctx context.Context) (out []Banner, known bool) {
 type EnvView struct {
 	// Scanning: a detection has not finished; the page shows the rows as
 	// they come.
-	Scanning  bool         `json:"scanning"`
-	IM        IMApps       `json:"im"`
-	Channel   string       `json:"channel"` // the selected chat app; "" until the owner picks one
-	Channels  []envChoice  `json:"channels"`
-	Executor  string       `json:"executor"` // the selected AI helper
-	Executors []readiness  `json:"executors"`
-	Folders   []Recent     `json:"folders"` // recently used, newest first
+	Scanning  bool          `json:"scanning"`
+	IM        IMApps        `json:"im"`
+	Channel   string        `json:"channel"` // the selected chat app; "" until the owner picks one
+	Channels  []envChoice   `json:"channels"`
+	Executor  string        `json:"executor"` // the selected AI helper
+	Executors []readiness   `json:"executors"`
+	Folders   []Recent      `json:"folders"` // recently used, newest first
 	Folder    *FolderGlance `json:"folder,omitempty"`
-	OldBridge string       `json:"old_bridge,omitempty"`
-	NoWindow  bool         `json:"no_window,omitempty"` // script mode: the folder is typed in
-	SystemOK  bool         `json:"system_ok"`           // the location and the login item are fine
-	Rules     string       `json:"rules"`
+	OldBridge string        `json:"old_bridge,omitempty"`
+	NoWindow  bool          `json:"no_window,omitempty"` // script mode: the folder is typed in
+	SystemOK  bool          `json:"system_ok"`           // the location and the login item are fine
+	Rules     string        `json:"rules"`
 }
 
 type envChoice struct {
