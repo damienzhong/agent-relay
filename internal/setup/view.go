@@ -22,6 +22,9 @@ type StepView struct {
 	Block   string `json:"block,omitempty"` // why 「继续」 is disabled
 	// Optional: the screen's 「下一步」 does not wait for it.
 	Optional bool `json:"optional,omitempty"`
+	// follow: the page refreshes now and then to follow something on the
+	// phone (the first task).
+	follow bool
 }
 
 // StageView is one stage with its steps. More: a choice is still open and
@@ -102,6 +105,9 @@ func (s *Service) View(ctx context.Context) (View, error) {
 			if step.Running {
 				v.Busy = true
 			}
+			if step.follow {
+				v.Waiting = true
+			}
 			if step.Result != nil && step.Result.Waiting() {
 				v.Waiting = true
 			}
@@ -142,7 +148,7 @@ func (s *Service) stageSteps(ctx context.Context, stage string, f Flow) ([]StepV
 		sum := s.doneSummary(ctx, f)
 		d.Data = sum
 		if ft, ok := sum["first"].(*FirstTask); ok && ft.State != "done" && ft.State != "not_done" && ft.State != "needs_owner" {
-			d.Running = true // the page follows the first task
+			d.follow = true // the page follows the first task
 		}
 		return []StepView{t, d}, false, nil
 	case StageWelcome:

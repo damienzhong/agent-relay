@@ -183,7 +183,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		sys.closers = append(sys.closers, sys.Dev.Close)
 		logf("app: devchat (the local simulated channel) at %s", sys.Dev.URL())
 	}
-	env := ChannelEnv{DB: d.DB, DataDir: appData, Secrets: secrets, Cards: sys.Notifier, Settings: settings, Logf: logf}
+	env := ChannelEnv{DB: d.DB, DataDir: appData, Home: home, Secrets: secrets, Cards: sys.Notifier, Settings: settings, Logf: logf}
 	for _, f := range channelList(sys.Dev) {
 		ch, err := f.New(env)
 		if err != nil {
