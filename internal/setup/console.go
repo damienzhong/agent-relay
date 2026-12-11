@@ -107,8 +107,11 @@ type RoundView struct {
 	State     string  `json:"state"`
 	Reason    string  `json:"reason,omitempty"`
 	Stopping  bool    `json:"stopping,omitempty"` // stopped, the run not ended yet
-	At        int64   `json:"at"`                 // ms: ended, or started, or created
-	Seconds   int64   `json:"seconds"`            // active time
+	Model     string  `json:"model,omitempty"`
+	Effort    string  `json:"effort,omitempty"`
+	Route     string  `json:"route,omitempty"` // why that model
+	At        int64   `json:"at"`              // ms: ended, or started, or created
+	Seconds   int64   `json:"seconds"`         // active time
 	Credits   float64 `json:"credits"`
 }
 
@@ -261,7 +264,7 @@ func roundViews(rs []task.ConsoleRound) []RoundView {
 			at = r.CreatedAt
 		}
 		out = append(out, RoundView{TaskID: r.TaskID, Number: r.Number, RoundID: r.RoundID, Title: r.Title, Workspace: r.Workspace,
-			Executor: string(r.Executor), State: r.State, Reason: r.Reason, Stopping: r.Stopping, At: at.UnixMilli(),
+			Executor: string(r.Executor), State: r.State, Reason: r.Reason, Stopping: r.Stopping, Model: r.Model, Effort: r.Effort, Route: r.Route, At: at.UnixMilli(),
 			Seconds: int64(r.Active / time.Second), Credits: r.Credits})
 	}
 	return out

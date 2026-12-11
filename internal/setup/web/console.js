@@ -95,7 +95,7 @@
   }
   function table(rows) {
     if (!rows.length) return `<div class="small muted">还没有做完的事。</div>`;
-    return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
+    return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}${r.model || r.route ? `<div class="small muted">${esc([r.model, r.effort, r.route].filter(Boolean).join(" · "))}</div>` : ""}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
   }
 
   // ---- tabs

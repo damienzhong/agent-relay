@@ -73,11 +73,12 @@ func TestConsoleRoundStopping(t *testing.T) {
 		t.Fatalf("after the stop %+v %v", active, err)
 	}
 	e.finish(t, run.RunID, RunCancelled)
+	e.exec(t, `UPDATE run SET model='claude-sonnet-5.5', effort='medium', route_reason='一般改代码' WHERE id=?`, run.RunID)
 	if active, _ := e.s.ConsoleRounds(e.ctx, true, time.Time{}, 0, 10); len(active) != 0 {
 		t.Fatalf("after the run ended %+v", active)
 	}
 	ended, _ := e.s.ConsoleRounds(e.ctx, false, e.clock.Now().Add(-time.Hour), 0, 10)
-	if len(ended) != 1 || ended[0].Stopping || ended[0].Reason != "cancelled" {
+	if len(ended) != 1 || ended[0].Stopping || ended[0].Reason != "cancelled" || ended[0].Model != "claude-sonnet-5.5" || ended[0].Route != "一般改代码" {
 		t.Fatalf("ended %+v", ended)
 	}
 }

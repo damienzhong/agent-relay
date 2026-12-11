@@ -21,12 +21,15 @@ type ConsoleRound struct {
 	Reason    string // not_done: failed, timed_out, cancelled, interrupted, invalid_config
 	// Stopping: the owner stopped the task and the round has not ended
 	// yet (its run is still being cancelled).
-	Stopping  bool
-	CreatedAt time.Time
-	StartedAt time.Time
-	EndedAt   time.Time
-	Active    time.Duration
-	Credits   float64
+	Stopping bool
+	// Model, Effort and Route are what the round's last run ran with and
+	// why (migration 0007); empty for the executor's defaults.
+	Model, Effort, Route string
+	CreatedAt            time.Time
+	StartedAt            time.Time
+	EndedAt              time.Time
+	Active               time.Duration
+	Credits              float64
 }
 
 // roundTitle is the title of round r from its task cards, "" when none
@@ -67,8 +70,10 @@ func (s *Store) FirstRound(ctx context.Context, bindingID int64, since time.Time
 func (s *Store) consoleRounds(ctx context.Context, where string, args ...any) ([]ConsoleRound, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.task_id, t.number, r.id, `+roundTitle+`, w.name, t.executor, r.state,
 		COALESCE(r.reason, ''), r.created_at, COALESCE(r.started_at, 0), COALESCE(r.ended_at, 0), r.active_ms, r.credits,
-		t.cancel_requested_at IS NOT NULL AND r.state IN ('accepted', 'running', 'waiting_approval')
+		t.cancel_requested_at IS NOT NULL AND r.state IN ('accepted', 'running', 'waiting_approval'),
+		COALESCE(x.model, ''), COALESCE(x.effort, ''), COALESCE(x.route_reason, '')
 		FROM round r JOIN task t ON t.id = r.task_id JOIN workspace w ON w.id = t.workspace_id
+		LEFT JOIN run x ON x.id = (SELECT MAX(id) FROM run WHERE round_id = r.id)
 		WHERE `+where, args...)
 	if err != nil {
 		return nil, err
@@ -79,7 +84,7 @@ func (s *Store) consoleRounds(ctx context.Context, where string, args ...any) ([
 		var c ConsoleRound
 		var created, started, ended, active int64
 		if err := rows.Scan(&c.TaskID, &c.Number, &c.RoundID, &c.Title, &c.Workspace, &c.Executor, &c.State,
-			&c.Reason, &created, &started, &ended, &active, &c.Credits, &c.Stopping); err != nil {
+			&c.Reason, &created, &started, &ended, &active, &c.Credits, &c.Stopping, &c.Model, &c.Effort, &c.Route); err != nil {
 			return nil, err
 		}
 		if c.State == "accepted" {
