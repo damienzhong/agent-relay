@@ -224,7 +224,7 @@
   function ownHTML(s) {
     const d = s.data || {}, r = s.result;
     let h = "";
-    if (d.old_bridge && (!d.app_id || d.app_id === d.old_bridge)) h += `<div class="tip w"><b>找到了以前的桥接（kiro-bridge）用的应用${d.prefill ? "，已经替你填好 App ID" : ""}</b>一个 Lark 应用只能给一个程序用。以前的桥接还连着这个应用时，Lark 会把消息随机发给其中一个，AgentRelay 会漏收。用这个应用的话，请先停掉以前的桥接；不想停，就新建一个机器人。</div>`;
+    if (d.old_bridge && (!d.app_id || d.app_id === d.old_bridge)) h += `<div class="tip w"><b>找到了以前的桥接（kiro-bridge）用的应用${d.prefill ? "，已经替你填好 App ID" : ""}</b>一个 Lark 应用只能给一个程序用，两个程序同时连着时，Lark 会把消息随机发给其中一个。所以以前的桥接还开着时，AgentRelay 先不连这个应用，会给你停掉它的命令；不想停，就新建一个机器人。</div>`;
     const values = { app_id: d.app_id || d.prefill || "" };
     h += `<div data-zscope="${esc(s.key)}">${formHTML(s, values)}</div>`;
     h += `<p class="small muted">在 Lark 开发者后台打开你的应用，在「凭证与基础信息」里复制。${s.ext ? `<a href="${esc(s.ext.url)}" target="_blank" rel="noopener noreferrer">打开开发者后台 ↗</a>` : ""}</p>`;

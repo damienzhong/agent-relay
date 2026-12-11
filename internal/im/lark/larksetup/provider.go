@@ -63,6 +63,11 @@ type Config struct {
 	// or "": 「用已有的应用」 fills it in and warns that the two would share
 	// the app's messages.
 	OldBridgeApp string
+	// OldBridgeRunning reports whether the earlier bridge runs now and how
+	// to stop it (setup.OldBridgeRunning); nil is never. While it runs,
+	// 「用已有的应用」 with its App ID does not connect: the two would share
+	// the app's messages (P48).
+	OldBridgeRunning func(context.Context) (setup.OldBridgeProc, error)
 	// MenuEnabled reports the setup page's 「Lark 机器人菜单」 option
 	// (setup.Settings.LarkMenu); nil is off.
 	MenuEnabled func() bool

@@ -92,6 +92,9 @@ func (larkFactory) New(env ChannelEnv) (*Channel, error) {
 	prov, err := larksetup.New(larksetup.Config{Channel: ch, DB: env.DB, Secrets: env.Secrets, Cards: env.Cards,
 		StateFile:   filepath.Join(env.DataDir, "lark-setup.json"),
 		DefaultMode: mode, OldBridgeApp: bridge,
+		OldBridgeRunning: func(ctx context.Context) (setup.OldBridgeProc, error) {
+			return setup.OldBridgeRunning(ctx, env.Home)
+		},
 		MenuEnabled: func() bool { return env.Settings().LarkMenu }, Logf: env.Logf})
 	if err != nil {
 		ch.Close()

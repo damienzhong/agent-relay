@@ -2,8 +2,11 @@ package setup
 
 import (
 	"bufio"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -35,6 +38,80 @@ func OldBridgeApp(home string) string {
 			return v
 		}
 		return ""
+	}
+	return ""
+}
+
+// oldBridgeScript is the earlier bridge's program (kiro-bridge runs it with
+// python3 from a LaunchAgent that keeps it alive).
+const oldBridgeScript = "lark-kiro-bridge.py"
+
+// OldBridgeProc is what OldBridgeRunning found: whether the earlier bridge
+// runs, and the command that stops it (the LaunchAgent's bootout when its
+// plist is found, else kill with the process IDs).
+type OldBridgeProc struct {
+	Running bool
+	Stop    string
+}
+
+// psOutput lists the command lines of this user's processes; a variable
+// for tests.
+var psOutput = func(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "/bin/ps", "-x", "-ww", "-o", "pid=,command=").Output()
+}
+
+// OldBridgeRunning reports whether the earlier Lark bridge runs on this
+// Mac: a process whose command runs lark-kiro-bridge.py. The bridge's
+// LaunchAgent has KeepAlive, so killing it is not enough; the stop command
+// is the agent's bootout when its plist under ~/Library/LaunchAgents names
+// the script. An error means it could not be told.
+func OldBridgeRunning(ctx context.Context, home string) (OldBridgeProc, error) {
+	out, err := psOutput(ctx)
+	if err != nil {
+		return OldBridgeProc{}, err
+	}
+	var pids []string
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || !strings.Contains(line, oldBridgeScript) {
+			continue
+		}
+		prog := filepath.Base(f[1])
+		if strings.HasPrefix(prog, "python") || prog == oldBridgeScript || strings.HasPrefix(prog, "Python") {
+			pids = append(pids, f[0])
+		}
+	}
+	if len(pids) == 0 {
+		return OldBridgeProc{}, nil
+	}
+	p := OldBridgeProc{Running: true, Stop: "kill " + strings.Join(pids, " ")}
+	if label := oldBridgeAgent(home); label != "" {
+		p.Stop = "launchctl bootout gui/" + strconv.Itoa(os.Getuid()) + "/" + label
+	}
+	return p, nil
+}
+
+// oldBridgeAgent is the label of the LaunchAgent that runs the earlier
+// bridge (its plist's file name, which is the label by convention), or "".
+func oldBridgeAgent(home string) string {
+	dir := filepath.Join(home, "Library", "LaunchAgents")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".plist") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || len(b) > 1<<20 || !strings.Contains(string(b), oldBridgeScript) {
+			continue
+		}
+		label := strings.TrimSuffix(name, ".plist")
+		if label != "" && !strings.ContainsAny(label, " \t'\"$`;&|") {
+			return label
+		}
 	}
 	return ""
 }

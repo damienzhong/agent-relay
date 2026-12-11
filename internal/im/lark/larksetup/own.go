@@ -107,6 +107,9 @@ func (p *Provider) submitOwn(ctx context.Context, values map[string]string) (set
 	if old != "" && old != app {
 		p.ch.Release(old)
 	}
+	if r, busy := p.bridgeBusy(ctx, app); busy {
+		return p.ownDone(r), nil
+	}
 	p.ch.Hold(app, sec)
 	p.waitOnline(ctx, app)
 	return p.checkOwn(ctx), nil
@@ -157,6 +160,15 @@ func (p *Provider) checkOwn(ctx context.Context) setup.Result {
 		r.Items[0].Fix = &setup.Fix{Title: "读不到密钥", Text: "这台 Mac 上没有这个应用的密钥了，再贴一次 App Secret。"}
 		return p.ownDone(r)
 	}
+	if r, busy := p.bridgeBusy(ctx, app); busy {
+		return p.ownDone(r)
+	}
+	if !p.ch.Status(app).Online() {
+		// Not connected yet (for example the earlier bridge just
+		// stopped): connect and wait a little, as Submit does.
+		p.ch.Hold(app, sec)
+		p.waitOnline(ctx, app)
+	}
 	r := setup.Result{}
 	base := p.checkApp(ctx, [][2]string{ownLabels[0], ownLabels[1]}, 0)
 	r.Items = append(r.Items, base.Items...)
@@ -178,8 +190,59 @@ func (p *Provider) checkOwn(ctx context.Context) setup.Result {
 	r.Items = append(r.Items, bot, scopes, events, publish)
 	if p.cfg.OldBridgeApp != "" && p.cfg.OldBridgeApp == app {
 		r.Note = "old_bridge"
+		r.Items = append(r.Items, p.bridgeItem(ctx))
 	}
 	return p.ownDone(r)
+}
+
+// bridgeLabel is the item of the earlier bridge, listed when its App ID is
+// the one being used.
+var bridgeLabel = [2]string{"old_bridge", "以前的桥接已经停了，没有别的程序连着这个应用"}
+
+// bridgeBusy: the app is the earlier bridge's and the bridge runs. The
+// connection is let go (Lark would share the messages between the two,
+// P48) and the result asks to stop the bridge or create a new bot.
+func (p *Provider) bridgeBusy(ctx context.Context, app string) (setup.Result, bool) {
+	if p.cfg.OldBridgeApp == "" || p.cfg.OldBridgeApp != app || p.cfg.OldBridgeRunning == nil {
+		return setup.Result{}, false
+	}
+	proc, err := p.cfg.OldBridgeRunning(ctx)
+	if err != nil || !proc.Running {
+		return setup.Result{}, false
+	}
+	p.ch.Release(app)
+	r := chainResult(ownLabels, -1, setup.Todo, "")
+	r.Note = "old_bridge"
+	r.Items = append([]setup.Item{busyItem(proc)}, r.Items...)
+	return r, true
+}
+
+func busyItem(proc setup.OldBridgeProc) setup.Item {
+	it := setup.Item{ID: bridgeLabel[0], Label: bridgeLabel[1], Status: setup.Fail, Code: "old_bridge_running"}
+	it.Fix = &setup.Fix{Title: "以前的桥接还开着",
+		Text:   "它也连着这个应用，两边同时连着时 Lark 会把消息随机分给其中一个，AgentRelay 会漏收。二选一：在「终端」里运行下面这条命令停掉以前的桥接，再点「再查一次」；或者不停它，改成新建一个机器人。",
+		Button: "改成新建一个机器人", Action: "mode_new"}
+	if proc.Stop != "" {
+		it.Fix.Copy = []string{proc.Stop}
+	}
+	return it
+}
+
+// bridgeItem is the earlier bridge's item once the checks ran: stopped, or
+// Later when it could not be told.
+func (p *Provider) bridgeItem(ctx context.Context) setup.Item {
+	it := setup.Item{ID: bridgeLabel[0], Label: bridgeLabel[1], Status: setup.Pass}
+	if p.cfg.OldBridgeRunning == nil {
+		it.Status, it.Detail = setup.Later, "请确认以前的桥接已经停了"
+		return it
+	}
+	switch proc, err := p.cfg.OldBridgeRunning(ctx); {
+	case err != nil:
+		it.Status, it.Detail = setup.Later, "没查到以前的桥接是不是还开着，请确认它已经停了"
+	case proc.Running:
+		return busyItem(proc)
+	}
+	return it
 }
 
 // botItem asks the platform for the app's bot (bot/v3/info, P47); again
@@ -239,7 +302,11 @@ func (p *Provider) scopesItem(ctx context.Context, app, sec string, label [2]str
 func (p *Provider) ownDone(r setup.Result) setup.Result {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if r.Failure() == nil && p.st.AppID != "" && r.Items[1].Status == setup.Pass {
+	online := false
+	for _, it := range r.Items {
+		online = online || it.ID == "online" && it.Status == setup.Pass
+	}
+	if r.Failure() == nil && p.st.AppID != "" && online {
 		if p.st.Done[doneOwn] == 0 {
 			p.confirm(doneOwn)
 		}

@@ -1,9 +1,12 @@
 package larksetup
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"agentrelay/internal/im/lark"
 	"agentrelay/internal/im/lark/larktest"
@@ -235,6 +238,56 @@ func TestOwnAppChecklist(t *testing.T) {
 	}
 	if err := f.p.Act(f.ctx, stepOwn, "mode_new"); err != nil || f.step(stepScan).Done {
 		t.Fatalf("back to 新建: %v", err)
+	}
+}
+
+// The earlier bridge's App ID while the bridge runs: the app is not
+// connected (the two would share its messages) and the step asks to stop
+// the bridge, with the command, or to create a new bot. Once it stopped,
+// the list passes with the bridge's item ✓; a failing look is 「发消息时
+// 确认」.
+func TestOwnAppOldBridgeRunning(t *testing.T) {
+	f := newFx(t)
+	f.p.cfg.OldBridgeApp = appA
+	proc, perr := setup.OldBridgeProc{Running: true, Stop: "launchctl bootout gui/501/com.example.bridge"}, error(nil)
+	f.p.cfg.OldBridgeRunning = func(context.Context) (setup.OldBridgeProc, error) { return proc, perr }
+	if err := f.p.Act(f.ctx, stepCred, "mode_own"); err != nil {
+		t.Fatal(err)
+	}
+	f.kc.Set(lark.KeychainService, pendingAccount, secretA)
+	r, err := f.p.Submit(f.ctx, stepOwn, map[string]string{"app_id": appA}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fl := r.Failure()
+	if fl == nil || fl.ID != "old_bridge" || fl.Fix == nil || fl.Fix.Action != "mode_new" ||
+		strings.Join(fl.Fix.Copy, "") != proc.Stop || f.step(stepOwn).Done {
+		t.Fatalf("bridge running: %s %+v", show(r), fl)
+	}
+	if item(r, "online").Status != setup.Todo {
+		t.Fatalf("checked the connection while the bridge runs: %s", show(r))
+	}
+	if f.kc.get(lark.SecretRef(appA)) != secretA {
+		t.Fatal("the secret was not kept")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if f.ch.Status(appA).Online() {
+		t.Fatal("connected while the earlier bridge runs")
+	}
+	proc = setup.OldBridgeProc{}
+	r = f.check(stepOwn)
+	if !passed(r) || item(r, "old_bridge").Status != setup.Pass || !f.step(stepOwn).Done {
+		t.Fatalf("bridge stopped: %s", show(r))
+	}
+	perr = errors.New("ps failed")
+	if r := f.check(stepOwn); !passed(r) || item(r, "old_bridge").Status != setup.Later {
+		t.Fatalf("bridge unknown: %s", show(r))
+	}
+	// Another app is not the bridge's business.
+	perr, proc = nil, setup.OldBridgeProc{Running: true}
+	f.p.cfg.OldBridgeApp = "cli_someotherapp"
+	if r := f.check(stepOwn); !passed(r) || item(r, "old_bridge").ID != "" {
+		t.Fatalf("other app: %s", show(r))
 	}
 }
 

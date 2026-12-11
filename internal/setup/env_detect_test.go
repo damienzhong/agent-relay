@@ -1,8 +1,11 @@
 package setup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,5 +124,35 @@ func TestOldBridgeApp(t *testing.T) {
 	putFile(t, filepath.Join(home, ".kiro", "lark-bot.env"), "LARK_APP_SECRET=s3cr3t\n")
 	if got := OldBridgeApp(home); got != "" {
 		t.Fatalf("no app line: %q", got)
+	}
+}
+
+// The earlier bridge runs when a python process runs lark-kiro-bridge.py;
+// the stop command is its LaunchAgent's bootout when the plist is found,
+// else kill with the process IDs. An editor on the script does not count.
+func TestOldBridgeRunning(t *testing.T) {
+	home := t.TempDir()
+	ps := ""
+	old := psOutput
+	psOutput = func(context.Context) ([]byte, error) { return []byte(ps), nil }
+	t.Cleanup(func() { psOutput = old })
+	ps = "  101 /usr/bin/vim /Users/x/.kiro/bin/lark-kiro-bridge.py\n  102 /bin/zsh -l\n"
+	if p, err := OldBridgeRunning(context.Background(), home); err != nil || p.Running {
+		t.Fatalf("not running: %+v %v", p, err)
+	}
+	ps += "  4242 /usr/bin/python3 -u /Users/x/.kiro/bin/lark-kiro-bridge.py\n"
+	if p, err := OldBridgeRunning(context.Background(), home); err != nil || !p.Running || p.Stop != "kill 4242" {
+		t.Fatalf("running, no agent: %+v %v", p, err)
+	}
+	putFile(t, filepath.Join(home, "Library", "LaunchAgents", "com.example.other.plist"), "<plist>other</plist>")
+	putFile(t, filepath.Join(home, "Library", "LaunchAgents", "com.example.lark-kiro-bridge.plist"),
+		"<plist><string>/usr/bin/python3</string><string>/Users/x/.kiro/bin/lark-kiro-bridge.py</string></plist>")
+	want := "launchctl bootout gui/" + strconv.Itoa(os.Getuid()) + "/com.example.lark-kiro-bridge"
+	if p, _ := OldBridgeRunning(context.Background(), home); p.Stop != want {
+		t.Fatalf("stop %q, want %q", p.Stop, want)
+	}
+	psOutput = func(context.Context) ([]byte, error) { return nil, errors.New("ps failed") }
+	if _, err := OldBridgeRunning(context.Background(), home); err == nil {
+		t.Fatal("ps failed without an error")
 	}
 }
