@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AgentRelay 新版引导 · 流程图（v2，3 屏）</title>
+<style>
+body{font:14px/1.6 -apple-system,"PingFang SC",sans-serif;margin:28px auto;max-width:1100px;padding:0 24px 60px;background:#f5f6f8;color:#1d2129}
+h1{font-size:22px;margin:0 0 6px}
+h2{font-size:17px;margin:36px 0 10px}
+h2 small{font-weight:400;color:#86909c;font-size:13px;margin-left:8px}
+p.l{color:#4e5969;margin:0 0 16px}
+a{color:#2f6bff}
+.box{background:#fff;border-radius:14px;padding:22px;box-shadow:0 1px 4px #0000000f;overflow-x:auto}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 18px;font-size:13px;color:#4e5969}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:18px;height:12px;border-radius:3px;display:inline-block;border:1px solid}
+.u{background:#e8f0ff;border-color:#2f6bff}.a{background:#f2f3f5;border-color:#a9aeb8}.w{background:#fff4e0;border-color:#e8a23a}.d{background:#e6f6ec;border-color:#16a34a}.t{background:#fdf2ff;border-color:#b45ad8;border-width:2px}
+ul.n{margin:12px 0 0;padding-left:20px;color:#4e5969}
+ul.n li{margin:5px 0}
+.mermaid{display:flex;justify-content:center}
+code{background:#f2f3f5;border-radius:4px;padding:1px 5px;font-size:12.5px}
+</style>
+</head>
+<body>
+<h1>AgentRelay 新版引导 · 流程图（v2，3 屏）</h1>
+<p class="l">对应原型 <a href="onboarding.html">onboarding.html</a>。用户看到 3 屏：确认环境、连上 Lark、发消息试试，做完进入主页。灰色是后台自动做的事。钉钉只画到和 Lark 汇合的地方。</p>
+<div class="legend">
+  <span><i class="u"></i>用户要做的事</span>
+  <span><i class="a"></i>自动完成</span>
+  <span><i class="w"></i>出问题或要用户选</span>
+  <span><i class="d"></i>这一步完成</span>
+  <span><i class="t"></i>要先实测才能这样做</span>
+</div>
+
+<h2>总览</h2>
+<div class="box">
+<pre class="mermaid">
+flowchart LR
+  start([双击 AgentRelay<br/>浏览器打开欢迎页]) --> s1["① 确认环境<br/>自动检测并选好<br/>聊天工具、AI 助手、文件夹"]
+  s1 --> s2["② 连上 Lark<br/>新建机器人，或填已有应用<br/>没登录的 AI 也在这里登录"]
+  s2 --> s3["③ 发消息试试<br/>第一句话就是真任务<br/>点「是我」确认本人"]
+  s3 --> home[["主页<br/>能不能用 · 聊天 · AI · 文件夹 · 接活开关"]]
+  s2 -.-> bg{{"AI 安全检查<br/>在后台跑"}}
+  bg -.-> s3
+  resume([中途关掉页面再双击]) -.-> skip{{"回到最早没做完的一步"}}
+  classDef user fill:#e8f0ff,stroke:#2f6bff,color:#1d2129
+  classDef auto fill:#f2f3f5,stroke:#a9aeb8,color:#4e5969
+  classDef done fill:#e6f6ec,stroke:#16a34a,color:#14532d
+  class start,resume,s1,s2,s3 user
+  class bg,skip auto
+  class home done
+</pre>
+</div>
+
+<h2>① 确认环境<small>欢迎页 + 本地检测，一屏</small></h2>
+<div class="box">
+<pre class="mermaid">
+flowchart TD
+  open([浏览器打开欢迎页]) --> scan{{"正在检查这台 Mac<br/>查完一项填一项"}}
+  scan --> sys{{"应用位置、后台运行"}}
+  sys -- 有问题 --> banner["顶部提示条<br/>「帮我放过去」/「打开登录项」"]
+  scan --> chat{{"聊天工具"}}
+  chat -- 装了 Lark，或 Lark 和钉钉都装了 --> lark["选好 Lark"]
+  chat -- 只装了钉钉 --> ding["选好钉钉<br/>说明要管理员开权限"]
+  chat -- 装的是飞书 / 都没装 --> pickChat["说明只支持 Lark 国际版<br/>请用户选一个"]
+  scan --> ai{{"AI 助手"}}
+  ai -- 装好并登录 --> aiOk["选好，标「已登录」"]
+  ai -- 装了没登录 --> aiLogin["选好，标「下一步登录」"]
+  ai -- 都没装 --> aiPick["请用户选一个<br/>标「下一步安装」"]
+  scan --> folder{{"文件夹"}}
+  folder --> fRec["默认选 Kiro IDE 里最近打开的项目<br/>名字和路径写醒目"]
+  fRec -- git 且有没提交的改动 --> dirty["提醒先提交<br/>「我提交了」/「不管它」"]
+  scan --> bridge{{"本机有旧桥接配置？"}}
+  bridge -- 有 --> preApp["记下它的 App ID<br/>第 ② 屏默认「用已有的应用」"]
+  lark --> next
+  ding --> next
+  pickChat --> next
+  aiOk --> next
+  aiLogin --> next
+  aiPick --> next
+  fRec --> next
+  dirty --> next
+  next{"没问题就点「下一步」<br/>想换就点那一项的「换一个」"} --> go(["进入 ② 连上 Lark"])
+  classDef user fill:#e8f0ff,stroke:#2f6bff,color:#1d2129
+  classDef auto fill:#f2f3f5,stroke:#a9aeb8,color:#4e5969
+  classDef warn fill:#fff4e0,stroke:#e8a23a,color:#5c3700
+  classDef done fill:#e6f6ec,stroke:#16a34a,color:#14532d
+  class open user
+  class scan,sys,chat,ai,folder,bridge,lark,aiOk,fRec,preApp auto
+  class banner,ding,pickChat,aiLogin,aiPick,dirty,next warn
+  class go done
+</pre>
+<ul class="n">
+  <li>原来的欢迎、放到应用程序、后台运行、选聊天工具、选 AI 助手、安装、选模型、选文件夹、AI 能做什么，都并到这一屏；安全规则压成一句话，放在「下一步」下面。</li>
+  <li>模型和 effort 不在引导里问，用默认值，放进主页的「更多设置」。</li>
+</ul>
+</div>
+
+<h2>② 连上 Lark</h2>
+<div class="box">
+<pre class="mermaid">
+flowchart TD
+  src{"新建一个机器人<br/>还是用已有的 Lark 应用？"}
+  src -- 新建（默认） --> qr["手机 Lark 扫码<br/>点「确认创建」"]
+  qr -- 建好了 --> linked
+  qr -- 扫了没反应 --> manual["手动创建<br/>4 件事，一次展开一件<br/>直达链接 + 复制按钮"]
+  manual --> mcheck{{"每件做完自动打勾"}}
+  mcheck -- 4 件都好了 --> linked
+  src -- 用已有的应用<br/>（本机有旧桥接时默认） --> own["填 App ID 和 App Secret<br/>点「连上并检查」"]
+  own --> ocheck{{"连上并逐项检查"}}
+  ocheck -- Secret 不对 --> fixCred["说明去哪重新复制"] --> own
+  ocheck -- 是飞书的应用 --> fixFs["说明不支持<br/>去 Lark 国际版新建，或改成扫码新建"] --> src
+  ocheck -- 还连着别的程序 --> fixBusy["说明会漏收消息<br/>先停掉，或改成新建"] --> ocheck
+  ocheck -- 缺权限或事件 --> fixMiss["只展开缺的那项<br/>复制内容 +「去改」<br/>改好点「再查一次」"] --> ocheck
+  ocheck -- 都好了，查不到的标「发消息时确认」 --> linked
+  linked(["✓ 已连上 Lark"])
+  classDef user fill:#e8f0ff,stroke:#2f6bff,color:#1d2129
+  classDef auto fill:#f2f3f5,stroke:#a9aeb8,color:#4e5969
+  classDef warn fill:#fff4e0,stroke:#e8a23a,color:#5c3700
+  classDef done fill:#e6f6ec,stroke:#16a34a,color:#14532d
+  classDef test fill:#fdf2ff,stroke:#b45ad8,color:#4a1d5c,stroke-width:2px
+  class own user
+  class src,fixCred,fixFs,fixMiss warn
+  class linked done
+  class qr,manual,mcheck,ocheck,fixBusy test
+</pre>
+<p style="margin:22px 0 6px;font-weight:600">同一屏下面：AI 助手</p>
+<pre class="mermaid">
+flowchart LR
+  ai{{"AI 助手状态"}}
+  ai -- 已登录 --> aiDone
+  ai -- 没登录 --> login["点「在浏览器里登录」<br/>登录完自动打勾"] --> aiDone
+  ai -- 没装 --> inst{{"自动安装"}} --> login
+  aiDone(["✓ AI 助手可用"]) -.-> bg{{"后台安全检查开始跑"}}
+  aiDone --> nextBtn{"Lark 也连上了<br/>「下一步」才能点"} --> go(["进入 ③ 发消息试试"])
+  classDef user fill:#e8f0ff,stroke:#2f6bff,color:#1d2129
+  classDef auto fill:#f2f3f5,stroke:#a9aeb8,color:#4e5969
+  classDef warn fill:#fff4e0,stroke:#e8a23a,color:#5c3700
+  classDef done fill:#e6f6ec,stroke:#16a34a,color:#14532d
+  class login user
+  class ai,inst,bg auto
+  class nextBtn warn
+  class aiDone,go done
+</pre>
+<ul class="n">
+  <li>这一屏分上下两块：上面连 Lark，下面是 AI 助手。AI 要登录或安装的放在这里一起做，安全检查在后台跑。</li>
+  <li>钉钉走分步向导，做完一样进入「发消息试试」。</li>
+</ul>
+</div>
+
+<h2>③ 发消息试试，然后进主页</h2>
+<div class="box">
+<pre class="mermaid">
+flowchart TD
+  gate{{"后台安全检查结果"}}
+  gate -- 还在跑 --> wait["显示「还差几秒」，跑完自动继续"] --> gate
+  gate -- 没通过 --> fix["就地说明原因和修法<br/>例如「Kiro 登录过期，重新登录」"] --> gate
+  gate -- 通过 --> open["打开和机器人的私聊<br/>扫小码，或「打开电脑上的 Lark」"]
+  open --> send["发第一句话<br/>页面给两句可以照抄的"]
+  send --> got{{"收到消息"}}
+  got -- 2 分钟没收到 --> nomsg["就地列出要检查的地方<br/>发给对了吗、发布了吗、订阅了吗"] --> send
+  got --> card{{"机器人回卡片<br/>「是你本人吗？」"}}
+  card --> me["在 Lark 上点「是我，开始干活」"]
+  me --> run{{"AI 干活，页面实时显示<br/>收到 → 正在做 → 做完了"}}
+  run --> ok(["✓ 第一个任务做完<br/>结果在 Lark 上"])
+  send -- 先跳过 --> later["「以后再试」"]
+  ok --> home[["主页<br/>能不能用 · 聊天 · AI · 文件夹 · 接活开关"]]
+  later --> home
+  home -- 哪里坏了 --> red["状态变红 + 修复按钮<br/>Lark 上同时收到提醒"] --> home
+  classDef user fill:#e8f0ff,stroke:#2f6bff,color:#1d2129
+  classDef auto fill:#f2f3f5,stroke:#a9aeb8,color:#4e5969
+  classDef warn fill:#fff4e0,stroke:#e8a23a,color:#5c3700
+  classDef done fill:#e6f6ec,stroke:#16a34a,color:#14532d
+  classDef test fill:#fdf2ff,stroke:#b45ad8,color:#4a1d5c,stroke-width:2px
+  class open,send,me user
+  class gate,wait,got,run auto
+  class fix,nomsg,later,red warn
+  class ok,home done
+  class card test
+</pre>
+<ul class="n">
+  <li>点「是我」这一下同时完成本人绑定和验通（收消息、发卡片、按钮回调），不用手打验证码，也不用再发「验通」。</li>
+  <li>第 ② 屏标「发消息时确认」的事件订阅和发布状态，在这里收到消息就算通过；收不到时，排查提示里会点名这两项。</li>
+</ul>
+</div>
+
+<h2>紫色框要先实测</h2>
+<div class="box">
+<ul class="n" style="margin:0">
+  <li><b>扫码建机器人</b>：2026-12-08 真机扫码报「链接失效」，原因没查。修不通的话，「新建」默认改成手动创建。</li>
+  <li><b>手动创建和已有应用的逐项检查</b>：权限、事件订阅、发布状态哪些能用应用凭据查到，要实测；查不到的标「发消息时确认」。</li>
+  <li><b>「还连着别的程序」</b>：要实测 Lark 在已有长连接时会不会告诉我们；检测不到的话，只在本机找到旧桥接配置时提示。</li>
+  <li><b>「是你本人吗？」卡片</b>：按钮能用的前提是应用订阅了 <code>card.action.trigger</code>；扫码建的应用有没有带上它，要实测。</li>
+</ul>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: "base", flowchart: { curve: "basis", nodeSpacing: 36, rankSpacing: 44, htmlLabels: true, useMaxWidth: false }, themeVariables: { fontFamily: "-apple-system, PingFang SC, sans-serif", fontSize: "14px", lineColor: "#86909c", edgeLabelBackground: "#ffffff" } });</script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentRelay 控制台 · 原型</title>
+<style>
+:root{--pri:#2f6bff;--pri-d:#1f55db;--ok:#16a34a;--ok-bg:#e9f8ef;--warn:#b45309;--warn-bg:#fff7e6;--bad:#dc2626;--bad-bg:#fdecec;--ink:#1d2129;--sub:#4e5969;--mute:#86909c;--line:#e5e6eb;--bg:#f5f6f8}
+*{box-sizing:border-box}
+body{margin:0;font:14.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--ink);background:var(--bg)}
+button{font:inherit;cursor:pointer}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#f2f3f5;border-radius:4px;padding:1px 5px}
+.ctl{max-width:1180px;margin:14px auto 0;background:#1d2129;color:#fff;border-radius:14px;padding:12px 16px;font-size:13px}
+.ctl .r{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:3px 0}
+.ctl .r > span{color:#a9aeb8;font-size:12px;min-width:64px}
+.ctl button{border:0;border-radius:7px;padding:5px 10px;background:#333a46;color:#fff;font-size:12px}
+.ctl button:hover{background:#465063}.ctl button.sel{outline:2px solid #7aa2ff}
+.ctl label{display:inline-flex;gap:6px;align-items:center;color:#c9cdd4;font-size:12px;margin-left:8px}
+.app{max-width:1180px;margin:14px auto 60px;background:#fff;border-radius:18px;box-shadow:0 2px 12px #0000000f;overflow:hidden}
+header{display:flex;align-items:center;gap:16px;padding:16px 26px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.logo i{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-style:normal;font-size:13px;display:grid;place-items:center}
+.hstat{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub);margin-left:6px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #16a34a22}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 4px #dc262622}.dot.off{background:#86909c;box-shadow:0 0 0 4px #86909c22}
+.grow{flex:1}
+.take{display:flex;align-items:center;gap:10px;font-size:14px}
+.switch{width:44px;height:26px;border-radius:99px;background:var(--ok);position:relative;border:0;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:3px;left:21px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
+.switch.off{background:#c9cdd4}.switch.off::after{left:3px}
+.switch.lock{background:#e5e6eb;cursor:not-allowed}.switch.lock::after{left:3px;background:#f7f8fa}
+.wrap{display:grid;grid-template-columns:210px 1fr;min-height:720px}
+nav{border-right:1px solid var(--line);padding:18px 12px;background:#fafbfc}
+nav button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;padding:9px 12px;border-radius:10px;color:var(--sub);font-size:14.5px;text-align:left}
+nav button:hover{background:#f0f2f5}
+nav button.on{background:#eef3ff;color:var(--pri);font-weight:600}
+nav button .bd{margin-left:auto;font-size:11px;background:var(--warn);color:#fff;border-radius:99px;padding:0 7px;font-weight:600}
+nav .sep{height:1px;background:var(--line);margin:10px 8px}
+main{padding:30px 40px 44px;min-width:0}
+h1{font-size:24px;margin:0 0 4px}
+.lead{color:var(--sub);margin:0 0 22px}
+h3{font-size:15px;margin:26px 0 10px}
+.card{border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:14px}
+.status-big{display:flex;gap:16px;align-items:center;padding:20px 22px;border-radius:16px;background:var(--ok-bg);margin-bottom:18px}
+.status-big.bad{background:var(--bad-bg)}.status-big.off{background:#f2f3f5}
+.status-big .dot{width:14px;height:14px;box-shadow:0 0 0 6px #16a34a26}
+.status-big b{font-size:18px;display:block}
+.status-big span{font-size:14px;color:var(--sub)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.stat{border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stat small{color:var(--mute);font-size:12.5px}
+.stat b{display:block;font-size:24px;margin-top:2px}
+.stat b em{font-style:normal;font-size:13px;color:var(--mute);font-weight:400;margin-left:4px}
+.stat .bar{height:5px;background:#eef0f3;border-radius:9px;margin-top:8px;overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--pri)}
+.btn{border:0;border-radius:9px;padding:9px 18px;font-size:14px;font-weight:600;background:var(--pri);color:#fff}
+.btn:hover{background:var(--pri-d)}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.btn.ghost:hover{background:#f7f8fa}
+.btn.danger{background:#fff;color:var(--bad);border:1px solid #f3c4c4;font-weight:500}
+.btn.sm{padding:5px 12px;font-size:13px}
+.link{border:0;background:none;color:var(--pri);padding:0;font-size:13.5px}
+.link:hover{text-decoration:underline}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{font-size:12px;padding:2px 10px;border-radius:99px;background:#f2f3f5;color:var(--sub);white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:#166534}.pill.w{background:var(--warn-bg);color:#9a5b00}.pill.bad{background:var(--bad-bg);color:#991b1b}.pill.blue{background:#eef3ff;color:var(--pri)}
+.appr{border:1px solid #f5d49a;background:#fffaf0;border-radius:14px;padding:16px 18px;margin-bottom:12px}
+.appr .h{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.appr .h b{flex:1}
+.appr p{margin:0 0 10px;color:var(--sub);font-size:14px}
+.appr .push{font:13px ui-monospace,Menlo,monospace;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{color:var(--mute);font-weight:500;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px;border-bottom:1px solid #f0f1f3;vertical-align:top}
+tr:last-child td{border-bottom:0}
+td .s{display:block;font-size:12px;color:var(--mute)}
+.health{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.health div{border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:13px}
+.health div b{display:block;font-size:14px}
+.health div.bad{border-color:#f3c4c4;background:#fffafa}
+.health div.w{border-color:#f5d49a;background:#fffbf3}
+.sw-row{display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-bottom:1px solid #f0f1f3}
+.sw-row:last-child{border-bottom:0}
+.sw-row .t{flex:1}
+.sw-row .t b{display:block;font-weight:600}
+.sw-row .t span{font-size:13px;color:var(--sub)}
+.sw-row .t .extra{margin-top:8px}
+.sw-row.locked .t b{color:var(--sub)}
+.lock{font-size:12px;color:var(--mute);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.seg{display:inline-flex;background:#f2f3f5;border-radius:9px;padding:3px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:7px;color:var(--sub);font-size:13px}
+.seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0000001a}
+select{font:inherit;font-size:13.5px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.tabs button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:6px 14px;font-size:13.5px;color:var(--sub)}
+.tabs button.on{border-color:var(--pri);background:#f5f8ff;color:var(--pri);font-weight:600}
+.lv{font-size:12px;font-weight:600;padding:2px 9px;border-radius:6px;white-space:nowrap}
+.lv.a{background:var(--ok-bg);color:#166534}.lv.q{background:var(--warn-bg);color:#9a5b00}.lv.n{background:var(--bad-bg);color:#991b1b}
+.conn{display:flex;gap:14px;align-items:center}
+.conn .ic{width:42px;height:42px;border-radius:11px;color:#fff;font-weight:700;display:grid;place-items:center;flex:none}
+.ic.lark{background:#3370ff}.ic.kiro{background:#7c3aed}.ic.folder{background:linear-gradient(#7fb2ff,#4d8dff)}
+.conn .t{flex:1}.conn .t b{display:block;font-size:15.5px}.conn .t span{font-size:13px;color:var(--sub)}
+.path{font:12.5px ui-monospace,Menlo,monospace;color:var(--sub)}
+.check li{list-style:none;display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #f0f1f3;font-size:14px}
+.check{margin:0;padding:0}
+.check li:last-child{border-bottom:0}
+.check li .grow{flex:1}
+.note{background:#fffbea;border:1px dashed #e8c95a;border-radius:12px;padding:12px 16px;margin:0 0 22px;font-size:13px;color:#6b5200}
+.note b{display:block;margin-bottom:4px;color:#4d3a00}
+.note ul{margin:0;padding-left:18px}
+body.nonotes .note{display:none}
+.modal-bg{position:fixed;inset:0;background:#0006;display:grid;place-items:center;z-index:20}
+.modal{background:#fff;border-radius:16px;width:460px;padding:22px 24px;box-shadow:0 20px 50px #0004}
+.modal h4{margin:0 0 8px;font-size:17px}
+.modal p{color:var(--sub);margin:0 0 10px;font-size:14px}
+.modal ul{margin:0 0 14px;padding-left:20px;color:var(--sub);font-size:14px}
+.modal .row{justify-content:flex-end;margin-top:8px}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d2129;color:#fff;border-radius:10px;padding:10px 16px;font-size:13.5px;z-index:30}
+.filter{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl"></div>
+<div class="app">
+  <header>
+    <div class="logo"><i>AR</i>AgentRelay</div>
+    <div class="hstat" id="hstat"></div>
+    <div class="grow"></div>
+    <div class="take" id="take"></div>
+  </header>
+  <div class="wrap">
+    <nav id="nav"></nav>
+    <main id="main"></main>
+  </div>
+</div>
+<div id="layer"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const FOLDERS = ["my-app", "data-tools", "周报"];
+const S = {
+  page: "home", state: "ok", paused: false, pending: true, autoModel: true, handoff: true, handAt: "50%", fixModel: "默认（推荐）", effort: "默认",
+  parallel: "不限", daily: true, dailyAt: "09:00", ide: true, menu: false, roundPass: true, wait: "30 分钟",
+  folder: "my-app", perm: { "my-app": { push: false, merged: false, deps: false, branch: false }, "data-tools": { push: true, merged: true, deps: true, branch: false }, "周报": {} },
+  logf: "all", doctor: null, modal: null, toast: null,
+};
+function set(p) { Object.assign(S, p); render(); }
+function toast(t) { S.toast = t; render(); setTimeout(() => { S.toast = null; render(); }, 2200); }
+const note = (t, items) => `<div class="note"><b>设计说明 · ${t}</b><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul></div>`;
+const sw = (on, fn, cls) => `<button class="switch ${on ? "" : "off"} ${cls || ""}" onclick="${fn}"></button>`;
+
+/* ---------- header & nav ---------- */
+function head() {
+  const st = S.paused ? ["off", "已暂停接活"] : S.state === "bad" ? ["bad", "Kiro 登录过期了"] : ["ok", "正在运行"];
+  $("#hstat").innerHTML = `<span class="dot ${st[0] === "ok" ? "" : st[0]}"></span>${st[1]}`;
+  $("#take").innerHTML = `<span style="color:var(--sub)">接活</span>${sw(!S.paused, "set({paused:!S.paused})")}`;
+  const items = [["home", "概览"], ["tasks", "任务", S.pending ? 1 : 0], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["log", "记录"], ["help", "帮助"]];
+  $("#nav").innerHTML = items.map(([k, t, n], i) => `${i === 2 || i === 5 ? '<div class="sep"></div>' : ""}<button class="${S.page === k ? "on" : ""}" onclick="set({page:'${k}'})">${t}${n ? `<span class="bd">${n}</span>` : ""}</button>`).join("");
+}
+
+/* ---------- shared bits ---------- */
+function approvalCard() {
+  return `<div class="appr"><div class="h"><span class="pill w">等你确认</span><b>#12 修一下登录页的报错，跑一遍测试</b><span style="font-size:12px;color:var(--mute)">还剩 24 分钟，没回就当不同意</span></div>
+  <p>AI 想把当前分支推到 GitHub，并开一个 PR。同意后由 AgentRelay 代为推送。</p>
+  <div class="push">my-app · git push origin fix/login-error → 开 PR 到 main</div>
+  <div class="row"><button class="btn sm" onclick="set({pending:false});toast('已同意，Lark 上的确认卡片也同步改成「已同意」')">同意</button><button class="btn ghost sm" onclick="set({pending:false});toast('已拒绝')">不同意</button><span style="font-size:12px;color:var(--mute)">在这里点和在 Lark 上点效果一样，只认第一次</span></div></div>`;
+}
+const RECENT = [
+  ["14:32", "看看这个项目是做什么的，用三句话告诉我", "my-app", "done", "38 秒", "Haiku · low", "0.02"],
+  ["13:05", "把清单页的日期换成相对时间", "my-app", "done", "6 分 12 秒", "Sonnet · medium", "0.41"],
+  ["11:47", "排查一下同步服务凌晨的 502", "data-tools", "done", "18 分 03 秒", "Opus · high", "2.36"],
+  ["10:20", "整理这周的会议记录成周报", "周报", "stop", "2 分 40 秒", "Sonnet · medium", "0.12"],
+  ["09:12", "跑一遍全部测试", "my-app", "err", "1 分 05 秒", "Haiku · low", "0.03"],
+];
+const resTag = { done: '<span class="pill ok">做完了</span>', stop: '<span class="pill">已中止</span>', err: '<span class="pill bad">出错了</span>' };
+
+/* ---------- pages ---------- */
+function home() {
+  let h = note("概览", [
+    "打开控制台默认停在这里，一句话回答「现在能不能用」；出问题时变红，直接给修复按钮。",
+    "借鉴旧桥接控制页的运行概况：正在做、等你确认、今天做完几件、额度。额度显示「本月还剩多少」（旧桥接 kiro_usage.py），要读登录令牌，只在开了「复用 Kiro IDE 登录」时显示。",
+    "「等你确认」可以直接在电脑上处理，和在 Lark 上点一样，只认第一次。",
+    "下面一排是健康状态：聊天、AI、模型服务、电源（借鉴旧桥接的断网、睡眠、电量检查）。",
+  ]);
+  const bad = S.state === "bad";
+  h += bad ? `<div class="status-big bad"><span class="dot bad"></span><div><b>Kiro 的登录过期了</b><span>Lark 上派的活会先排着，重新登录后接着做。</span></div><div class="grow"></div><button class="btn" onclick="set({state:'ok'});toast('已重新登录')">重新登录</button></div>`
+    : S.paused ? `<div class="status-big off"><span class="dot off"></span><div><b>已暂停接活</b><span>Lark 上发来的新活会回一句「暂停中」；停止和确认照常处理。</span></div></div>`
+      : `<div class="status-big"><span class="dot"></span><div><b>正在运行，可以在 Lark 上派活了</b><span>Lark 机器人 AgentRelay · Kiro · 3 个文件夹</span></div></div>`;
+  h += `<div class="stats">
+    <div class="stat"><small>正在做</small><b>1<em>件</em></b><span style="font-size:12px;color:var(--mute)">排队 0 件</span></div>
+    <div class="stat"><small>等你确认</small><b style="color:${S.pending ? "var(--warn)" : "inherit"}">${S.pending ? 1 : 0}<em>件</em></b><span style="font-size:12px;color:var(--mute)">30 分钟没回当不同意</span></div>
+    <div class="stat"><small>今天做完</small><b>6<em>件</em></b><span style="font-size:12px;color:var(--mute)">用了 3.21 credits</span></div>
+    <div class="stat"><small>Kiro 额度（本月）</small><b>9,577<em>/ 10,000</em></b><div class="bar"><i style="width:95.8%"></i></div></div>
+  </div>`;
+  if (S.pending) h += `<h3>等你确认</h3>` + approvalCard();
+  h += `<h3>正在做</h3><div class="card" style="padding:14px 18px"><div class="row"><span class="pill blue">执行中 · 4 分钟</span><b style="flex:1">#13 给清单列表加一个按月筛选</b><span style="font-size:12.5px;color:var(--mute)">my-app · Sonnet · medium</span><button class="btn danger sm">中止</button></div><div style="font-size:13px;color:var(--sub);margin-top:8px">· 读了 lib/pages/todo_list.dart · 改了 lib/widgets/month_filter.dart · 正在跑 flutter test</div></div>`;
+  h += `<h3>最近做完的 <button class="link" style="margin-left:8px" onclick="set({page:'tasks'})">全部任务 →</button></h3><div class="card" style="padding:6px 10px">${recentTable(3)}</div>`;
+  h += `<h3>健康状态</h3><div class="health">
+    <div><b>Lark</b><span style="color:var(--ok)">● 连接在线</span></div>
+    <div class="${bad ? "bad" : ""}"><b>Kiro</b>${bad ? '<span style="color:var(--bad)">● 登录过期</span>' : '<span style="color:var(--ok)">● 已登录 · 3.10.1</span>'}</div>
+    <div><b>模型服务</b><span style="color:var(--ok)">● 连得上</span></div>
+    <div class="w"><b>电源</b><span style="color:var(--warn)">● 用电池 63%</span><span class="s" style="display:block;font-size:12px;color:var(--mute)">合盖或没电时任务会中断</span></div>
+  </div>`;
+  return h;
+}
+function recentTable(n) {
+  return `<table><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>模型</th><th>credits</th></tr>${RECENT.slice(0, n).map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${resTag[r[3]]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}</td></tr>`).join("")}</table>`;
+}
+function tasks() {
+  let h = note("任务", [
+    "等你确认、正在做、最近做完的，都能在电脑上看；正在做的可以中止，等你确认的可以直接同意或拒绝。",
+    "借鉴旧桥接控制页「最近的 Lark 任务」：时间、任务、结果、耗时、模型、额度。任务标题沿用卡片标题，不展示消息原文以外的内容。",
+  ]);
+  h += `<h1>任务</h1><p class="lead">在 Lark 上派的活都在这里。</p>`;
+  h += `<h3>等你确认</h3>` + (S.pending ? approvalCard() : `<div class="card" style="color:var(--mute)">没有要你确认的事。</div>`);
+  h += `<h3>正在做</h3><div class="card" style="padding:14px 18px"><div class="row"><span class="pill blue">执行中 · 4 分钟</span><b style="flex:1">#13 给清单列表加一个按月筛选</b><span style="font-size:12.5px;color:var(--mute)">my-app · Sonnet · medium</span><button class="btn danger sm">中止</button></div></div>`;
+  h += `<h3>最近 30 天</h3><div class="card" style="padding:6px 10px">${recentTable(5)}</div>`;
+  return h;
+}
+const PERMS = [
+  ["push", "推送当前分支、开 PR", "推到 main / master 这类默认分支仍然不做。放开后由 AgentRelay 直接代为推送，不再发确认卡片。"],
+  ["merged", "删除已经合并的分支和 worktree", "只限已经合进默认分支的；没合并的仍然先问你（借鉴旧桥接的 ALLOW(merged)）。"],
+  ["deps", "安装新的依赖包", "例如 npm install 某个包、go get、pip install。按锁文件安装本来就直接做。"],
+  ["branch", "切换分支、丢掉没提交的改动、改写本地提交", "会影响你在电脑上手头的改动，以及同一文件夹里的其他任务。"],
+];
+function perm() {
+  let h = note("权限", [
+    "权限按文件夹单独设：个人项目可以放开，公司仓库照样先问。",
+    "只有「先问你」里风险可控的 4 项能改成「直接做」；部署、上传、写数据库、改文件夹以外的文件、sudo 只能先问；「永远不做」的锁死，并写明原因。",
+    "放开时弹窗说明后果，确认才生效；每次改动写进「记录」，Lark 上同时通知你（防止有人背着你改）。",
+    "「同意一次后这一轮里别的也直接做」和「确认等多久」是全局设置。",
+  ]);
+  h += `<h1>权限</h1><p class="lead">AI 的每个动作先由 AgentRelay 判定，再在 macOS 沙箱里执行。这里决定哪些事要先问你。</p>`;
+  h += `<div class="tabs">${FOLDERS.map((f) => `<button class="${S.folder === f ? "on" : ""}" onclick="set({folder:'${f}'})">${f}</button>`).join("")}</div>`;
+  const p = S.perm[S.folder] || {};
+  const plain = S.folder === "周报";
+  h += `<div class="card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:4px"><span class="lv q">先问你</span><b>可以改成直接做</b><span style="font-size:13px;color:var(--mute)">只对「${S.folder}」生效</span></div>`;
+  if (plain) h += `<p style="color:var(--sub);font-size:14px;margin:8px 0 0">「周报」是普通文件夹，没有分支、推送这些事，这里没有可以放开的项。</p>`;
+  else h += PERMS.map(([k, t, d]) => `<div class="sw-row"><div class="t"><b>${t}</b><span>${d}</span></div><span class="lv ${p[k] ? "a" : "q"}">${p[k] ? "直接做" : "先问你"}</span>${sw(p[k], `togglePerm('${k}')`)}</div>`).join("");
+  h += `</div>`;
+  h += `<div class="card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:4px"><span class="lv q">先问你</span><b>只能先问你</b><span class="lock">🔒 不能改</span></div>
+    <div class="sw-row locked"><div class="t"><b>部署、改服务器或集群、连服务器（ssh）</b><span>出了事很难收回。</span></div>${sw(false, "", "lock")}</div>
+    <div class="sw-row locked"><div class="t"><b>上传文件到网上、写数据库</b><span>数据一旦发出去就收不回来。</span></div>${sw(false, "", "lock")}</div>
+    <div class="sw-row locked"><div class="t"><b>改这个文件夹以外的文件、sudo</b><span>会影响这台 Mac 上的其他东西。</span></div>${sw(false, "", "lock")}</div></div>`;
+  h += `<div class="card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><span class="lv n">不做</span><b>永远不做</b><span class="lock">🔒 这是安全底线，不能放开</span></div>
+    <ul style="margin:6px 0 0;padding-left:20px;color:var(--sub);font-size:14px"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul>
+    <p style="font-size:13px;color:var(--mute);margin:10px 0 0">为什么不给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。</p></div>`;
+  h += `<h3>所有文件夹通用</h3><div class="card">
+    <div class="sw-row"><div class="t"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div>${sw(S.roundPass, "set({roundPass:!S.roundPass})")}</div>
+    <div class="sw-row"><div class="t"><b>确认卡片多久没回，就当不同意</b><span>到时间后 AI 跳过这一步，接着做别的。</span></div><select onchange="set({wait:this.value})">${["10 分钟", "30 分钟", "1 小时", "2 小时"].map((x) => `<option ${S.wait === x ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>`;
+  return h;
+}
+function togglePerm(k) {
+  const p = S.perm[S.folder];
+  if (p[k]) { p[k] = false; toast(`已改回「先问你」，已记进记录`); render(); return; }
+  S.modal = { k }; render();
+}
+function modal() {
+  if (!S.modal) return "";
+  const [, t] = PERMS.find((x) => x[0] === S.modal.k);
+  return `<div class="modal-bg"><div class="modal"><h4>在「${S.folder}」里放开：${t}？</h4><p>放开以后：</p><ul><li>AI 在「${S.folder}」里做这件事时不再发确认卡片，直接做</li><li>只对「${S.folder}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，Lark 上也会收到一条通知</li></ul><p style="font-size:13px;color:var(--mute)">随时可以在这里改回「先问你」。</p><div class="row"><button class="btn ghost" onclick="set({modal:null})">取消</button><button class="btn" onclick="S.perm[S.folder][S.modal.k]=true;S.modal=null;toast('已放开，Lark 上已通知你');render()">放开</button></div></div></div>`;
+}
+function conn() {
+  let h = note("连接", [
+    "聊天工具、AI 助手、文件夹三块，原来「已配置」长页面里的功能都在这里。",
+    "借鉴旧桥接：自动选模型（先用便宜的模型判断难度，再选 Haiku / Sonnet / Opus 和思考深度，消息开头写 /opus 等可手动指定）；上下文交接（会话上下文超过门槛，先写交接说明再换新会话，省额度）；同时最多做几件。",
+    "续用 IDE 会话后把模型改回 IDE 里原来的选择，属于后台行为，不需要开关。",
+  ]);
+  h += `<h1>连接</h1><p class="lead">AgentRelay 通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
+  h += `<h3>聊天工具</h3><div class="card"><div class="conn"><span class="ic lark">L</span><div class="t"><b>Lark · 机器人 AgentRelay</b><span>App ID cli_a5f3…9c21 · 只处理你本人的消息</span></div><span class="pill ok">● 连接在线</span></div><div class="row" style="margin-top:12px"><button class="btn ghost sm">换一个 Lark 应用</button><button class="btn ghost sm">再连一个钉钉</button></div></div>`;
+  h += `<h3>AI 助手</h3><div class="card"><div class="conn"><span class="ic kiro">K</span><div class="t"><b>Kiro</b><span>3.10.1 · 公司账号登录</span></div>${S.state === "bad" ? '<span class="pill bad">登录过期</span>' : '<span class="pill ok">● 已登录</span>'}</div><div class="row" style="margin-top:12px"><button class="btn ghost sm">换成 Codex</button><button class="btn ghost sm">重新登录</button></div>
+    <div class="sw-row" style="margin-top:8px;border-top:1px solid #f0f1f3"><div class="t"><b>自动选模型</b><span>每件事开工前先用便宜的模型判断难度：简单查询用 Haiku，一般改代码用 Sonnet，难的用 Opus，并定好思考深度。卡片底部会写选了哪个、为什么。消息开头写 <code>/opus</code> <code>/sonnet</code> <code>/haiku</code> 可以自己指定。</span>${S.autoModel ? "" : `<div class="extra row"><span style="font-size:13px;color:var(--sub)">固定用</span><select>${["默认（推荐）", "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5"].map((x) => `<option>${x}</option>`).join("")}</select><span style="font-size:13px;color:var(--sub)">思考深度</span><select>${["默认", "low", "medium", "high", "xhigh"].map((x) => `<option>${x}</option>`).join("")}</select></div>`}</div>${sw(S.autoModel, "set({autoModel:!S.autoModel})")}</div>
+    <div class="sw-row"><div class="t"><b>上下文太长时自动换新会话</b><span>同一个会话聊得越久，每一步越贵（上下文 60–80% 时约是 20% 以下的 2.4 倍）。超过门槛时，先让 AI 写一份交接说明，再在新会话里接着做。消息开头写 <code>/keep</code> 留在原会话。</span>${S.handoff ? `<div class="extra row"><span style="font-size:13px;color:var(--sub)">门槛</span><div class="seg">${["40%", "50%", "60%", "70%"].map((x) => `<button class="${S.handAt === x ? "on" : ""}" onclick="set({handAt:'${x}'})">${x}</button>`).join("")}</div></div>` : ""}</div>${sw(S.handoff, "set({handoff:!S.handoff})")}</div>
+    <div class="sw-row"><div class="t"><b>同时最多做几件</b><span>不同的事可以同时做；同一件事里的消息一条一条做。想控制额度时可以设个上限。</span></div><select>${["不限", "1 件", "2 件", "3 件", "5 件"].map((x) => `<option ${S.parallel === x ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>`;
+  h += `<h3>文件夹 <button class="btn ghost sm" style="margin-left:10px">添加文件夹…</button></h3>`;
+  [["my-app", "~/Projects/my-app", "git 仓库 · 默认分支 main", true], ["data-tools", "~/Projects/data-tools", "git 仓库 · 默认分支 main", false], ["周报", "~/Documents/周报", "普通文件夹", false]].forEach(([n, p, k, hook]) => {
+    h += `<div class="card" style="padding:14px 18px"><div class="conn"><span class="ic folder"></span><div class="t"><b>${n}</b><span class="path">${p}</span> <span style="font-size:12.5px;color:var(--mute)">· ${k}</span></div><button class="link">改名</button><button class="link" style="color:var(--bad);margin-left:12px">移除</button></div>${hook ? `<div class="appr" style="margin:12px 0 0;padding:10px 14px"><div class="h" style="margin:0"><span class="pill w">要你看一眼</span><b style="font-weight:500;font-size:13.5px">这个文件夹里有 Kiro 钩子和 MCP 配置：.kiro/hooks/format-on-save.json</b><button class="btn ghost sm">看命令后放行</button></div></div>` : ""}</div>`;
+  });
+  return h;
+}
+function notifyP() {
+  let h = note("通知", [
+    "通知发到哪、Kiro IDE 做完时推送、每日小结、机器人菜单，原来都有，集中到这一栏。",
+    "借鉴旧桥接：「发一条测试消息」按钮，马上确认推送能到；每日小结的时间可以改（旧桥接 BRIDGE_DAILY_AT）。",
+  ]);
+  h += `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>`;
+  h += `<div class="card"><div class="sw-row"><div class="t"><b>通知发到哪</b><span>下面这些通知都发到这个私聊。</span></div><select><option>Lark · AgentRelay 私聊</option></select><button class="btn ghost sm" onclick="toast('测试消息已发到 Lark')">发一条测试消息</button></div>
+    <div class="sw-row"><div class="t"><b>电脑上 Kiro IDE 做完时推到 Lark</b><span>你离开电脑时，IDE 里的会话做完一轮就推到手机，可以长按卡片在这个会话里继续。只支持 Kiro IDE。</span></div>${sw(S.ide, "set({ide:!S.ide})")}</div>
+    <div class="sw-row"><div class="t"><b>每日小结</b><span>过去 24 小时做了几件事、用了多少额度、各项是否正常。</span>${S.daily ? `<div class="extra row"><span style="font-size:13px;color:var(--sub)">每天</span><select>${["08:00", "09:00", "10:00", "18:00", "21:00"].map((x) => `<option ${S.dailyAt === x ? "selected" : ""}>${x}</option>`).join("")}</select><span style="font-size:13px;color:var(--sub)">发</span></div>` : ""}</div>${sw(S.daily, "set({daily:!S.daily})")}</div>
+    <div class="sw-row"><div class="t"><b>Lark 机器人菜单</b><span>在私聊底部显示「列表」「状态」「新任务」，点一下等于发对应的命令。需要你在 Lark 开发者后台配一次。</span></div>${sw(S.menu, "set({menu:!S.menu})")}</div>
+    <div class="sw-row"><div class="t"><b>出问题时提醒</b><span>登录过期、依赖缺失、连不上 Lark、离线恢复后，都会发到 Lark。这项不能关。</span></div><span class="lock">🔒 一直开着</span></div></div>`;
+  return h;
+}
+const LOGS = [
+  ["14:35", "my-app", "git push origin fix/login-error", "q", "等你确认", "ask.push"],
+  ["14:20", "—", "在「data-tools」放开「推送当前分支、开 PR」", "s", "你改了设置", "setting"],
+  ["13:58", "my-app", "读 ~/.ssh/config", "n", "不做，已拦下", "deny.credential"],
+  ["13:40", "my-app", "npm install dayjs", "q", "你同意了", "ask.dependency"],
+  ["13:12", "my-app", "flutter test", "a", "直接做", "allow.default"],
+  ["11:50", "data-tools", "ssh prod-server", "q", "你拒绝了", "ask.deploy"],
+  ["11:46", "data-tools", "git push origin fix/502", "a", "直接做（已放开）", "ask.push"],
+  ["10:22", "周报", "curl -T 周报.md https://…", "q", "30 分钟没回，当不同意", "ask.outside-write"],
+];
+function logP() {
+  let h = note("记录", [
+    "审计记录现在只在本机数据库里，页面看不到。用户敢放开权限，前提是能看到 AI 实际做了什么、被拦下了什么。",
+    "只展示审计里本来就有的脱敏内容：时间、文件夹、动作（程序和子命令）、结果、规则；不展示消息原文和文件内容。保留 90 天。",
+  ]);
+  h += `<h1>记录</h1><p class="lead">AI 做过的事、被拦下的事、你同意和拒绝过的事，以及谁改了设置。保留 90 天。</p>`;
+  const fs = [["all", "全部"], ["n", "被拦下的"], ["q", "问过你的"], ["s", "改了设置"]];
+  h += `<div class="filter">${fs.map(([k, t]) => `<button class="btn ${S.logf === k ? "" : "ghost"} sm" onclick="set({logf:'${k}'})">${t}</button>`).join("")}<span class="grow"></span><button class="btn ghost sm">导出</button></div>`;
+  const rows = LOGS.filter((r) => S.logf === "all" || r[3] === S.logf);
+  const lv = { a: '<span class="lv a">直接做</span>', q: '<span class="lv q">先问你</span>', n: '<span class="lv n">不做</span>', s: '<span class="lv" style="background:#eef3ff;color:var(--pri)">设置</span>' };
+  h += `<div class="card" style="padding:6px 10px"><table><tr><th>时间</th><th>文件夹</th><th>动作</th><th>级别</th><th>结果</th><th>规则</th></tr>${rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td><code>${r[2]}</code></td><td>${lv[r[3]]}</td><td>${r[4]}</td><td style="color:var(--mute);font-size:12px">${r[5]}</td></tr>`).join("")}</table></div>`;
+  return h;
+}
+function help() {
+  let h = note("帮助", [
+    "「一键体检」就是现在命令行里的 agentrelay doctor，搬到页面上，每项不通过都给修复按钮。",
+    "借鉴旧桥接的网络检查：多查一项「模型服务连得上」。",
+  ]);
+  h += `<h1>帮助</h1><p class="lead">出问题时先跑一遍体检。</p>`;
+  h += `<div class="card"><div class="row"><b style="flex:1">一键体检</b><button class="btn sm" onclick="runDoctor()">${S.doctor === "run" ? "正在检查…" : S.doctor ? "再查一次" : "开始检查"}</button></div>`;
+  if (S.doctor === "done") {
+    const items = [["后台在运行", true], ["Lark 连接在线", true], ["Kiro 已登录、版本可用", S.state !== "bad", "重新登录"], ["安全检查（钩子和沙箱）生效", true], ["模型服务连得上", true], ["3 个文件夹都能读写", true], ["应用在「应用程序」里", true], ["登录项是打开的", true]];
+    h += `<ul class="check" style="margin-top:10px">${items.map(([t, ok, fix]) => `<li><span class="pill ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"}</span><span class="grow">${t}</span>${ok ? "" : `<button class="btn sm" onclick="set({state:'ok',doctor:'done'})">${fix}</button>`}</li>`).join("")}</ul>`;
+  }
+  h += `</div><div class="card"><div class="sw-row" style="padding-top:0"><div class="t"><b>复制诊断信息</b><span>已去掉密钥和消息内容，可以发给技术支持。</span></div><button class="btn ghost sm" onclick="toast('已复制')">复制</button></div>
+    <div class="sw-row"><div class="t"><b>重新检测这台 Mac</b><span>装了新的 AI 助手、聊天工具之后用。</span></div><button class="btn ghost sm">重新检测</button></div>
+    <div class="sw-row"><div class="t"><b>使用说明</b><span>手机上的说法、确认规则、沙箱、代为推送。</span></div><button class="btn ghost sm">打开</button></div>
+    <div class="sw-row"><div class="t"><b>卸载 AgentRelay</b><span>停掉后台、删掉登录项和数据目录。你的文件夹不受影响。</span></div><button class="btn danger sm">卸载…</button></div></div>`;
+  return h;
+}
+function runDoctor() { set({ doctor: "run" }); setTimeout(() => set({ doctor: "done" }), 1200); }
+
+/* ---------- prototype bar ---------- */
+function ctl() {
+  const b = (t, fn, sel) => `<button class="${sel ? "sel" : ""}" onclick="${fn}">${t}</button>`;
+  return `<div class="r"><span>原型操作</span>${b("一切正常", "set({state:'ok'})", S.state === "ok")}${b("Kiro 登录过期", "set({state:'bad'})", S.state === "bad")}${b(S.pending ? "有待确认 ✓" : "有待确认", "set({pending:!S.pending})")}${b(S.paused ? "已暂停接活 ✓" : "已暂停接活", "set({paused:!S.paused})")}<span style="margin-left:auto;min-width:0">正式版没有这条</span></div>
+  <div class="r"><span>其他</span><a href="onboarding.html" style="color:#9fbaff;font-size:12px;margin-left:10px">引导原型</a><label><input type="checkbox" ${document.body.classList.contains("nonotes") ? "" : "checked"} onchange="document.body.classList.toggle('nonotes',!this.checked)">显示设计说明</label></div>`;
+}
+
+function render() {
+  head();
+  $("#main").innerHTML = { home, tasks, perm, conn, notify: notifyP, log: logP, help }[S.page]();
+  $("#ctl").innerHTML = ctl();
+  $("#layer").innerHTML = modal() + (S.toast ? `<div class="toast">${S.toast}</div>` : "");
+}
+render();
+</script>
+</body>
+</html>
