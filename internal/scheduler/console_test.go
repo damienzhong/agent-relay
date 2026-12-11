@@ -41,3 +41,12 @@ func TestDecideConsole(t *testing.T) {
 		})
 	}
 }
+
+func TestStopConsole(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	held := f.startHeld(chatA, task.Codex, "long job")
+	if err := f.s.StopConsole(f.ctx, held.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.waitRound(held.LatestRoundID, task.RoundNotDone+"/"+task.ReasonCancelled)
+}

@@ -32,3 +32,23 @@ func (s *Scheduler) DecideConsole(ctx context.Context, approvalID int64, approve
 	return s.decide(ctx, task.DecideInput{ApprovalID: approvalID, Decision: decision, Source: task.SourceButton,
 		Via: task.ViaConsole, DedupKey: fmt.Sprintf("console:%d", approvalID)})
 }
+
+// StopConsole is 「中止」 pressed in the console: the same stop as the
+// task card's button (R5.7), for the chat the task belongs to.
+func (s *Scheduler) StopConsole(ctx context.Context, taskID int64) error {
+	t, err := s.store.Task(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	chat, err := s.chat(ctx, t.BindingID)
+	if err != nil {
+		return err
+	}
+	h := handler{s: s, chat: chat}
+	res, err := h.applyStop(ctx, taskID, fmt.Sprintf("console-stop:%d:%d", taskID, s.now().UnixNano()))
+	if err != nil || res.Duplicate {
+		return err
+	}
+	s.stopped(ctx, res)
+	return nil
+}
