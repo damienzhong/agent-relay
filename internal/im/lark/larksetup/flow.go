@@ -17,7 +17,10 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 	app := p.st.AppID
 	done := func(k string) bool { return p.st.Done[k] != 0 }
 	var out []setup.ChannelStep
-	if p.st.mode() == ModeScan {
+	if p.st.mode() == ModeOwn {
+		out = append(out, p.ownView())
+		out = append(out, p.codeView(stepCode, false))
+	} else if p.st.mode() == ModeScan {
 		scanned := app != ""
 		s := scanStep()
 		cs := setup.ChannelStep{Step: s, Done: scanned}
@@ -39,7 +42,9 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 			cs.Actions = []setup.Action{{ID: "existing", Label: "改为创建或选择应用", Kind: "link"}}
 		}
 		out = append(out, cs)
-		out = append(out, p.publishView(stepPublishScan, true))
+		pub := p.publishView(stepPublishScan, true)
+		pub.Optional = true
+		out = append(out, pub)
 		out = append(out, p.codeView(stepCodeScan, true))
 	} else {
 		a := setup.ChannelStep{Step: appStep(), Done: done(doneApp) || app != ""}

@@ -15,6 +15,9 @@ const (
 	Recorded Status = "recorded"
 	// Todo: not reached, because an earlier item failed or is waiting.
 	Todo Status = "todo"
+	// Later: cannot be checked with what the page has; the first real
+	// message proves it (「发消息时确认」). It does not hold the step up.
+	Later Status = "later"
 )
 
 // Item is one line of a check result.
@@ -36,6 +39,10 @@ type Fix struct {
 	Button string `json:"button,omitempty"`
 	Action string `json:"action,omitempty"`
 	Jump   string `json:"jump,omitempty"`
+	// URL is a page to fix it on (「去改 ↗」), Copy the names to paste
+	// there (each with a copy button).
+	URL  string   `json:"url,omitempty"`
+	Copy []string `json:"copy,omitempty"`
 }
 
 // Result is what a check function returns.
@@ -53,7 +60,7 @@ func (r Result) Passed() bool {
 		return false
 	}
 	for _, it := range r.Items {
-		if it.Status != Pass && it.Status != Recorded {
+		if it.Status != Pass && it.Status != Recorded && it.Status != Later {
 			return false
 		}
 	}

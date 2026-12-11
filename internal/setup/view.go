@@ -20,6 +20,8 @@ type StepView struct {
 	// that is not blocked.
 	CanNext bool   `json:"can_next"`
 	Block   string `json:"block,omitempty"` // why 「继续」 is disabled
+	// Optional: the screen's 「下一步」 does not wait for it.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // StageView is one stage with its steps. More: a choice is still open and
@@ -43,6 +45,8 @@ type View struct {
 	Waiting    bool        `json:"waiting"`          // a check waits for someone: refresh now and then
 	Notify     NotifyState `json:"notify"`
 	Configured *Configured `json:"configured,omitempty"`
+	// Banner: problems with this Mac shown above the wizard.
+	Banner []Banner `json:"banner,omitempty"`
 }
 
 // View builds the page state. Nothing stores the current step: Resume is
@@ -67,7 +71,7 @@ func (s *Service) View(ctx context.Context) (View, error) {
 		return v, nil
 	}
 	v.Mode = "wizard"
-	order := stageOrder
+	order := wizardOrder
 	if f.ExecutorOnly {
 		order = []string{StageAI}
 	}
@@ -85,7 +89,7 @@ func (s *Service) View(ctx context.Context) (View, error) {
 		}
 		for i := range steps {
 			step := &steps[i]
-			passed := step.Done || step.Skipped != ""
+			passed := step.Done || step.Skipped != "" || step.Optional
 			if !passed && step.Key != stepDone {
 				sv.Done = false
 			}
@@ -115,12 +119,32 @@ func (s *Service) View(ctx context.Context) (View, error) {
 		last := v.Stages[len(v.Stages)-1]
 		v.Resume = last.Steps[len(last.Steps)-1].Key
 	}
+	if !f.ExecutorOnly && f.Reconfigure == 0 {
+		v.Banner, _ = s.banners(ctx)
+		for _, b := range v.Banner {
+			if b.Code == "moving" {
+				v.Busy = true
+			}
+		}
+	}
 	return v, nil
 }
 
 // stageSteps returns a stage's steps for the flow.
 func (s *Service) stageSteps(ctx context.Context, stage string, f Flow) ([]StepView, bool, error) {
 	switch stage {
+	case StageEnv:
+		return []StepView{s.viewEnv(ctx, f)}, false, nil
+	case StageTry:
+		t := s.viewTest(ctx, f)
+		t.Stage = StageTry
+		d := s.base(stepDone, StageTry)
+		sum := s.doneSummary(ctx, f)
+		d.Data = sum
+		if ft, ok := sum["first"].(*FirstTask); ok && ft.State != "done" && ft.State != "not_done" && ft.State != "needs_owner" {
+			d.Running = true // the page follows the first task
+		}
+		return []StepView{t, d}, false, nil
 	case StageWelcome:
 		return []StepView{s.viewWelcome(), s.viewMove(ctx), s.viewBG(ctx)}, false, nil
 	case StageChat:
@@ -128,12 +152,11 @@ func (s *Service) stageSteps(ctx context.Context, stage string, f Flow) ([]StepV
 			steps, err := s.viewReconfigure(ctx, f)
 			return steps, false, err
 		}
-		out := []StepView{s.viewIM(ctx, f)}
 		if f.Channel == "" {
-			return out, true, nil
+			return nil, true, nil
 		}
-		steps, err := s.viewChannel(ctx, f.Channel)
-		return append(out, steps...), false, err
+		steps, err := s.chatScreen(ctx, f)
+		return steps, false, err
 	case StageAI:
 		out := []StepView{s.viewAI(ctx, f)}
 		if f.Executor == "" {

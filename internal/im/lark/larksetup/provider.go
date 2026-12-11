@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentrelay/internal/card"
+	"agentrelay/internal/im"
 	"agentrelay/internal/im/lark"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
@@ -54,6 +55,14 @@ type Config struct {
 	AccountsURL  string
 	BootstrapURL string
 	ConfirmPage  string
+	// DefaultMode is the mode before the owner chose one: ModeScan (the
+	// setup page's default), ModeOwn when the earlier bridge's App ID was
+	// found; empty is ModeExisting (创建或选择应用).
+	DefaultMode string
+	// OldBridgeApp is the earlier Lark bridge's App ID (setup.OldBridgeApp),
+	// or "": 「用已有的应用」 fills it in and warns that the two would share
+	// the app's messages.
+	OldBridgeApp string
 	// MenuEnabled reports the setup page's 「Lark 机器人菜单」 option
 	// (setup.Settings.LarkMenu); nil is off.
 	MenuEnabled func() bool
@@ -89,6 +98,12 @@ type Provider struct {
 	tried    *attempt
 	trials   map[int64]*trial
 	menuSeen time.Time
+	// The first message (firstcontact.go).
+	armedAt   time.Time
+	botNames  map[string]string
+	contacts  []*contact
+	refused   map[string]bool
+	recontact map[int64]im.Binding // drafts whose first message was lost
 }
 
 var _ setup.ChannelProvider = (*Provider)(nil)
@@ -102,6 +117,9 @@ func New(cfg Config) (*Provider, error) {
 	st, err := loadState(cfg.StateFile)
 	if err != nil {
 		return nil, err
+	}
+	if st.Mode == "" && st.AppID == "" && cfg.DefaultMode != "" {
+		st.Mode = cfg.DefaultMode
 	}
 	p := &Provider{cfg: cfg, ch: cfg.Channel, secrets: cfg.Secrets, cards: cfg.Cards, accounts: cfg.AccountsURL,
 		loc: cfg.Location, now: cfg.Now, st: st, trials: map[int64]*trial{}}
@@ -127,7 +145,7 @@ func New(cfg Config) (*Provider, error) {
 			p.ch.Hold(st.AppID, sec)
 		}
 	}
-	p.unhook = []func(){p.ch.AddHook(p.onCode), p.ch.AddHook(p.onVerify), p.ch.AddHook(p.onMenu)}
+	p.unhook = []func(){p.ch.AddHook(p.onFirst), p.ch.AddHook(p.onCode), p.ch.AddHook(p.onVerify), p.ch.AddHook(p.onMenu)}
 	return p, nil
 }
 
@@ -183,8 +201,11 @@ func (p *Provider) menuOn() bool {
 
 // firstStepKey is the first step of the current mode.
 func (p *Provider) firstStepKey() string {
-	if p.st.mode() == ModeExisting {
+	switch p.st.mode() {
+	case ModeExisting:
 		return key(stepCred)
+	case ModeOwn:
+		return key(stepOwn)
 	}
 	return key(stepScan)
 }

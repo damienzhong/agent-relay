@@ -226,6 +226,11 @@ type VerifyCard struct {
 	VerifyID string    // the Lark button's verify_id
 	State    string    // VerifyReceived, VerifyUpdated or VerifyDone
 	At       time.Time // when the owner's message arrived
+	// Contact draws the first message's card instead (Lark, the setup
+	// page's 「发消息试试」): received asks 「是你本人吗？」 with the button
+	// 「是我，开始干活」, updated says the phone confirmed and the Mac has
+	// to confirm too, done shows 「✓ 是我」.
+	Contact bool
 }
 
 // Verify shows the verification card in state v.State (sent the first
@@ -245,7 +250,7 @@ func (n *Notifier) Verify(ctx context.Context, v VerifyCard) (Delivery, error) {
 		}
 		e := s.env
 		if e.Verify == nil {
-			e.Verify = &verifyView{VerifyID: n.screen(v.VerifyID), AtMs: ms(v.At)}
+			e.Verify = &verifyView{VerifyID: n.screen(v.VerifyID), AtMs: ms(v.At), Contact: v.Contact}
 		}
 		e.Verify.State = v.State
 		if v.State == VerifyDone && e.Verify.DoneAtMs == 0 {

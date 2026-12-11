@@ -48,10 +48,24 @@ func (s *Store) ConsoleRounds(ctx context.Context, active bool, since time.Time,
 		args = append(args, before)
 	}
 	args = append(args, limit)
+	return s.consoleRounds(ctx, where+` ORDER BY r.id DESC LIMIT ?`, args...)
+}
+
+// FirstRound is the first round of bindingID's tasks created at or after
+// since (the setup page's first task), nil when there is none yet.
+func (s *Store) FirstRound(ctx context.Context, bindingID int64, since time.Time) (*ConsoleRound, error) {
+	out, err := s.consoleRounds(ctx, `t.binding_id = ? AND r.created_at >= ? ORDER BY r.id LIMIT 1`, bindingID, since.UnixMilli())
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	return &out[0], nil
+}
+
+func (s *Store) consoleRounds(ctx context.Context, where string, args ...any) ([]ConsoleRound, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.task_id, t.number, r.id, `+roundTitle+`, w.name, t.executor, r.state,
 		COALESCE(r.reason, ''), r.created_at, COALESCE(r.started_at, 0), COALESCE(r.ended_at, 0), r.active_ms, r.credits
 		FROM round r JOIN task t ON t.id = r.task_id JOIN workspace w ON w.id = t.workspace_id
-		WHERE `+where+` ORDER BY r.id DESC LIMIT ?`, args...)
+		WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}

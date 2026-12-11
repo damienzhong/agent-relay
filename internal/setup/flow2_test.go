@@ -111,8 +111,7 @@ func TestBindingCandidateConfirmAndReject(t *testing.T) {
 func TestPhoneStepsWatchWithoutAButton(t *testing.T) {
 	f := newFixture(t)
 	f.login(Kiro, true)
-	f.do(ActionRequest{Action: "ack", Step: stepWelcome})
-	f.do(ActionRequest{Action: "choose", Step: stepIM, Value: "lark"})
+	f.confirmEnv("lark", Kiro, f.plainFolder("work"))
 	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -244,10 +243,7 @@ func TestNewWorkspaceKindNeedsNoNewRealRun(t *testing.T) {
 func TestRefusedEffortIsCleared(t *testing.T) {
 	f := newFixture(t)
 	f.ver.offers = []string{"low", "medium"}
-	f.walkToWorkspace()
-	f.addFolder(f.plainFolder("notes"))
-	f.do(ActionRequest{Action: "ack", Step: stepRules})
-	f.do(ActionRequest{Action: "check", Step: stepRunCheck})
+	f.walkToWorkspace() // the second screen ran the real-run check by itself
 	s := f.step(stepRunCheck)
 	if !s.Done || !strings.Contains(s.Result.Note, "low、medium") {
 		t.Fatalf("run check: done=%v %+v", s.Done, s.Result)
@@ -269,7 +265,7 @@ func TestFailedRealRunKeepsStepOpen(t *testing.T) {
 	v := f.settled()
 	s := findStep(v, stepRunCheck)
 	fl := s.Result.Failure()
-	if s.Done || fl == nil || fl.Code != "sandbox_inactive" || fl.Fix == nil || v.Resume != stepRunCheck {
+	if s.Done || fl == nil || fl.Code != "sandbox_inactive" || fl.Fix == nil || v.Resume != stepTest {
 		t.Fatalf("run check: %+v resume %s", s.Result, v.Resume)
 	}
 	if n := f.count(`SELECT COUNT(*) FROM executor_profile WHERE git_run_check='failed'`); n != 1 {
@@ -381,8 +377,17 @@ func TestRunCheckOfAnotherExecutorStartsOver(t *testing.T) {
 		t.Fatalf("Kiro's run check: %+v", s.Result)
 	}
 	passed := *f.step(stepRunCheck).Result
-	f.do(ActionRequest{Action: "choose", Step: stepAI, Value: Codex})
-	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+	// Codex's check (it starts by itself once Codex is logged in) is held.
+	hold := make(chan struct{})
+	f.ver.mu.Lock()
+	f.ver.hold = hold
+	f.ver.mu.Unlock()
+	defer close(hold)
+	if err := f.svc.Do(context.Background(), ActionRequest{Action: "choose", Step: stepAI, Value: Codex}); err != nil {
+		t.Fatal(err)
+	}
+	f.view()
+	if s := findStep(f.view(), stepRunCheck); s.Done || s.Result != nil {
 		t.Fatalf("Codex has not run, the step shows done=%v %+v", s.Done, s.Result)
 	}
 	// A pass recorded before this fix (or for kinds since added) is not
@@ -390,7 +395,7 @@ func TestRunCheckOfAnotherExecutorStartsOver(t *testing.T) {
 	if err := f.svc.record(stepRunCheck, passed); err != nil {
 		t.Fatal(err)
 	}
-	if s := f.step(stepRunCheck); s.Done || s.Result != nil {
+	if s := findStep(f.view(), stepRunCheck); s.Done || s.Result != nil {
 		t.Fatalf("a stale pass is shown: done=%v %+v", s.Done, s.Result)
 	}
 }

@@ -71,7 +71,28 @@ func (c *Channel) appForChat(ctx context.Context, chatID string) (string, error)
 	case !errors.Is(err, errNoApp):
 		return "", err
 	}
+	c.mu.Lock()
+	app, ok := c.pending[chatID]
+	c.mu.Unlock()
+	if ok {
+		if _, err := c.secretOf(app, SecretRef(app)); err != nil {
+			return "", err
+		}
+		return app, nil
+	}
 	return c.onlyApp()
+}
+
+// Associate records that chatID is a private chat of app's bot before any
+// binding has it, so replies into it (the setup page's first card) go out
+// as that app.
+func (c *Channel) Associate(chatID, app string) {
+	if chatID == "" || app == "" {
+		return
+	}
+	c.mu.Lock()
+	c.pending[chatID] = app
+	c.mu.Unlock()
 }
 
 // appForMessage finds the app that sent msgID: remembered from the send,

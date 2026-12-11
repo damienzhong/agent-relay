@@ -58,6 +58,9 @@ func validAppID(s string) bool {
 // app's account, the app becomes the one being configured and its long
 // connection starts; the result waits a few seconds for 「连接在线」.
 func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string]string) (setup.Result, error) {
+	if step == stepOwn {
+		return p.submitOwn(ctx, values)
+	}
 	if step != stepCred {
 		return setup.Result{}, setup.ErrUnknownStep
 	}
@@ -186,6 +189,26 @@ func (p *Provider) cancelScanLocked() {
 // existing app, a new QR code, a new scan, and the publish confirmations.
 func (p *Provider) Act(ctx context.Context, step, action string) error {
 	switch {
+	case action == "mode_new" || action == "mode_own":
+		// The page's choice 「新建一个机器人」 / 「用我已经有的 Lark 应用」.
+		mode := ModeScan
+		if action == "mode_own" {
+			mode = ModeOwn
+		}
+		p.mu.Lock()
+		cur := p.st.mode()
+		if cur == mode || (mode == ModeScan && cur == ModeExisting) {
+			p.mu.Unlock()
+			return nil // 手动创建 is part of 「新建一个机器人」
+		}
+		p.cancelScanLocked()
+		old := p.st.AppID
+		p.setApp(mode, "", "", "")
+		p.mu.Unlock()
+		if old != "" {
+			p.ch.Release(old)
+		}
+		return nil
 	case action == "existing" && step == stepScan, action == "existing" && step == stepCodeScan:
 		p.mu.Lock()
 		p.cancelScanLocked()

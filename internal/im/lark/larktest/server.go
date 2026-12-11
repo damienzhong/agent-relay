@@ -103,10 +103,17 @@ type Server struct {
 	// request with this code.
 	EndpointCode int
 
-	reg wsReg
-	ws  map[string]*wsConn // App ID → connected client
-	up  *sync.Cond
-	acc accounts
+	// Bots and Scopes are the app checks (bot/v3/info, application/v6/
+	// scopes): an app missing from Bots has a bot named after it; NoBot
+	// apps answer without one. An app missing from Scopes has the three
+	// AgentRelay needs.
+	Bots   map[string]string          // App ID → bot name
+	NoBot  map[string]bool            // App ID → no bot ability
+	Scopes map[string]map[string]bool // App ID → scope → granted
+	reg    wsReg
+	ws     map[string]*wsConn // App ID → connected client
+	up     *sync.Cond
+	acc    accounts
 }
 
 // New starts a fake platform that accepts app with secret.
@@ -230,6 +237,35 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.Patches = append(s.Patches, Patch{ID: strings.TrimPrefix(p, "/open-apis/im/v1/messages/"), AppID: app, Content: in.Content, Body: body})
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "ok", "data": map[string]any{}})
+	case r.Method == http.MethodGet && p == "/open-apis/bot/v3/info":
+		s.mu.Lock()
+		name, ok := s.Bots[app]
+		nobot := s.NoBot[app]
+		s.mu.Unlock()
+		if !ok {
+			name = "bot " + app
+		}
+		if nobot {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "ok"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "ok", "bot": map[string]any{"activate_status": 2, "app_name": name, "open_id": "ou_bot_" + app}})
+	case r.Method == http.MethodGet && p == "/open-apis/application/v6/scopes":
+		s.mu.Lock()
+		sc, ok := s.Scopes[app]
+		s.mu.Unlock()
+		if !ok {
+			sc = map[string]bool{"im:message.p2p_msg:readonly": true, "im:message:send_as_bot": true, "im:resource": true}
+		}
+		var list []map[string]any
+		for name, granted := range sc {
+			g := 0
+			if granted {
+				g = 1
+			}
+			list = append(list, map[string]any{"scope_name": name, "grant_status": g, "scope_type": "tenant"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "", "data": map[string]any{"scopes": list}})
 	case r.Method == http.MethodGet && strings.Contains(p, "/resources/"):
 		s.resource(w, r)
 	case r.Method == http.MethodPost && (p == "/open-apis/im/v1/images" || p == "/open-apis/im/v1/files"):

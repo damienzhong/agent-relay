@@ -173,6 +173,9 @@ type verifyView struct {
 	State    string `json:"state"`
 	AtMs     int64  `json:"at"`
 	DoneAtMs int64  `json:"done_at,omitempty"`
+	// Contact: the card that answers the owner's first message on the
+	// setup page's third screen (「是你本人吗？」), not the 验通 card.
+	Contact bool `json:"contact,omitempty"`
 }
 
 type noticeView struct {

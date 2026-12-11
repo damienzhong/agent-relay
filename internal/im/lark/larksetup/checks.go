@@ -31,6 +31,8 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 		return p.checkEvent(ctx), nil
 	case stepMenu:
 		return p.checkMenu(), nil
+	case stepOwn:
+		return p.checkOwn(ctx), nil
 	}
 	return setup.Result{}, setup.ErrUnknownStep
 }

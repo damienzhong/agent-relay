@@ -107,6 +107,7 @@ type Service struct {
 	detect  map[string]Detection
 	gui     *guiCache
 	trials  map[int64]*trial // draft line ID → 「试一下」 state
+	env     *envCache        // the first screen's detections
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).

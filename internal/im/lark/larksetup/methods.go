@@ -17,6 +17,9 @@ import (
 func (p *Provider) Candidate(context.Context) (*setup.Candidate, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if c := p.activeContact(); c != nil {
+		return p.contactCandidate(c), nil
+	}
 	return p.candidateLocked(), nil
 }
 
@@ -26,6 +29,9 @@ func (p *Provider) Bound(ctx context.Context, bindingID int64) error {
 	b, _, err := lark.Binding(ctx, p.cfg.DB, bindingID)
 	if err != nil {
 		return err
+	}
+	if p.boundContact(ctx, b) {
+		return nil // no welcome text: the first message is the first task
 	}
 	p.mu.Lock()
 	if p.code != nil {
@@ -41,6 +47,9 @@ func (p *Provider) Bound(ctx context.Context, bindingID int64) error {
 // Reject voids the candidate and its code (「不是我」); a new code is
 // shown.
 func (p *Provider) Reject(context.Context) error {
+	if p.rejectContact() {
+		return nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.code != nil {
@@ -64,6 +73,22 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 			p.ch.Hold(b.AppID, sec)
 		}
 	}
+	p.mu.Lock()
+	if p.contactFor(bindingID) != nil {
+		p.mu.Unlock()
+		return setup.Challenge{}, nil // the first message is the verification
+	}
+	if !p.armedAt.IsZero() {
+		// The page's third screen, after a restart lost the first message:
+		// the owner's next message is it.
+		if p.recontact == nil {
+			p.recontact = map[int64]im.Binding{}
+		}
+		p.recontact[bindingID] = b
+		p.mu.Unlock()
+		return setup.Challenge{}, nil
+	}
+	p.mu.Unlock()
 	t := &trial{bindingID: bindingID, binding: b, token: randomCode(4), verifyID: randomID(), seen: map[string]bool{}}
 	p.mu.Lock()
 	p.trials[bindingID] = t
@@ -77,6 +102,12 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 func (p *Provider) VerifyStatus(_ context.Context, bindingID int64) (setup.Result, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if c := p.contactFor(bindingID); c != nil {
+		return contactResult(c), nil
+	}
+	if _, ok := p.recontact[bindingID]; ok {
+		return chainResult(contactLabels, 0, setup.Waiting, ""), nil
+	}
 	return trialResult(p.trials[bindingID]), nil
 }
 
