@@ -16,6 +16,16 @@ type eval struct {
 	// being graded runs in (Policy.folderAt): its kind and default branch
 	// decide the git rules.
 	fold Folder
+
+	// cmdCwd is the directory of the simple command being graded (git -C
+	// included); "" when it cannot be known or is not in the workspace.
+	// Ask findings record the folder it is in, for the owner's per-folder
+	// permissions.
+	cmdCwd   string
+	asks     []AskHit
+	dels     []Deletion
+	delOther bool // an ask.delete finding that is not a literal branch or worktree deletion
+	inDelete bool // deleteHit is recording
 }
 
 func (p *Policy) newEval(cwd string) *eval {
@@ -29,11 +39,18 @@ func (p *Policy) newEval(cwd string) *eval {
 		}
 	}
 	e.fold = p.folderAt(e.cwd)
+	e.cmdCwd = e.cwd
 	return e
 }
 
 // hit records one finding; the first finding at the highest level wins.
 func (e *eval) hit(l Level, rule, target string) {
+	if l == Ask {
+		e.asks = append(e.asks, AskHit{Rule: rule, Folder: e.p.folderIn(e.cmdCwd)})
+		if rule == RuleDelete && !e.inDelete {
+			e.delOther = true
+		}
+	}
 	if !e.any || l > e.best.Level {
 		e.best = Decision{Level: l, Rule: rule, Target: target}
 		e.any = true
@@ -69,10 +86,26 @@ func (e *eval) result() Decision {
 	if !e.any {
 		return Decision{Level: Allow, Rule: RuleDefault}
 	}
-	if e.best.Level == Ask && e.proxy != nil {
-		return *e.proxy
+	d := e.best
+	if d.Level == Ask && e.proxy != nil {
+		d = *e.proxy
 	}
-	return e.best
+	if d.Level == Ask {
+		d.Asks = append([]AskHit(nil), e.asks...)
+		if !e.delOther {
+			d.Deletions = append([]Deletion(nil), e.dels...)
+		}
+	}
+	return d
+}
+
+// deleteHit records a literal local branch deletion or worktree removal
+// (ask.delete) the owner may allow for branches already merged.
+func (e *eval) deleteHit(target string, dels []Deletion) {
+	e.inDelete = true
+	e.hit(Ask, RuleDelete, target)
+	e.inDelete = false
+	e.dels = append(e.dels, dels...)
 }
 
 // path grades one path access. prog, when set, prefixes the target so audit
