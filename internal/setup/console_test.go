@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/doctor"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -193,5 +194,49 @@ func (f *fixture) addWorkspace(exec, name, dir, kind string) {
 	if _, err := f.db.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, added_at)
 		VALUES (?, 0, ?, ?, ?, 0)`, id, dir, kind, branch); err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// doctorConsole is a backend with the health check.
+type doctorConsole struct {
+	fakeConsole
+	runs int
+}
+
+func (c *doctorConsole) Doctor(context.Context) []doctor.Finding {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.runs++
+	return []doctor.Finding{{Level: doctor.OK, Name: "后台", Text: "正在运行"},
+		{Level: doctor.Fail, Name: "执行器 Kiro", Text: "没有登录", Hint: "重新登录一次", Action: doctor.ActLogin}}
+}
+
+func (c *doctorConsole) Health(context.Context) []doctor.Finding {
+	return []doctor.Finding{{Level: doctor.Warn, Name: "电源", Text: "在用电池，电量 40%"}}
+}
+
+// 「一键体检」 runs the backend's check and the console shows its result;
+// the overview carries the model services and power. A backend without a
+// check refuses it.
+func TestConsoleDoctor(t *testing.T) {
+	f := newFixture(t)
+	p := newPage(t, f)
+	p.open()
+	f.svc.SetConsole(&fakeConsole{})
+	if e := p.action(ActionRequest{Action: "doctor"}); !strings.Contains(e, "后台还没准备好") {
+		t.Fatalf("without a check: %q", e)
+	}
+	dc := &doctorConsole{}
+	f.svc.SetConsole(dc)
+	v, err := f.svc.Console(context.Background())
+	if err != nil || v.Doctor != nil || len(v.Health) != 1 || v.Health[0].Name != "电源" {
+		t.Fatalf("before: %+v %v", v, err)
+	}
+	if e := p.action(ActionRequest{Action: "doctor"}); e != "" {
+		t.Fatal(e)
+	}
+	v, _ = f.svc.Console(context.Background())
+	if dc.runs != 1 || v.Doctor == nil || !v.Doctor.Failed || len(v.Doctor.Findings) != 2 || v.Doctor.Findings[1].Action != doctor.ActLogin || v.Doctor.At == 0 {
+		t.Fatalf("after: %+v", v.Doctor)
 	}
 }

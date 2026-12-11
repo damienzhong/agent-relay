@@ -126,6 +126,12 @@
       cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(e.name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "已登录" + (e.found && e.found.version ? " · " + esc(e.found.version) : "") : paused ? "需要处理" : "没登录"}</span></div>`);
     }
     cells.push(`<div class="${c.intake === "open" ? "" : "wa"}"><b>接活</b><span class="${c.intake === "open" ? "okc" : "wac"}">● ${c.intake === "open" ? "开着" : "暂停中"}</span></div>`);
+    // The model services and the power (checked in the background, a minute old at most).
+    for (const f of (K.data && K.data.health) || []) {
+      const model = f.name.startsWith("模型服务"), cls = f.level === "fail" ? "bad" : f.level === "warn" ? "wa" : "";
+      const text = model ? (f.level === "ok" ? "连得上" : "连不上") : f.text;
+      cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span></div>`);
+    }
     return cells.join("");
   }
   function tasks() {
@@ -212,8 +218,24 @@
     }).join("")}</table>${a.more ? `<div class="row"><button class="b" data-a="kmore">再多看一些</button></div>` : ""}</div>`;
     return h;
   }
+  // doctorHTML is the last 「一键体检」: each check with ✓ or what to do.
+  function doctorHTML() {
+    if (K.doctoring) return `<div class="small muted">正在体检，大约要半分钟…</div>`;
+    const d = K.data && K.data.doctor;
+    if (!d) return "";
+    const mark = { ok: ["okc", "✓"], warn: ["wac", "!"], fail: ["badc", "✗"] };
+    const rows = d.findings.map((f) => {
+      const [cls, m] = mark[f.level] || mark.warn;
+      const fix = f.level === "ok" ? "" : `${f.hint || f.fix ? `<div class="small muted">${esc(f.hint || f.fix)}</div>` : ""}${f.action ? `<button class="b" data-a="ktab:conn">去处理</button>` : ""}`;
+      return `<div class="k-sw-row k-dr"><span class="k-mk ${cls}">${m}</span><div class="grow"><b>${esc(f.name)}</b><span>${esc(f.text)}</span>${fix}</div></div>`;
+    }).join("");
+    const warned = d.findings.some((f) => f.level === "warn");
+    const head = d.failed ? "有几项要处理，按每一项下面的提示做。" : warned ? "没有要处理的，标 ! 的是提醒。" : "都正常。";
+    return `<div class="small muted">${when(d.at)} 体检：${head}</div>${rows}`;
+  }
   function help() {
-    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p><div class="card">
+    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>
+      <div class="card"><div class="k-sw-row"><div class="grow"><b>一键体检</b><span>检查后台、聊天工具、AI 助手的登录和模型服务、文件夹、登录项、电源。只读，不改任何设置。</span></div><button class="b pri" data-a="kdoctor" ${K.doctoring ? "disabled" : ""}>${K.data && K.data.doctor ? "再查一次" : "开始体检"}</button></div>${doctorHTML()}</div><div class="card">
       <div class="k-sw-row"><div class="grow"><b>复制诊断信息</b><span>已经去掉密钥和消息内容，可以发给技术支持。</span></div><button class="b" data-a="diag">复制</button></div>
       <div class="k-sw-row"><div class="grow"><b>重新检测这台 Mac</b><span>装了新的 AI 助手之后用。</span></div><button class="b" data-a="req" data-req="${req({ action: "line", args: { op: "detect" } })}">重新检测</button></div></div>`;
   }
@@ -239,6 +261,7 @@
       case "kmore": loadAudit(true).then(render); return true;
       case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
       case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":
         if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }

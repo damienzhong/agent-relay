@@ -116,7 +116,7 @@ func (s *Service) Do(ctx context.Context, a ActionRequest) error {
 		return s.workspaceAction(ctx, a.Args)
 	case "line":
 		return s.lineAction(ctx, a.Args)
-	case "approve", "stop_task", "perm", "console_setting", "test_notify":
+	case "approve", "stop_task", "perm", "console_setting", "test_notify", "doctor":
 		return s.consoleAction(ctx, a)
 	}
 	return ErrWorkspace{"不认识的操作"}

@@ -12,6 +12,7 @@ import (
 
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/card"
+	"agentrelay/internal/doctor"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/im"
@@ -312,16 +313,20 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	if err != nil {
 		return nil, err
 	}
-	sys.Setup.SetConsole(console{Scheduler: sched, ops: sys.Ops})
+	sys.Setup.SetConsole(console{Scheduler: sched, ops: sys.Ops, checkup: &checkup{sys: sys, home: home}})
 	return sys, nil
 }
 
 // console is setup.ConsoleBackend: the scheduler's decisions and stops,
-// ops's notification chat.
+// ops's notification chat; and setup.ConsoleDoctor, the health check.
 type console struct {
 	*scheduler.Scheduler
-	ops *ops.Ops
+	ops     *ops.Ops
+	checkup *checkup
 }
+
+func (c console) Doctor(ctx context.Context) []doctor.Finding { return c.checkup.Doctor(ctx) }
+func (c console) Health(ctx context.Context) []doctor.Finding { return c.checkup.Health(ctx) }
 
 func (c console) Notice(ctx context.Context, kind, text string) bool {
 	return c.ops.Notice(ctx, kind, text)

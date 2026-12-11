@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/doctor"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -27,6 +28,21 @@ type ConsoleBackend interface {
 	Notice(ctx context.Context, kind, text string) bool
 }
 
+// ConsoleDoctor is the health check of the running background, when the
+// console backend has one: 「一键体检」 and the overview's model services and
+// power.
+type ConsoleDoctor interface {
+	Doctor(ctx context.Context) []doctor.Finding
+	Health(ctx context.Context) []doctor.Finding
+}
+
+// DoctorView is the last 「一键体检」: when it ran and what it found.
+type DoctorView struct {
+	At       int64            `json:"at"` // ms
+	Findings []doctor.Finding `json:"findings"`
+	Failed   bool             `json:"failed"`
+}
+
 // ConsoleView is the data of the console's 概览, 任务 and 权限 that the
 // configured view does not carry; GET /api/console.
 type ConsoleView struct {
@@ -37,6 +53,10 @@ type ConsoleView struct {
 	Folders []FolderPerms `json:"folders"`
 	Global  GlobalPerms   `json:"global"`
 	Perms   []PermInfo    `json:"perms"`
+	// Health is the overview's model services and power (nil while the
+	// first check runs); Doctor the last 「一键体检」.
+	Health []doctor.Finding `json:"health"`
+	Doctor *DoctorView      `json:"doctor,omitempty"`
 }
 
 // ConsoleCounts are the overview's numbers.
@@ -171,6 +191,13 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 			}
 		}
 	}
+	s.mu.Lock()
+	b, dv := s.cfg.Console, s.doctor
+	s.mu.Unlock()
+	if d, ok := b.(ConsoleDoctor); ok {
+		v.Health = d.Health(ctx)
+	}
+	v.Doctor = dv
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits}
 	v.Perms = permInfos
@@ -338,6 +365,19 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		return s.setPerm(ctx, n, a.Args["key"], a.Args["allowed"] == "1")
 	case "console_setting":
 		return s.consoleSetting(ctx, a.Args["key"], a.Args["value"])
+	case "doctor":
+		s.mu.Lock()
+		b := s.cfg.Console
+		s.mu.Unlock()
+		d, ok := b.(ConsoleDoctor)
+		if !ok {
+			return ErrWorkspace{"后台还没准备好，过一会儿再试"}
+		}
+		fs := d.Doctor(ctx)
+		s.mu.Lock()
+		s.doctor = &DoctorView{At: s.nowMs(), Findings: fs, Failed: doctor.Failed(fs)}
+		s.mu.Unlock()
+		return nil
 	case "test_notify":
 		if s.cfg.Console == nil || !s.cfg.Console.Notice(ctx, "test", "这是从电脑上的 AgentRelay 控制台发的测试消息。收到了就说明通知能发到这里。") {
 			return ErrWorkspace{"还没有可以发通知的私聊"}
