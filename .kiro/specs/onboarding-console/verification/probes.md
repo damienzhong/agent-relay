@@ -75,3 +75,11 @@
 4. 另有 `~/.kiro/sessions/cli/*.json`（kiro-cli 会话）：`cwd`、`updated_at`。可以作为第四个来源。
 
 `globalStorage/state.vscdb` 里没有 `history.recentlyOpenedPathsList`（VS Code 的最近列表），不用它。
+
+## P55（部分）模型服务的主机名
+
+2026-12-12，本机 kiro-cli 3.10.2。隔离实例（`/tmp/ar-l`）跑真实任务时，kiro-cli 自己的日志（`KIRO_HOME/logs/*/kiro.log`）每次请求都记一行 `q.create_response.request {"endpoint":"https://runtime.us-east-1.kiro.dev", ...}`。程序里还写着 `runtime.eu-central-1.kiro.dev` 和 `q.<region>.amazonaws.com` 等，没见到实际用。所以体检只对 `runtime.us-east-1.kiro.dev:443` 做 TCP + TLS 握手（不发 HTTP、不带凭据），本机能连上。账号在别的区域时可能要按登录信息换主机，暂未处理。
+
+Codex：本机没装 codex，没测，体检暂不查 Codex 的模型服务。
+
+AgentRelay 给 kiro-cli 的环境不带 `HTTPS_PROXY`（`internal/executor/env.go` 只设 PATH、HOME 等），所以直连握手和 kiro-cli 实际的走法一致。
