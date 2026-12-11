@@ -194,7 +194,8 @@
     if (!K.data) return "";
     const sw = (key, on, title, desc) => `<div class="k-sw-row"><div class="grow"><b>${title}</b><span>${desc}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="${key}" ${on ? "checked" : ""}></div>`;
     return `<h3>更多设置</h3><div class="card">${sw("auto_model", g.auto_model, "自动选模型（Kiro）", "每一轮开始前先让一个便宜的模型看一眼难度：简单的用 Haiku，一般的用 Sonnet，难的用 Opus。判断本身约 10 秒、用一点 credits。消息开头写 /opus、/sonnet、/haiku 可以直接指定。")}
-      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}</div>`;
+      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
+      <div class="k-sw-row"><div class="grow"><b>同时最多做几件事</b><span>超过的排队，前面有一件做完就开始。同一件事的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
   }
   function notify(v) {
     const c = v.configured;

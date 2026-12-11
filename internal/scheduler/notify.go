@@ -52,6 +52,7 @@ const (
 	NoteResumeLost  = "resume_lost"  // 原会话无法恢复，已重新开始
 	NotePushUnknown = "push_unknown" // 推送结果不明，回到电脑看一下
 	NoteRequeued    = "requeued"     // the background process restarted; the round runs again once
+	NoteWaitingSlot = "waiting_slot" // as many tasks as allowed are running; it starts when one ends
 	NoteReplyAgain  = "reply_again"  // 可以长按回复接着做 / 再发一次
 	// NoteSessionSummary is set by Sessions (task 18) on the first round of
 	// an imported session that could not be continued: 原会话没法直接续上，

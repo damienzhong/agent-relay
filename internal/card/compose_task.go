@@ -111,7 +111,7 @@ func (p pen) queued(v *taskView) im.Card {
 	lines := []string{p.context(v)}
 	// A round the restart (or a graceful stop) requeued was running, so it is
 	// first in its task's queue: it waits behind no round.
-	if !slices.Contains(v.Notes, scheduler.NoteRequeued) {
+	if !slices.Contains(v.Notes, scheduler.NoteRequeued) && !slices.Contains(v.Notes, scheduler.NoteWaitingSlot) {
 		lines = append(lines, fmt.Sprintf("排在 #%d 正在做的那一轮之后，那一轮做完就开始。", v.Number))
 	}
 	body := p.d.lines(lines...)

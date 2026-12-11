@@ -266,3 +266,34 @@ func TestConsoleQuota(t *testing.T) {
 		t.Fatalf("read: %+v", v.Quota)
 	}
 }
+
+// 「更多设置」: the handoff (on by default), the automatic model choice
+// (off by default), how many at once (3 by default, or no limit) and the
+// daily status's hour are saved and shown.
+func TestConsoleMoreSettings(t *testing.T) {
+	f := newFixture(t)
+	p := newPage(t, f)
+	p.open()
+	f.svc.SetConsole(&fakeConsole{})
+	v, _ := f.svc.Console(context.Background())
+	if g := v.Global; !g.Handoff || g.AutoModel || g.MaxRuns != 3 || g.DailyHour != 9 {
+		t.Fatalf("defaults %+v", g)
+	}
+	for k, val := range map[string]string{"handoff": "0", "auto_model": "1", "max_runs": "-1", "daily_hour": "20"} {
+		if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": k, "value": val}}); e != "" {
+			t.Fatalf("%s: %s", k, e)
+		}
+	}
+	st := f.svc.Settings()
+	if !st.NoHandoff || !st.AutoModel || st.Parallel() != 0 || st.Daily() != 20 {
+		t.Fatalf("saved %+v", st)
+	}
+	if v, _ := f.svc.Console(context.Background()); v.Global.MaxRuns != -1 {
+		t.Fatalf("shown %+v", v.Global)
+	}
+	for k, val := range map[string]string{"max_runs": "7", "daily_hour": "3"} {
+		if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": k, "value": val}}); e == "" {
+			t.Fatalf("%s=%s accepted", k, val)
+		}
+	}
+}

@@ -147,6 +147,7 @@ type Scheduler struct {
 	closed      bool
 	stopping    bool                // StopIntake: nothing starts, what arrives stays pending
 	runs        map[int64]*runState // runs being executed, by run ID
+	waitSlot    []int64             // runs waiting for a slot (Options.MaxRuns), first come first
 	rounds      map[int64]*roundMem // what cards show, by round ID
 	waiters     map[int64]chan struct{}
 	tasks       map[int64]*sync.Mutex // finishing a run versus stop and timeout

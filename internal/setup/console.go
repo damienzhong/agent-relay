@@ -131,6 +131,8 @@ type GlobalPerms struct {
 	DailyHours []int `json:"daily_hours"`
 	Handoff    bool  `json:"handoff"`
 	AutoModel  bool  `json:"auto_model"`
+	MaxRuns    int   `json:"max_runs"` // -1: no limit
+	MaxRunsOf  []int `json:"max_runs_choices"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -228,9 +230,16 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: st.AutoModel}
+		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices}
 	v.Perms = permInfos
 	return v, nil
+}
+
+func maxRunsShown(st Settings) int {
+	if st.MaxRuns < 0 {
+		return -1
+	}
+	return st.Parallel()
 }
 
 // kiroLine reports whether an effective line runs Kiro.
@@ -529,6 +538,18 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]
+	case "max_runs":
+		n, err := strconv.Atoi(value)
+		if err != nil || !slices.Contains(MaxRunsChoices, n) {
+			return ErrWorkspace{"没有这个选项"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.MaxRuns = n }); err != nil {
+			return err
+		}
+		target, shown = "同时最多做几件事", strconv.Itoa(n)+" 件"
+		if n < 0 {
+			shown = "不限"
+		}
 	case "daily_hour":
 		h, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(DailyHours, h) {

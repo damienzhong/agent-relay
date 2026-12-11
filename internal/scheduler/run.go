@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,16 +56,38 @@ func (r *runState) isClaimed() bool {
 	return r.claimed
 }
 
-// startRun executes pending run id in the background, once.
+// startRun executes pending run id in the background, once. With a limit
+// on how many run at once (Options.MaxRuns), a new round's run beyond it
+// waits for a slot, its card 排队中; a Kiro continuation after an approval
+// never waits (its round is already under way).
 func (s *Scheduler) startRun(id int64) {
 	if id == 0 {
 		return
+	}
+	limit := s.options().MaxRuns
+	cont := false
+	if limit > 0 {
+		if info, err := s.store.Run(context.Background(), id); err == nil {
+			cont = info.Kind == task.RunKindApprovalContinue
+		}
 	}
 	s.mu.Lock()
 	if s.closed || s.stopping || s.runs[id] != nil {
 		s.mu.Unlock()
 		return
 	}
+	if limit > 0 && !cont && len(s.runs) >= limit {
+		waiting := slices.Contains(s.waitSlot, id)
+		if !waiting {
+			s.waitSlot = append(s.waitSlot, id)
+		}
+		s.mu.Unlock()
+		if !waiting {
+			s.slotCard(id)
+		}
+		return
+	}
+	s.waitSlot = slices.DeleteFunc(s.waitSlot, func(x int64) bool { return x == id })
 	ctx, cancel := context.WithCancel(s.ctx)
 	rs := &runState{id: id, cancel: cancel}
 	s.runs[id] = rs
@@ -76,10 +99,25 @@ func (s *Scheduler) startRun(id int64) {
 			cancel()
 			s.mu.Lock()
 			delete(s.runs, id)
+			var next int64
+			if len(s.waitSlot) > 0 {
+				next = s.waitSlot[0]
+			}
 			s.mu.Unlock()
+			s.startRun(next) // the first run waiting for a slot
 		}()
 		s.execute(ctx, rs)
 	}()
+}
+
+// slotCard shows the round of a run waiting for a slot as 排队中.
+func (s *Scheduler) slotCard(id int64) {
+	ctx := context.Background()
+	info, err := s.store.Run(ctx, id)
+	if err != nil || info.State != "pending" {
+		return
+	}
+	s.queuedCard(ctx, info.RoundID, "", NoteWaitingSlot)
 }
 
 // taskRuns lists the runs of task id this instance is executing.

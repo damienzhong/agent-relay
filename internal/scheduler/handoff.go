@@ -22,6 +22,9 @@ type Options struct {
 	// AutoModel turns on the automatic model choice (R11.1), off by
 	// default.
 	AutoModel bool
+	// MaxRuns is how many runs may execute at once, over all tasks; 0 is
+	// no limit.
+	MaxRuns int
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):

@@ -97,6 +97,7 @@ var noteTexts = map[string]string{
 	scheduler.NoteResumeLost:  "原会话无法恢复，已重新开始。",
 	scheduler.NotePushUnknown: "推送结果不明，回到电脑看一下。",
 	scheduler.NoteRequeued:    "后台停止了，重启后接着做。",
+	scheduler.NoteWaitingSlot: "同时在做的事已经到了上限，前面有一件做完就开始。",
 	scheduler.NoteReplyAgain:  "",
 }
 
