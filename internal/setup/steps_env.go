@@ -315,6 +315,8 @@ func (s *Service) viewEnv(ctx context.Context, f Flow) StepView {
 			ev.Scanning = true
 		}
 	}
+	// The page refreshes every second until the detections are in.
+	v.Running = ev.Scanning || s.isRunning(stepPick)
 	bs, sysKnown := s.banners(ctx)
 	ev.SystemOK = sysKnown && len(bs) == 0
 	v.Data = ev
@@ -380,6 +382,8 @@ func (s *Service) envFolder(ctx context.Context, exec string, recent []Recent) *
 	} else if g.Info.Kind() == KindGit {
 		if lk, ok := s.lookAt(g.Path, exec); ok {
 			g.Dirty = lk.dirty
+		} else {
+			g.Pending = true // counting its uncommitted changes
 		}
 	}
 	return g

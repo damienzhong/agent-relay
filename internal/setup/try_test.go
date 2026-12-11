@@ -16,7 +16,9 @@ type contactChan struct {
 
 var _ FirstContact = (*contactChan)(nil)
 
-func (c *contactChan) Steps(ctx context.Context) ([]ChannelStep, error) { return c.fakeChannel.Steps(ctx) }
+func (c *contactChan) Steps(ctx context.Context) ([]ChannelStep, error) {
+	return c.fakeChannel.Steps(ctx)
+}
 
 func (c *contactChan) OpenChat(context.Context) (string, string, bool) {
 	return "https://applink.example.invalid/client/bot/open?appId=app_synthetic", "AgentRelay", true

@@ -2,7 +2,7 @@
 // The setup page: trades the one-time ticket in the URL fragment for a
 // session, clears the fragment, and renders whatever /api/state returns.
 (function () {
-  const W = window.ARW, K = window.ARK;
+  const W = window.ARW, K = window.ARK, Z = window.ARZ;
   const { esc, rich } = W;
   const $ = (s) => document.querySelector(s);
   const st = { csrf: "", view: null, cur: "", error: "", timer: 0, demo: 0, hl: 0, local: {} };
@@ -37,6 +37,7 @@
     apply(await r.json(), false);
   }
   const act = (body) => send("/api/action", body);
+  Z.init({ st, act, send, render: () => render() });
 
   function apply(v, jump) {
     const entering = v.mode === "configured" && (!st.view || st.view.mode !== "configured");
@@ -47,7 +48,7 @@
     render();
     clearTimeout(st.timer);
     if (v.busy) st.timer = setTimeout(() => refresh(false), 1000);
-    else if (v.waiting) st.timer = setTimeout(() => refresh(false), 5000);
+    else if (v.waiting) st.timer = setTimeout(() => refresh(false), Z.fast(v) ? 2000 : 5000);
     else if (v.mode === "configured" && ["home", "tasks"].includes(K.K.tab)) st.timer = setTimeout(() => refresh(false), 5000);
     if (v.mode === "configured" && (entering || ["home", "tasks"].includes(K.K.tab))) K.load(render);
   }
@@ -63,7 +64,10 @@
     const v = st.view;
     if (!v) return;
     clearInterval(st.demo);
-    if (v.mode === "configured") { $("#app").innerHTML = K.page(v, st.error); return; }
+    const app = $("#app");
+    app.className = Z.isNew(v) ? "" : "page";
+    if (v.mode === "configured") { app.innerHTML = K.page(v, st.error); return; }
+    if (Z.isNew(v)) { app.innerHTML = Z.page(v); return; }
     const s = find(st.cur) || all()[0];
     st.cur = s.key;
     const stage = v.stages.find((g) => g.id === s.stage);
@@ -212,6 +216,7 @@
       return;
     }
     switch (k) {
+      case "z": return Z.click(v, el);
       case "next": return next();
       case "prev": return prev();
       case "go": if (find(v)) { st.cur = v; render(); } return;
