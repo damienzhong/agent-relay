@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/card"
 	"agentrelay/internal/im/devchat"
 )
 
@@ -169,11 +170,25 @@ func (b *backend) waitCard(n int64, kind, status string) devchat.Message {
 
 // taskCard waits for the newest task card of #n to show status. An ended
 // round shows in its result message (design「卡片」结果消息), the task card
-// only points to it: that message is returned then.
+// turns grey and only points to it: that message is returned then.
 func (b *backend) taskCard(n int64, status string) devchat.Message {
 	b.t.Helper()
-	m := b.waitCard(n, "task", status)
-	if m.Card.Body != "结果在下面一条消息。" {
+	var m devchat.Message
+	pointer := false
+	b.eventually("#"+itoa(n)+" task card "+status, func() bool {
+		id := b.one(`SELECT c.platform_id FROM card c JOIN task t ON t.id = c.task_id WHERE t.number = ? AND c.kind = 'task'
+			AND c.platform_id IS NOT NULL ORDER BY c.id DESC LIMIT 1`, n)
+		if id == "" {
+			return false
+		}
+		m = b.message(id)
+		if m.Card == nil {
+			return false
+		}
+		pointer = m.Card.Status == "decided" && strings.HasSuffix(m.Card.Body, card.PointerBody)
+		return pointer || m.Card.Status == status
+	})
+	if !pointer {
 		return m
 	}
 	return b.waitCard(n, "reminder", status)

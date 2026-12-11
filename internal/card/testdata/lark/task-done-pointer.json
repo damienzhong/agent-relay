@@ -3,29 +3,21 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "已完成｜把这周的会议记录整理成一页周报"
+      "content": "过程｜把这周的会议记录整理成一页周报"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "已完成｜把这周的会议记录整理成一页周报"
+      "content": "过程｜把这周的会议记录整理成一页周报"
     },
-    "template": "green"
+    "template": "grey"
   },
   "body": {
     "elements": [
       {
         "tag": "markdown",
-        "content": "结果在下面一条消息。"
-      },
-      {
-        "tag": "hr"
-      },
-      {
-        "tag": "markdown",
-        "content": "- · 默认 · 2分40秒 · 0.42 credits",
-        "text_size": "notation"
+        "content": "结果在下面 ↓"
       }
     ]
   }

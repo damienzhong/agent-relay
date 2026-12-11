@@ -40,7 +40,7 @@ func TestResultMessageAndPagesFollowIt(t *testing.T) {
 	for _, c := range calls {
 		switch {
 		case c.op == "update_card" && c.ref.ID == "om_1":
-			brief = c.card.Body == "结果在下面一条消息。" && len(c.card.Buttons) == 0 && isResultTitle(c.card.Title)
+			brief = isPointer(c.card)
 		case c.op == "send_card" && isResultTitle(c.card.Title):
 			res = c
 		case strings.Contains(c.card.Title, "续"):
@@ -344,7 +344,7 @@ func TestResultGivenUpWritesBackInPlace(t *testing.T) {
 			last = c
 		}
 	}
-	if !strings.Contains(decode(last.card.Body), "最后的回复正文") || strings.Contains(last.card.Body, "结果在下面一条消息") {
+	if !strings.Contains(decode(last.card.Body), "最后的回复正文") || strings.Contains(last.card.Body, "结果在下面") {
 		t.Fatalf("task card after the result gave up: %+v", last.card)
 	}
 }
@@ -404,6 +404,13 @@ func TestRequeuedCardDoesNotWaitBehindItself(t *testing.T) {
 
 // isResultTitle tells a result message (「已完成｜<提示>」) from its
 // continuation pages (「已完成｜续 k/N」).
+// isPointer is the collapsed task card of a round whose result message is
+// below: grey 过程, the pointer, no buttons and no footer.
+func isPointer(c im.Card) bool {
+	return strings.HasPrefix(c.Title, "过程") && c.Status == "decided" && strings.HasSuffix(c.Body, "结果在下面 ↓") &&
+		len(c.Buttons) == 0 && c.Footer == ""
+}
+
 func isResultTitle(title string) bool {
 	return strings.HasPrefix(title, "已完成") && !strings.Contains(title, "｜续 ")
 }
