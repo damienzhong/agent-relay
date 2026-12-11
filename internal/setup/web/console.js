@@ -190,7 +190,10 @@
   }
   function notify(v) {
     const c = v.configured;
-    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}`;
+    const g = (K.data && K.data.global) || {};
+    const hours = (g.daily_hours || []).map((h) => `<option value="${h}" ${h === g.daily_hour ? "selected" : ""}>${h} 点后</option>`).join("");
+    const daily = hours ? `<div class="card"><div class="k-sw-row"><div class="grow"><b>每日小结的时间</b><span>到了这个时间后，后台下一次检查时发出（每 10 分钟检查一次）。</span></div><select data-c="kset" data-key="daily_hour">${hours}</select></div></div>` : "";
+    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}${daily}`;
   }
   const LV = { allow: ["a", "直接做"], ask: ["q", "先问你"], deny: ["n", "不做"] };
   const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", task_stopped: "中止", session_imported: "接手会话",

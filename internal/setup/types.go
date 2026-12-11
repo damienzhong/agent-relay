@@ -195,6 +195,20 @@ type Settings struct {
 	// ApprovalWait is how many minutes an approval waits before it counts
 	// as declined; 0 is 30.
 	ApprovalWait int `json:"approval_wait,omitempty"`
+	// DailyHour is the hour (local time) from which the daily status goes
+	// out; 0 is 9.
+	DailyHour int `json:"daily_hour,omitempty"`
+}
+
+// DailyHours are the hours the console offers for the daily status.
+var DailyHours = []int{6, 7, 8, 9, 10, 12, 18, 20, 22}
+
+// Daily is the daily status's hour.
+func (st Settings) Daily() int {
+	if st.DailyHour <= 0 || st.DailyHour > 23 {
+		return 9
+	}
+	return st.DailyHour
 }
 
 // ApprovalWaits are the waits the console offers, in minutes.

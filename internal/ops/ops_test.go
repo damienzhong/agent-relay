@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"agentrelay/internal/kirousage"
 	"context"
 	"database/sql"
 	"path/filepath"
@@ -111,6 +112,7 @@ type fixture struct {
 	probe    *fakeProbe
 	lines    *resumer
 	settings Settings
+	usage    func() (*kirousage.Usage, error)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -142,7 +144,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) ops(requeued int) *Ops {
 	f.t.Helper()
 	o, err := New(Config{DB: f.db, Store: f.store, Lines: f.lines, Notifier: f.rec, Probe: f.probe, Requeued: requeued,
-		Settings: func() Settings { return f.settings }, Now: f.clock.Now, Location: time.UTC})
+		Settings: func() Settings { return f.settings }, Usage: f.usage, Now: f.clock.Now, Location: time.UTC})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -391,6 +393,41 @@ func TestDailyStatusOncePerDay(t *testing.T) {
 	f.check(o)
 	if n := len(f.rec.texts()); n != 2 {
 		t.Fatalf("%d notices with the daily status off", n)
+	}
+}
+
+// The daily status's hour is a setting, and it carries the month's Kiro
+// credits when they can be read (查不到 otherwise).
+func TestDailyStatusHourAndQuota(t *testing.T) {
+	f := newFixture(t)
+	f.settings = Settings{NotifyBinding: 1, DailyStatus: true, DailyHour: 20}
+	var u *kirousage.Usage
+	f.usage = func() (*kirousage.Usage, error) { return u, nil }
+	f.clock.Set(time.Date(2026, 12, 7, 19, 55, 0, 0, time.UTC))
+	f.check(f.ops(0))
+	if n := len(f.rec.texts()); n != 0 {
+		t.Fatalf("%d notices before 20:00", n)
+	}
+	f.clock.Set(time.Date(2026, 12, 7, 20, 5, 0, 0, time.UTC))
+	f.check(f.ops(0))
+	texts := f.rec.texts()
+	if len(texts) != 1 || !strings.Contains(texts[0], "**Kiro 额度**：查不到\n") {
+		t.Fatalf("at 20:05: %q", texts)
+	}
+	for _, c := range []struct {
+		u    kirousage.Usage
+		want string
+	}{
+		{kirousage.Usage{Used: 9577.55, Limit: 10000}, "本月还剩 422.45 / 10000"},
+		{kirousage.Usage{Used: 25004.58, Limit: 10000}, "超出 15004.58（本月用了 25004.58 / 10000）"},
+	} {
+		u = &c.u
+		if got := f.ops(0).quotaLine([]line{{executor: task.Kiro}}); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.u, got, c.want)
+		}
+	}
+	if got := f.ops(0).quotaLine([]line{{executor: task.Codex}}); got != "" {
+		t.Errorf("without a Kiro line: %q", got)
 	}
 }
 

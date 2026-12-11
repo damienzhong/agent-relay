@@ -275,10 +275,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			providers = append(providers, ch.Setup)
 		}
 	}
+	// The Kiro account's credits, for the console and the daily status.
+	usage := &kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
 		GUI: gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(&kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}),
-		Usage:       (&kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf}).Get,
+		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
 		Logf:        logf})
@@ -308,8 +310,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Ops, err = ops.New(ops.Config{DB: d.DB, Store: store, Lines: sched, Notifier: sys.Notifier,
 		Settings: func() ops.Settings {
 			st := settings()
-			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus}
+			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily()}
 		},
+		Usage:    usage.Get,
 		Probe:    ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
 		Requeued: sys.Recovery.Requeued, Logf: logf})
 	if err != nil {

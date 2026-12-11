@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,6 +127,8 @@ type GlobalPerms struct {
 	RoundGrant bool  `json:"round_grant"`
 	Wait       int   `json:"wait"` // minutes
 	Waits      []int `json:"waits"`
+	DailyHour  int   `json:"daily_hour"`
+	DailyHours []int `json:"daily_hours"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -222,7 +225,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Quota = q
 	}
 	st := s.Settings()
-	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits}
+	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours}
 	v.Perms = permInfos
 	return v, nil
 }
@@ -511,6 +514,15 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		}
 		s.tasks.SetApprovalTTL(time.Duration(m) * time.Minute)
 		target, shown = "确认卡片多久没回就当不同意", strconv.Itoa(m)+" 分钟"
+	case "daily_hour":
+		h, err := strconv.Atoi(value)
+		if err != nil || !slices.Contains(DailyHours, h) {
+			return ErrWorkspace{"没有这个时间"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.DailyHour = h }); err != nil {
+			return err
+		}
+		target, shown = "每日小结的时间", strconv.Itoa(h)+" 点后"
 	default:
 		return ErrWorkspace{"不认识的设置"}
 	}

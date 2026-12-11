@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agentrelay/internal/im"
+	"agentrelay/internal/kirousage"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
@@ -40,6 +41,9 @@ const dailyHour = 9
 type Settings struct {
 	NotifyBinding int64 // the notification chat's binding; 0: none yet
 	DailyStatus   bool  // R10.4, off by default
+	// DailyHour is the hour from which the daily status goes out; 0 is
+	// dailyHour.
+	DailyHour int
 }
 
 // Lines resumes a paused line and starts the rounds that queued meanwhile
@@ -61,6 +65,9 @@ type Config struct {
 	Settings func() Settings
 	// Probe checks the dependencies; nil is a Prober with its defaults.
 	Probe Probe
+	// Usage is the Kiro account's credits for the daily status
+	// (kirousage.Cache.Get); nil leaves the line out.
+	Usage func() (*kirousage.Usage, error)
 	// Requeued is scheduler.Recovery.Requeued of this start: the rounds
 	// the restart put back in the queue, for the first 恢复在线.
 	Requeued int
@@ -420,7 +427,11 @@ func (o *Ops) daily(ctx context.Context, lines []line, problems map[string]strin
 		return nil
 	}
 	now := o.now().In(o.loc)
-	if now.Hour() < dailyHour {
+	hour := o.cfg.Settings().DailyHour
+	if hour <= 0 {
+		hour = dailyHour
+	}
+	if now.Hour() < hour {
 		return nil
 	}
 	chat, ok, err := o.chat(ctx)
@@ -464,6 +475,9 @@ func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, proble
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "**任务**：%d 个（过去 24 小时）\n**Kiro credits**：%s\n", tasks, credit(credits))
+	if q := o.quotaLine(lines); q != "" {
+		b.WriteString("**Kiro 额度**：" + q + "\n")
+	}
 	if intake == "paused" {
 		b.WriteString("**接单**：已暂停（发 /resume 恢复）\n")
 	} else {
@@ -494,6 +508,28 @@ func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, proble
 		b.WriteString("**依赖**：缺 " + strings.Join(parts, "；"))
 	}
 	return b.String(), nil
+}
+
+// quotaLine is the month's Kiro credits for the daily status (the same
+// figure as the console's), "" without a Kiro line or a Usage.
+func (o *Ops) quotaLine(lines []line) string {
+	kiro := false
+	for _, l := range lines {
+		kiro = kiro || l.executor == task.Kiro
+	}
+	if o.cfg.Usage == nil || !kiro {
+		return ""
+	}
+	u, _ := o.cfg.Usage()
+	switch {
+	case u == nil:
+		return "查不到"
+	case u.Limit <= 0:
+		return "本月用了 " + credit(u.Used)
+	case u.Used > u.Limit:
+		return "超出 " + credit(u.Used-u.Limit) + "（本月用了 " + credit(u.Used) + " / " + credit(u.Limit) + "）"
+	}
+	return "本月还剩 " + credit(u.Limit-u.Used) + " / " + credit(u.Limit)
 }
 
 func credit(c float64) string {
