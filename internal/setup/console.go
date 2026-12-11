@@ -8,6 +8,7 @@ import (
 	"io"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"agentrelay/internal/policy"
@@ -71,8 +72,9 @@ type RoundView struct {
 	Executor  string  `json:"executor"`
 	State     string  `json:"state"`
 	Reason    string  `json:"reason,omitempty"`
-	At        int64   `json:"at"`      // ms: ended, or started, or created
-	Seconds   int64   `json:"seconds"` // active time
+	Stopping  bool    `json:"stopping,omitempty"` // stopped, the run not ended yet
+	At        int64   `json:"at"`                 // ms: ended, or started, or created
+	Seconds   int64   `json:"seconds"`            // active time
 	Credits   float64 `json:"credits"`
 }
 
@@ -186,7 +188,7 @@ func roundViews(rs []task.ConsoleRound) []RoundView {
 			at = r.CreatedAt
 		}
 		out = append(out, RoundView{TaskID: r.TaskID, Number: r.Number, RoundID: r.RoundID, Title: r.Title, Workspace: r.Workspace,
-			Executor: string(r.Executor), State: r.State, Reason: r.Reason, At: at.UnixMilli(),
+			Executor: string(r.Executor), State: r.State, Reason: r.Reason, Stopping: r.Stopping, At: at.UnixMilli(),
 			Seconds: int64(r.Active / time.Second), Credits: r.Credits})
 	}
 	return out
@@ -209,6 +211,11 @@ type AuditRowView struct {
 	Rule       string `json:"rule,omitempty"`
 	RuleTitle  string `json:"rule_title,omitempty"`
 	Target     string `json:"target,omitempty"`
+	// TargetText, TargetCode and TargetNote are the target in words
+	// (TargetText).
+	TargetText string `json:"target_text,omitempty"`
+	TargetCode string `json:"target_code,omitempty"`
+	TargetNote string `json:"target_note,omitempty"`
 	Decision   string `json:"decision,omitempty"`
 	Source     string `json:"source,omitempty"`
 }
@@ -230,9 +237,18 @@ func (s *Service) Audit(ctx context.Context, filter string, before int64) (Audit
 		if r.RuleID != "" {
 			title = policy.RuleTitle(r.RuleID)
 		}
-		v.Rows = append(v.Rows, AuditRowView{ID: r.ID, At: r.At.UnixMilli(), Type: r.Type, TaskNumber: r.TaskNumber,
+		row := AuditRowView{ID: r.ID, At: r.At.UnixMilli(), Type: r.Type, TaskNumber: r.TaskNumber,
 			Workspace: r.Workspace, Level: r.Level, Rule: r.RuleID, RuleTitle: title, Target: r.Target, Decision: r.Decision,
-			Source: r.DecisionSource})
+			Source: r.DecisionSource}
+		switch r.Type {
+		case "action_judged":
+			row.TargetText, row.TargetCode, row.TargetNote = TargetText(r.Target)
+		case "approval_requested": // 「<rule title>（<target>）」, the title is in its own column
+			if _, in, ok := strings.Cut(r.Target, "（"); ok && strings.HasSuffix(in, "）") {
+				row.TargetText, row.TargetCode, row.TargetNote = TargetText(strings.TrimSuffix(in, "）"))
+			}
+		}
+		v.Rows = append(v.Rows, row)
 	}
 	return v, nil
 }

@@ -31,6 +31,7 @@
     if (r.state === "done") return pill("做完了", "ok");
     if (r.state === "needs_owner") return pill("要你回到电脑前", "bad");
     if (r.state === "not_done") return pill({ cancelled: "已中止", timed_out: "超时了", interrupted: "中断了", invalid_config: "配置有问题" }[r.reason] || "出错了", r.reason === "cancelled" ? "" : "bad");
+    if (r.stopping) return pill("正在停下");
     if (r.state === "waiting_approval") return pill("等你确认", "wa");
     if (r.state === "queued") return pill("排队中");
     return pill("正在做", "blue");
@@ -90,7 +91,7 @@
       <div class="row"><button class="b pri" data-a="kappr:${p.approval_id}:approved">同意</button><button class="b" data-a="kappr:${p.approval_id}:declined">不同意</button><span class="small muted">在这里点和在聊天工具里点一样，只认第一次。</span></div></div>`;
   }
   function runningCard(r) {
-    return `<div class="card k-run"><div class="row">${result(r)}<b class="grow">${title(r)}</b><span class="small muted">${esc(r.workspace)} · ${r.state === "queued" ? "排队中" : "已经做了 " + dur(r.seconds)}</span>${r.state === "queued" ? "" : `<button class="b k-danger" data-a="kstop:${r.task_id}">中止</button>`}</div></div>`;
+    return `<div class="card k-run"><div class="row">${result(r)}<b class="grow">${title(r)}</b><span class="small muted">${esc(r.workspace)} · ${r.stopping ? "等 AI 停下来，停好后显示「已中止」" : r.state === "queued" ? "排队中" : "已经做了 " + dur(r.seconds)}</span>${r.state === "queued" || r.stopping ? "" : `<button class="b k-danger" data-a="kstop:${r.task_id}">中止</button>`}</div></div>`;
   }
   function table(rows) {
     if (!rows.length) return `<div class="small muted">还没有做完的事。</div>`;
@@ -190,6 +191,14 @@
     }
     return TYPE[r.type] || r.type;
   }
+  // targetHTML is the 动作 column: the target in words (a command as code,
+  // what it touched after it), the raw target on hover.
+  function targetHTML(r) {
+    if (!r.target) return esc(TYPE[r.type] || "");
+    if (!r.target_text && !r.target_code) return `<code>${esc(r.target)}</code>`;
+    const parts = [r.target_text ? esc(r.target_text) : "", r.target_code ? `<code>${esc(r.target_code)}</code>` : ""].filter(Boolean).join(" ");
+    return `<span title="${esc(r.target)}">${parts}${r.target_note ? `<span class="small muted">（${esc(r.target_note)}）</span>` : ""}</span>`;
+  }
   function log() {
     const fs = [["all", "全部"], ["denied", "被拦下的"], ["asked", "问过你的"], ["settings", "改了设置"]];
     let h = `<h1>记录</h1><p class="lead">AI 做过的事、被拦下的事、你同意和拒绝过的事，以及设置的改动。只记动作，不记消息原文和文件内容，保留 90 天。</p>`;
@@ -199,7 +208,7 @@
     if (!a.rows.length) return h + `<div class="card small muted">没有记录。</div>`;
     h += `<div class="card"><table class="k-t"><tr><th>时间</th><th>文件夹</th><th>动作</th><th>级别</th><th>结果</th><th>规则</th></tr>${a.rows.map((r) => {
       const lv = r.type === "setting_changed" ? `<span class="k-lv s">设置</span>` : LV[r.level] ? `<span class="k-lv ${LV[r.level][0]}">${LV[r.level][1]}</span>` : "";
-      return `<tr><td>${when(r.at)}</td><td>${esc(r.workspace || "—")}</td><td>${r.target ? `<code>${esc(r.target)}</code>` : esc(TYPE[r.type] || "")}${r.task_number ? ` <span class="small muted">#${r.task_number}</span>` : ""}</td><td>${lv}</td><td>${esc(auditResult(r))}</td><td class="small muted">${esc(r.rule_title || r.rule || "")}</td></tr>`;
+      return `<tr><td>${when(r.at)}</td><td>${esc(r.workspace || "—")}</td><td>${targetHTML(r)}${r.task_number ? ` <span class="small muted">#${r.task_number}</span>` : ""}</td><td>${lv}</td><td>${esc(auditResult(r))}</td><td class="small muted">${esc(r.rule_title || r.rule || "")}</td></tr>`;
     }).join("")}</table>${a.more ? `<div class="row"><button class="b" data-a="kmore">再多看一些</button></div>` : ""}</div>`;
     return h;
   }
@@ -229,7 +238,7 @@
       case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
       case "kmore": loadAudit(true).then(render); return true;
       case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
-      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已中止，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":
         if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }

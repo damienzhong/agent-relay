@@ -19,6 +19,9 @@ type ConsoleRound struct {
 	Executor  Executor
 	State     string // queued, running, waiting_approval, done, not_done, needs_owner (accepted is running)
 	Reason    string // not_done: failed, timed_out, cancelled, interrupted, invalid_config
+	// Stopping: the owner stopped the task and the round has not ended
+	// yet (its run is still being cancelled).
+	Stopping  bool
 	CreatedAt time.Time
 	StartedAt time.Time
 	EndedAt   time.Time
@@ -63,7 +66,8 @@ func (s *Store) FirstRound(ctx context.Context, bindingID int64, since time.Time
 
 func (s *Store) consoleRounds(ctx context.Context, where string, args ...any) ([]ConsoleRound, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.task_id, t.number, r.id, `+roundTitle+`, w.name, t.executor, r.state,
-		COALESCE(r.reason, ''), r.created_at, COALESCE(r.started_at, 0), COALESCE(r.ended_at, 0), r.active_ms, r.credits
+		COALESCE(r.reason, ''), r.created_at, COALESCE(r.started_at, 0), COALESCE(r.ended_at, 0), r.active_ms, r.credits,
+		t.cancel_requested_at IS NOT NULL AND r.state IN ('accepted', 'running', 'waiting_approval')
 		FROM round r JOIN task t ON t.id = r.task_id JOIN workspace w ON w.id = t.workspace_id
 		WHERE `+where, args...)
 	if err != nil {
@@ -75,7 +79,7 @@ func (s *Store) consoleRounds(ctx context.Context, where string, args ...any) ([
 		var c ConsoleRound
 		var created, started, ended, active int64
 		if err := rows.Scan(&c.TaskID, &c.Number, &c.RoundID, &c.Title, &c.Workspace, &c.Executor, &c.State,
-			&c.Reason, &created, &started, &ended, &active, &c.Credits); err != nil {
+			&c.Reason, &created, &started, &ended, &active, &c.Credits, &c.Stopping); err != nil {
 			return nil, err
 		}
 		if c.State == "accepted" {

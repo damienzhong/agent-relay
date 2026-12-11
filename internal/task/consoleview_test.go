@@ -56,3 +56,28 @@ func TestConsoleQueries(t *testing.T) {
 		t.Fatalf("paging: %d of %d", len(page), len(all))
 	}
 }
+
+// A stopped round whose run is still being cancelled is listed as active
+// with Stopping, so the console does not show 正在做 with a 中止 button.
+func TestConsoleRoundStopping(t *testing.T) {
+	e := newEnv(t)
+	run := e.running(t, Codex)
+	if active, _ := e.s.ConsoleRounds(e.ctx, true, time.Time{}, 0, 10); len(active) != 1 || active[0].Stopping {
+		t.Fatalf("before the stop %+v", active)
+	}
+	if _, err := e.s.Stop(e.ctx, StopInput{DedupKey: newKey(), BindingID: bindingOf(e, run.TaskID), TaskID: run.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	active, err := e.s.ConsoleRounds(e.ctx, true, time.Time{}, 0, 10)
+	if err != nil || len(active) != 1 || active[0].State != "running" || !active[0].Stopping {
+		t.Fatalf("after the stop %+v %v", active, err)
+	}
+	e.finish(t, run.RunID, RunCancelled)
+	if active, _ := e.s.ConsoleRounds(e.ctx, true, time.Time{}, 0, 10); len(active) != 0 {
+		t.Fatalf("after the run ended %+v", active)
+	}
+	ended, _ := e.s.ConsoleRounds(e.ctx, false, e.clock.Now().Add(-time.Hour), 0, 10)
+	if len(ended) != 1 || ended[0].Stopping || ended[0].Reason != "cancelled" {
+		t.Fatalf("ended %+v", ended)
+	}
+}
