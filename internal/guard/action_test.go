@@ -111,3 +111,23 @@ func TestFingerprintIgnoresKeyOrder(t *testing.T) {
 		t.Fatalf("fingerprint %q is not SHA-256 hex", guard.Fingerprint(a))
 	}
 }
+
+// kiro-cli 3.10 sends start_in_background instead of run_in_background: the
+// command is still graded as a command, and other unknown keys are still
+// undecidable (and named by UnknownInput).
+func TestActionKiro310Input(t *testing.T) {
+	in := decode(t, hookInput("/copy", "execute_bash", `{"command":"git status","description":"x","start_in_background":false}`))
+	if a := guard.Action(in); a.Kind != policy.KindCommand || a.Command != "git status" {
+		t.Fatalf("guard.Action = %+v", a)
+	}
+	if _, ok := guard.UnknownInput(in); ok {
+		t.Fatal("known keys reported unknown")
+	}
+	odd := decode(t, hookInput("/copy", "execute_bash", `{"command":"ls","shell_env":{"A":"1"}}`))
+	if a := guard.Action(odd); a.Kind != policy.KindTool {
+		t.Fatalf("unknown key graded %+v", a)
+	}
+	if keys, ok := guard.UnknownInput(odd); !ok || len(keys) != 1 || keys[0] != "shell_env" {
+		t.Fatalf("UnknownInput = %v %v", keys, ok)
+	}
+}

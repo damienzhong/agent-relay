@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/policy"
@@ -31,10 +32,12 @@ type toolSchema struct {
 // The tools an agent with tools ["read", "write", "shell"] gets in kiro-cli
 // 3.8.2 (recorded with real runs, see the testdata of internal/executor/kiro).
 var toolSchemas = map[string]toolSchema{
-	"read_file":    {kind: policy.KindRead, keys: []string{"path", "offset", "limit"}, pathKey: "path"},
-	"fs_write":     {kind: policy.KindWrite, keys: []string{"path", "text"}, pathKey: "path"},
-	"str_replace":  {kind: policy.KindWrite, keys: []string{"path", "oldStr", "newStr", "replace_all"}, pathKey: "path"},
-	"execute_bash": {kind: policy.KindCommand, keys: []string{"command", "cwd", "description", "run_in_background", "timeout"}},
+	"read_file":   {kind: policy.KindRead, keys: []string{"path", "offset", "limit"}, pathKey: "path"},
+	"fs_write":    {kind: policy.KindWrite, keys: []string{"path", "text"}, pathKey: "path"},
+	"str_replace": {kind: policy.KindWrite, keys: []string{"path", "oldStr", "newStr", "replace_all"}, pathKey: "path"},
+	// start_in_background: kiro-cli 3.10 (seen with 3.10.2), the same as
+	// 3.8.2's run_in_background; the command is graded the same either way.
+	"execute_bash": {kind: policy.KindCommand, keys: []string{"command", "cwd", "description", "run_in_background", "start_in_background", "timeout"}},
 }
 
 // contextName is a skill or steering name disclose_context may load.
@@ -166,4 +169,34 @@ func ActionRequest(in HookInput) executor.ActionRequest {
 		req.Changes = []executor.FileChange{{Path: a.Paths[0], Change: change}}
 	}
 	return req
+}
+
+// UnknownInput reports the input key names of a known tool that are outside
+// its schema, sorted; false when the tool is unknown or its input fits.
+func UnknownInput(in HookInput) ([]string, bool) {
+	sc, ok := toolSchemas[in.ToolName]
+	if !ok {
+		return nil, false
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(in.ToolInput, &fields); err != nil {
+		return []string{"(not an object)"}, true
+	}
+	var out []string
+	for k := range fields {
+		if !contains(sc.keys, k) {
+			out = append(out, safeKey(k))
+		}
+	}
+	sort.Strings(out)
+	return out, len(out) > 0
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

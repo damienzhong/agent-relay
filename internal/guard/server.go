@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -265,6 +266,11 @@ func (s *Server) handle(c *net.UnixConn) {
 		s.logf("guard: blocked task=%s run=%s reason=bad_input", safeKey(req.Task), safeKey(req.Run))
 		s.send(c, blockReply(msgNoInput))
 		return
+	}
+	if keys, ok := UnknownInput(in); ok {
+		// A tool AgentRelay knows sent input it does not recognise (a newer
+		// kiro-cli): it is graded 无法判定. Only the key names are logged.
+		s.logf("guard: tool=%s input keys not understood: %s", safeKey(in.ToolName), strings.Join(keys, ","))
 	}
 	j, ok := s.judge(c, run, ActionRequest(in), start)
 	if !ok {
