@@ -79,3 +79,12 @@ func TestReadLinesLimit(t *testing.T) {
 		t.Fatalf("lines %d: %q %q", len(got), got[0], got[len(got)-1])
 	}
 }
+
+// kiro-cli 3.10's answer when the account is past its overage limit (seen
+// 2026-12-12) has a code of its own, with the everyday reason.
+func TestQuotaExhaustedCode(t *testing.T) {
+	e := &runError{Stage: "prompt", Message: "Internal error (code -32603): Encountered an error in the response stream: You have reached the limit for overages. (request_id: x)"}
+	if got := errorCode(e); got != ErrQuotaExhausted || Reason(got) == "" {
+		t.Fatalf("code %q", got)
+	}
+}

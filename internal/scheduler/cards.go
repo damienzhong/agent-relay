@@ -50,7 +50,12 @@ const shownSteps = 6
 func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 	info := rs.info
 	card := s.cardOf(ctx, info.RoundID)
-	m := s.editRound(info.RoundID, func(m *roundMem) { m.model, m.effort = info.Model, info.Effort })
+	m := s.editRound(info.RoundID, func(m *roundMem) {
+		m.model, m.effort, m.route = info.Model, info.Effort, ""
+		if rs.model != "" || rs.effort != "" || rs.routeReason != "" {
+			m.model, m.effort, m.route = rs.model, rs.effort, rs.routeReason
+		}
+	})
 	var spent time.Duration
 	if r, err := s.store.Round(ctx, info.RoundID); err == nil {
 		spent = elapsed(r, s.now())
@@ -58,7 +63,7 @@ func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 	s.notify(ctx, TaskCard{Chat: rs.chat, CardID: card, TaskID: info.Task.ID, Number: info.Task.Number, RoundID: info.RoundID,
 		Executor: info.Task.Executor, Kind: info.Workspace.Kind, State: CardRunning, FollowUp: info.RoundKind == "follow_up",
 		Steps: m.steps, StepCount: m.stepsN, Waiting: m.waiting, Stop: true, Kept: true, Notes: m.notes, Elapsed: spent,
-		Model: m.model, Effort: m.effort})
+		Model: m.model, Effort: m.effort, Route: m.route})
 }
 
 // roundEnded shows a round that ended (done, not done, needs owner): in a
@@ -121,7 +126,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
 		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
 		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits, Result: result,
-		Model: m.model, Effort: m.effort})
+		Model: m.model, Effort: m.effort, Route: m.route})
 }
 
 // sendFiles sends the files a done round's reply names (design「附件」) as

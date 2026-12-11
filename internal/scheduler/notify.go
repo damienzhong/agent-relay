@@ -135,6 +135,7 @@ type TaskCard struct {
 	Credits   float64       // Kiro credits of the round
 	Model     string        // the run's model and effort; empty for the defaults
 	Effort    string
+	Route     string // why that model (自动选的原因, 你指定的); "" without a choice
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:

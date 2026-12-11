@@ -1,0 +1,78 @@
+package scheduler
+
+import (
+	"strings"
+	"testing"
+
+	"agentrelay/internal/task"
+)
+
+// 自动选模型: off, the executor's setting runs; on, a tool-less turn on the
+// haiku model picks the tier, which maps to the account's model; the
+// card's footer and the run record the choice; a task's tier only goes up;
+// /opus names it; a continuation-free failed choice runs the default.
+func TestModelRoute(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	auto := false
+	f.s.cfg.Options = func() Options { return Options{AutoModel: auto} }
+	k := f.exec[task.Kiro]
+	k.models = []string{"claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "grok-4.7"}
+
+	f.send(f.text(chatA, "看下状态"))
+	l := f.started(task.Kiro)
+	r1 := f.lastRound(chatA)
+	f.waitRound(r1, task.RoundDone)
+	checkf(t, l.req.Model == "" && len(k.asks) == 0, "auto off: %+v asks %v", l.req, k.asks)
+
+	auto = true
+	k.answers = []string{`{"tier":"sonnet","effort":"medium","reason":"一般改代码"}`}
+	r2 := f.followUp(f.taskOf(r1), "改一下登录页", false)
+	l2 := f.started(task.Kiro)
+	f.waitRound(r2, task.RoundDone)
+	checkf(t, l2.req.Model == "claude-sonnet-5.5" && l2.req.Effort == "medium", "routed %+v", l2.req)
+	checkf(t, len(k.asks) == 1 && strings.HasPrefix(k.asks[0], "claude-haiku-5.5|low|") && strings.Contains(k.asks[0], "改一下登录页"),
+		"asks %v", k.asks)
+	end := f.endCard(r2)
+	checkf(t, end.Model == "claude-sonnet-5.5" && end.Effort == "medium" && end.Route == "一般改代码", "card %+v", end)
+	checkf(t, f.str(`SELECT model || ' ' || effort || ' ' || route_tier || ' ' || route_reason || ' ' || round(route_credits, 2) FROM run WHERE round_id=?`, r2) ==
+		"claude-sonnet-5.5 medium sonnet 一般改代码 0.01", "run %s", f.str(`SELECT model || ' ' || route_tier FROM run WHERE round_id=?`, r2))
+
+	// Only up: haiku chosen, sonnet kept.
+	k.answers = []string{`{"tier":"haiku","effort":"low","reason":"查个数"}`}
+	r3 := f.followUp(f.taskOf(r1), "现在几个文件", false)
+	l3 := f.started(task.Kiro)
+	f.waitRound(r3, task.RoundDone)
+	checkf(t, l3.req.Model == "claude-sonnet-5.5", "only up %+v", l3.req)
+
+	// /opus: no turn, the owner's tier.
+	asks := len(k.asks)
+	r4 := f.followUp(f.taskOf(r1), "/opus 重新设计缓存", false)
+	l4 := f.started(task.Kiro)
+	f.waitRound(r4, task.RoundDone)
+	checkf(t, l4.req.Model == "claude-opus-5.5" && l4.req.Prompt == "重新设计缓存" && len(k.asks) == asks, "owner %+v", l4.req)
+	checkf(t, f.endCard(r4).Route == "你指定的", "route %q", f.endCard(r4).Route)
+
+	// A new task whose choice fails: the default model, the reason says so.
+	k.answers = nil
+	f.send(f.text(chatA, "/new 另一件事"))
+	l5 := f.started(task.Kiro)
+	r5 := f.lastRound(chatA)
+	f.waitRound(r5, task.RoundDone)
+	checkf(t, l5.req.Model == "" && f.endCard(r5).Route == "没判断出来，用默认", "failed choice %+v %q", l5.req, f.endCard(r5).Route)
+}
+
+// An account without Claude models: the tier runs the default model with
+// the chosen effort.
+func TestModelRouteWithoutClaude(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{AutoModel: true} }
+	k := f.exec[task.Kiro]
+	k.models = []string{"grok-4.7", "kimi-k3"}
+	k.answers = []string{`{"tier":"opus","effort":"high","reason":"架构设计"}`}
+	f.send(f.text(chatA, "设计一下"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	f.waitRound(r, task.RoundDone)
+	checkf(t, l.req.Model == "" && l.req.Effort == "high" && strings.HasPrefix(k.asks[0], "|low|"), "request %+v asks %v", l.req, k.asks)
+	checkf(t, f.str(`SELECT route_tier FROM run WHERE round_id=?`, r) == "opus", "tier")
+}

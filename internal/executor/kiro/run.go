@@ -326,6 +326,10 @@ func errorCode(e *runError) string {
 		return ErrInvalidModel
 	case e.ErrorType == "ServerConnectionResetError":
 		return ErrConnectionReset
+	case strings.Contains(strings.ToLower(e.Message), "limit for overages"):
+		// kiro-cli 3.10: "Internal error (code -32603): Encountered an error
+		// in the response stream: You have reached the limit for overages."
+		return ErrQuotaExhausted
 	default:
 		return ErrKiro
 	}

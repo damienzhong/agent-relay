@@ -1,6 +1,9 @@
 package scheduler
 
 import (
+	"errors"
+
+	"agentrelay/internal/executor/kiro"
 	"context"
 	"database/sql"
 	"fmt"
@@ -194,6 +197,29 @@ type fakeExec struct {
 	// refuse are results returned before a process starts, in order, as
 	// the executors' checks before the start do.
 	refuse []executor.Result
+	// models and answers are the model list and the tool-less turns'
+	// answers (Asker); asks records the turns' prompts and models.
+	models  []string
+	answers []string
+	asks    []string
+}
+
+func (f *fakeExec) Ask(_ context.Context, _ executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asks = append(f.asks, model+"|"+effort+"|"+prompt)
+	if len(f.answers) == 0 {
+		return kiro.Answer{}, errors.New("no answer")
+	}
+	a := f.answers[0]
+	f.answers = f.answers[1:]
+	return kiro.Answer{Text: a, Credits: 0.01}, nil
+}
+
+func (f *fakeExec) ListModels(context.Context, executor.Request) ([]string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.models, "", nil
 }
 
 func newFakeExec(id executor.ID) *fakeExec {

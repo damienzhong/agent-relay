@@ -153,6 +153,7 @@ type Scheduler struct {
 	inboxes     map[int64]*sync.Mutex // preparing a task's run versus the daily cleanup removing its inbox
 	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
 	undelivered map[int64][]string    // messages Codex never got, by task ID
+	modelList   modelCache            // the Kiro account's models, for the automatic choice
 	gitConfig   sync.Once
 
 	noRoundGrant atomic.Bool // SetRoundGrant(false)
@@ -378,6 +379,7 @@ type roundMem struct {
 	stepsN  int // all the steps the round took; steps keeps the last few
 	model   string
 	effort  string
+	route   string // why that model (自动选的原因, 你指定的)
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push

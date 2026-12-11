@@ -176,7 +176,11 @@ func (p pen) footer(v *taskView) string {
 	if effort == "" {
 		effort = "默认"
 	}
-	parts := []string{model, effort, clock(v.ElapsedMs)}
+	parts := []string{model, effort}
+	if v.Route != "" {
+		parts = append(parts, p.d.esc(v.Route))
+	}
+	parts = append(parts, clock(v.ElapsedMs))
 	if v.Executor == string(task.Kiro) {
 		parts = append(parts, fmt.Sprintf("%.2f credits", v.Credits))
 	}

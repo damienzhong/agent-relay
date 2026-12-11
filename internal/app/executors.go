@@ -17,6 +17,7 @@ import (
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/idesessions"
+	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
 )
 
@@ -56,9 +57,37 @@ type profileKiro struct {
 func (p *profileKiro) ID() executor.ID { return kiro.ID }
 
 func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
-	bin, _, err := cliOf(ctx, p.db, req.Run)
+	e, err := p.executor(ctx, req)
 	if err != nil {
 		return executor.Result{}, err
+	}
+	return e.Run(ctx, req, cb)
+}
+
+var _ scheduler.Asker = (*profileKiro)(nil)
+
+// Ask and ListModels are scheduler.Asker with the run's kiro-cli.
+func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+	e, err := p.executor(ctx, req)
+	if err != nil {
+		return kiro.Answer{}, err
+	}
+	return e.Ask(ctx, req.Env, prompt, model, effort)
+}
+
+func (p *profileKiro) ListModels(ctx context.Context, req executor.Request) ([]string, string, error) {
+	e, err := p.executor(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	return e.ListModels(ctx, req.Env)
+}
+
+// executor is the kiro.Executor of the run's kiro-cli.
+func (p *profileKiro) executor(ctx context.Context, req executor.Request) (*kiro.Executor, error) {
+	bin, _, err := cliOf(ctx, p.db, req.Run)
+	if err != nil {
+		return nil, err
 	}
 	p.mu.Lock()
 	if p.byBin == nil {
@@ -70,7 +99,7 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 		p.byBin[bin] = e
 	}
 	p.mu.Unlock()
-	return e.Run(ctx, req, cb)
+	return e, nil
 }
 
 // profileCodex is the Codex executor of the registry: each run uses the

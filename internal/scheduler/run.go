@@ -44,6 +44,7 @@ type runState struct {
 	model        string
 	effort       string
 	routeReason  string
+	routeTier    string
 	routeCredits float64
 	handedOff    bool
 }
@@ -172,6 +173,7 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		return
 	}
 	rs.model, rs.effort = req.Model, req.Effort
+	s.route(ctx, rs, ex, &req)
 	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
 	var res executor.Result
 	var runErr error
@@ -367,7 +369,7 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 	}
 	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
 		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits + rs.routeCredits,
-		Model: rs.model, Effort: rs.effort, RouteReason: rs.routeReason, RouteCredits: rs.routeCredits,
+		Model: rs.model, Effort: rs.effort, RouteReason: rs.routeReason, RouteTier: rs.routeTier, RouteCredits: rs.routeCredits,
 		ContextPct: res.ContextPct, ContextKnown: res.ContextKnown, Handoff: rs.handedOff}
 	if res.NeedsOwner != "" {
 		// Pause first: FinishRun promotes the next queued round only on an
