@@ -45,7 +45,7 @@ func TestScanCreatesTheApp(t *testing.T) {
 			t.Fatalf("not a PNG: %v", err)
 		}
 		u, err := url.Parse(qrURL)
-		if err != nil || !strings.HasPrefix(qrURL, f.srv.URL+"/verify?") || u.Query().Get("addons") == "" ||
+		if err != nil || !strings.HasPrefix(qrURL, f.srv.URL+"/page/cli?") || u.Query().Get("code") == "" || u.Query().Get("addons") == "" ||
 			u.Query().Get("createOnly") != "true" || !strings.Contains(u.Query().Get("name"), "AgentRelay") {
 			t.Fatalf("QR URL %q", qrURL)
 		}

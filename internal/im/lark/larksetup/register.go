@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/url"
 	"sync"
 	"time"
 
@@ -13,12 +14,38 @@ import (
 	"agentrelay/internal/im/lark"
 )
 
-// AccountsURL is the Lark international accounts domain of the device
-// registration (the SDK's LarkDomain default). The registration starts
-// there too (Options.Domain), so the QR code is a larksuite.com link and
-// nothing goes to the Feishu domain; P26 and the real scan decide whether
-// this holds (verification/task-17-v4.md).
-const AccountsURL = "https://accounts.larksuite.com"
+// The device registration (verification/probes.md P44). Lark's own
+// confirmation page /page/launcher does not open on Lark international (the
+// phone says 「链接已经失效」), and the Feishu page refuses Lark accounts. Like
+// the official lark-cli (internal/auth/app_registration.go), the
+// registration begins on the Feishu accounts domain (only a one-time device
+// code is exchanged there), the QR code is Lark's /page/cli page, and the
+// polling moves to the Lark accounts domain as soon as the scanner turns
+// out to be on Lark: the app's secret comes from the Lark domain only.
+const (
+	// AccountsURL is the Lark international accounts domain.
+	AccountsURL = "https://accounts.larksuite.com"
+	// BootstrapURL is where the registration begins.
+	BootstrapURL = "https://accounts.feishu.cn"
+	// ConfirmPage is the confirmation page the QR code opens.
+	ConfirmPage = "https://open.larksuite.com/page/cli"
+)
+
+// confirmURL moves the SDK's authorization URL onto the confirmation page,
+// keeping its query (user_code and the SDK's parameters; the page ignores
+// the name and the description).
+func confirmURL(raw, page string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	pg, err := url.Parse(page)
+	if err != nil {
+		return raw
+	}
+	pg.RawQuery = u.RawQuery
+	return pg.String()
+}
 
 // The minimal template (design「扫码新建」): the private chat's messages,
 // sending and updating as the bot, the message resources, the message
@@ -90,18 +117,18 @@ func (p *Provider) startScan(ctx context.Context) {
 	}
 	opts := &registration.Options{
 		Source:     "agentrelay",
-		Domain:     p.accounts,
+		Domain:     p.bootstrap,
 		LarkDomain: p.accounts,
 		AppPreset:  &registration.AppPreset{Name: "AgentRelay · {user}", Desc: "在手机上给自己 Mac 上的 AI 助手派任务"},
 		Addons:     addons,
 		CreateOnly: true,
 		OnQRCode: func(info *registration.QRCodeInfo) {
-			img := ""
-			if png, err := qrcode.Encode(info.URL, qrcode.Medium, 320); err == nil {
+			img, link := "", confirmURL(info.URL, p.page)
+			if png, err := qrcode.Encode(link, qrcode.Medium, 320); err == nil {
 				img = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 			}
 			p.mu.Lock()
-			sc.url, sc.image = info.URL, img
+			sc.url, sc.image = link, img
 			sc.expires = p.now().Add(time.Duration(info.ExpireIn) * time.Second)
 			p.mu.Unlock()
 			sc.signal()

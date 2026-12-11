@@ -47,9 +47,13 @@ type Config struct {
 	// StateFile keeps the provider's progress (no secrets), for example
 	// <app data>/lark-setup.json.
 	StateFile string
-	// AccountsURL is the device registration's domain; empty is
-	// AccountsURL (tests use httptest).
-	AccountsURL string
+	// AccountsURL, BootstrapURL and ConfirmPage are the device
+	// registration's Lark accounts domain, the domain it begins on and the
+	// page the QR code opens; empty are the constants of the same names
+	// (tests use httptest).
+	AccountsURL  string
+	BootstrapURL string
+	ConfirmPage  string
 	// MenuEnabled reports the setup page's 「Lark 机器人菜单」 option
 	// (setup.Settings.LarkMenu); nil is off.
 	MenuEnabled func() bool
@@ -62,16 +66,18 @@ type Config struct {
 // Provider implements setup.ChannelProvider for Lark. Safe for concurrent
 // use.
 type Provider struct {
-	cfg      Config
-	ch       *lark.Channel
-	secrets  SecretStore
-	cards    Cards
-	accounts string
-	loc      *time.Location
-	now      func() time.Time
-	ctx      context.Context
-	cancel   context.CancelFunc
-	unhook   []func()
+	cfg       Config
+	ch        *lark.Channel
+	secrets   SecretStore
+	cards     Cards
+	accounts  string
+	bootstrap string
+	page      string
+	loc       *time.Location
+	now       func() time.Time
+	ctx       context.Context
+	cancel    context.CancelFunc
+	unhook    []func()
 
 	mu       sync.Mutex
 	st       state
@@ -99,8 +105,15 @@ func New(cfg Config) (*Provider, error) {
 	}
 	p := &Provider{cfg: cfg, ch: cfg.Channel, secrets: cfg.Secrets, cards: cfg.Cards, accounts: cfg.AccountsURL,
 		loc: cfg.Location, now: cfg.Now, st: st, trials: map[int64]*trial{}}
+	p.bootstrap, p.page = cfg.BootstrapURL, cfg.ConfirmPage
 	if p.accounts == "" {
 		p.accounts = AccountsURL
+	}
+	if p.bootstrap == "" {
+		p.bootstrap = BootstrapURL
+	}
+	if p.page == "" {
+		p.page = ConfirmPage
 	}
 	if p.loc == nil {
 		p.loc = time.Local
