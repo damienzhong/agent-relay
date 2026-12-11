@@ -83,3 +83,35 @@
 Codex：本机没装 codex，没测，体检暂不查 Codex 的模型服务。
 
 AgentRelay 给 kiro-cli 的环境不带 `HTTPS_PROXY`（`internal/executor/env.go` 只设 PATH、HOME 等），所以直连握手和 kiro-cli 实际的走法一致。
+
+## P53 额度余量只用 kiro-cli 自己的登录能不能查到
+
+2026-12-12，探测程序在仓库外（`/tmp/ar-probe/p53/probe.py`），只读打开 kiro-cli 的登录库（`~/Library/Application Support/kiro-cli/data.sqlite3`，`mode=ro`），输出里不带令牌和 ARN。
+
+- 令牌：`auth_kv` 的 `kirocli:odic:token` 里的 `access_token`。本机这个令牌和 IDE 的（`~/.aws/sso/cache/kiro-auth-token.json`）**不是同一个**（比较的是哈希）。
+- 接口：`GET https://management.<区域>.kiro.dev/Get-Usage-Limits?origin=AI_EDITOR&profileArn=<ARN>`，`Authorization: Bearer <令牌>`。ARN 在同一个库的 `state` 表 `api.codewhisperer.profile`（`arn`、`profile_name`），区域取 ARN 的第 4 段（本机 `us-east-1`；令牌自己写的 `region` 是 `eu-central-1`，不能用它）。
+- 结果：直连 200，`usageBreakdownList` 里 `resourceType = CREDIT` 的 `currentUsageWithPrecision`、`usageLimitWithPrecision`，`subscriptionInfo.subscriptionTitle`（`KIRO POWER`），`nextDateReset`（Unix 秒），还有 `daysUntilReset`、`overageConfiguration`。本机用量已经超过额度（用了 25004.58 / 10000）。
+- 不带 `profileArn`：400 `Invalid profileArn.`。
+
+结论：**只用 kiro-cli 自己的登录就能查**，不用读 IDE 的令牌。令牌过期（本机还剩 47 分钟）时 AgentRelay 不替 kiro-cli 刷新（那要写它的库），这一格写「查不到」，等 kiro-cli 下次运行自己刷新。
+
+## P54 上下文交接的门槛
+
+用本机 291 个 Kiro 会话、4926 轮的记录算（`~/.kiro/sessions/*/*/messages.jsonl` 里的 `session_metadata` `contextUsage.usagePercentage`，脚本 `/tmp/ar-probe/p54b.py`）：
+
+- 新会话第一条记录的占比中位数 2.7%。
+- 自动压缩：225 次，压缩前都是 80%，压缩后都是 20%（Kiro 在 80% 时自动压缩历史到 20%）。
+- 一轮让占比涨多少：中位数 1.6，p75 4.6，p90 10.5，p95 16.4，p99 32.2（百分点）。
+- 按这些会话重放，门槛 T 为一轮开始前的占比，交接后新会话从 2.7% + 交接说明约 4% 起：
+
+| T | 每 100 轮交接 | 每 100 轮自动压缩 |
+| --- | --- | --- |
+| 不交接 | 0 | 4.0 |
+| 75% | 2.3 | 1.6 |
+| 70% | 3.3 | 0.7 |
+| 65% | 3.8 | 0.5 |
+| **60%** | **4.3** | **0.3** |
+| 55% | 5.0 | 0.2 |
+| 50%（旧桥接默认） | 5.7 | 0.2 |
+
+结论：**门槛定 60%**。80 − 60 = 20 个百分点，大于一轮涨幅的 p95（16.4），所以 95% 的轮次开始时不到 60%，就做不到 80% 的压缩线；自动压缩从每 100 轮 4.0 次降到 0.3 次。再往下到 50%，压缩只少 0.1 次，交接却多 1.4 次（每次交接多跑一轮写说明，约 1～2 分钟）。到 65%，余量 15 个百分点，小于 p95 的涨幅。
