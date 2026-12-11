@@ -38,7 +38,7 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 		p.confirm(doneApp)
 		p.mu.Unlock()
 		return setup.Result{Items: []setup.Item{{ID: "app", Label: "应用已创建", Status: setup.Recorded,
-			Detail: "还没有凭据，查不了；下一步贴好凭据后检查（P29）"}}}, nil
+			Detail: "还没有凭据，查不了；下一步贴好凭据后检查"}}}, nil
 	case stepCred:
 		return p.checkCred(ctx), nil
 	case stepBot:
@@ -46,16 +46,16 @@ func (p *Provider) Check(ctx context.Context, step string) (setup.Result, error)
 		p.confirm(doneBot)
 		p.mu.Unlock()
 		return setup.Result{Items: []setup.Item{
-			{ID: "bot", Label: "机器人能力已开启", Status: setup.Recorded, Detail: "用应用凭据查不到（P29）；发验证码时由真实消息确认"},
-			{ID: "stream", Label: "消息接收模式是 Stream", Status: setup.Recorded, Detail: "查不到（P29）；到最后一步收到消息再确认"}}}, nil
+			{ID: "bot", Label: "机器人能力已开启", Status: setup.Recorded, Detail: "用应用凭据查不到；发验证码时由真实消息确认"},
+			{ID: "stream", Label: "消息接收模式是 Stream", Status: setup.Recorded, Detail: "查不到；到最后一步收到消息再确认"}}}, nil
 	case stepPermset:
 		return p.checkReview(donePermset, [][2]string{{"permission", "机器人发消息权限已开通"}},
 			"你说权限正在等管理员审批；通过后点「审批通过了」",
-			"权限状态用应用凭据查不到（P29），只记录你的确认；「试一下」发卡片时会用到它"), nil
+			"权限状态用应用凭据查不到，只记录你的确认；「试一下」发卡片时会用到它"), nil
 	case stepPub:
 		return p.checkReview(donePublish, [][2]string{{"published", "已发布线上版本"}, {"visible", "可见范围包含你"}},
 			"你说版本正在等管理员审核；通过后点「审核通过了」",
-			"发布状态和可见范围用应用凭据查不到（P29），只记录你的确认；发验证码时用消息里有没有员工 ID 判断"), nil
+			"发布状态和可见范围用应用凭据查不到，只记录你的确认；发验证码时用消息里有没有员工 ID 判断"), nil
 	case stepCard:
 		return p.checkCard(), nil
 	case stepCode:

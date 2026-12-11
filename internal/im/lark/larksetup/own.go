@@ -170,7 +170,22 @@ func (p *Provider) checkOwn(ctx context.Context) setup.Result {
 		}
 		return p.ownDone(r)
 	}
-	bot := setup.Item{ID: ownLabels[2][0], Label: ownLabels[2][1], Status: setup.Pass}
+	bot := p.botItem(ctx, app, sec, ownLabels[2], "再查一次")
+	scopes := p.scopesItem(ctx, app, sec, ownLabels[3], "再查一次")
+	events := setup.Item{ID: ownLabels[4][0], Label: ownLabels[4][1], Status: setup.Later,
+		Detail: "用应用凭据查不到；要订阅 `im.message.receive_v1` 和回调 `card.action.trigger`（长连接）"}
+	publish := setup.Item{ID: ownLabels[5][0], Label: ownLabels[5][1], Status: setup.Later, Detail: "用应用凭据查不到"}
+	r.Items = append(r.Items, bot, scopes, events, publish)
+	if p.cfg.OldBridgeApp != "" && p.cfg.OldBridgeApp == app {
+		r.Note = "old_bridge"
+	}
+	return p.ownDone(r)
+}
+
+// botItem asks the platform for the app's bot (bot/v3/info, P47); again
+// is the step's check button for the fix.
+func (p *Provider) botItem(ctx context.Context, app, sec string, label [2]string, again string) setup.Item {
+	bot := setup.Item{ID: label[0], Label: label[1], Status: setup.Pass}
 	switch b, err := p.ch.AppBot(ctx, app, sec); {
 	case errors.Is(err, lark.ErrNoBot), err == nil && !b.Active:
 		bot.Status, bot.Code = setup.Fail, "no_bot"
@@ -178,7 +193,7 @@ func (p *Provider) checkOwn(ctx context.Context) setup.Result {
 			URL: consoleURL(app, "")}
 	case err != nil:
 		bot.Status, bot.Code = setup.Fail, CodeNetwork
-		bot.Fix = &setup.Fix{Title: "没查到机器人", Text: "连 Lark 时出错了，点「再查一次」。"}
+		bot.Fix = &setup.Fix{Title: "没查到机器人", Text: "连 Lark 时出错了，点「" + again + "」。"}
 	default:
 		bot.Detail = "机器人名字：" + b.Name
 		p.mu.Lock()
@@ -188,36 +203,36 @@ func (p *Provider) checkOwn(ctx context.Context) setup.Result {
 		p.botNames[app] = b.Name
 		p.mu.Unlock()
 	}
-	scopes := setup.Item{ID: ownLabels[3][0], Label: ownLabels[3][1], Status: setup.Pass}
-	if granted, err := p.ch.AppScopes(ctx, app, sec); err != nil {
+	return bot
+}
+
+// scopesItem asks the platform for the app's scopes (application/v6/scopes,
+// P47) and lists the missing ones; a failed query is Later.
+func (p *Provider) scopesItem(ctx context.Context, app, sec string, label [2]string, again string) setup.Item {
+	scopes := setup.Item{ID: label[0], Label: label[1], Status: setup.Pass}
+	granted, err := p.ch.AppScopes(ctx, app, sec)
+	if err != nil {
 		scopes.Status, scopes.Code = setup.Later, ""
 		scopes.Detail = "权限列表没查到（" + err.Error() + "），发消息时确认"
-	} else {
-		var missing []string
-		for _, n := range neededScopes {
-			ok := granted[n.name]
-			for _, a := range n.alt {
-				ok = ok || granted[a]
-			}
-			if !ok {
-				missing = append(missing, n.name)
-			}
+		return scopes
+	}
+	var missing []string
+	for _, n := range neededScopes {
+		ok := granted[n.name]
+		for _, a := range n.alt {
+			ok = ok || granted[a]
 		}
-		if len(missing) > 0 {
-			scopes.Status, scopes.Code = setup.Fail, "scopes_missing"
-			scopes.Label = "开了 3 个权限（还差 " + strconv.Itoa(len(missing)) + " 个）"
-			scopes.Fix = &setup.Fix{Title: "还差 " + strconv.Itoa(len(missing)) + " 个权限",
-				Text: "到「权限管理」搜索开通下面的权限，再在「版本管理与发布」发布一个新版本。", URL: consoleURL(app, "auth"), Copy: missing}
+		if !ok {
+			missing = append(missing, n.name)
 		}
 	}
-	events := setup.Item{ID: ownLabels[4][0], Label: ownLabels[4][1], Status: setup.Later,
-		Detail: "用应用凭据查不到；要订阅 `im.message.receive_v1` 和回调 `card.action.trigger`（长连接）"}
-	publish := setup.Item{ID: ownLabels[5][0], Label: ownLabels[5][1], Status: setup.Later, Detail: "用应用凭据查不到"}
-	r.Items = append(r.Items, bot, scopes, events, publish)
-	if p.cfg.OldBridgeApp != "" && p.cfg.OldBridgeApp == app {
-		r.Note = "old_bridge"
+	if len(missing) > 0 {
+		scopes.Status, scopes.Code = setup.Fail, "scopes_missing"
+		scopes.Label = label[1] + "（还差 " + strconv.Itoa(len(missing)) + " 个）"
+		scopes.Fix = &setup.Fix{Title: "还差 " + strconv.Itoa(len(missing)) + " 个权限",
+			Text: "到「权限管理」搜索开通下面的权限，再在「版本管理与发布」发布一个新版本，然后点「" + again + "」。", URL: consoleURL(app, "auth"), Copy: missing}
 	}
-	return p.ownDone(r)
+	return scopes
 }
 
 // ownDone records whether the list has no failure.

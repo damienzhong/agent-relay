@@ -11,8 +11,8 @@ import (
 
 // The existing-app path in its order: prepare the app (only a
 // confirmation), paste the credentials (checked on Lark international,
-// the secret moved to the app's keychain item, the long connection
-// online), then save the event subscription, which needs the connection
+// the secret moved to the app's keychain item, the bot and the scopes
+// asked, the long connection online), then save the event subscription, which needs the connection
 // online (otherwise the step fails and points back), then publish.
 func TestExistingAppInOrder(t *testing.T) {
 	f := newFx(t)
@@ -46,8 +46,8 @@ func TestExistingAppInOrder(t *testing.T) {
 	// The right ones (pasted with a trailing space).
 	f.kc.Set(lark.KeychainService, pendingAccount, secretA+" ")
 	r, _ = f.p.Submit(f.ctx, stepCred, map[string]string{"app_id": " " + appA}, nil)
-	if !passed(r) || item(r, "online").Status != setup.Pass || item(r, "bot").Status != setup.Recorded ||
-		item(r, "scopes").Status != setup.Recorded || item(r, "brand").Status != setup.Pass {
+	if !passed(r) || item(r, "online").Status != setup.Pass || item(r, "bot").Status != setup.Pass ||
+		item(r, "scopes").Status != setup.Pass || item(r, "brand").Status != setup.Pass {
 		t.Fatalf("right credentials: %s", show(r))
 	}
 	if f.kc.get(lark.SecretRef(appA)) != secretA || f.kc.get(lark.KeychainService+"/"+pendingAccount) != "" {
@@ -56,6 +56,19 @@ func TestExistingAppInOrder(t *testing.T) {
 	if strings.Contains(toJSON(r), secretA) {
 		t.Fatal("the secret is in the result")
 	}
+	// The bot and the scopes are asked with the credentials (P47).
+	f.srv.With(func(s *larktest.Server) {
+		s.Scopes = map[string]map[string]bool{appA: {"im:message.p2p_msg:readonly": true, "im:message": true}}
+	})
+	if r := f.check(stepCred); item(r, "scopes").Status != setup.Fail || strings.Join(item(r, "scopes").Fix.Copy, ",") != "im:resource" ||
+		!strings.Contains(item(r, "scopes").Fix.Text, "重新检查") {
+		t.Fatalf("a missing scope: %s", show(r))
+	}
+	f.srv.With(func(s *larktest.Server) { s.Scopes = nil; s.NoBot = map[string]bool{appA: true} })
+	if r := f.check(stepCred); item(r, "bot").Code != "no_bot" || item(r, "scopes").Status != setup.Pass {
+		t.Fatalf("no bot: %s", show(r))
+	}
+	f.srv.With(func(s *larktest.Server) { s.NoBot = nil })
 	// The subscription: online, so recorded and done.
 	r = f.check(stepEvent)
 	if item(r, "online").Status != setup.Pass || item(r, "subscribed").Status != setup.Recorded || !f.step(stepEvent).Done {
