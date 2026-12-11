@@ -64,7 +64,7 @@ func (s *Store) Recover(ctx context.Context, valid func(PendingCheck) bool) (Rec
 			return err
 		}
 		for _, id := range pending {
-			applied, _, err := decideTx(ctx, tx, id, Expired, SourceRestart, now)
+			applied, _, err := decideTx(ctx, tx, id, Expired, SourceRestart, "", now)
 			if err != nil {
 				return err
 			}

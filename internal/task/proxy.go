@@ -29,8 +29,9 @@ type ProxyInput struct {
 }
 
 // StartProxy records a running proxy_action. The approval must be the
-// current grant of its round and the round still active (a replayed round
-// lost its grant); otherwise ErrConflict and nothing runs.
+// current grant of its round, or a push the owner allowed for the folder
+// (via owner_rule), and the round still active (a replayed round lost its
+// grant); otherwise ErrConflict and nothing runs.
 func (s *Store) StartProxy(ctx context.Context, in ProxyInput) (int64, error) {
 	if in.Kind != ProxyPush && in.Kind != ProxyPR {
 		return 0, fmt.Errorf("task: invalid proxy kind %q", in.Kind)
@@ -40,7 +41,8 @@ func (s *Store) StartProxy(ctx context.Context, in ProxyInput) (int64, error) {
 		now := s.nowMs()
 		var taskID, roundID int64
 		err := tx.QueryRowContext(ctx, `SELECT a.task_id, a.round_id FROM approval a JOIN round r ON r.id = a.round_id
-			WHERE a.id=? AND a.state='approved' AND r.grant_approval_id = a.id AND r.state IN `+activeRound+` AND r.reason IS NULL`, in.ApprovalID).Scan(&taskID, &roundID)
+			WHERE a.id=? AND a.state='approved' AND (r.grant_approval_id = a.id OR a.via = 'owner_rule')
+			AND r.state IN `+activeRound+` AND r.reason IS NULL`, in.ApprovalID).Scan(&taskID, &roundID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConflict
 		}

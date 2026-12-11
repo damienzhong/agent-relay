@@ -98,6 +98,7 @@ type ApprovalInfo struct {
 	CardID    int64
 	State     Decision // "pending" while undecided
 	Source    Source
+	Via       string // ViaConsole, ViaOwnerRule or ""
 	RuleID    string
 	Summary   string
 	Proxied   bool
@@ -108,17 +109,17 @@ type ApprovalInfo struct {
 // Approval returns approval id.
 func (s *Store) Approval(ctx context.Context, id int64) (ApprovalInfo, error) {
 	a := ApprovalInfo{ID: id}
-	var source sql.NullString
+	var source, via sql.NullString
 	var card, decided sql.NullInt64
 	var expires int64
-	err := s.db.QueryRowContext(ctx, `SELECT a.task_id, t.number, t.binding_id, a.round_id, a.run_id, a.card_id, a.state, a.source,
+	err := s.db.QueryRowContext(ctx, `SELECT a.task_id, t.number, t.binding_id, a.round_id, a.run_id, a.card_id, a.state, a.source, a.via,
 		a.rule_id, a.summary, a.proxied, a.expires_at, a.decided_at FROM approval a JOIN task t ON t.id = a.task_id WHERE a.id=?`, id).
-		Scan(&a.TaskID, &a.Number, &a.BindingID, &a.RoundID, &a.RunID, &card, &a.State, &source,
+		Scan(&a.TaskID, &a.Number, &a.BindingID, &a.RoundID, &a.RunID, &card, &a.State, &source, &via,
 			&a.RuleID, &a.Summary, &a.Proxied, &expires, &decided)
 	if err != nil {
 		return ApprovalInfo{}, notFound(err)
 	}
-	a.Source, a.CardID, a.ExpiresAt = Source(source.String), card.Int64, time.UnixMilli(expires)
+	a.Source, a.Via, a.CardID, a.ExpiresAt = Source(source.String), via.String, card.Int64, time.UnixMilli(expires)
 	if decided.Valid {
 		a.DecidedAt = time.UnixMilli(decided.Int64)
 	}

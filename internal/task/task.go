@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,6 +62,9 @@ const (
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// ttl is how long a new approval waits (SetApprovalTTL); 0 is
+	// ApprovalTTL.
+	ttl atomic.Int64
 }
 
 // New returns a Store that reads time only from now.

@@ -8,8 +8,31 @@ import (
 	"time"
 )
 
-// ApprovalTTL is how long an approval waits before it expires as declined.
+// ApprovalTTL is how long an approval waits before it expires as declined,
+// unless the owner set another time in the console (SetApprovalTTL).
 const ApprovalTTL = 30 * time.Minute
+
+// SetApprovalTTL sets how long approvals created from now on wait; d <= 0
+// restores ApprovalTTL. Approvals already sent keep their expires_at.
+func (s *Store) SetApprovalTTL(d time.Duration) {
+	if d <= 0 {
+		d = 0
+	}
+	s.ttl.Store(int64(d))
+}
+
+func (s *Store) approvalTTL() time.Duration {
+	if d := time.Duration(s.ttl.Load()); d > 0 {
+		return d
+	}
+	return ApprovalTTL
+}
+
+// Via says how an approval was decided beyond its source (approval.via).
+const (
+	ViaConsole   = "console"    // 同意 / 不同意 pressed in the console (source button)
+	ViaOwnerRule = "owner_rule" // a push the owner allowed for the folder (source button, approved at once)
+)
 
 // Decision is the final state of an approval.
 type Decision string
@@ -43,6 +66,14 @@ type ApprovalInput struct {
 	Proxied           bool   // push or PR that PushProxy runs after approval
 	ExecutorRequestID string // Codex JSON-RPC id
 	ExecutorItemID    string // Codex itemId
+	// OwnerRule: the owner allowed this action for the folder in the
+	// console. The approval is recorded as approved at once (via
+	// owner_rule) without touching the round: no card, no waiting, no
+	// round grant. PushProxy runs under it.
+	OwnerRule bool
+	// IgnoreGrant: the owner turned off 「同意一次后这一轮里别的也直接做」;
+	// an existing round grant does not let this action through.
+	IgnoreGrant bool
 }
 
 // Requested is the outcome of RequestApproval, in the order of design
@@ -59,6 +90,8 @@ type Requested struct {
 	// is waiting_approval.
 	ApprovalID int64
 	ExpiresAt  time.Time
+	// OwnerRule: ApprovalID was recorded approved at once (ApprovalInput.OwnerRule).
+	OwnerRule bool
 }
 
 // RequestApproval handles a Policy "ask first" on a running run in one
@@ -84,11 +117,23 @@ func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (Requeste
 		if stopReason.Valid {
 			return ErrConflict
 		}
-		if grant.Valid {
+		if in.OwnerRule {
+			res, err := tx.ExecContext(ctx, `INSERT INTO approval (task_id, round_id, run_id, executor_request_id, executor_item_id,
+				proxied, rule_id, summary, state, decided_at, source, via, expires_at, created_at)
+				VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, 'approved', ?, 'button', 'owner_rule', ?, ?)`,
+				taskID, roundID, in.RunID, in.ExecutorRequestID, in.ExecutorItemID, in.Proxied, in.RuleID, in.Summary, now, now, now)
+			if err != nil {
+				return err
+			}
+			out.ApprovalID, _ = res.LastInsertId()
+			out.OwnerRule = true
+			return touch(ctx, tx, taskID, now)
+		}
+		if grant.Valid && !in.IgnoreGrant {
 			out = Requested{Granted: true, ApprovalID: grant.Int64}
 			return nil
 		}
-		expires := now + ApprovalTTL.Milliseconds()
+		expires := now + s.approvalTTL().Milliseconds()
 		res, err := tx.ExecContext(ctx, `INSERT INTO approval (task_id, round_id, run_id, executor_request_id, executor_item_id,
 			proxied, rule_id, summary, state, expires_at, created_at)
 			VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`,
@@ -138,6 +183,9 @@ type DecideInput struct {
 	Decision   Decision
 	Source     Source
 	DedupKey   string
+	// Via is ViaConsole for a decision made in the console (Source is then
+	// SourceButton); "" otherwise.
+	Via string
 }
 
 // Decided reports the approval after a decision attempt. Applied is true
@@ -157,6 +205,9 @@ type Decided struct {
 // (run.approval_id is unique).
 func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 	switch {
+	case in.Via == ViaConsole && in.Source == SourceButton && (in.Decision == Approved || in.Decision == Declined):
+	case in.Via != "":
+		return Decided{}, fmt.Errorf("task: invalid decision via %q", in.Via)
 	case (in.Source == SourceButton || in.Source == SourceReply) && (in.Decision == Approved || in.Decision == Declined):
 	case in.Source == SourceTimeout && in.Decision == Expired:
 	default:
@@ -178,7 +229,7 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 			evID = ev.id
 		}
 		var err error
-		out.Applied, out.ContinueRunID, err = decideTx(ctx, tx, in.ApprovalID, in.Decision, in.Source, now)
+		out.Applied, out.ContinueRunID, err = decideTx(ctx, tx, in.ApprovalID, in.Decision, in.Source, in.Via, now)
 		if err != nil {
 			return err
 		}
@@ -214,9 +265,9 @@ func loadDecision(ctx context.Context, tx *sql.Tx, approvalID int64, out *Decide
 // decideTx is the single conditional update shared by buttons, replies,
 // timeouts, stop, round ends and restart. Stop and restart only expire the
 // approval; their callers end the round.
-func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src Source, now int64) (applied bool, continueRunID int64, err error) {
-	res, err := tx.ExecContext(ctx, `UPDATE approval SET state=?, decided_at=?, source=? WHERE id=? AND state='pending'`,
-		string(d), now, string(src), approvalID)
+func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src Source, via string, now int64) (applied bool, continueRunID int64, err error) {
+	res, err := tx.ExecContext(ctx, `UPDATE approval SET state=?, decided_at=?, source=?, via=NULLIF(?, '') WHERE id=? AND state='pending'`,
+		string(d), now, string(src), via, approvalID)
 	if err := affectedOne(res, err); err != nil {
 		if errors.Is(err, ErrConflict) {
 			return false, 0, nil
@@ -231,15 +282,17 @@ func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src
 		return false, 0, err
 	}
 	if err := auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditApprovalDecided, RoundID: roundID, RunID: runID,
-		RuleID: rule, Decision: string(d), DecisionSource: string(src)}); err != nil {
+		RuleID: rule, Decision: string(d), DecisionSource: auditSource(src, via)}); err != nil {
 		return false, 0, err
 	}
 	if src == SourceStop || src == SourceRestart {
 		return true, 0, nil
 	}
 	if d == Approved {
-		// The round grant: the rest of this round's "ask first" actions go through.
-		if _, err := tx.ExecContext(ctx, `UPDATE round SET grant_approval_id=? WHERE id=? AND grant_approval_id IS NULL`,
+		// The round grant: the rest of this round's "ask first" actions go
+		// through. A later approval of the same round (the owner turned the
+		// round grant off) becomes the grant, so PushProxy accepts it.
+		if _, err := tx.ExecContext(ctx, `UPDATE round SET grant_approval_id=? WHERE id=?`,
 			approvalID, roundID); err != nil {
 			return false, 0, err
 		}
@@ -274,4 +327,13 @@ func (s *Store) TakeReply(ctx context.Context, approvalID int64) (d Decision, ok
 		return "", false, err
 	}
 	return Decision(state), true, nil
+}
+
+// auditSource is the decision_source written for a decision: via when set
+// (console), otherwise the source.
+func auditSource(src Source, via string) string {
+	if via != "" {
+		return via
+	}
+	return string(src)
 }
