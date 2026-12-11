@@ -1,6 +1,6 @@
 # 开发者
 
-规格在 `.kiro/specs/agentrelay-personal/`，工作约定在仓库根目录的 `AGENTS.md`。
+以前的规格和原型在 `.kiro/specs/`（只作参考），工作约定在仓库根目录的 `AGENTS.md`：以本人确认过的原型为依据直接开发。
 
 | 命令 | 作用 |
 | --- | --- |
