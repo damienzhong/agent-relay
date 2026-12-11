@@ -50,13 +50,9 @@ func (h handler) decide(ctx context.Context, a router.Action) error {
 	if a.Source == router.SourceButton {
 		source = task.SourceButton
 	}
-	d, err := h.s.store.Decide(ctx, task.DecideInput{ApprovalID: id, Decision: decision, Source: source, DedupKey: h.ev.DedupKey})
-	if err != nil || d.Duplicate {
+	d, err := h.s.decide(ctx, task.DecideInput{ApprovalID: id, Decision: decision, Source: source, DedupKey: h.ev.DedupKey})
+	if err != nil || d.Duplicate || d.Applied {
 		return err
-	}
-	if d.Applied {
-		h.s.decided(ctx, id, d)
-		return nil
 	}
 	if info, err = h.s.store.Approval(ctx, id); err == nil {
 		h.s.approvalCard(ctx, info) // the card shows who decided, its buttons stay off

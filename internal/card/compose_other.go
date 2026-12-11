@@ -28,11 +28,19 @@ func (p pen) approval(v *approvalView) im.Card {
 	if v.Title != "" {
 		title += "｜" + v.Title
 	}
+	wait := "30 分钟"
+	if v.WaitMin > 0 {
+		wait = waitText(v.WaitMin)
+	}
 	if v.State == "pending" || v.State == "" {
+		grant := "同意后，这一轮里其他需要确认的动作也会直接做。"
+		if v.NoRoundGrant {
+			grant = "同意只放行这一步，之后需要确认的动作还会再问你。"
+		}
 		c := im.Card{Title: title, Status: "ask",
-			Body: blocks(d.lines(what...), "同意后，这一轮里其他需要确认的动作也会直接做。"),
+			Body: blocks(d.lines(what...), grant),
 			Footer: joinDot(
-				fmt.Sprintf("30 分钟内没回就当不同意（%s 前）", clockOf(v.ExpiresAtMs, p.loc)))}
+				fmt.Sprintf("%s内没回就当不同意（%s 前）", wait, clockOf(v.ExpiresAtMs, p.loc)))}
 		id := itoa(v.ApprovalID)
 		if d.buttons {
 			c.Buttons = []im.Button{
@@ -49,12 +57,16 @@ func (p pen) approval(v *approvalView) im.Card {
 	// who decided when are in the body, and the buttons are gone.
 	var state, result string
 	switch {
+	case v.State == string(task.Approved) && v.Via == task.ViaConsole:
+		state, result = "已同意，正在继续", "你在 "+at+" 在电脑上同意了。"
 	case v.State == string(task.Approved):
 		state, result = "已同意，正在继续", "你在 "+at+" 同意了。"
+	case v.State == string(task.Declined) && v.Via == task.ViaConsole:
+		state, result = "已不同意", "你在 "+at+" 在电脑上不同意，这一步不做。"
 	case v.State == string(task.Declined):
 		state, result = "已不同意", "你在 "+at+" 不同意，这一步不做。"
 	case v.Source == string(task.SourceTimeout):
-		state, result = "已不同意", "30 分钟内没回，按不同意处理，这一步不做。"
+		state, result = "已不同意", wait+"内没回，按不同意处理，这一步不做。"
 	case v.Source == string(task.SourceStop):
 		state, result = "已失效", "任务停下了，这个确认已失效。"
 	case v.Source == string(task.SourceRestart):
@@ -159,4 +171,12 @@ func asksBack(s string) bool {
 		}
 	}
 	return false
+}
+
+// waitText says an approval wait in minutes or hours: 「10 分钟」「1 小时」.
+func waitText(min int) string {
+	if min >= 60 && min%60 == 0 {
+		return fmt.Sprintf("%d 小时", min/60)
+	}
+	return fmt.Sprintf("%d 分钟", min)
 }

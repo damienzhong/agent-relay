@@ -90,9 +90,29 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 	codex := rs.info.Task.Executor == task.Codex
 	summary := describe(d)
 	plan := proxyPlan{decision: d, command: req.Action.Command}
+	if s.ownerAllows(db, rs, d) {
+		// The owner allowed this for the folder (控制台「权限」): 直接做,
+		// no card, the round grant untouched. A push still goes through
+		// PushProxy, under an approval recorded as approved at once.
+		s.auditJudged(db, rs, d, JudgedOwnerAllowed, sourceOwnerRule)
+		if !d.Proxy {
+			return executor.Judgement{Verdict: executor.Accept}
+		}
+		r, err := s.store.RequestApproval(db, task.ApprovalInput{RunID: rs.id, RuleID: d.Rule, Summary: summary,
+			AuditTarget: auditSummary(d), Proxied: true, OwnerRule: true, ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID})
+		if err != nil {
+			if !errors.Is(err, task.ErrConflict) {
+				s.logf("scheduler: owner-rule push for run %d: %v", rs.id, err)
+			}
+			return executor.Judgement{Verdict: executor.Cancel}
+		}
+		guard.ExtendDeadline(ctx)
+		return executor.Judgement{Verdict: executor.Decline, Message: s.runProxy(ctx, rs, r.ApprovalID, plan)}
+	}
 	for {
 		r, err := s.store.RequestApproval(db, task.ApprovalInput{RunID: rs.id, RuleID: d.Rule, Summary: summary,
-			AuditTarget: auditSummary(d), Proxied: d.Proxy, ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID})
+			AuditTarget: auditSummary(d), Proxied: d.Proxy, ExecutorRequestID: req.RequestID, ExecutorItemID: req.ItemID,
+			IgnoreGrant: s.noRoundGrant.Load()})
 		if err != nil {
 			if !errors.Is(err, task.ErrConflict) {
 				s.logf("scheduler: approval for run %d: %v", rs.id, err)
@@ -158,6 +178,7 @@ func (s *Scheduler) wait(ctx context.Context, rs *runState, approvalID int64) bo
 		ch := s.waiter(approvalID)
 		a, err := s.store.Approval(db, approvalID)
 		if err == nil && a.State != "pending" {
+			s.lockApprovals(a.RoundID)() // the decision's follow-up (decide) is done
 			return true
 		}
 		select {
@@ -212,6 +233,7 @@ func (s *Scheduler) signal(approvalID int64) {
 // approvalCreated registers and announces a new approval request: the
 // approval card (a new message) and 等你确认 on the task card.
 func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Requested, d policy.Decision, summary string) {
+	defer s.lockApprovals(rs.info.RoundID)()
 	t := rs.info.Task
 	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardApproval, TaskID: t.ID, ApprovalID: r.ApprovalID,
 		Channel: string(rs.chat.Channel), ChatID: rs.chat.ChatID})
@@ -234,14 +256,34 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
 		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt,
-		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID})
+		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID,
+		Wait: r.ExpiresAt.Sub(s.now()).Round(time.Minute), NoRoundGrant: s.noRoundGrant.Load()})
 	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
 	s.runningCard(ctx, rs)
 }
 
-// decided follows an applied decision (button, reply, timeout): it wakes a
-// waiting Codex judge, updates the approval card and the task card, and
-// starts the Kiro continuation when the decision inserted one.
+// decide applies a decision (button, reply, console, timeout) and, when it
+// is the one that applied, follows it up (decided). Both happen under the
+// round's approval lock: the decision's card updates come after the
+// approval's announcement, and a Codex judge that sees the decision waits
+// for them before the round goes on (wait).
+func (s *Scheduler) decide(ctx context.Context, in task.DecideInput) (task.Decided, error) {
+	a, err := s.store.Approval(ctx, in.ApprovalID)
+	if err != nil {
+		return task.Decided{}, err
+	}
+	defer s.lockApprovals(a.RoundID)()
+	d, err := s.store.Decide(ctx, in)
+	if err == nil && d.Applied {
+		s.decided(ctx, in.ApprovalID, d)
+	}
+	return d, err
+}
+
+// decided follows an applied decision: it wakes a waiting Codex judge,
+// updates the approval card and the task card, and starts the Kiro
+// continuation when the decision inserted one. The caller (decide) holds
+// the round's approval lock.
 func (s *Scheduler) decided(ctx context.Context, approvalID int64, d task.Decided) {
 	a, err := s.store.Approval(ctx, approvalID)
 	if err != nil {
@@ -322,7 +364,8 @@ func (s *Scheduler) approvalCard(ctx context.Context, a task.ApprovalInfo) {
 		return
 	}
 	s.notify(ctx, ApprovalCard{Chat: chat, CardID: a.CardID, ApprovalID: a.ID, TaskID: a.TaskID, Number: a.Number,
-		State: a.State, Source: a.Source, DecidedAt: a.DecidedAt, Summary: a.Summary, RuleID: a.RuleID, ExpiresAt: a.ExpiresAt})
+		State: a.State, Source: a.Source, DecidedAt: a.DecidedAt, Summary: a.Summary, RuleID: a.RuleID, ExpiresAt: a.ExpiresAt,
+		Via: a.Via})
 }
 
 // continuePrompt is the prompt of a Kiro continuation (design「确认后的继

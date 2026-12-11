@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentrelay/internal/attachments"
@@ -149,6 +150,13 @@ type Scheduler struct {
 	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
 	undelivered map[int64][]string    // messages Codex never got, by task ID
 	gitConfig   sync.Once
+
+	noRoundGrant atomic.Bool // SetRoundGrant(false)
+
+	// approvalLocks serialise announcing a new approval (approvalCreated)
+	// with applying its decision (decided), by round ID, so the decision's
+	// card updates always come after the announcement's.
+	approvalLocks map[int64]*sync.Mutex
 }
 
 // New checks cfg and returns a Scheduler.
@@ -238,13 +246,8 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		s.logf("scheduler: due approvals: %v", err)
 	}
 	for _, id := range due {
-		d, err := s.store.Decide(ctx, task.DecideInput{ApprovalID: id, Decision: task.Expired, Source: task.SourceTimeout})
-		if err != nil {
+		if _, err := s.decide(ctx, task.DecideInput{ApprovalID: id, Decision: task.Expired, Source: task.SourceTimeout}); err != nil {
 			s.logf("scheduler: expire approval %d: %v", id, err)
-			continue
-		}
-		if d.Applied {
-			s.decided(ctx, id, d)
 		}
 	}
 	over, err := s.store.TimedOutRounds(ctx)
@@ -317,6 +320,23 @@ func (s *Scheduler) chat(ctx context.Context, bindingID int64) (Chat, error) {
 	return Chat{BindingID: bindingID, Channel: im.ID(c.Channel), ChatID: c.ChatID}, nil
 }
 
+// lockApprovals takes the approval lock of a round; call the result to
+// release it.
+func (s *Scheduler) lockApprovals(roundID int64) func() {
+	s.mu.Lock()
+	if s.approvalLocks == nil {
+		s.approvalLocks = map[int64]*sync.Mutex{}
+	}
+	m := s.approvalLocks[roundID]
+	if m == nil {
+		m = &sync.Mutex{}
+		s.approvalLocks[roundID] = m
+	}
+	s.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
 // lockTask serialises finishing a run with a stop or timeout of the same
 // task, so a stop either reaches the run or finds its round ended.
 func (s *Scheduler) lockTask(id int64) func() {
@@ -384,6 +404,7 @@ func (s *Scheduler) editRound(id int64, fn func(m *roundMem)) roundMem {
 func (s *Scheduler) forgetRound(id int64) {
 	s.mu.Lock()
 	delete(s.rounds, id)
+	delete(s.approvalLocks, id)
 	s.mu.Unlock()
 }
 
