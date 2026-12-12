@@ -48,3 +48,25 @@ func TestPrompt(t *testing.T) {
 		t.Fatal("prompt")
 	}
 }
+
+// The footer's words for an automatic choice are fixed: the first choice
+// says what it is, a round that goes up says so, the rest say nothing.
+func TestNote(t *testing.T) {
+	for _, c := range []struct {
+		prev, got Tier
+		want      string
+	}{
+		{None, Opus, "自动选的最强档"},
+		{None, Sonnet, "自动选的中档"},
+		{None, Haiku, "自动选的快档"},
+		{Sonnet, Opus, "升到最强档"},
+		{Haiku, Sonnet, "升到中档"},
+		{Opus, Opus, ""},
+		{Opus, Haiku, ""}, // kept at the higher tier: Raise has made got == prev
+		{Sonnet, None, ""},
+	} {
+		if got := Note(c.prev, c.got); got != c.want {
+			t.Errorf("Note(%v, %v) = %q, want %q", c.prev, c.got, got, c.want)
+		}
+	}
+}

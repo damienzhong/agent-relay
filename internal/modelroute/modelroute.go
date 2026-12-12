@@ -116,6 +116,27 @@ func Parse(text string) (Route, error) {
 	return Route{Tier: t, Effort: effort, Reason: reason}, nil
 }
 
+// tierWords name a tier on the card.
+var tierWords = map[Tier]string{Haiku: "快档", Sonnet: "中档", Opus: "最强档"}
+
+// Note is what the card's footer says about an automatic choice, in fixed
+// words so a task reads the same round after round (the classifier's own
+// reason varies every round and is not shown). prev is the highest tier the
+// task had before this round (None when this is its first automatic choice),
+// got the tier the round runs with: the first choice says what was chosen, a
+// round that went up says so, any other says nothing.
+func Note(prev, got Tier) string {
+	switch {
+	case got == None:
+		return ""
+	case prev == None:
+		return "自动选的" + tierWords[got]
+	case got > prev:
+		return "升到" + tierWords[got]
+	}
+	return ""
+}
+
 // Model maps a tier to one of models (the account's `--list-models`
 // IDs): the IDs whose name contains the tier's name, the newest version
 // first (dotted numbers compared part by part, then the ID). "" when the
