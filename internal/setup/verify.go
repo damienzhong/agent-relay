@@ -54,7 +54,8 @@ func (s *Service) verifyRun(ctx context.Context, profileID int64) Result {
 		return fail("verifier_missing")
 	}
 	req := VerifyRequest{Executor: p.Executor, CLIPath: p.CLIPath, HomeDir: p.HomeDir, Model: p.Model, Effort: p.Effort, Kind: KindPlain,
-		Env: executor.Env{Path: s.loginPath(), Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir, Lang: s.lang(), DataDir: s.cfg.DataDir}}
+		Env: executor.Env{Path: s.loginPath(), Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir, Lang: s.lang(), DataDir: s.cfg.DataDir,
+			Proxy: s.proxy()}}
 	if git, ok := s.findGit(ctx); ok {
 		req.Kind, req.Git = KindGit, git
 	}

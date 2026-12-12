@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"agentrelay/internal/kirousage"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/task"
 )
 
@@ -55,6 +56,10 @@ type Config struct {
 	TmpDir  string // real path of the owner's $TMPDIR
 	// Shell is the owner's login shell; empty uses $SHELL, then /bin/zsh.
 	Shell string
+	// Proxy is the system proxy (netproxy.System), read for each CLI the
+	// setup page runs and for the run check, so they go the way the tasks
+	// do. Nil is no proxy.
+	Proxy func(context.Context) netproxy.Settings
 
 	GUI      GUI
 	Secrets  SecretStore

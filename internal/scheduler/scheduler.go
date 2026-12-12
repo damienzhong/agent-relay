@@ -24,6 +24,7 @@ import (
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
 )
@@ -113,6 +114,10 @@ type Config struct {
 	TmpDir    string // the real path of the owner's $TMPDIR
 	Lang      string
 	Git       string // git for AgentRelay's own calls; empty is "git"
+	// Proxy is the system proxy, read when a run starts (netproxy.System)
+	// and given to its executor process, the automatic model choice and
+	// the handoff. Nil is no proxy.
+	Proxy func(context.Context) netproxy.Settings
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time
@@ -422,4 +427,13 @@ func addNote(notes []string, n string) []string {
 		}
 	}
 	return append(notes, n)
+}
+
+// netProxy is the system proxy for a run starting now (none without
+// Config.Proxy).
+func (s *Scheduler) netProxy(ctx context.Context) netproxy.Settings {
+	if s.cfg.Proxy == nil {
+		return netproxy.Settings{}
+	}
+	return s.cfg.Proxy(ctx)
 }

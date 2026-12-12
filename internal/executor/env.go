@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"agentrelay/internal/netproxy"
 )
 
 // Env is the part of an executor process's environment both executors
@@ -24,6 +26,11 @@ type Env struct {
 	// is GitConfigPath(DataDir) and the cache variables point into
 	// CacheDir(DataDir).
 	DataDir string
+	// Proxy is the system proxy of the moment (netproxy.System): set, the
+	// process gets HTTPS_PROXY, HTTP_PROXY and NO_PROXY (both spellings),
+	// so kiro-cli, Codex and the tools they run go the way the owner's
+	// browser does. The zero value adds nothing.
+	Proxy netproxy.Settings
 }
 
 // DefaultLang is LANG when none was recorded. launchd starts the backend
@@ -83,6 +90,10 @@ func (e Env) shared() map[string]string {
 		lang = DefaultLang
 	}
 	set(vars, "LANG", lang)
+	for _, kv := range e.Proxy.Vars() {
+		name, value, _ := strings.Cut(kv, "=")
+		set(vars, name, value)
+	}
 	if e.DataDir != "" {
 		set(vars, "GIT_CONFIG_GLOBAL", GitConfigPath(e.DataDir))
 		for _, c := range cacheVars {

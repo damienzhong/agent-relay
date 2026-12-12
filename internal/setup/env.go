@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/netproxy"
 )
 
 // basePath is the PATH before the login shell's is recorded; it is what a
@@ -99,10 +100,20 @@ func (s *Service) lang() string {
 	return lang
 }
 
-// cliEnv is the whole environment for running an executor CLI from setup.
+// proxy is the system proxy of the moment (none without Config.Proxy).
+func (s *Service) proxy() netproxy.Settings {
+	if s.cfg.Proxy == nil {
+		return netproxy.Settings{}
+	}
+	return s.cfg.Proxy(context.Background())
+}
+
+// cliEnv is the whole environment for running an executor CLI from setup:
+// the executors' variables and the system proxy.
 func (s *Service) cliEnv(extra ...string) []string {
 	env := []string{"HOME=" + s.cfg.Home, "USER=" + s.cfg.User, "LOGNAME=" + s.cfg.User, "PATH=" + s.loginPath(),
 		"TMPDIR=" + s.cfg.TmpDir, "LANG=" + s.lang()}
+	env = append(env, s.proxy().Vars()...)
 	return append(env, extra...)
 }
 

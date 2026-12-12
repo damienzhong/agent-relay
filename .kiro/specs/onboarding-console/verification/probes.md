@@ -115,3 +115,16 @@ AgentRelay 给 kiro-cli 的环境不带 `HTTPS_PROXY`（`internal/executor/env.g
 | 50%（旧桥接默认） | 5.7 | 0.2 |
 
 结论：**门槛定 60%**。80 − 60 = 20 个百分点，大于一轮涨幅的 p95（16.4），所以 95% 的轮次开始时不到 60%，就做不到 80% 的压缩线；自动压缩从每 100 轮 4.0 次降到 0.3 次。再往下到 50%，压缩只少 0.1 次，交接却多 1.4 次（每次交接多跑一轮写说明，约 1～2 分钟）。到 65%，余量 15 个百分点，小于 p95 的涨幅。
+
+## P56 代理和 Claude 模型
+
+2026-12-12，kiro-cli 3.10.2。
+- 本机的代理是 FlClash 设的**系统代理**：`scutil --proxy` 里 HTTP、HTTPS、SOCKS 都是 `127.0.0.1:7890`，带一张例外表（`*zhihu.com`、`*.local`、`127.*`、`192.168.*` 等）；没开 PAC，没有 TUN 路由（默认路由仍是 en0）。登录 shell 和 `launchctl getenv` 里都没有 `HTTPS_PROXY` 之类的变量。`lsof` 看不到 7890 在听，是因为 FlClashCore 以 root 运行；`nc -z 127.0.0.1 7890` 能连上。
+- 出口：直连是上海（中国移动），经 7890 是东京。
+- kiro-cli **不读系统代理**，只认环境变量：不带变量时 `--list-models` 只有 `grok-4.7, kimi-k3, deepseek-3.2, minimax-m2.5, minimax-m2.1, glm-5, qwen3-coder-next`，默认 grok-4.7；带上 `HTTPS_PROXY=http://127.0.0.1:7890`（加 `NO_PROXY`）后多出 `auto`、`claude-opus-5.5`、`claude-sonnet-5.5`、`claude-haiku-5.5`、`claude-opus-5`、`claude-sonnet-5`、`claude-opus-4.8`、`claude-fable-5.2`、`claude-fable-5.1`，默认变成 `auto`。模型服务 `runtime.us-east-1.kiro.dev` 直连也能握手，所以只做连通检查看不出差别。
+- 改动后（`internal/netproxy`：每次起进程时读 `scutil --proxy`，转成 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY` 的大小写两种写法，`NO_PROXY` 总带 `localhost,127.0.0.1,::1`，再加能换算的例外），用真实 kiro-cli 验证：
+  - `kiro.Executor.ListModels` 走 AgentRelay 的环境：列出上面的 Claude 模型；`modelroute.Model` 把 haiku、sonnet、opus 映射到 `claude-haiku-5.5`、`claude-sonnet-5.5`、`claude-opus-5.5`（不带代理时三档都是空）。
+  - `kiro.Executor.Ask`（自动选模型那一问）用 `claude-haiku-5.5`、`low`：返回能解析的 JSON，花 0.008 credits。
+  - devchat 实例（`/tmp/ar-v`，打开自动选模型）发一条新任务：选模型判成 haiku，这一轮用 `claude-haiku-5.5` 做完，回复「代理验证 OK」，卡片脚注 `claude-haiku-5.5 · low`，0.04 credits。
+  - `agentrelay doctor`：`模型服务 Kiro：经代理 127.0.0.1:7890 连得上 runtime.us-east-1.kiro.dev`（经 CONNECT 隧道做 TLS 握手）。
+- 没做的：PAC 和只开 SOCKS 的系统代理不换算；登录 shell 里自己 `export` 的代理变量不读；额度查询（`internal/kirousage`）仍直连（P53 直连就能查）。

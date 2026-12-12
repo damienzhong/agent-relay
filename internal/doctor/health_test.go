@@ -3,10 +3,12 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"agentrelay/internal/control"
+	"agentrelay/internal/netproxy"
 )
 
 // pmset -g batt on a laptop on power, on its battery, and on a desktop.
@@ -39,24 +41,55 @@ func TestPower(t *testing.T) {
 func TestModels(t *testing.T) {
 	var dialed []string
 	fail := false
-	dial := func(_ context.Context, host string) error {
+	dial := func(_ context.Context, _ netproxy.Settings, host string) error {
 		dialed = append(dialed, host)
 		if fail {
 			return errors.New("dial tcp: lookup runtime.us-east-1.kiro.dev: no such host")
 		}
 		return nil
 	}
-	fs := Models(context.Background(), dial, []string{"kiro", "codex", "kiro"})
-	if len(fs) != 1 || fs[0].Level != OK || len(dialed) != 1 || dialed[0] != ModelHosts["kiro"].Host {
+	fs := Models(context.Background(), dial, netproxy.Settings{}, []string{"kiro", "codex", "kiro"})
+	if len(fs) != 1 || fs[0].Level != OK || len(dialed) != 1 || dialed[0] != ModelHosts["kiro"].Host ||
+		fs[0].Text != "连得上 "+ModelHosts["kiro"].Host {
 		t.Fatalf("findings %+v dialed %v", fs, dialed)
 	}
 	fail = true
-	fs = Models(context.Background(), dial, []string{"kiro"})
+	fs = Models(context.Background(), dial, netproxy.Settings{}, []string{"kiro"})
 	if fs[0].Level != Fail || !strings.Contains(fs[0].Text, "no such host") || !strings.Contains(fs[0].Hint, "检查网络或代理") {
 		t.Fatalf("failed %+v", fs)
 	}
-	if fs := Models(context.Background(), dial, []string{"codex"}); len(fs) != 0 {
+	if fs := Models(context.Background(), dial, netproxy.Settings{}, []string{"codex"}); len(fs) != 0 {
 		t.Fatalf("codex %+v", fs)
+	}
+}
+
+// With a system proxy the check goes through it, as the executors do, and
+// says so; a proxy that cannot be reached is told apart from a model
+// service the proxy cannot reach.
+func TestModelsThroughProxy(t *testing.T) {
+	p := netproxy.Settings{HTTPS: "127.0.0.1:7890", HTTP: "127.0.0.1:7890"}
+	var err error
+	var got netproxy.Settings
+	dial := func(_ context.Context, s netproxy.Settings, _ string) error { got = s; return err }
+	fs := Models(context.Background(), dial, p, []string{"kiro"})
+	if fs[0].Level != OK || fs[0].Text != "经代理 127.0.0.1:7890 连得上 "+ModelHosts["kiro"].Host || got.HTTPS != p.HTTPS {
+		t.Fatalf("ok %+v (dialed with %+v)", fs, got)
+	}
+	err = fmt.Errorf("%w 127.0.0.1:7890: dial tcp 127.0.0.1:7890: connect: connection refused", netproxy.ErrProxy)
+	fs = Models(context.Background(), dial, p, []string{"kiro"})
+	if fs[0].Level != Fail || !strings.HasPrefix(fs[0].Text, "连不上代理 127.0.0.1:7890") || !strings.Contains(fs[0].Fix, "打开代理软件") {
+		t.Fatalf("proxy down %+v", fs)
+	}
+	err = errors.New("remote error: tls: handshake failure")
+	fs = Models(context.Background(), dial, p, []string{"kiro"})
+	if fs[0].Level != Fail || !strings.HasPrefix(fs[0].Text, "经代理 127.0.0.1:7890 连不上 ") || !strings.Contains(fs[0].Fix, "线路") {
+		t.Fatalf("through proxy %+v", fs)
+	}
+	// The host listed as an exception goes direct.
+	p.NoProxy = []string{".kiro.dev"}
+	err = nil
+	if fs = Models(context.Background(), dial, p, []string{"kiro"}); fs[0].Text != "连得上 "+ModelHosts["kiro"].Host {
+		t.Fatalf("exception %+v", fs)
 	}
 }
 

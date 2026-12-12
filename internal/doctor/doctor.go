@@ -16,6 +16,7 @@ import (
 	"agentrelay/internal/appmode"
 	"agentrelay/internal/control"
 	"agentrelay/internal/launchd"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/redact"
 )
 
@@ -68,8 +69,11 @@ type Config struct {
 	// (app.CheckFiles); Sockets must exist while the background runs.
 	Files   func() []string
 	Sockets []string
+	// Proxy is the proxy the executors get (netproxy.System); the model
+	// service check goes the same way. Nil is no proxy.
+	Proxy func(ctx context.Context) netproxy.Settings
 	// Dial and Power replace the network check and pmset (tests).
-	Dial  func(ctx context.Context, host string) error
+	Dial  func(ctx context.Context, p netproxy.Settings, host string) error
 	Power func(ctx context.Context) (string, error)
 }
 

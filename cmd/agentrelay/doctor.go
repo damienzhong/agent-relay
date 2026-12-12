@@ -12,6 +12,7 @@ import (
 	"agentrelay/internal/appmode"
 	"agentrelay/internal/control"
 	"agentrelay/internal/doctor"
+	"agentrelay/internal/netproxy"
 )
 
 var marks = map[string]string{doctor.OK: "✓", doctor.Warn: "!", doctor.Fail: "✗"}
@@ -54,7 +55,7 @@ func (c *cli) doctorConfig(dir string, st *control.Status) doctor.Config {
 	cfg := doctor.Config{DataDir: dir, Home: home, DBPath: app.DatabasePath(dir), Status: st,
 		Bundle: app.AppBundle, Launchctl: c.launchctl, UID: c.uid, AgentPlist: c.agentPlist,
 		Files: func() []string { return app.CheckFiles(dir) }, Sockets: []string{app.ControlSocket(dir), app.GuardSocket(dir)},
-		Dial: c.dial, Power: c.power}
+		Proxy: netproxy.System, Dial: c.dial, Power: c.power}
 	if exe, err := c.executable(); err == nil {
 		if exe, err = filepath.EvalSymlinks(exe); err == nil {
 			cfg.Executable = exe

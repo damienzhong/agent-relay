@@ -17,6 +17,7 @@ import (
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/idesessions"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
 )
@@ -137,6 +138,7 @@ type codexThreads struct {
 	tmp      string
 	dir      string // <app data>/ide-import
 	settings func() setup.Settings
+	proxy    func(context.Context) netproxy.Settings // nil: none
 }
 
 func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, error) {
@@ -153,8 +155,11 @@ func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, erro
 		home = filepath.Join(c.home, ".codex")
 	}
 	st := c.settings()
-	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir,
-		Env: executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}}, nil
+	env := executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}
+	if c.proxy != nil {
+		env.Proxy = c.proxy(ctx)
+	}
+	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}, nil
 }
 
 func (c *codexThreads) List(ctx context.Context, cwds []string) ([]idesessions.Thread, error) {

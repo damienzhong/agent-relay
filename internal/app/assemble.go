@@ -20,6 +20,7 @@ import (
 	"agentrelay/internal/kiroauth"
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/redact"
@@ -234,7 +235,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 
-	threads := &codexThreads{db: d.DB, home: home, user: userName, tmp: tmp, dir: filepath.Join(appData, "ide-import"), settings: settings}
+	threads := &codexThreads{db: d.DB, home: home, user: userName, tmp: tmp, dir: filepath.Join(appData, "ide-import"), settings: settings,
+		proxy: netproxy.System}
 	sys.Sessions, err = idesessions.New(idesessions.Config{DB: d.DB, Store: store, Notifier: sys.Notifier,
 		Settings: func() idesessions.Settings {
 			st := settings()
@@ -249,6 +251,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
+		Proxy:        netproxy.System,
 		TickInterval: a.TickInterval,
 		Options: func() scheduler.Options {
 			st := settings()
@@ -292,7 +295,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 		}}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
-		GUI: gui, Secrets: secrets, Channels: providers, Verifier: verifier,
+		Proxy: netproxy.System,
+		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
