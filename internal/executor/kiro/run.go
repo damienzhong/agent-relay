@@ -284,6 +284,9 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	stderrMu.Unlock()
 
 	res := executor.Result{SessionID: st.sessionID, Reply: st.reply(), Test: st.test, Credits: st.credits}
+	if st.ctxPct != nil {
+		res.ContextPct, res.ContextKnown = *st.ctxPct, true
+	}
 	switch {
 	case !exit.Clean():
 		res.Outcome = executor.Interrupted
@@ -323,6 +326,10 @@ func errorCode(e *runError) string {
 		return ErrInvalidModel
 	case e.ErrorType == "ServerConnectionResetError":
 		return ErrConnectionReset
+	case strings.Contains(strings.ToLower(e.Message), "limit for overages"):
+		// kiro-cli 3.10: "Internal error (code -32603): Encountered an error
+		// in the response stream: You have reached the limit for overages."
+		return ErrQuotaExhausted
 	default:
 		return ErrKiro
 	}

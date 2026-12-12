@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"agentrelay/internal/netproxy"
 )
 
 // childEnv runs /usr/bin/env with env (nil: inherit, as exec does) and
@@ -97,6 +99,36 @@ func TestEnvHasOnlyListedVariables(t *testing.T) {
 	if kiro["AGENTRELAY_TASK"] != "7" || kiro["AGENTRELAY_RUN"] != "42" || kiro["AGENTRELAY_SOCKET"] != sock ||
 		kiro["KIRO_HOME"] != "/k" || kiro["PATH"] != base.Path {
 		t.Errorf("kiro values = %v", kiro)
+	}
+}
+
+// The system proxy reaches the executor processes as both spellings of
+// HTTPS_PROXY, HTTP_PROXY and NO_PROXY, the loopback always direct; the
+// proxy of AgentRelay's own environment never does.
+func TestEnvProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://synthetic-inherited:1")
+	data := t.TempDir()
+	base := Env{Path: "/usr/bin:/bin", Home: filepath.Join(data, "home"), DataDir: data,
+		Proxy: netproxy.Settings{HTTP: "127.0.0.1:7890", HTTPS: "127.0.0.1:7890", NoProxy: []string{"10.0.0.0/8"}}}
+	np := "localhost,127.0.0.1,::1,10.0.0.0/8"
+	for _, env := range [][]string{
+		Request{Task: 1, Run: 2, Env: base}.KiroEnv("/k", "/s"),
+		Request{Env: base}.CodexEnv("/c"),
+	} {
+		got := childEnv(t, env)
+		for n, want := range map[string]string{
+			"HTTPS_PROXY": "http://127.0.0.1:7890", "https_proxy": "http://127.0.0.1:7890",
+			"HTTP_PROXY": "http://127.0.0.1:7890", "http_proxy": "http://127.0.0.1:7890",
+			"NO_PROXY": np, "no_proxy": np,
+		} {
+			if got[n] != want {
+				t.Errorf("%s = %q, want %q", n, got[n], want)
+			}
+		}
+	}
+	base.Proxy = netproxy.Settings{}
+	if got := childEnv(t, Request{Env: base}.KiroEnv("/k", "/s")); got["HTTPS_PROXY"] != "" || got["NO_PROXY"] != "" {
+		t.Errorf("no system proxy: %v", got)
 	}
 }
 

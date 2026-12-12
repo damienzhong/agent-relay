@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,19 @@ type runState struct {
 	claimed bool
 	blocked int // Codex judge calls held on an approval
 	lastOut time.Time
+
+	// dir and msg are the owner's directives and message without them;
+	// model and effort what the run runs with; handedOff that it began a
+	// new session after a handoff; routeReason and routeCredits the
+	// automatic model choice.
+	dir          directives
+	msg          string
+	model        string
+	effort       string
+	routeReason  string
+	routeTier    string
+	routeCredits float64
+	handedOff    bool
 }
 
 func (r *runState) isClaimed() bool {
@@ -42,16 +56,38 @@ func (r *runState) isClaimed() bool {
 	return r.claimed
 }
 
-// startRun executes pending run id in the background, once.
+// startRun executes pending run id in the background, once. With a limit
+// on how many run at once (Options.MaxRuns), a new round's run beyond it
+// waits for a slot, its card 排队中; a Kiro continuation after an approval
+// never waits (its round is already under way).
 func (s *Scheduler) startRun(id int64) {
 	if id == 0 {
 		return
+	}
+	limit := s.options().MaxRuns
+	cont := false
+	if limit > 0 {
+		if info, err := s.store.Run(context.Background(), id); err == nil {
+			cont = info.Kind == task.RunKindApprovalContinue
+		}
 	}
 	s.mu.Lock()
 	if s.closed || s.stopping || s.runs[id] != nil {
 		s.mu.Unlock()
 		return
 	}
+	if limit > 0 && !cont && len(s.runs) >= limit {
+		waiting := slices.Contains(s.waitSlot, id)
+		if !waiting {
+			s.waitSlot = append(s.waitSlot, id)
+		}
+		s.mu.Unlock()
+		if !waiting {
+			s.slotCard(id)
+		}
+		return
+	}
+	s.waitSlot = slices.DeleteFunc(s.waitSlot, func(x int64) bool { return x == id })
 	ctx, cancel := context.WithCancel(s.ctx)
 	rs := &runState{id: id, cancel: cancel}
 	s.runs[id] = rs
@@ -63,10 +99,25 @@ func (s *Scheduler) startRun(id int64) {
 			cancel()
 			s.mu.Lock()
 			delete(s.runs, id)
+			var next int64
+			if len(s.waitSlot) > 0 {
+				next = s.waitSlot[0]
+			}
 			s.mu.Unlock()
+			s.startRun(next) // the first run waiting for a slot
 		}()
 		s.execute(ctx, rs)
 	}()
+}
+
+// slotCard shows the round of a run waiting for a slot as 排队中.
+func (s *Scheduler) slotCard(id int64) {
+	ctx := context.Background()
+	info, err := s.store.Run(ctx, id)
+	if err != nil || info.State != "pending" {
+		return
+	}
+	s.queuedCard(ctx, info.RoundID, "", NoteWaitingSlot)
 }
 
 // taskRuns lists the runs of task id this instance is executing.
@@ -150,7 +201,7 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		Task: info.Task.Number, Run: rs.id, Workspace: p.workDir, Kind: executor.WorkspaceKind(info.Workspace.Kind),
 		MoreFolders: moreFolders(info.Workspace), Inbox: p.inbox, SessionID: info.Task.SessionID, Prompt: prompt, Images: images,
 		Env: executor.Env{Path: info.Workspace.LoginPath, Home: s.cfg.Home, User: s.cfg.User, TmpDir: s.cfg.TmpDir,
-			Lang: s.cfg.Lang, DataDir: s.cfg.AppData},
+			Lang: s.cfg.Lang, DataDir: s.cfg.AppData, Proxy: s.netProxy(ctx)},
 		Model: info.Model, Effort: info.Effort, TrustedConfig: trusted,
 	}
 	if ctx.Err() != nil { // stopped while preparing (a stop already ended the run) or shutting down
@@ -159,7 +210,17 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		}
 		return
 	}
-	res, runErr := ex.Run(ctx, req, s.callbacks(rs))
+	rs.model, rs.effort = req.Model, req.Effort
+	s.route(ctx, rs, ex, &req)
+	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
+	var res executor.Result
+	var runErr error
+	if ended != nil {
+		res = *ended
+	} else {
+		res, runErr = ex.Run(ctx, req, s.callbacks(rs))
+		res.Credits += extra
+	}
 	if s.isClosed() {
 		return // left running in the database: the next Recover replays it
 	}
@@ -169,7 +230,11 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 	return executor.Callbacks{
 		Started: func(pid int, startedAt time.Time) error {
-			if err := s.store.Claim(context.Background(), rs.id, pid, startedAt); err != nil {
+			claim := s.store.Claim
+			if rs.isClaimed() {
+				claim = s.store.Reclaim // the round's process after the handoff's
+			}
+			if err := claim(context.Background(), rs.id, pid, startedAt); err != nil {
 				return err
 			}
 			rs.mu.Lock()
@@ -233,7 +298,8 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 	if info.Kind == task.RunKindApprovalContinue {
 		return s.continuePrompt(ctx, rs), nil
 	}
-	prompt = info.Prompt
+	rs.dir, rs.msg = parseDirectives(info.Prompt)
+	prompt = rs.msg
 	if msgs := s.takeUndelivered(info.Task.ID); len(msgs) > 0 {
 		prompt = strings.Join(msgs, "\n") + "\n\n" + prompt
 	}
@@ -340,7 +406,9 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 		}
 	}
 	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
-		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits}
+		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits + rs.routeCredits,
+		Model: rs.model, Effort: rs.effort, RouteReason: rs.routeReason, RouteTier: rs.routeTier, RouteCredits: rs.routeCredits,
+		ContextPct: res.ContextPct, ContextKnown: res.ContextKnown, Handoff: rs.handedOff}
 	if res.NeedsOwner != "" {
 		// Pause first: FinishRun promotes the next queued round only on an
 		// active line, so the queue waits for the owner (R4.3).

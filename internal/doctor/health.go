@@ -3,12 +3,15 @@ package doctor
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentrelay/internal/netproxy"
 )
 
 // ModelHosts are the model services the executors talk to, checked with a
@@ -23,25 +26,38 @@ var ModelHosts = map[string]struct{ Host, Name string }{
 // dialTimeout bounds one model service check.
 const dialTimeout = 8 * time.Second
 
-func dial(ctx context.Context, host string) error {
+// dial is the real check: TCP to host:443, through the proxy the executors
+// get when one is set (netproxy.Settings.For), then a TLS handshake.
+func dial(ctx context.Context, p netproxy.Settings, host string) error {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
-	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, "443"))
+	raw, err := netproxy.Dial(ctx, p, net.JoinHostPort(host, "443"))
 	if err != nil {
 		return err
 	}
-	return c.Close()
+	c := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+	err = c.HandshakeContext(ctx)
+	c.Close()
+	return err
 }
 
 // checkModels checks the model service of each executor a line uses.
 func checkModels(ctx context.Context, cfg Config, execs []string) []Finding {
-	return Models(ctx, cfg.Dial, execs)
+	return Models(ctx, cfg.Dial, cfg.proxy(ctx), execs)
 }
 
-// Models checks the model services of execs (each once); dialFn nil is the
-// real TCP and TLS check.
-func Models(ctx context.Context, dialFn func(context.Context, string) error, execs []string) []Finding {
+// proxy is the proxy the executors get now (none without Config.Proxy).
+func (cfg Config) proxy(ctx context.Context) netproxy.Settings {
+	if cfg.Proxy == nil {
+		return netproxy.Settings{}
+	}
+	return cfg.Proxy(ctx)
+}
+
+// Models checks the model services of execs (each once) along the route
+// the executors take: through p when it applies to the host. dialFn nil
+// is the real TCP and TLS check.
+func Models(ctx context.Context, dialFn func(context.Context, netproxy.Settings, string) error, p netproxy.Settings, execs []string) []Finding {
 	if dialFn == nil {
 		dialFn = dial
 	}
@@ -53,12 +69,25 @@ func Models(ctx context.Context, dialFn func(context.Context, string) error, exe
 			continue
 		}
 		seen[e] = true
+		via := p.For(m.Host)
 		f := Finding{Level: OK, Name: "模型服务 " + Name(ExecutorNames, e), Text: "连得上 " + m.Host}
-		if err := dialFn(ctx, m.Host); err != nil {
+		if via != "" {
+			f.Text = "经代理 " + via + " 连得上 " + m.Host
+		}
+		err := dialFn(ctx, p, m.Host)
+		switch {
+		case err == nil:
+		case via != "" && errors.Is(err, netproxy.ErrProxy):
+			f.Level, f.Text = Fail, "连不上代理 "+via+"（"+shortErr(err)+"）"
+			f.Fix = "系统设置里开着代理 " + via + "，但连不上它：打开代理软件，或在系统设置里关掉代理"
+		case via != "":
+			f.Level, f.Text = Fail, "经代理 "+via+" 连不上 "+m.Host+"（"+shortErr(err)+"）"
+			f.Fix = "代理连得上，但经它连不上" + m.Name + "，检查代理软件的线路"
+		default:
 			f.Level, f.Text = Fail, "连不上 "+m.Host+"（"+shortErr(err)+"）"
 			f.Fix = "这台 Mac 连不上" + m.Name + "，检查网络或代理"
-			f.Hint = f.Fix
 		}
+		f.Hint = f.Fix
 		fs = append(fs, f)
 	}
 	return fs
@@ -144,5 +173,5 @@ func checkPower(ctx context.Context, cfg Config) Finding {
 // Health is the overview's quick part: the model services of execs and
 // the power source.
 func Health(ctx context.Context, cfg Config, execs []string) []Finding {
-	return Screen(append(Models(ctx, cfg.Dial, execs), checkPower(ctx, cfg)))
+	return Screen(append(checkModels(ctx, cfg, execs), checkPower(ctx, cfg)))
 }

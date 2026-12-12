@@ -1,0 +1,102 @@
+package scheduler
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/modelroute"
+	"agentrelay/internal/task"
+)
+
+// Asker is the Kiro executor's tool-less turn and model list, for the run
+// req is about to start (kiro.Executor.Ask, ListModels with the run's
+// kiro-cli); the automatic model choice needs both.
+type Asker interface {
+	Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error)
+	ListModels(ctx context.Context, req executor.Request) ([]string, string, error)
+}
+
+// modelsTTL is how long the account's model list is reused.
+const modelsTTL = time.Hour
+
+type modelCache struct {
+	mu  sync.Mutex
+	ids []string
+	at  time.Time
+}
+
+func (s *Scheduler) models(ctx context.Context, a Asker, req executor.Request) []string {
+	c := &s.modelList
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() || time.Since(c.at) >= modelsTTL {
+		ids, _, err := a.ListModels(ctx, req)
+		if err != nil {
+			s.logf("scheduler: model list: %v", err)
+			if c.ids == nil {
+				return nil // asked again next round
+			}
+		} else {
+			c.ids = ids
+		}
+		c.at = time.Now()
+	}
+	return c.ids
+}
+
+// route picks the model of a Kiro run (R11): a continuation or a replay
+// runs as the round's last run did; /opus, /sonnet, /haiku name the tier;
+// with 自动选模型 on, a tool-less turn picks it; a task's tier only goes
+// up; a tier the account lacks runs the default model with the chosen
+// effort. Without any of these the executor's setting stays.
+func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executor, req *executor.Request) {
+	info := rs.info
+	if info.Task.Executor != task.Kiro {
+		return
+	}
+	db := context.WithoutCancel(ctx)
+	if info.Kind == task.RunKindApprovalContinue || info.Kind == task.RunKindReplay {
+		if r, ok, err := s.store.RoundRoute(db, info.RoundID); err == nil && ok {
+			req.Model, req.Effort = r.Model, r.Effort
+			rs.model, rs.effort, rs.routeReason, rs.routeTier = r.Model, r.Effort, r.Reason, r.Tier
+		}
+		return
+	}
+	var r modelroute.Route
+	a, canAsk := ex.(Asker)
+	switch {
+	case rs.dir.tier != "":
+		r = modelroute.Route{Tier: modelroute.ParseTier(rs.dir.tier), Effort: req.Effort, Reason: modelroute.OwnerReason}
+	case s.options().AutoModel && canAsk:
+		var models []string
+		models = s.models(db, a, *req)
+		ans, err := a.Ask(ctx, *req, modelroute.Prompt(rs.msg, info.RoundKind == "follow_up", info.Attachments != ""),
+			modelroute.Model(models, modelroute.Haiku), "low")
+		rs.routeCredits = ans.Credits
+		if err == nil {
+			r, err = modelroute.Parse(ans.Text)
+		}
+		if err != nil {
+			s.logf("scheduler: model choice of #%d: %v", info.Task.Number, err)
+			rs.routeReason = modelroute.FailedReason
+			return
+		}
+	default:
+		return
+	}
+	if prev, err := s.store.TaskTier(db, info.Task.ID); err == nil {
+		r = modelroute.Raise(r, modelroute.ParseTier(prev), "")
+	}
+	if canAsk {
+		if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {
+			req.Model = m
+		}
+	}
+	if r.Effort != "" {
+		req.Effort = r.Effort
+	}
+	rs.model, rs.effort, rs.routeReason, rs.routeTier = req.Model, req.Effort, r.Reason, r.Tier.String()
+}

@@ -17,6 +17,8 @@ import (
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/idesessions"
+	"agentrelay/internal/netproxy"
+	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
 )
 
@@ -56,9 +58,37 @@ type profileKiro struct {
 func (p *profileKiro) ID() executor.ID { return kiro.ID }
 
 func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
-	bin, _, err := cliOf(ctx, p.db, req.Run)
+	e, err := p.executor(ctx, req)
 	if err != nil {
 		return executor.Result{}, err
+	}
+	return e.Run(ctx, req, cb)
+}
+
+var _ scheduler.Asker = (*profileKiro)(nil)
+
+// Ask and ListModels are scheduler.Asker with the run's kiro-cli.
+func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+	e, err := p.executor(ctx, req)
+	if err != nil {
+		return kiro.Answer{}, err
+	}
+	return e.Ask(ctx, req.Env, prompt, model, effort)
+}
+
+func (p *profileKiro) ListModels(ctx context.Context, req executor.Request) ([]string, string, error) {
+	e, err := p.executor(ctx, req)
+	if err != nil {
+		return nil, "", err
+	}
+	return e.ListModels(ctx, req.Env)
+}
+
+// executor is the kiro.Executor of the run's kiro-cli.
+func (p *profileKiro) executor(ctx context.Context, req executor.Request) (*kiro.Executor, error) {
+	bin, _, err := cliOf(ctx, p.db, req.Run)
+	if err != nil {
+		return nil, err
 	}
 	p.mu.Lock()
 	if p.byBin == nil {
@@ -70,7 +100,7 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 		p.byBin[bin] = e
 	}
 	p.mu.Unlock()
-	return e.Run(ctx, req, cb)
+	return e, nil
 }
 
 // profileCodex is the Codex executor of the registry: each run uses the
@@ -108,6 +138,7 @@ type codexThreads struct {
 	tmp      string
 	dir      string // <app data>/ide-import
 	settings func() setup.Settings
+	proxy    func(context.Context) netproxy.Settings // nil: none
 }
 
 func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, error) {
@@ -124,8 +155,11 @@ func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, erro
 		home = filepath.Join(c.home, ".codex")
 	}
 	st := c.settings()
-	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir,
-		Env: executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}}, nil
+	env := executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}
+	if c.proxy != nil {
+		env.Proxy = c.proxy(ctx)
+	}
+	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}, nil
 }
 
 func (c *codexThreads) List(ctx context.Context, cwds []string) ([]idesessions.Thread, error) {

@@ -163,7 +163,7 @@ func message(ev im.Event, q *Quote) Action {
 	if q != nil && q.TaskID == 0 && q.Kind != QuoteIDENotice {
 		q = nil // a card without a task (verify) locates nothing
 	}
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && !directive(text) {
 		if a, ok := command(text, files); ok {
 			return a
 		}
@@ -186,6 +186,22 @@ func message(ev im.Event, q *Quote) Action {
 		return Action{Kind: Message, TaskID: q.TaskID, Text: text}
 	}
 	return Action{Kind: Message, Text: text}
+}
+
+// directive reports whether text starts with a word that steers the
+// round rather than a command (/keep: stay in the session; /opus, /sonnet,
+// /haiku: the model). The message goes to the task as it is; the scheduler
+// takes the words off.
+func directive(text string) bool {
+	word := text
+	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+		word = text[:i]
+	}
+	switch strings.ToLower(trimEnd(word)) {
+	case "/keep", "/opus", "/sonnet", "/haiku":
+		return true
+	}
+	return false
 }
 
 // command parses a "/" command; ok is false for text that is not one. The

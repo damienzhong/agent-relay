@@ -111,7 +111,7 @@ func (p pen) queued(v *taskView) im.Card {
 	lines := []string{p.context(v)}
 	// A round the restart (or a graceful stop) requeued was running, so it is
 	// first in its task's queue: it waits behind no round.
-	if !slices.Contains(v.Notes, scheduler.NoteRequeued) {
+	if !slices.Contains(v.Notes, scheduler.NoteRequeued) && !slices.Contains(v.Notes, scheduler.NoteWaitingSlot) {
 		lines = append(lines, fmt.Sprintf("排在 #%d 正在做的那一轮之后，那一轮做完就开始。", v.Number))
 	}
 	body := p.d.lines(lines...)
@@ -176,7 +176,11 @@ func (p pen) footer(v *taskView) string {
 	if effort == "" {
 		effort = "默认"
 	}
-	parts := []string{model, effort, clock(v.ElapsedMs)}
+	parts := []string{model, effort}
+	if v.Route != "" {
+		parts = append(parts, p.d.esc(v.Route))
+	}
+	parts = append(parts, clock(v.ElapsedMs))
 	if v.Executor == string(task.Kiro) {
 		parts = append(parts, fmt.Sprintf("%.2f credits", v.Credits))
 	}
@@ -264,8 +268,8 @@ func (p pen) skipped(v *taskView) string {
 func (p pen) notes(v *taskView) string {
 	ls := make([]string, 0, len(v.Notes))
 	for _, n := range v.Notes {
-		if t := noteTexts[n]; t != "" {
-			ls = append(ls, p.d.grey(t))
+		if t := noteText(n); t != "" {
+			ls = append(ls, p.d.grey(p.d.esc(t)))
 		}
 	}
 	return p.d.lines(ls...)

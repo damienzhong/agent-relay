@@ -137,6 +137,15 @@ func (s *Store) Claim(ctx context.Context, runID int64, pid int, procStartedAt t
 	})
 }
 
+// Reclaim records the second process of a running run (the Kiro session
+// handoff: the old session wrote its notes, the new session does the
+// round): its pid and start time identify it across a restart.
+func (s *Store) Reclaim(ctx context.Context, runID int64, pid int, procStartedAt time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE run SET pid=?, proc_started_at=? WHERE id=? AND state='running'`,
+		pid, procStartedAt.UnixMilli(), runID)
+	return affectedOne(res, err)
+}
+
 // FinishInput is what the executor reports when its process is gone.
 type FinishInput struct {
 	State     RunState
@@ -144,7 +153,14 @@ type FinishInput struct {
 	// NeedsOwner ends the round as needs_owner (login lost, CLI version or
 	// config check failed) instead of mapping State.
 	NeedsOwner bool
-	Credits    float64 // Kiro credits of this run
+	Credits    float64 // Kiro credits of this run, the routing and the handoff included
+	// What the run ran with (run.model, effort, route_reason,
+	// route_credits, context_pct, handoff; migration 0007).
+	Model, Effort, RouteReason, RouteTier string
+	RouteCredits                          float64
+	ContextPct                            float64
+	ContextKnown                          bool
+	Handoff                               bool
 }
 
 // Finished reports where the round ended up.
@@ -194,8 +210,14 @@ func (s *Store) FinishRun(ctx context.Context, runID int64, in FinishInput) (Fin
 		if stopReason.Valid {
 			final = RunState(stopReason.String) // cancelled or timed_out
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE run SET state=?, ended_at=?, error_code=NULLIF(?, ''), credits=?
-			WHERE id=? AND state='running'`, string(final), now, in.ErrorCode, in.Credits, runID)
+		var pct any
+		if in.ContextKnown {
+			pct = in.ContextPct
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE run SET state=?, ended_at=?, error_code=NULLIF(?, ''), credits=?,
+			model=NULLIF(?, ''), effort=NULLIF(?, ''), route_reason=NULLIF(?, ''), route_tier=NULLIF(?, ''), route_credits=?, context_pct=?, handoff=?
+			WHERE id=? AND state='running'`, string(final), now, in.ErrorCode, in.Credits,
+			in.Model, in.Effort, in.RouteReason, in.RouteTier, in.RouteCredits, pct, in.Handoff, runID)
 		if err := affectedOne(res, err); err != nil {
 			return err
 		}
@@ -329,4 +351,52 @@ func (s *Store) PendingRuns(ctx context.Context) ([]PendingRun, error) {
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// SessionContext is the context usage the task's last run reported for
+// its session (run.context_pct); ok is false when none did. A run that
+// started a new session reports the new one, so the last value is the
+// current session's.
+func (s *Store) SessionContext(ctx context.Context, taskID int64) (pct float64, ok bool, err error) {
+	var v sql.NullFloat64
+	err = s.db.QueryRowContext(ctx, `SELECT context_pct FROM run WHERE task_id=? AND ended_at IS NOT NULL
+		ORDER BY id DESC LIMIT 1`, taskID).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return v.Float64, v.Valid, nil
+}
+
+// Route is what a run of a task ran with (migration 0007).
+type Route struct {
+	Model, Effort, Reason, Tier string
+}
+
+// TaskTier is the highest tier the task's runs were given ("" when none).
+func (s *Store) TaskTier(ctx context.Context, taskID int64) (string, error) {
+	var t sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT route_tier FROM run WHERE task_id=? AND route_tier IS NOT NULL
+		ORDER BY CASE route_tier WHEN 'opus' THEN 3 WHEN 'sonnet' THEN 2 ELSE 1 END DESC LIMIT 1`, taskID).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return t.String, err
+}
+
+// RoundRoute is what the round's last ended run ran with: a continuation
+// or a replay runs the same.
+func (s *Store) RoundRoute(ctx context.Context, roundID int64) (Route, bool, error) {
+	var m, e, r, t sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT model, effort, route_reason, route_tier FROM run WHERE round_id=? AND ended_at IS NOT NULL
+		ORDER BY id DESC LIMIT 1`, roundID).Scan(&m, &e, &r, &t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Route{}, false, nil
+	}
+	if err != nil {
+		return Route{}, false, err
+	}
+	return Route{Model: m.String, Effort: e.String, Reason: r.String, Tier: t.String}, m.Valid || e.Valid || r.Valid, nil
 }

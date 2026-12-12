@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agentrelay/internal/kirousage"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/task"
 )
 
@@ -54,6 +56,10 @@ type Config struct {
 	TmpDir  string // real path of the owner's $TMPDIR
 	// Shell is the owner's login shell; empty uses $SHELL, then /bin/zsh.
 	Shell string
+	// Proxy is the system proxy (netproxy.System), read for each CLI the
+	// setup page runs and for the run check, so they go the way the tasks
+	// do. Nil is no proxy.
+	Proxy func(context.Context) netproxy.Settings
 
 	GUI      GUI
 	Secrets  SecretStore
@@ -61,6 +67,9 @@ type Config struct {
 	Verifier RunVerifier
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
+	// Usage is the Kiro account's credits for the console's overview
+	// (kirousage.Cache.Get); nil shows none.
+	Usage func() (*kirousage.Usage, error)
 	// Hooks writes the IDE completion push's hook files; nil turns the
 	// push on and off without files (tests).
 	Hooks HookFiles

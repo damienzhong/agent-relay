@@ -20,6 +20,7 @@ import (
 	"agentrelay/internal/control"
 	"agentrelay/internal/doctor"
 	"agentrelay/internal/launchd"
+	"agentrelay/internal/netproxy"
 )
 
 // cli runs the background subcommands (serve, setup, start, stop, status,
@@ -47,7 +48,7 @@ type cli struct {
 	startWait, stopWait time.Duration
 	// dial and power replace doctor's model service check and pmset
 	// (tests); nil is the real ones.
-	dial  func(ctx context.Context, host string) error
+	dial  func(ctx context.Context, p netproxy.Settings, host string) error
 	power func(ctx context.Context) (string, error)
 }
 

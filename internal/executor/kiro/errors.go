@@ -19,6 +19,7 @@ const (
 	ErrBadRequest        = "bad_request"              // model, effort or session ID is not a plain value
 	ErrInvalidModel      = "invalid_model"            // runError InvalidModelError
 	ErrConnectionReset   = "connection_reset"         // runError ServerConnectionResetError
+	ErrQuotaExhausted    = "quota_exhausted"          // runError: the account reached its overage limit
 	ErrKiro              = "kiro_error"               // any other runError
 	ErrNoResult          = "no_result"                // kiro-cli ended without runFinished or with a failed status
 	// ErrResumeFailed: --resume-id names a session kiro-cli cannot load;
@@ -40,6 +41,7 @@ var reasons = map[string]string{
 	ErrBadRequest:        "模型、effort 或会话标识的写法不对",
 	ErrInvalidModel:      "所选模型现在不可用，可以在引导页改回默认模型",
 	ErrConnectionReset:   "和 Kiro 服务的连接断了，可以再发一次",
+	ErrQuotaExhausted:    "Kiro 账号这个月的额度和超额上限都用完了。到 Kiro 的账号设置里提高超额上限，或者等下个月重置",
 	ErrKiro:              "Kiro 运行出错",
 	ErrNoResult:          "Kiro 没有给出结果就结束了",
 	ErrResumeFailed:      "原会话无法恢复",

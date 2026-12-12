@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,19 @@ type ConsoleView struct {
 	// first check runs); Doctor the last 「一键体检」.
 	Health []doctor.Finding `json:"health"`
 	Doctor *DoctorView      `json:"doctor,omitempty"`
+	// Quota is the Kiro account's credits, nil when not asked (no Kiro
+	// line); Error set when it could not be read.
+	Quota *QuotaView `json:"quota,omitempty"`
+}
+
+// QuotaView is the overview's 「Kiro 额度」.
+type QuotaView struct {
+	Known bool    `json:"known"`
+	Used  float64 `json:"used"`
+	Limit float64 `json:"limit"`
+	Plan  string  `json:"plan,omitempty"`
+	Reset int64   `json:"reset,omitempty"` // ms
+	At    int64   `json:"at,omitempty"`    // ms: when it was read
 }
 
 // ConsoleCounts are the overview's numbers.
@@ -93,8 +107,11 @@ type RoundView struct {
 	State     string  `json:"state"`
 	Reason    string  `json:"reason,omitempty"`
 	Stopping  bool    `json:"stopping,omitempty"` // stopped, the run not ended yet
-	At        int64   `json:"at"`                 // ms: ended, or started, or created
-	Seconds   int64   `json:"seconds"`            // active time
+	Model     string  `json:"model,omitempty"`
+	Effort    string  `json:"effort,omitempty"`
+	Route     string  `json:"route,omitempty"` // why that model
+	At        int64   `json:"at"`              // ms: ended, or started, or created
+	Seconds   int64   `json:"seconds"`         // active time
 	Credits   float64 `json:"credits"`
 }
 
@@ -113,6 +130,16 @@ type GlobalPerms struct {
 	RoundGrant bool  `json:"round_grant"`
 	Wait       int   `json:"wait"` // minutes
 	Waits      []int `json:"waits"`
+	DailyHour  int   `json:"daily_hour"`
+	DailyHours []int `json:"daily_hours"`
+	Handoff    bool  `json:"handoff"`
+	AutoModel  bool  `json:"auto_model"`
+	MaxRuns    int   `json:"max_runs"` // -1: no limit
+	// IDELogin is 「复用 Kiro IDE 登录」; IDEPresent whether this Mac has
+	// a Kiro IDE login to reuse.
+	IDELogin   bool  `json:"ide_login"`
+	IDEPresent bool  `json:"ide_present"`
+	MaxRunsOf  []int `json:"max_runs_choices"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -198,10 +225,37 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Health = d.Health(ctx)
 	}
 	v.Doctor = dv
+	if s.cfg.Usage != nil && s.kiroLine(ctx) {
+		q := &QuotaView{}
+		if u, _ := s.cfg.Usage(); u != nil {
+			q = &QuotaView{Known: true, Used: u.Used, Limit: u.Limit, Plan: u.Plan, At: u.At.UnixMilli()}
+			if !u.Reset.IsZero() {
+				q.Reset = u.Reset.UnixMilli()
+			}
+		}
+		v.Quota = q
+	}
 	st := s.Settings()
-	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits}
+	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours,
+		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
 	return v, nil
+}
+
+func maxRunsShown(st Settings) int {
+	if st.MaxRuns < 0 {
+		return -1
+	}
+	return st.Parallel()
+}
+
+// kiroLine reports whether an effective line runs Kiro.
+func (s *Service) kiroLine(ctx context.Context) bool {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM setup_profile p JOIN executor_profile e ON e.id = p.executor_profile_id
+		WHERE p.effective = 1 AND e.executor = 'kiro'`).Scan(&n)
+	return err == nil && n > 0
 }
 
 func roundViews(rs []task.ConsoleRound) []RoundView {
@@ -215,7 +269,7 @@ func roundViews(rs []task.ConsoleRound) []RoundView {
 			at = r.CreatedAt
 		}
 		out = append(out, RoundView{TaskID: r.TaskID, Number: r.Number, RoundID: r.RoundID, Title: r.Title, Workspace: r.Workspace,
-			Executor: string(r.Executor), State: r.State, Reason: r.Reason, Stopping: r.Stopping, At: at.UnixMilli(),
+			Executor: string(r.Executor), State: r.State, Reason: r.Reason, Stopping: r.Stopping, Model: r.Model, Effort: r.Effort, Route: r.Route, At: at.UnixMilli(),
 			Seconds: int64(r.Active / time.Second), Credits: r.Credits})
 	}
 	return out
@@ -480,6 +534,55 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		}
 		s.tasks.SetApprovalTTL(time.Duration(m) * time.Minute)
 		target, shown = "确认卡片多久没回就当不同意", strconv.Itoa(m)+" 分钟"
+	case "handoff":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.NoHandoff = !on }); err != nil {
+			return err
+		}
+		target, shown = "上下文太长时自动换新会话", map[bool]string{true: "开", false: "关"}[on]
+	case "auto_model":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.AutoModel = on }); err != nil {
+			return err
+		}
+		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]
+	case "ide_login":
+		on := value == "1"
+		if on && (s.cfg.IDELogin == nil || !s.cfg.IDELogin.Present()) {
+			return ErrWorkspace{"这台 Mac 上没有 Kiro IDE 的登录"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.KiroIDELogin = on }); err != nil {
+			return err
+		}
+		if on {
+			if res, err := s.cfg.IDELogin.Sync(ctx); err != nil {
+				s.logf("console: ide login sync: %v", err)
+			} else {
+				s.logf("console: ide login sync: %s", res.Status)
+			}
+		}
+		target, shown = "复用 Kiro IDE 的登录", map[bool]string{true: "开", false: "关"}[on]
+	case "max_runs":
+		n, err := strconv.Atoi(value)
+		if err != nil || !slices.Contains(MaxRunsChoices, n) {
+			return ErrWorkspace{"没有这个选项"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.MaxRuns = n }); err != nil {
+			return err
+		}
+		target, shown = "同时最多做几件事", strconv.Itoa(n)+" 件"
+		if n < 0 {
+			shown = "不限"
+		}
+	case "daily_hour":
+		h, err := strconv.Atoi(value)
+		if err != nil || !slices.Contains(DailyHours, h) {
+			return ErrWorkspace{"没有这个时间"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.DailyHour = h }); err != nil {
+			return err
+		}
+		target, shown = "每日小结的时间", strconv.Itoa(h)+" 点后"
 	default:
 		return ErrWorkspace{"不认识的设置"}
 	}

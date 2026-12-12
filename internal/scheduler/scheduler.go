@@ -24,6 +24,7 @@ import (
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
 )
@@ -113,6 +114,10 @@ type Config struct {
 	TmpDir    string // the real path of the owner's $TMPDIR
 	Lang      string
 	Git       string // git for AgentRelay's own calls; empty is "git"
+	// Proxy is the system proxy, read when a run starts (netproxy.System)
+	// and given to its executor process, the automatic model choice and
+	// the handoff. Nil is no proxy.
+	Proxy func(context.Context) netproxy.Settings
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time
@@ -124,6 +129,10 @@ type Config struct {
 	// TickInterval is how often Run checks approvals and time limits; 0 is
 	// 15 seconds.
 	TickInterval time.Duration
+	// Options returns the console's settings the scheduler follows (the
+	// session handoff, the automatic model choice); nil is Options{}
+	// with its defaults.
+	Options func() Options
 	// Logf gets diagnostics: codes and IDs, never prompts or commands.
 	Logf func(format string, args ...any)
 }
@@ -143,12 +152,14 @@ type Scheduler struct {
 	closed      bool
 	stopping    bool                // StopIntake: nothing starts, what arrives stays pending
 	runs        map[int64]*runState // runs being executed, by run ID
+	waitSlot    []int64             // runs waiting for a slot (Options.MaxRuns), first come first
 	rounds      map[int64]*roundMem // what cards show, by round ID
 	waiters     map[int64]chan struct{}
 	tasks       map[int64]*sync.Mutex // finishing a run versus stop and timeout
 	inboxes     map[int64]*sync.Mutex // preparing a task's run versus the daily cleanup removing its inbox
 	plans       map[int64]proxyPlan   // approved-later pushes, by approval ID
 	undelivered map[int64][]string    // messages Codex never got, by task ID
+	modelList   modelCache            // the Kiro account's models, for the automatic choice
 	gitConfig   sync.Once
 
 	noRoundGrant atomic.Bool // SetRoundGrant(false)
@@ -374,6 +385,7 @@ type roundMem struct {
 	stepsN  int // all the steps the round took; steps keeps the last few
 	model   string
 	effort  string
+	route   string // why that model (自动选的原因, 你指定的)
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push
@@ -415,4 +427,13 @@ func addNote(notes []string, n string) []string {
 		}
 	}
 	return append(notes, n)
+}
+
+// netProxy is the system proxy for a run starting now (none without
+// Config.Proxy).
+func (s *Scheduler) netProxy(ctx context.Context) netproxy.Settings {
+	if s.cfg.Proxy == nil {
+		return netproxy.Settings{}
+	}
+	return s.cfg.Proxy(ctx)
 }

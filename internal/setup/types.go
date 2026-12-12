@@ -195,6 +195,45 @@ type Settings struct {
 	// ApprovalWait is how many minutes an approval waits before it counts
 	// as declined; 0 is 30.
 	ApprovalWait int `json:"approval_wait,omitempty"`
+	// DailyHour is the hour (local time) from which the daily status goes
+	// out; 0 is 9.
+	DailyHour int `json:"daily_hour,omitempty"`
+	// NoHandoff turns off 「上下文太长时自动换新会话」 (Kiro, R12.1), on
+	// by default; AutoModel turns on 「自动选模型」 (Kiro, R11.1), off by
+	// default.
+	NoHandoff bool `json:"no_handoff,omitempty"`
+	AutoModel bool `json:"auto_model,omitempty"`
+	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
+	// limit.
+	MaxRuns int `json:"max_runs,omitempty"`
+}
+
+// DefaultMaxRuns is kiro-bridge's BRIDGE_PARALLEL default; MaxRunsChoices
+// are what the console offers (-1: no limit).
+const DefaultMaxRuns = 3
+
+var MaxRunsChoices = []int{1, 2, 3, 5, -1}
+
+// Parallel is the limit for the scheduler: 0 when there is none.
+func (st Settings) Parallel() int {
+	switch {
+	case st.MaxRuns < 0:
+		return 0
+	case st.MaxRuns == 0:
+		return DefaultMaxRuns
+	}
+	return st.MaxRuns
+}
+
+// DailyHours are the hours the console offers for the daily status.
+var DailyHours = []int{6, 7, 8, 9, 10, 12, 18, 20, 22}
+
+// Daily is the daily status's hour.
+func (st Settings) Daily() int {
+	if st.DailyHour <= 0 || st.DailyHour > 23 {
+		return 9
+	}
+	return st.DailyHour
 }
 
 // ApprovalWaits are the waits the console offers, in minutes.

@@ -3,6 +3,7 @@ package kiroauth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -143,20 +144,51 @@ func TestSyncIDEChangedAndBackupsPruned(t *testing.T) {
 	}
 }
 
-// The IDE changed, but kiro-cli's login expires later: it refreshed after
-// the IDE did, and its login is newer, so it is kept.
+// ideClientID is the client ID of the IDE login's registration.
+func (f *fake) ideClientID() string {
+	f.t.Helper()
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(f.paths.IDEToken), f.hash+".json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var r struct {
+		ClientID string `json:"clientId"`
+	}
+	json.Unmarshal(b, &r)
+	return r.ClientID
+}
+
+// The IDE changed, but kiro-cli's login (the same registration) expires
+// later: it refreshed after the IDE did, and its login is newer, so it is
+// kept.
 func TestSyncKeepsNewerCLILogin(t *testing.T) {
 	f := newFake(t)
+	f.ideLogin(expiry)
+	f.setRow(KeyRegistration, map[string]any{"client_id": f.ideClientID()})
 	f.setRow(KeyToken, map[string]any{"access_token": f.secret("CLIACCESS"), "refresh_token": f.secret("CLIREFRESH"),
 		"expires_at": "2026-12-07T15:00:00.123Z"})
 	before := f.row(KeyToken)
-	f.ideLogin(expiry)
 	res, err := f.sync()
 	if err != nil || res.Status != CLINewer {
 		t.Fatalf("sync: %+v, %v", res, err)
 	}
 	if f.row(KeyToken) != before || len(f.backups()) != 0 {
 		t.Fatal("newer kiro-cli login overwritten or backed up")
+	}
+}
+
+// The owner switched accounts in the IDE (a new registration): the IDE's
+// login is written although kiro-cli's old one expires later
+// (2026-12-12: the old account's token outlived the new IDE login).
+func TestSyncNewIDELoginWinsOverLaterExpiry(t *testing.T) {
+	f := newFake(t)
+	f.setRow(KeyRegistration, map[string]any{"client_id": f.secret("OLDCLIENT")})
+	f.setRow(KeyToken, map[string]any{"access_token": f.secret("CLIACCESS"), "refresh_token": f.secret("CLIREFRESH"),
+		"expires_at": "2026-12-07T15:00:00.123Z", "start_url": "https://d-0000000000.awsapps.com/start"})
+	access, _ := f.ideLogin(expiry)
+	res, err := f.sync()
+	if err != nil || res.Status != Synced || f.tokenRow()["access_token"] != access {
+		t.Fatalf("sync: %+v, %v", res, err)
 	}
 }
 

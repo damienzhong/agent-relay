@@ -97,7 +97,23 @@ var noteTexts = map[string]string{
 	scheduler.NoteResumeLost:  "原会话无法恢复，已重新开始。",
 	scheduler.NotePushUnknown: "推送结果不明，回到电脑看一下。",
 	scheduler.NoteRequeued:    "后台停止了，重启后接着做。",
+	scheduler.NoteWaitingSlot: "同时在做的事已经到了上限，前面有一件做完就开始。",
 	scheduler.NoteReplyAgain:  "",
+}
+
+// noteText is a round note in words; the handoff notes carry the context
+// usage after their colon.
+func noteText(n string) string {
+	for _, h := range []struct{ prefix, text string }{
+		{scheduler.NoteHandoffPrefix, "上下文到了 %s%%，先让原会话写交接说明，再换到新会话接着做。"},
+		{scheduler.NoteHandoffDonePrefix, "上下文到了 %s%%，已换到新会话接着做；原会话还在会话列表里。"},
+		{scheduler.NoteHandoffFailedPrefix, "上下文到了 %s%%，交接没成功，仍在原会话里做。"},
+	} {
+		if pct, ok := strings.CutPrefix(n, h.prefix); ok && pct != "" && len(pct) <= 3 && strings.Trim(pct, "0123456789") == "" {
+			return fmt.Sprintf(h.text, pct)
+		}
+	}
+	return noteTexts[n]
 }
 
 // ruleTexts are an ask-first rule's impact and why it asks (R5.5: 影响多大、

@@ -54,6 +54,11 @@ func TestParseTable(t *testing.T) {
 		{"a lone slash is not a command", msg("/"), nil, Action{Kind: Unknown, Word: "/"}},
 		{"/stopx is not a command", msg("/stopx"), nil, Action{Kind: Unknown, Word: "/stopx"}},
 		{"/resume", msg("/resume"), nil, Action{Kind: Resume}},
+		// Directives steer the round: the message goes to the task as it is.
+		{"/keep message", msg("/keep 接着改登录页"), nil, Action{Kind: Message, Text: "/keep 接着改登录页"}},
+		{"/Opus message", msg("/Opus 重新设计缓存"), nil, Action{Kind: Message, Text: "/Opus 重新设计缓存"}},
+		{"/haiku numbered", msg("#3 /haiku 看下日志"), nil, Action{Kind: Message, Number: 3, Text: "/haiku 看下日志"}},
+		{"/keeper is not a directive", msg("/keeper"), nil, Action{Kind: Unknown, Word: "/keeper"}},
 		{"/help", msg("/help"), nil, Action{Kind: Help}},
 		{"帮助", msg(" 帮助 "), nil, Action{Kind: Help}},
 

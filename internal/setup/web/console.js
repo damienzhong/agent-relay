@@ -95,7 +95,7 @@
   }
   function table(rows) {
     if (!rows.length) return `<div class="small muted">还没有做完的事。</div>`;
-    return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
+    return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}${r.model || r.route ? `<div class="small muted">${esc([r.model, r.effort, r.route].filter(Boolean).join(" · "))}</div>` : ""}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
   }
 
   // ---- tabs
@@ -104,13 +104,24 @@
     let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
     if (!d) return h + `<div class="small muted">正在读取…</div>`;
     const c = d.counts;
-    h += `<div class="k-stats"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div></div>`;
+    h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
     if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
     const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
     if (run.length) h += `<h3>正在做</h3>` + run.map(runningCard).join("");
     h += `<h3>最近做完的 <button class="b link" data-a="ktab:tasks">全部任务 →</button></h3><div class="card">${table((d.recent || []).slice(0, 3))}</div>`;
     h += `<h3>健康状态</h3><div class="k-health">${health(v)}</div>`;
     return h;
+  }
+  // quota is the 「Kiro 额度」 figure: what is left of the month's credits.
+  function quota(q) {
+    if (!q) return "";
+    if (!q.known) return `<div><small>Kiro 额度</small><b>—</b><span>查不到（kiro-cli 登录过期时，等它下次运行刷新）</span></div>`;
+    const reset = q.reset ? `，${new Date(q.reset).getMonth() + 1} 月 ${new Date(q.reset).getDate()} 日重置` : "";
+    if (!q.limit) return `<div><small>Kiro 额度</small><b>${credits(q.used)}<em>credits</em></b><span>本月用了${reset}</span></div>`;
+    const over = q.used > q.limit, pctUsed = Math.min(100, Math.round((q.used / q.limit) * 100));
+    const bar = `<progress class="k-bar ${over || pctUsed >= 90 ? "wa" : ""}" max="100" value="${pctUsed}"></progress>`;
+    if (over) return `<div><small>Kiro 额度</small><b class="wa">超出 ${credits(q.used - q.limit)}</b>${bar}<span>本月用了 ${credits(q.used)} / ${credits(q.limit)}${reset}</span></div>`;
+    return `<div><small>Kiro 额度</small><b>${credits(q.limit - q.used)}<em>/ ${credits(q.limit)}</em></b>${bar}<span>本月还剩${reset}</span></div>`;
   }
   function health(v) {
     const c = v.configured;
@@ -175,11 +186,24 @@
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
     h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + C.modelCard(c);
     h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
-    return h + C.moreCard(c);
+    return h + more() + C.moreCard(c);
+  }
+  // more is 「更多设置」 of the AI assistants.
+  function more() {
+    const g = (K.data && K.data.global) || {};
+    if (!K.data) return "";
+    const sw = (key, on, title, desc) => `<div class="k-sw-row"><div class="grow"><b>${title}</b><span>${desc}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="${key}" ${on ? "checked" : ""}></div>`;
+    const ide = g.ide_present || g.ide_login ? sw("ide_login", g.ide_login, "复用 Kiro IDE 的登录（Kiro）", "kiro-cli 跟着 Kiro IDE 用同一个账号：IDE 里换了账号或重新登录，每次派活前都会同步过来，打开控制台时也会（最多每 10 分钟一次）。会读取 IDE 的登录文件，写入 kiro-cli 的登录库（写之前先备份）。") : "";
+    return `<h3>更多设置</h3><div class="card">${ide}${sw("auto_model", g.auto_model, "自动选模型（Kiro）", "每一轮开始前先让一个便宜的模型看一眼难度：简单的用 Haiku，一般的用 Sonnet，难的用 Opus。判断本身约 10 秒、用一点 credits。消息开头写 /opus、/sonnet、/haiku 可以直接指定。")}
+      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
+      <div class="k-sw-row"><div class="grow"><b>同时最多做几件事</b><span>超过的排队，前面有一件做完就开始。同一件事的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
   }
   function notify(v) {
     const c = v.configured;
-    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}`;
+    const g = (K.data && K.data.global) || {};
+    const hours = (g.daily_hours || []).map((h) => `<option value="${h}" ${h === g.daily_hour ? "selected" : ""}>${h} 点后</option>`).join("");
+    const daily = hours ? `<div class="card"><div class="k-sw-row"><div class="grow"><b>每日小结的时间</b><span>到了这个时间后，后台下一次检查时发出（每 10 分钟检查一次）。</span></div><select data-c="kset" data-key="daily_hour">${hours}</select></div></div>` : "";
+    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}${daily}`;
   }
   const LV = { allow: ["a", "直接做"], ask: ["q", "先问你"], deny: ["n", "不做"] };
   const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", task_stopped: "中止", session_imported: "接手会话",
