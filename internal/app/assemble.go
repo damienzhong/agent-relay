@@ -235,6 +235,18 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 
+	// The Kiro account's credits, for the console, the daily status and
+	// the footers of result cards and IDE pushes.
+	usage := &kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf,
+		Before: func(ctx context.Context) {
+			if settings().KiroIDELogin {
+				if _, err := syncer.Sync(ctx); err != nil {
+					logf("kiro ide login sync: %v", err)
+				}
+			}
+		}}
+	quota := func() string { u, _ := usage.Get(); return u.Text() }
+
 	threads := &codexThreads{db: d.DB, home: home, user: userName, tmp: tmp, dir: filepath.Join(appData, "ide-import"), settings: settings,
 		proxy: netproxy.System}
 	sys.Sessions, err = idesessions.New(idesessions.Config{DB: d.DB, Store: store, Notifier: sys.Notifier,
@@ -242,6 +254,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			st := settings()
 			return idesessions.Settings{NotifyBinding: st.NotifyBinding, IDEPush: st.IDEPush}
 		},
+		Quota:   quota,
 		AppData: appData, KiroSessions: filepath.Join(home, ".kiro", "sessions"), Codex: threads, Logf: logf})
 	if err != nil {
 		return nil, err
@@ -252,6 +265,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy:        netproxy.System,
+		Quota:        quota,
 		TickInterval: a.TickInterval,
 		Options: func() scheduler.Options {
 			st := settings()
@@ -285,15 +299,6 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			providers = append(providers, ch.Setup)
 		}
 	}
-	// The Kiro account's credits, for the console and the daily status.
-	usage := &kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf,
-		Before: func(ctx context.Context) {
-			if settings().KiroIDELogin {
-				if _, err := syncer.Sync(ctx); err != nil {
-					logf("kiro ide login sync: %v", err)
-				}
-			}
-		}}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
@@ -331,6 +336,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily()}
 		},
 		Usage:    usage.Get,
+		Facts:    func(ctx context.Context) ops.Facts { return statusFacts(ctx, d.DB, settings()) },
 		Probe:    ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
 		Requeued: sys.Recovery.Requeued, Logf: logf})
 	if err != nil {

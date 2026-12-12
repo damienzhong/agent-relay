@@ -140,6 +140,14 @@ type TaskCard struct {
 	// FullAccess: the round ran with the owner's 完全权限 (no sandbox,
 	// nothing asked); the card says so.
 	FullAccess bool
+	// The end's small print (kiro-bridge's result footer): the session's
+	// context usage at the round's end (ContextKnown false: not reported),
+	// the Kiro account's credits (「已用 842.1 / 10000（8%）」, "" unknown)
+	// and when the round ended.
+	ContextPct   float64
+	ContextKnown bool
+	Quota        string
+	EndedAt      time.Time
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:
@@ -295,6 +303,14 @@ type IDENotice struct {
 	Title      string
 	Conclusion string // the session's last assistant reply
 	Model      string // the session's model; "" when unknown
+	// The footer's facts (kiro-bridge's IDE push): this Mac's name, the
+	// session's context usage (ContextKnown false: unknown), the Kiro
+	// account's credits text and when the turn ended.
+	Host         string
+	ContextPct   float64
+	ContextKnown bool
+	Quota        string
+	At           time.Time
 }
 
 func (TaskCard) intent()     {}

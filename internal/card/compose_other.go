@@ -170,7 +170,7 @@ func (p pen) notice(v *noticeView) im.Card {
 	if model == "" {
 		model = "-"
 	}
-	c := im.Card{Title: title, Status: status, Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), p.d.esc(v.Title), p.d.esc(model))}
+	c := im.Card{Title: title, Status: status, Body: body, Footer: p.noticeFooter(v, model)}
 	if p.d.ch == Lark && v.Page == 1 && v.CardID != 0 {
 		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackNotice, ID: itoa(v.CardID)}}}
@@ -194,3 +194,27 @@ func asksBack(s string) bool {
 }
 
 // waitText says an approval wait in minutes or hours: 「10 分钟」「1 小时」.
+
+// noticeFooter is an IDE push's small print, as kiro-bridge's: IDE, this
+// Mac, the workspace, the model, the session's context usage, the account's
+// credits and when the turn ended. The session title is the card's title.
+func (p pen) noticeFooter(v *noticeView, model string) string {
+	parts := []string{"IDE"}
+	if v.Host != "" {
+		parts = append(parts, "电脑："+p.d.esc(v.Host))
+	}
+	if v.Workspace != "" {
+		parts = append(parts, "工作区："+p.d.esc(v.Workspace))
+	}
+	parts = append(parts, p.d.esc(model))
+	if v.CtxPct != nil {
+		parts = append(parts, contextText(*v.CtxPct))
+	}
+	if v.Quota != "" {
+		parts = append(parts, "账号"+p.d.esc(v.Quota))
+	}
+	if v.AtMs != 0 {
+		parts = append(parts, time.UnixMilli(v.AtMs).In(p.loc).Format("01-02 15:04"))
+	}
+	return joinDot(parts...)
+}

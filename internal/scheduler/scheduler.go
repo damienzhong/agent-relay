@@ -114,6 +114,9 @@ type Config struct {
 	TmpDir    string // the real path of the owner's $TMPDIR
 	Lang      string
 	Git       string // git for AgentRelay's own calls; empty is "git"
+	// Quota is the Kiro account's credits for a Kiro round's result card
+	// (kirousage.Usage.Text of the cached read); nil or "" leaves it out.
+	Quota func() string
 	// Proxy is the system proxy, read when a run starts (netproxy.System)
 	// and given to its executor process, the automatic model choice and
 	// the handoff. Nil is no proxy.

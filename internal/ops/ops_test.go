@@ -317,7 +317,7 @@ func TestHeartbeatGap(t *testing.T) {
 	f.beat(o)
 	f.clock.Advance(time.Minute)
 	f.beat(o)
-	if texts := notOnline(f.rec.texts()); len(texts) != 1 || texts[0] != "离线了约 **6 分钟**（12-07 08:57 → 12-07 09:03）。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 0 个轮次。" {
+	if texts := notOnline(f.rec.texts()); len(texts) != 1 || texts[0] != "离线了约 **6 分钟**（12-07 08:57 → 12-07 09:03），可能是 Mac 睡眠或断网。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 0 个轮次。\n\n**过去 24 小时**：派活 0 次，做完 0 次" {
 		t.Fatalf("notices %q", texts)
 	}
 	// Stopped for 2 hours 5 minutes, restarted with 3 rounds requeued.
@@ -356,7 +356,8 @@ func TestDailyStatusOncePerDay(t *testing.T) {
 	f.sql(`INSERT INTO task (id, number, channel, binding_id, binding_version, executor, executor_config_version, workspace_id, source, last_activity_at, created_at)
 		VALUES (1, 1, 'lark', 1, 1, 'kiro', 1, 1, 'message', 0, ?), (2, 2, 'lark', 1, 1, 'kiro', 1, 1, 'message', 0, ?)`,
 		now.Add(-2*time.Hour).UnixMilli(), now.Add(-48*time.Hour).UnixMilli())
-	f.sql(`INSERT INTO round (id, task_id, kind, state, created_at) VALUES (1, 1, 'initial', 'done', 0), (2, 2, 'initial', 'done', 0)`)
+	f.sql(`INSERT INTO round (id, task_id, kind, state, created_at) VALUES (1, 1, 'initial', 'done', ?), (2, 2, 'initial', 'done', ?)`,
+		now.Add(-2*time.Hour).UnixMilli(), now.Add(-48*time.Hour).UnixMilli())
 	f.sql(`INSERT INTO run (round_id, task_id, kind, state, credits, ended_at, created_at)
 		VALUES (1, 1, 'start', 'succeeded', 1.25, ?, 0), (2, 2, 'start', 'succeeded', 7, ?, 0)`,
 		now.Add(-time.Hour).UnixMilli(), now.Add(-47*time.Hour).UnixMilli())
@@ -373,7 +374,7 @@ func TestDailyStatusOncePerDay(t *testing.T) {
 	if len(texts) != 1 {
 		t.Fatalf("%d notices: %q", len(texts), texts)
 	}
-	want := "**任务**：1 个（过去 24 小时）\n**Kiro credits**：1.25\n**接单**：开着\n**线路**：\n· 钉钉 → Codex：可以接单\n· Lark → Kiro：可以接单\n**依赖**：都在"
+	want := "**过去 24 小时**：派活 1 次，做完 1 次，花费 1.25 credits\n**接单**：开着\n**线路**：\n· 钉钉 → Codex：可以接单\n· Lark → Kiro：可以接单\n**依赖**：都在"
 	if texts[0] != want {
 		t.Fatalf("daily status:\n%s\nwant\n%s", texts[0], want)
 	}
@@ -418,8 +419,8 @@ func TestDailyStatusHourAndQuota(t *testing.T) {
 		u    kirousage.Usage
 		want string
 	}{
-		{kirousage.Usage{Used: 9577.55, Limit: 10000}, "本月还剩 422.45 / 10000"},
-		{kirousage.Usage{Used: 25004.58, Limit: 10000}, "超出 15004.58（本月用了 25004.58 / 10000）"},
+		{kirousage.Usage{Used: 9577.6, Limit: 10000}, "已用 9577.6 / 10000（96%）"},
+		{kirousage.Usage{Used: 25004.58, Limit: 10000}, "已用 25004.6 / 10000（250%）"},
 	} {
 		u = &c.u
 		if got := f.ops(0).quotaLine([]line{{executor: task.Kiro}}); got != c.want {
@@ -488,4 +489,32 @@ func notOnline(ts []string) []string {
 		}
 	}
 	return out
+}
+
+// The status lines (kiro-bridge's status card) in the daily status and
+// 恢复在线: the proxy, the model, Kiro IDE, the power, then the rest.
+func TestStatusFacts(t *testing.T) {
+	f := newFixture(t)
+	f.settings = Settings{NotifyBinding: 1, DailyStatus: true}
+	on := true
+	facts := Facts{Proxy: "127.0.0.1:7890", Model: "claude-opus-5.5", IDE: &on, Power: "接着电源，电量 100%"}
+	o := f.ops(0)
+	o.cfg.Facts = func(context.Context) Facts { return facts }
+	lines := []line{{executor: task.Kiro}}
+	st, err := o.status(f.ctx, f.clock.Now(), lines)
+	want := "**代理**：开着（127.0.0.1:7890）\n**模型**：claude-opus-5.5\n**Kiro IDE**：开着\n**电源**：接着电源，电量 100%\n**过去 24 小时**：派活 0 次，做完 0 次\n"
+	if err != nil || st != want {
+		t.Fatalf("status:\n%s\nwant\n%s (%v)", st, want, err)
+	}
+	off := false
+	facts = Facts{AutoModel: true, IDE: &off}
+	st, _ = o.status(f.ctx, f.clock.Now(), lines)
+	for _, w := range []string{"**代理**：没开", "**模型**：自动选", "**Kiro IDE**：没开"} {
+		if !strings.Contains(st, w) {
+			t.Errorf("status lacks %q:\n%s", w, st)
+		}
+	}
+	if st, _ = o.status(f.ctx, f.clock.Now(), []line{{executor: task.Codex}}); strings.Contains(st, "**模型**") || strings.Contains(st, "Kiro") {
+		t.Errorf("Codex only: %s", st)
+	}
 }

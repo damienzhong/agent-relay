@@ -170,6 +170,16 @@ func checkPower(ctx context.Context, cfg Config) Finding {
 	return PowerFinding(ParsePower(out))
 }
 
+// PowerNow is the power source right now (pmset -g batt), as the status
+// messages say it; Text is "" when it cannot be read.
+func PowerNow(ctx context.Context) Finding {
+	f := checkPower(ctx, Config{})
+	if f.Level == Warn && f.Fix == "" {
+		f.Text = ""
+	}
+	return f
+}
+
 // Health is the overview's quick part: the model services of execs and
 // the power source.
 func Health(ctx context.Context, cfg Config, execs []string) []Finding {

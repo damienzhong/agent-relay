@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentrelay/internal/im"
+	"agentrelay/internal/machine"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
@@ -81,6 +82,11 @@ func (s *Service) Push(ctx context.Context, event []byte) error {
 	if err != nil {
 		return err
 	}
+	pct, known := ks.ContextPct()
+	quota := ""
+	if s.cfg.Quota != nil {
+		quota = s.cfg.Quota()
+	}
 	id, first, err := s.store.NoteIDEReply(ctx, task.IDEReply{SessionID: ks.ID, Reply: reply, WorkspaceID: w.ID})
 	if err != nil || !first {
 		return err
@@ -96,7 +102,7 @@ func (s *Service) Push(ctx context.Context, event []byte) error {
 	s.cfg.Notifier.Notify(ctx, scheduler.IDENotice{
 		Chat:   scheduler.Chat{BindingID: set.NotifyBinding, Channel: im.ID(c.Channel), ChatID: c.ChatID},
 		CardID: card, SessionID: ks.ID, Workspace: w.Name, Title: displayTitle(ks.Title, ks.ID), Conclusion: reply,
-		Model: ks.Model,
+		Model: ks.Model, Host: machine.ComputerName(), ContextPct: pct, ContextKnown: known, Quota: quota, At: s.now(),
 	})
 	return nil
 }

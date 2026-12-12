@@ -3,6 +3,7 @@ package card
 import (
 	"agentrelay/internal/appmode"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -165,29 +166,62 @@ func (p pen) running(v *taskView) im.Card {
 	return c
 }
 
-// footer is the small print under a task card (R3.8, kiro-bridge): the
-// model, the effort, the time and, for Kiro, the credits with two decimals.
-// The session title is not repeated here: the card's title shows it.
+// footer is the small print under a task card, as kiro-bridge wrote it:
+// 完全权限 when on; the time; the model with its effort and why it was
+// chosen; for Kiro the credits; the context usage. A result card adds the
+// account's credits, the workspace and when it ended. The session title is
+// not repeated here: the card's title shows it.
 func (p pen) footer(v *taskView) string {
-	model, effort := v.Model, v.Effort
-	if model == "" {
-		model = "-"
-	}
-	if effort == "" {
-		effort = "默认"
-	}
-	parts := []string{model, effort}
+	var parts []string
 	if v.Full {
-		parts = append([]string{"完全权限"}, parts...)
+		parts = append(parts, "完全权限")
+	}
+	end := v.EndedMs != 0
+	if end {
+		parts = append(parts, "耗时 "+clock(v.ElapsedMs))
+	} else {
+		parts = append(parts, clock(v.ElapsedMs))
+	}
+	model := v.Model
+	if model == "" {
+		model = "默认模型"
+	}
+	if v.Effort != "" {
+		model += " · 强度 " + v.Effort
 	}
 	if v.Route != "" {
-		parts = append(parts, p.d.esc(v.Route))
+		model += "（" + p.d.esc(v.Route) + "）"
 	}
-	parts = append(parts, clock(v.ElapsedMs))
+	parts = append(parts, model)
 	if v.Executor == string(task.Kiro) {
-		parts = append(parts, fmt.Sprintf("%.2f credits", v.Credits))
+		parts = append(parts, fmt.Sprintf("花费 %.2f credits", v.Credits))
+	}
+	if v.CtxPct != nil {
+		parts = append(parts, contextText(*v.CtxPct))
+	}
+	if end {
+		if v.Quota != "" {
+			parts = append(parts, "账号"+p.d.esc(v.Quota))
+		}
+		if v.Workspace != "" {
+			parts = append(parts, "工作区："+p.d.esc(v.Workspace))
+		}
+		parts = append(parts, time.UnixMilli(v.EndedMs).In(p.loc).Format("01-02 15:04"))
 	}
 	return joinDot(parts...)
+}
+
+// contextText is the session's context usage (the same figure as Kiro
+// IDE's Context Usage); from 80% Kiro compacts the history (kiro-bridge).
+func contextText(pct float64) string {
+	s := fmt.Sprintf("上下文 %d%%", int(math.Round(pct)))
+	switch {
+	case pct >= 80:
+		s += "（快满了，会自动压缩历史）"
+	case pct >= 65:
+		s += "（偏高）"
+	}
+	return s
 }
 
 // replyBlock is the reply's first page, and where the rest went.
