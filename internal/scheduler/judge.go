@@ -25,7 +25,11 @@ const (
 	JudgedExecutorAuto  = "executor_auto"  // Codex ran it without an approval request (decision source)
 
 	sourcePolicy = "policy"
-	sourceGrant  = "round_grant"
+	// JudgedFullAccess and sourceFullAccess: accepted under the owner's
+	// 完全权限, whatever the rules say.
+	JudgedFullAccess = "full_access"
+	sourceFullAccess = "full_access"
+	sourceGrant      = "round_grant"
 )
 
 // proxyPlan is what an approved push or PR needs: the Policy decision and
@@ -78,6 +82,13 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 			s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err) // "" refuses it
 		}
 		d = rs.policy.OnBranch(d, branch)
+	}
+	if rs.full {
+		// 完全权限: the owner chose to run the AI like on their own
+		// terminal. Everything is accepted (pushes are the AI's own); the
+		// level the rules would have given is kept in the audit record.
+		s.auditJudged(db, rs, d, JudgedFullAccess, sourceFullAccess)
+		return executor.Judgement{Verdict: executor.Accept}
 	}
 	switch d.Level {
 	case policy.Allow:

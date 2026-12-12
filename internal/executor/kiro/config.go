@@ -176,11 +176,15 @@ func (s scope) prompt() string {
 	return b.String()
 }
 
-// agentJSON is the dedicated agent configuration of the task.
-func (s scope) agentJSON() ([]byte, error) {
+// agentJSON is the dedicated agent configuration of the task. With full
+// access (the owner's 完全权限) it has no permission rules.
+func (s scope) agentJSON(full bool) ([]byte, error) {
 	rules, err := s.rules()
 	if err != nil {
 		return nil, err
+	}
+	if full {
+		rules = []rule{}
 	}
 	a := agentConfig{
 		Name:        AgentName(s.task),
@@ -200,8 +204,24 @@ func (s scope) agentJSON() ([]byte, error) {
 
 var (
 	sandboxJSON = mustMarshal(map[string]any{"enabled": true, "networkAccess": "DEFAULT_ALLOWED", "fsMode": "allow"})
-	cliJSON     = mustMarshal(map[string]any{"app.disableAutoupdates": true})
+	// sandboxOffJSON is sandbox.json with full access: kiro-cli's sandbox
+	// also keeps ~/.ssh and the like from commands when no rule does (P57).
+	sandboxOffJSON = mustMarshal(map[string]any{"enabled": false})
+	cliJSON        = mustMarshal(map[string]any{"app.disableAutoupdates": true})
 )
+
+// sandboxSettings is the content of sandbox.json for a run. The file is
+// shared by every run of the dedicated KIRO_HOME (kiro-cli has no
+// per-run sandbox option): a run with full access started while another
+// is going may turn that one's sandbox off as well when kiro-cli reads it
+// again; the guard hook still judges every action of the other run by
+// the rules.
+func sandboxSettings(full bool) []byte {
+	if full {
+		return sandboxOffJSON
+	}
+	return sandboxJSON
+}
 
 func marshal(v any) ([]byte, error) {
 	var b bytes.Buffer

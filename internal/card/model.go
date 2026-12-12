@@ -111,6 +111,7 @@ type taskView struct {
 	Model     string      `json:"model,omitempty"`
 	Effort    string      `json:"effort,omitempty"`
 	Route     string      `json:"route,omitempty"` // why that model
+	Full      bool        `json:"full,omitempty"`  // the round ran with the owner's 完全权限
 	Total     int         `json:"total,omitempty"`
 }
 
@@ -284,6 +285,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.Notes = append([]string(nil), in.Notes...)
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
 	v.Model, v.Effort, v.Route = in.Model, in.Effort, oneLine(screen(in.Route), 16)
+	v.Full = in.FullAccess
 }
 
 func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) string) {

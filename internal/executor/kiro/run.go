@@ -87,7 +87,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	agent, err := sc.agentJSON()
+	agent, err := sc.agentJSON(req.FullAccess)
 	if err != nil {
 		if err.Error() == ErrPathUnsupported {
 			rep.Result, rep.Check = fail(ErrPathUnsupported, ""), "paths"
@@ -99,7 +99,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxJSON)
+	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxSettings(req.FullAccess))
 	if err != nil {
 		return rep, err
 	}

@@ -157,7 +157,9 @@
   function perm() {
     const d = K.data;
     if (!d) return `<div class="small muted">正在读取…</div>`;
+    const g = d.global;
     let h = `<h1>权限</h1><p class="lead">AI 的每个动作先由 AgentRelay 判定，再在 macOS 的沙箱里执行。这里决定哪些事要先问你。</p>`;
+    h += `<div class="card ${g.full_access ? "k-full on" : "k-full"}"><div class="k-sw-row"><div class="grow"><b>完全权限（Kiro）</b><span>${g.full_access ? "已打开：AI 不在沙箱里运行，所有事直接做，不再问你，和你在电脑上直接用 kiro-cli 一样。AI 做过的事照样记在「记录」里，卡片最下面写「完全权限」。下面的设置现在不生效。" : "打开后 AI 不在沙箱里运行，所有事直接做、不再问你，包括下面「只能先问你」和「永远不做」的那些。适合没有重要数据、你自己把控风险的电脑。"}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="full_access" ${g.full_access ? "checked" : ""}></div></div>`;
     const fs = d.folders || [];
     if (!fs.length) return h + `<div class="card small muted">还没有文件夹。在「连接」里添加一个。</div>`;
     if (!fs.some((f) => f.root_id === K.folder)) K.folder = fs[0].root_id;
@@ -175,8 +177,7 @@
     h += `</div>`;
     const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><input type="checkbox" class="k-sw" disabled></div>`;
     h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 只能先问你</span><span class="small muted">🔒 不能改</span></div>${locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。")}${locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。")}${locked("改这个文件夹以外的文件、sudo", "会影响这台 Mac 上的其他东西。")}${locked("看不出会做什么的命令（例如内联脚本）", "判断不了的，一律先问你。")}</div>`;
-    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 永远不做</span><span class="small muted">🔒 这是安全底线，不能放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。</div></div>`;
-    const g = d.global;
+    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 永远不做</span><span class="small muted">🔒 这是安全底线，不能放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不单独给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。确实要放开，打开最上面的「完全权限」。</div></div>`;
     h += `<h3>所有文件夹通用</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="round_grant" ${g.round_grant ? "checked" : ""}></div>
       <div class="k-sw-row"><div class="grow"><b>确认卡片一直等你回复</b><span>不会因为没回就当成不同意。等了 1 小时还没回，会在聊天里再提醒你一次；不想做了，回「不同意」或发「停止」。</span></div></div></div>`;
     return h;
@@ -267,6 +268,7 @@
   // ---- modal and toast
   function modal() {
     const m = K.modal;
+    if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后（只对 Kiro 生效，Codex 照旧）：</p><ul><li>AI 不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
     if (!m) return "";
     return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
   }
@@ -288,7 +290,8 @@
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":
-        if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
+        if (val === "yes" && K.modal && K.modal.full) { K.modal = null; act({ action: "console_setting", args: { key: "full_access", value: "1" } }).then(() => { K.toast = "完全权限已打开，下一轮开始生效。"; load(render); }); }
+        else if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
         else { K.modal = null; render(); }
         return true;
     }
@@ -301,6 +304,12 @@
       el.checked = false;
       const f = (K.data.folders || []).find((x) => x.root_id === root), p = K.data.perms.find((x) => x.key === key);
       K.modal = { root, key, folder: f ? f.workspace : "", title: p ? p.title : key };
+      render();
+      return true;
+    }
+    if (el.dataset.c === "kset" && el.dataset.key === "full_access" && el.checked) {
+      el.checked = false;
+      K.modal = { full: true };
       render();
       return true;
     }

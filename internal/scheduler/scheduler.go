@@ -378,6 +378,7 @@ type roundMem struct {
 	model   string
 	effort  string
 	route   string // why that model (自动选的原因, 你指定的)
+	full    bool   // the latest run had the owner's 完全权限
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push

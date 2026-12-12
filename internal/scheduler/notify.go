@@ -137,6 +137,9 @@ type TaskCard struct {
 	Model     string        // the run's model and effort; empty for the defaults
 	Effort    string
 	Route     string // why that model (自动选的原因, 你指定的); "" without a choice
+	// FullAccess: the round ran with the owner's 完全权限 (no sandbox,
+	// nothing asked); the card says so.
+	FullAccess bool
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:

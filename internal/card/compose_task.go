@@ -177,6 +177,9 @@ func (p pen) footer(v *taskView) string {
 		effort = "默认"
 	}
 	parts := []string{model, effort}
+	if v.Full {
+		parts = append([]string{"完全权限"}, parts...)
+	}
 	if v.Route != "" {
 		parts = append(parts, p.d.esc(v.Route))
 	}

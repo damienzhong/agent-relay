@@ -200,6 +200,9 @@ type Settings struct {
 	// default.
 	NoHandoff bool `json:"no_handoff,omitempty"`
 	AutoModel bool `json:"auto_model,omitempty"`
+	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
+	// nothing asked, every action done like on the owner's own terminal.
+	FullAccess bool `json:"full_access,omitempty"`
 	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
 	// limit.
 	MaxRuns int `json:"max_runs,omitempty"`

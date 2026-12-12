@@ -107,6 +107,15 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if fc.grant[len(fc.grant)-1] {
 		t.Fatal("round grant not turned off")
 	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "full_access", "value": "1"}}); e != "" {
+		t.Fatal(e)
+	}
+	if !f.svc.Settings().FullAccess || !strings.Contains(fc.notices[len(fc.notices)-1], "「完全权限（Kiro）」改成了：开") {
+		t.Fatalf("full access %v, notices %v", f.svc.Settings().FullAccess, fc.notices)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "full_access", "value": "0"}}); e != "" || f.svc.Settings().FullAccess {
+		t.Fatalf("full access off: %q", e)
+	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
 	if v.Global.RoundGrant {
@@ -128,7 +137,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 3 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 5 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)
