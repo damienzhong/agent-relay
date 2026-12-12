@@ -610,11 +610,14 @@ func (o *Ops) quotaLine(lines []line) string {
 	if o.cfg.Usage == nil || !kiro {
 		return ""
 	}
-	u, _ := o.cfg.Usage()
-	if u == nil {
+	u, err := o.cfg.Usage()
+	switch {
+	case u != nil:
+		return u.Text()
+	case err != nil:
 		return "查不到"
 	}
-	return u.Text()
+	return "" // the first read has not ended yet (right after a start)
 }
 
 func credit(c float64) string {

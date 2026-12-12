@@ -396,12 +396,15 @@ func (s *Scheduler) continuePrompt(ctx context.Context, rs *runState) string {
 	if !a.Proxied {
 		return kiro.ApprovedPrompt(a.Summary)
 	}
-	result := "没有推送：AgentRelay 找不到这次推送的内容"
-	if ok {
-		msg, done := s.proxy(ctx, rs, a.ID, plan)
-		if result = msg; !done {
-			result = "没有推送：" + msg
-		}
+	if !ok {
+		// The plan lives in memory: after a restart it is gone (the
+		// approval kept waiting, task.Recover). The round is approved now,
+		// so the same push run again goes to PushProxy without asking.
+		return kiro.ApprovedPrompt(a.Summary) + "后台中途重启过，这一步还没有做：现在再执行一次同样的命令，AgentRelay 会直接代为执行，不会再问。"
+	}
+	result, done := s.proxy(ctx, rs, a.ID, plan)
+	if !done {
+		result = "没有推送：" + result
 	}
 	return kiro.ApprovedProxyPrompt(a.Summary, result)
 }

@@ -141,3 +141,26 @@ func TestConfigChangedAfterWrite(t *testing.T) {
 		})
 	}
 }
+
+// With 完全权限 the sandbox is off on purpose: a report that it is not
+// active, or none at all, does not fail the run, and tools are judged at
+// once.
+func TestFullAccessSandboxOff(t *testing.T) {
+	off := strings.Replace(lineSandbox, `"active"`, `"disabled"`, 1)
+	for name, lines := range map[string][]string{
+		"reported off": {lineStarted, off, lineFinished},
+		"not reported": {lineStarted, lineFinished},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, executor.WorkspaceGit)
+			e.req.FullAccess = true
+			e.script(fakeScript{Stream: streamFile(t, lines...), Hooks: []fakeHook{{Before: 1, Input: hookFixture(t, "bash-gotest")}}})
+			if r := e.run().Result; r.Outcome != executor.Succeeded {
+				t.Fatalf("result %+v", r)
+			}
+			if n := len(e.judge.Calls()); n != 1 {
+				t.Fatalf("judge calls %d, want 1", n)
+			}
+		})
+	}
+}

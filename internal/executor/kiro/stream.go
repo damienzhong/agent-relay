@@ -83,6 +83,9 @@ type stream struct {
 	engine     string
 	sandboxN   int  // sandboxStatus events seen
 	sandboxBad bool // one of them was not active seatbelt
+	// full: the run has the owner's 完全权限, so kiro-cli's sandbox is off
+	// on purpose and its status is not checked.
+	full       bool
 	sandboxNow chan struct{}
 
 	sessionID string
@@ -146,7 +149,7 @@ func (s *stream) parse(b []byte) (abort, string) {
 			defer close(s.sandboxNow)
 		}
 		s.sandboxN++
-		if d.Status != "active" || d.Backend != "seatbelt" {
+		if !s.full && (d.Status != "active" || d.Backend != "seatbelt") {
 			s.sandboxBad = true
 			return ErrSandboxInactive, ""
 		}
@@ -224,7 +227,7 @@ func (s *stream) noteSession(id string) {
 func (s *stream) sandboxActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sandboxN > 0 && !s.sandboxBad
+	return s.full || s.sandboxN > 0 && !s.sandboxBad
 }
 
 // reply is the final reply: runFinished.finalText, or the last agent

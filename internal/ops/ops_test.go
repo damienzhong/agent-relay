@@ -4,6 +4,7 @@ import (
 	"agentrelay/internal/kirousage"
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -403,7 +404,12 @@ func TestDailyStatusHourAndQuota(t *testing.T) {
 	f := newFixture(t)
 	f.settings = Settings{NotifyBinding: 1, DailyStatus: true, DailyHour: 20}
 	var u *kirousage.Usage
-	f.usage = func() (*kirousage.Usage, error) { return u, nil }
+	f.usage = func() (*kirousage.Usage, error) {
+		if u == nil {
+			return nil, errors.New("synthetic: no login")
+		}
+		return u, nil
+	}
 	f.clock.Set(time.Date(2026, 12, 7, 19, 55, 0, 0, time.UTC))
 	f.check(f.ops(0))
 	if n := len(f.rec.texts()); n != 0 {
@@ -516,5 +522,15 @@ func TestStatusFacts(t *testing.T) {
 	}
 	if st, _ = o.status(f.ctx, f.clock.Now(), []line{{executor: task.Codex}}); strings.Contains(st, "**模型**") || strings.Contains(st, "Kiro") {
 		t.Errorf("Codex only: %s", st)
+	}
+}
+
+// Right after a start the first read of the credits has not ended: the
+// line is left out rather than said unknown.
+func TestQuotaLineBeforeTheFirstRead(t *testing.T) {
+	f := newFixture(t)
+	f.usage = func() (*kirousage.Usage, error) { return nil, nil }
+	if got := f.ops(0).quotaLine([]line{{executor: task.Kiro}}); got != "" {
+		t.Fatalf("before the first read: %q", got)
 	}
 }

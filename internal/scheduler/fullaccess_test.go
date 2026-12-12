@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strings"
 	"testing"
 
 	"agentrelay/internal/executor"
@@ -52,4 +53,28 @@ func TestFullAccessNotForCodex(t *testing.T) {
 	js := l.judgements()
 	checkf(t, !l.req.FullAccess && len(js) == 1 && js[0].Verdict == executor.Decline, "codex %+v %+v", l.req, js)
 	checkf(t, !f.endCard(r).FullAccess, "card %+v", f.endCard(r))
+}
+
+// A Kiro push waiting for its approval across a restart: the approval is
+// kept; approved afterwards, the continuation is told to run the push
+// again, which PushProxy then performs under the round's approval.
+func TestKiroPushApprovedAfterRestart(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.git(f.repo, "checkout", "-q", "-b", "feature")
+	f.exec[task.Kiro].then(aiCommit("tests.txt", "ok\n", ask(command("git push origin HEAD:other"))))
+	f.send(f.text(chatA, "推上去"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	tk := f.taskOf(r)
+	a := f.pendingApproval(tk.ID)
+	f.settled(combo{ch: "lark", ex: task.Kiro}, l)
+	rec := f.restart()
+	checkf(t, rec.Expired == 0 && rec.Requeued == 0, "recovery %+v", rec)
+	f.exec[task.Kiro].then(ask(command("git push origin HEAD:other")))
+	f.approve(chatA, a, true)
+	cont := f.started(task.Kiro)
+	checkf(t, strings.Contains(cont.req.Prompt, "现在再执行一次同样的命令"), "continuation prompt %q", cont.req.Prompt)
+	f.waitRound(r, task.RoundDone)
+	checkf(t, remoteRefs(f)["refs/heads/feature"] != "", "remote refs %v", remoteRefs(f))
+	checkf(t, f.count(`SELECT COUNT(*) FROM approval WHERE round_id=?`, r) == 1, "asked again")
 }
