@@ -321,7 +321,7 @@
       const state = ft ? ft.state : "done";
       const at = !ft ? 4 : state === "done" ? 4 : ["running", "waiting_approval"].includes(state) ? 2 : state === "not_done" || state === "needs_owner" ? 3 : 2;
       const fin = !ft || ["done", "not_done", "needs_owner"].includes(state);
-      h += `<h1>${fin ? "可以用了" : "在 Lark 里发一句话试试"}</h1><p class="lead">${fin ? `结果已经在${esc(inChat(ch))}上了。` : `看${esc(inChat(ch))}：卡片会从「正在做」变成「做完了」。`}</p>`;
+      h += `<h1>${fin ? "可以用了" : `在${esc(inChat(ch))}里发一句话试试`}</h1><p class="lead">${fin ? `结果已经在${esc(inChat(ch))}上了。` : `看${esc(inChat(ch))}：卡片会从「正在做」变成「做完了」。`}</p>`;
       if (ft) h += timeline(at, state === "waiting_approval" ? " · 等你在手机上确认" : "");
       if (state === "not_done" || state === "needs_owner") h += `<div class="tip w"><b>这一次没做完</b>看手机上的卡片写了什么原因。连接本身没问题，可以接着发别的事。</div>`;
       if (fin) h += `<div class="done-line">可以用了。以后在${esc(inChat(ch))}里直接说要做什么就行。</div><div class="tip info">接着说，就是接着这件事做；发 <b>/new 内容</b> 开一件新的事；发 <b>停止</b> 停下来；忘了就发「帮助」。</div>`;
@@ -330,7 +330,7 @@
     }
     if (cv.mode !== "contact") {
       // DingTalk: the verification code, unchanged.
-      h += `<h1>在钉钉里发一句话试试</h1><p class="lead">把下面这句话发给机器人，看手机上的卡片。</p>`;
+      h += `<h1>在${esc(inChat(ch))}里发一句话试试</h1><p class="lead">把下面这句话发给机器人，看手机上的卡片。</p>`;
       if (t) h += genericStep(t);
       return h;
     }
