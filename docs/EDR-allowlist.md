@@ -59,6 +59,8 @@ xcrun stapler validate /Applications/AgentRelay.app
 | `gh`（使用者 `PATH` 里的） | 使用者同意后代为开 PR：`gh auth status`、`gh pr create`，工作目录为 `/` |
 | 使用者的登录 shell：`$SHELL -lc 'printf … "$PATH" "$LANG"'` | 第一次检测执行器之前、每次添加工作文件夹时运行，记录使用者的 `PATH` 和 `LANG`，给执行器和项目命令用（会执行使用者的 shell 配置文件） |
 | `/usr/bin/xcode-select -p` | 判断 git 是否可用 |
+| `/usr/sbin/scutil --proxy` | 每次启动执行器、引导页调用执行器、体检检查模型服务之前，只读 macOS 的系统代理设置，把 HTTP/HTTPS 代理的地址和端口作为 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY` 交给执行器；体检经同一个代理做 TCP 和 TLS 握手。不读代理密码 |
+| `/usr/bin/pmset -g batt` | 体检和控制台概览读电源状态（只读） |
 | `/bin/ps` | 读取受管进程的启动时间 |
 | `/bin/launchctl` | 命令行的 `start`、`setup`、`doctor` 查询后台服务是否加载；`start` 在定义文件已写好但没加载时 `bootstrap`，已加载时 `kickstart` |
 | `/usr/bin/open` | 用默认浏览器打开本机引导页；`open -a <安装路径> --args --gui-requests` 拉起 GUI 进程 |
@@ -123,7 +125,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、Lark 和钉钉的应用密钥 `secrets.json`（0600）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
 | git 工作区的 `.git` | `.git/worktrees/<编号>` 的 worktree 记录、`refs/heads/ar/` 下的任务分支；任务的提交对象在推送和清理副本前并入 `.git/objects`；不改使用者的工作目录、当前分支和未提交的改动 |
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
-| `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「IDE 完成推送」时，开启前在引导页列出并确认；关闭时删除 |
+| `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「电脑上 Kiro IDE 做完时推到手机」时，写入前在控制台「通知」里列出并确认；关闭时删除 |
 | `~/Library/Application Support/kiro-cli/data.sqlite3` | 只在开启「复用 Kiro IDE 登录」时，写入前先备份 |
 | `~/Library/LaunchAgents/com.agentrelay.agent.plist` | 后台服务的定义文件（第 3 节），只由 GUI 进程写；卸载时删除 |
 | 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
