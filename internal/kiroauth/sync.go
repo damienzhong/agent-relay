@@ -70,8 +70,9 @@ const (
 	// CLIRefreshed: the IDE login did not change but the database differs,
 	// so kiro-cli refreshed the login itself; it is kept.
 	CLIRefreshed Status = "cli_refreshed"
-	// CLINewer: the IDE login changed, but the database has a login that
-	// expires later (kiro-cli refreshed after the IDE did); it is kept.
+	// CLINewer: the IDE login changed, but the database has the same login
+	// (the same client registration) expiring later: kiro-cli refreshed
+	// after the IDE did; it is kept.
 	CLINewer Status = "cli_newer"
 	// AlreadyEqual: the IDE login changed and the database already has it.
 	AlreadyEqual Status = "already_equal"
@@ -170,7 +171,17 @@ func (s *Syncer) Sync(ctx context.Context) (Result, error) {
 		res.Status = AlreadyEqual
 		return res, record("")
 	}
-	if cur != nil {
+	// kiro-cli's login is newer only when it is the same login, refreshed
+	// by kiro-cli after the IDE: the same OIDC client registration. A
+	// different registration is a new login in the IDE (the owner logged
+	// in again or switched accounts), and the IDE's wins whatever the
+	// expiry says.
+	curReg, err := readRow(ctx, db, KeyRegistration)
+	if err != nil {
+		return Result{}, err
+	}
+	sameLogin := curReg != nil && curReg["client_id"] == reg.ClientID
+	if cur != nil && sameLogin {
 		if exp, ok := cur["expires_at"].(string); ok {
 			if t, err := parseTime(exp); err == nil && t.After(expires) {
 				res.Status = CLINewer

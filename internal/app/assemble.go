@@ -207,6 +207,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	execs := executor.NewRegistry()
 	var kiroEx *profileKiro
 	var codexEx *profileCodex
+	// One syncer for every use, so syncs never overlap: before each Kiro
+	// run, before each quota read, and the setup page's check.
+	syncer := &kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}
 	if a.Executors != nil {
 		for _, e := range a.Executors {
 			if err := execs.Register(e); err != nil {
@@ -214,7 +217,6 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 		}
 	} else {
-		syncer := &kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}
 		kiroEx = &profileKiro{db: d.DB, home: filepath.Join(appData, "kiro-home"), guard: d.Guard, logf: logf,
 			authSync: func(ctx context.Context) error {
 				if !settings().KiroIDELogin {
@@ -281,10 +283,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 	// The Kiro account's credits, for the console and the daily status.
-	usage := &kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf}
+	usage := &kirousage.Cache{Client: kirousage.Client{Database: kiroauth.DefaultPaths(home, appData).Database}, Logf: logf,
+		Before: func(ctx context.Context) {
+			if settings().KiroIDELogin {
+				if _, err := syncer.Sync(ctx); err != nil {
+					logf("kiro ide login sync: %v", err)
+				}
+			}
+		}}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
 		GUI: gui, Secrets: secrets, Channels: providers, Verifier: verifier,
-		IDELogin:    setup.KiroIDELogin(&kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}),
+		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },

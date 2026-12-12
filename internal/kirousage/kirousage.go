@@ -181,6 +181,9 @@ const TTL = 10 * time.Minute
 // starts a new one in the background.
 type Cache struct {
 	Client Client
+	// Before runs before each read (the IDE login sync when the owner
+	// reuses it, so the figure follows an account switched in the IDE).
+	Before func(ctx context.Context)
 	Logf   func(format string, args ...any)
 
 	mu      sync.Mutex
@@ -203,6 +206,9 @@ func (c *Cache) Get() (*Usage, error) {
 }
 
 func (c *Cache) refresh() {
+	if c.Before != nil {
+		c.Before(context.Background())
+	}
 	u, err := c.Client.Fetch(context.Background())
 	c.mu.Lock()
 	defer c.mu.Unlock()

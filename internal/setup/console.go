@@ -135,6 +135,10 @@ type GlobalPerms struct {
 	Handoff    bool  `json:"handoff"`
 	AutoModel  bool  `json:"auto_model"`
 	MaxRuns    int   `json:"max_runs"` // -1: no limit
+	// IDELogin is 「复用 Kiro IDE 登录」; IDEPresent whether this Mac has
+	// a Kiro IDE login to reuse.
+	IDELogin   bool  `json:"ide_login"`
+	IDEPresent bool  `json:"ide_present"`
 	MaxRunsOf  []int `json:"max_runs_choices"`
 }
 
@@ -233,7 +237,8 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices}
+		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
 	return v, nil
 }
@@ -541,6 +546,22 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]
+	case "ide_login":
+		on := value == "1"
+		if on && (s.cfg.IDELogin == nil || !s.cfg.IDELogin.Present()) {
+			return ErrWorkspace{"这台 Mac 上没有 Kiro IDE 的登录"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.KiroIDELogin = on }); err != nil {
+			return err
+		}
+		if on {
+			if res, err := s.cfg.IDELogin.Sync(ctx); err != nil {
+				s.logf("console: ide login sync: %v", err)
+			} else {
+				s.logf("console: ide login sync: %s", res.Status)
+			}
+		}
+		target, shown = "复用 Kiro IDE 的登录", map[bool]string{true: "开", false: "关"}[on]
 	case "max_runs":
 		n, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(MaxRunsChoices, n) {

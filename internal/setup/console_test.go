@@ -2,6 +2,7 @@ package setup
 
 import (
 	"agentrelay/internal/doctor"
+	"agentrelay/internal/kiroauth"
 	"agentrelay/internal/kirousage"
 	"context"
 	"encoding/json"
@@ -295,5 +296,29 @@ func TestConsoleMoreSettings(t *testing.T) {
 		if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": k, "value": val}}); e == "" {
 			t.Fatalf("%s=%s accepted", k, val)
 		}
+	}
+}
+
+// 「复用 Kiro IDE 的登录」 in 更多设置: shown when the Mac has an IDE login;
+// turning it on syncs at once.
+func TestConsoleIDELogin(t *testing.T) {
+	il := &fakeIDE{present: true, status: kiroauth.Synced}
+	f := newFixture(t, func(f *fixture) { f.cfg.IDELogin = il })
+	p := newPage(t, f)
+	p.open()
+	f.svc.SetConsole(&fakeConsole{})
+	if v, _ := f.svc.Console(context.Background()); !v.Global.IDEPresent || v.Global.IDELogin {
+		t.Fatalf("before %+v", v.Global)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "ide_login", "value": "1"}}); e != "" {
+		t.Fatal(e)
+	}
+	if !f.svc.Settings().KiroIDELogin || il.calls != 1 {
+		t.Fatalf("on: %+v syncs %d", f.svc.Settings(), il.calls)
+	}
+	il.present = false
+	f.svc.state.update(func(p *persisted) { p.Settings.KiroIDELogin = false })
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "ide_login", "value": "1"}}); e == "" {
+		t.Fatal("turned on without an IDE login")
 	}
 }
