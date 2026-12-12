@@ -159,7 +159,7 @@
     if (!d) return `<div class="small muted">正在读取…</div>`;
     const g = d.global;
     let h = `<h1>权限</h1><p class="lead">AI 的每个动作先由 AgentRelay 判定，再在 macOS 的沙箱里执行。这里决定哪些事要先问你。</p>`;
-    h += `<div class="card ${g.full_access ? "k-full on" : "k-full"}"><div class="k-sw-row"><div class="grow"><b>完全权限（Kiro）</b><span>${g.full_access ? "已打开：AI 不在沙箱里运行，所有事直接做，不再问你，和你在电脑上直接用 kiro-cli 一样。AI 做过的事照样记在「记录」里，卡片最下面写「完全权限」。下面的设置现在不生效。" : "打开后 AI 不在沙箱里运行，所有事直接做、不再问你，包括下面「只能先问你」和「永远不做」的那些。适合没有重要数据、你自己把控风险的电脑。"}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="full_access" ${g.full_access ? "checked" : ""}></div></div>`;
+    h += `<div class="card ${g.full_access ? "k-full on" : "k-full"}"><div class="k-sw-row"><div class="grow"><b>完全权限（Kiro）</b><span>${g.full_access ? "已打开：AI 不在沙箱里运行，所有事直接做，不再问你，和你在电脑上直接用 kiro-cli 一样。AI 做过的事照样记在「记录」里，卡片最下面写「完全权限」。下面的设置现在不生效。" : "打开后 AI 不在沙箱里运行，所有事直接做、不再问你，包括下面「只能先问你」和「不做」的那些。适合没有重要数据、你自己把控风险的电脑。"}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="full_access" ${g.full_access ? "checked" : ""}></div></div>`;
     const fs = d.folders || [];
     if (!fs.length) return h + `<div class="card small muted">还没有文件夹。在「连接」里添加一个。</div>`;
     if (!fs.some((f) => f.root_id === K.folder)) K.folder = fs[0].root_id;
@@ -177,7 +177,7 @@
     h += `</div>`;
     const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><input type="checkbox" class="k-sw" disabled></div>`;
     h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 只能先问你</span><span class="small muted">🔒 不能改</span></div>${locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。")}${locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。")}${locked("改这个文件夹以外的文件、sudo", "会影响这台 Mac 上的其他东西。")}${locked("看不出会做什么的命令（例如内联脚本）", "判断不了的，一律先问你。")}</div>`;
-    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 永远不做</span><span class="small muted">🔒 这是安全底线，不能放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不单独给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。确实要放开，打开最上面的「完全权限」。</div></div>`;
+    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 完全权限关着时不做</span><span class="small muted">🔒 不能单独放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不单独给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。确实要放开，打开最上面的「完全权限」。</div></div>`;
     h += `<h3>所有文件夹通用</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="round_grant" ${g.round_grant ? "checked" : ""}></div>
       <div class="k-sw-row"><div class="grow"><b>确认卡片一直等你回复</b><span>不会因为没回就当成不同意。等了 1 小时还没回，会在聊天里再提醒你一次；不想做了，回「不同意」或发「停止」。</span></div></div></div>`;
     return h;

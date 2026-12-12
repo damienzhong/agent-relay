@@ -128,3 +128,15 @@ AgentRelay 给 kiro-cli 的环境不带 `HTTPS_PROXY`（`internal/executor/env.g
   - devchat 实例（`/tmp/ar-v`，打开自动选模型）发一条新任务：选模型判成 haiku，这一轮用 `claude-haiku-5.5` 做完，回复「代理验证 OK」，卡片脚注 `claude-haiku-5.5 · low`，0.04 credits。
   - `agentrelay doctor`：`模型服务 Kiro：经代理 127.0.0.1:7890 连得上 runtime.us-east-1.kiro.dev`（经 CONNECT 隧道做 TLS 握手）。
 - 没做的：PAC 和只开 SOCKS 的系统代理不换算；登录 shell 里自己 `export` 的代理变量不读；额度查询（`internal/kirousage`）仍直连（P53 直连就能查）。
+
+## P57 完全权限：kiro-cli 的沙箱和确认不过期
+
+2026-12-12，kiro-cli 3.10.2，临时 KIRO_HOME。
+- 沙箱开着（`{"enabled": true, "networkAccess": "DEFAULT_ALLOWED", "fsMode": "allow"}`）、agent 不带任何 `permissions.rules` 时：`ls ~/.ssh` 报 `Operation not permitted`，写 `~` 能成功，`security list-keychains` 能列出。kiro-cli 的沙箱自己就挡着 `~/.ssh` 这类位置，光去掉规则不够。
+- `sandbox.json` 写 `{"enabled": false}` 后：`ls ~/.ssh | wc -l` 得到 11，写 `~` 成功；stream 里的 `sandboxStatus` 不再是 active seatbelt。所以完全权限要关沙箱，并且不能再按「沙箱没激活」判成配置检查没通过（第一次实测就因为这个把线路暂停了，已修）。
+- kiro-cli 没有按单次运行指定沙箱的参数（`chat --help` 里没有），`sandbox.json` 是专用 KIRO_HOME 下所有任务共用的。
+- devchat 实例（`/tmp/ar-d`）真实验证：
+  - 打开完全权限（控制台弹窗确认）后发一件事：统计 `~/.ssh` 里的文件数、写 `/tmp/ar-fa-probe.txt`、`git push`。三步都直接做，没有确认卡片；记录里是 `deny/deny.credential/full_access`、`ask/ask.outside-write/full_access`、`ask/ask.push/full_access`；卡片页脚开头「完全权限」，后面是耗时、模型和强度、花费、上下文 2%、账号已用 1586.7 / 10000（16%）、工作区、时间。
+  - 关掉后发一件要推送的事：发确认卡片，页脚「不着急，等你回复；1 小时后还没回，会再提醒你一次」。把它的 `created_at` 改早 61 分钟，下一次 tick 在确认卡片下面回了一条「#8 还在等你确认……」，确认仍是 pending，`expires_at` 是 253402300799999。
+  - 这时重启后台：`recovered: 0 requeued`，确认保留；重启后点「同意」，接着做的那一轮能继续（推送命令在内存里的计划丢了，已改成让 AI 再执行一次推送，由 AgentRelay 直接代推）。
+  - 每次启动的「已上线」附上代理（127.0.0.1:7890）、模型、Kiro IDE、电源、过去 24 小时。
