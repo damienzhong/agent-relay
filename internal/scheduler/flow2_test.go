@@ -33,41 +33,41 @@ func flowDecline(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	checkf(t, decided.State == task.Declined, "approval %+v", decided)
 }
 
-// flowTimeout: an approval nobody answers expires after 30 minutes as
-// declined (the waiting does not count against the round's limits).
-func flowTimeout(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
+// flowReminder: an approval nobody answers never expires. After an hour
+// the owner gets one reminder; the approval keeps waiting (the waiting
+// does not count against the round's limits) and the owner's later answer
+// continues the round.
+func flowReminder(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	f.exec[c.ex].then(ask(askInstall))
 	r := f.followUp(t2, "再试一次", c.ch == "dingtalk")
 	l := f.started(c.ex)
 	a := f.pendingApproval(t2.ID)
 	f.settled(c, l)
-	f.clock.Advance(task.ApprovalTTL - time.Minute)
-	f.s.Tick(f.ctx)
-	checkf(t, f.roundState(r) == task.RoundWaitingApproval || f.roundState(r) == task.RoundRunning, "before 30 minutes: %s", f.roundState(r))
-	f.clock.Advance(2 * time.Minute)
-	f.s.Tick(f.ctx)
-	cont := f.continued(c, l)
-	f.waitRound(r, task.RoundDone)
-	got, _ := f.store.Approval(f.ctx, a.ID)
-	checkf(t, got.State == task.Expired && got.Source == task.SourceTimeout, "approval %+v", got)
-	if c.ex == task.Kiro {
-		checkf(t, cont.req.Prompt == kiro.DeclinedPrompt(a.Summary), "timeout prompt %q", cont.req.Prompt)
-	} else {
-		// Codex: decline, with the same words as Kiro's continuation for
-		// turn/steer (design「确认请求」).
-		js := cont.judgements()
-		checkf(t, len(js) == 1 && js[0].Verdict == executor.Decline && js[0].Message == kiro.DeclinedPrompt(a.Summary), "timeout verdicts %+v", js)
-	}
-	cards := f.rec.approvalCards()
-	checkf(t, cards[len(cards)-1].State == task.Expired && cards[len(cards)-1].Source == task.SourceTimeout, "approval card %+v", cards[len(cards)-1])
-	f.eventually("the end in a result message (design「卡片」结果消息)", func() bool {
-		for _, n := range f.rec.intents() {
-			if tc, ok := n.(TaskCard); ok && tc.RoundID == r && tc.State == CardDone && tc.Result != 0 && tc.Result != tc.CardID {
-				return f.count(`SELECT COUNT(*) FROM card WHERE id=? AND kind='reminder'`, tc.Result) == 1
+	reminders := func() (out []Reply) {
+		for _, rep := range f.rec.replies() {
+			if rep.Kind == ReplyApprovalReminder {
+				out = append(out, rep)
 			}
 		}
-		return false
-	})
+		return out
+	}
+	f.clock.Advance(task.ReminderAfter - time.Minute)
+	f.s.Tick(f.ctx)
+	checkf(t, len(reminders()) == 0, "reminded before an hour:\n%s", f.rec.dump())
+	f.clock.Advance(2 * time.Minute)
+	f.s.Tick(f.ctx)
+	f.clock.Advance(8 * time.Hour) // longer than any round limit
+	f.s.Tick(f.ctx)
+	rs := reminders()
+	checkf(t, len(rs) == 1 && rs[0].Number == t2.Number && rs[0].Text == a.Summary, "reminders %+v", rs)
+	checkf(t, f.roundState(r) == task.RoundWaitingApproval || f.roundState(r) == task.RoundRunning, "after 9 hours: %s", f.roundState(r))
+	got, _ := f.store.Approval(f.ctx, a.ID)
+	checkf(t, got.State == "pending", "approval after 9 hours %+v", got)
+	f.decide(c, a, true, true)
+	f.continued(c, l)
+	f.waitRound(r, task.RoundDone)
+	got, _ = f.store.Approval(f.ctx, a.ID)
+	checkf(t, got.State == task.Approved, "approval %+v", got)
 }
 
 // flowStop: 停止 (Lark's button, DingTalk's reply on the card) ends the
@@ -90,9 +90,12 @@ func flowStop(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	checkf(t, end.Result == 0, "a stopped round got a result message: %+v", end) // shown on its task card
 }
 
-// flowRestartReplay: a restart while an approval waits expires it (its
-// card says so, later taps change nothing) and replays the round once in
-// the original session with the restart note; the replay asks again.
+// flowRestartReplay: a restart while an approval waits. Kiro's run had
+// paused for it: the approval keeps waiting and the owner's answer after
+// the restart continues the round. Codex's process held it: the approval
+// expires (its card says so, later taps change nothing) and the round is
+// replayed once in the original session with the restart note; the
+// replay asks again.
 func flowRestartReplay(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	f.exec[c.ex].then(ask(askInstall))
 	r := f.followUp(t2, "装依赖", c.ch == "dingtalk")
@@ -100,6 +103,18 @@ func flowRestartReplay(t *testing.T, f *fixture, c combo, t2 task.TaskInfo) {
 	session := l.req.SessionID
 	a := f.pendingApproval(t2.ID)
 	f.settled(c, l)
+	if c.ex == task.Kiro {
+		rec := f.restart()
+		checkf(t, rec.Requeued == 0 && rec.Expired == 0 && rec.Started == 0, "recovery %+v", rec)
+		kept, _ := f.store.Approval(f.ctx, a.ID)
+		checkf(t, kept.State == "pending", "approval after restart %+v", kept)
+		f.decide(c, a, true, false)
+		cont := f.continued(c, l)
+		checkf(t, cont.req.Prompt == kiro.ApprovedPrompt(a.Summary), "continuation prompt %q", cont.req.Prompt)
+		f.waitRound(r, task.RoundDone)
+		checkf(t, f.count(`SELECT replay_count FROM round WHERE id=?`, r) == 0, "replayed")
+		return
+	}
 	f.exec[c.ex].then(ask(askInstall))
 	reaped := f.reaped.Load()
 	rec := f.restart()

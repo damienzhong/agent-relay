@@ -3,7 +3,6 @@ package task
 import (
 	"errors"
 	"testing"
-	"time"
 )
 
 // A decision made in the console is a button decision via console: it
@@ -88,21 +87,5 @@ func TestIgnoreGrant(t *testing.T) {
 	}
 	if _, err := e.s.StartProxy(e.ctx, ProxyInput{ApprovalID: r.ApprovalID, Kind: ProxyPush, Remote: "origin", Branch: "f"}); err != nil {
 		t.Fatalf("proxy after the second approval: %v", err)
-	}
-}
-
-func TestSetApprovalTTL(t *testing.T) {
-	e := newEnv(t)
-	e.s.SetApprovalTTL(10 * time.Minute)
-	in := e.running(t, Codex)
-	r := e.ask(t, in.RunID)
-	if want := e.clock.Now().Add(10 * time.Minute); !r.ExpiresAt.Equal(want) {
-		t.Fatalf("expires_at=%v want %v", r.ExpiresAt, want)
-	}
-	e.s.SetApprovalTTL(0)
-	other := e.running(t, Codex)
-	r = e.ask(t, other.RunID)
-	if want := e.clock.Now().Add(ApprovalTTL); !r.ExpiresAt.Equal(want) {
-		t.Fatalf("expires_at=%v want %v", r.ExpiresAt, want)
 	}
 }

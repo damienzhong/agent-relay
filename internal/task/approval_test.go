@@ -24,15 +24,15 @@ func (e *env) askNew(t *testing.T, runID int64) int64 {
 	return r.ApprovalID
 }
 
-func TestRequestApprovalWaitsAndExpiresIn30Minutes(t *testing.T) {
+func TestRequestApprovalWaitsWithoutExpiry(t *testing.T) {
 	e := newEnv(t)
 	in := e.running(t, Codex)
 	r := e.ask(t, in.RunID)
 	if s := e.roundState(t, in.RoundID); s != RoundWaitingApproval {
 		t.Fatalf("round %s", s)
 	}
-	if want := e.clock.Now().Add(30 * time.Minute); !r.ExpiresAt.Equal(want) {
-		t.Fatalf("expires_at=%v want %v", r.ExpiresAt, want)
+	if n := e.count(t, `SELECT COUNT(*) FROM approval WHERE id=? AND expires_at=?`, r.ApprovalID, NoExpiry); n != 1 {
+		t.Fatal("expires_at is not NoExpiry")
 	}
 	if s := e.str(t, `SELECT proxied || '/' || rule_id FROM approval WHERE id=?`, r.ApprovalID); s != "1/push.proxy" {
 		t.Fatalf("approval row %s", s)
@@ -40,8 +40,10 @@ func TestRequestApprovalWaitsAndExpiresIn30Minutes(t *testing.T) {
 	if _, err := e.s.RequestApproval(e.ctx, ApprovalInput{RunID: e.newTask(t, Codex).RunID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("approval on pending run: %v", err)
 	}
-	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: r.ApprovalID, Decision: Approved, Source: SourceTimeout}); err == nil {
-		t.Fatal("timeout may only expire")
+	for _, d := range []Decision{Approved, Expired} {
+		if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: r.ApprovalID, Decision: d, Source: SourceTimeout}); err == nil {
+			t.Fatalf("a timeout decided %s", d)
+		}
 	}
 	if n := e.count(t, `SELECT COUNT(*) FROM audit_event WHERE event_type='approval_requested' AND rule_id='push.proxy'`); n != 1 {
 		t.Fatalf("approval_requested audits=%d", n)
@@ -144,8 +146,8 @@ func race(t *testing.T, cs []contender) []string {
 	return won
 }
 
-// Guard (Codex): two button clicks, a duplicate callback, a reply, the
-// timeout and a stop arrive at once; exactly one applies and the executor
+// Guard (Codex): two button clicks, a duplicate callback, a reply and a
+// stop arrive at once; exactly one applies and the executor
 // gets at most one reply (none when the stop won).
 func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 	for iter := 0; iter < 5; iter++ {
@@ -158,7 +160,6 @@ func TestCodexConcurrentDecisionsApplyOnceAndReplyOnce(t *testing.T) {
 			{"approve-dup", decider(e, id, Approved, SourceButton, k1)},
 			{"decline", decider(e, id, Declined, SourceButton, k2)},
 			{"reply", decider(e, id, Approved, SourceReply, "")},
-			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
 			{"stop", stopper(e, in)},
 		})
 		if len(won) != 1 {
@@ -210,7 +211,6 @@ func TestKiroConcurrentDecisionsOneContinuation(t *testing.T) {
 			{"approve", decider(e, id, Approved, SourceButton, k)},
 			{"approve-dup", decider(e, id, Approved, SourceButton, k)},
 			{"decline", decider(e, id, Declined, SourceReply, newKey())},
-			{"timeout", decider(e, id, Expired, SourceTimeout, "")},
 			{"stop", stopper(e, in)},
 		})
 		if len(won) != 1 {
@@ -389,4 +389,34 @@ func (e *env) pendingRunOf(t *testing.T, roundID int64) int64 {
 func (e *env) pendingOrRunning(t *testing.T, roundID int64) int64 {
 	t.Helper()
 	return int64(e.count(t, `SELECT id FROM run WHERE round_id=? AND state IN ('pending', 'running')`, roundID))
+}
+
+// An approval waiting an hour is claimed for its one reminder, with the
+// approval card's message; decided approvals and ones already reminded
+// are not.
+func TestDueRemindersOnceAfterAnHour(t *testing.T) {
+	e := newEnv(t)
+	in := e.running(t, Codex)
+	id := e.askNew(t, in.RunID)
+	other := e.running(t, Codex)
+	decided := e.askNew(t, other.RunID)
+	if _, err := e.s.Decide(e.ctx, DecideInput{ApprovalID: decided, Decision: Declined, Source: SourceButton}); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(ReminderAfter - time.Minute)
+	if due, err := e.s.DueReminders(e.ctx); err != nil || len(due) != 0 {
+		t.Fatalf("before an hour: %+v, %v", due, err)
+	}
+	e.clock.Advance(2 * time.Minute)
+	due, err := e.s.DueReminders(e.ctx)
+	if err != nil || len(due) != 1 || due[0].ApprovalID != id || due[0].Number == 0 || due[0].BindingID == 0 || due[0].Since.IsZero() {
+		t.Fatalf("after an hour: %+v, %v", due, err)
+	}
+	e.clock.Advance(5 * time.Hour)
+	if due, err := e.s.DueReminders(e.ctx); err != nil || len(due) != 0 {
+		t.Fatalf("reminded twice: %+v, %v", due, err)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM approval WHERE id=? AND state='pending'`, id); n != 1 {
+		t.Fatal("the reminder decided the approval")
+	}
 }

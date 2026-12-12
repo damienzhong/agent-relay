@@ -255,9 +255,8 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 		push = &PushPlan{Remote: remote, Branch: branch, PR: d.ProxyKind == policy.ProxyPR, Base: f.DefaultBranch}
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
-		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt,
-		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID,
-		Wait: r.ExpiresAt.Sub(s.now()).Round(time.Minute), NoRoundGrant: s.noRoundGrant.Load()})
+		State: "pending", Summary: summary, RuleID: d.Rule, Push: push,
+		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID, NoRoundGrant: s.noRoundGrant.Load()})
 	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
 	s.runningCard(ctx, rs)
 }

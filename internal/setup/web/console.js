@@ -26,7 +26,7 @@
     return `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
   }
   const credits = (c) => (c ? (Math.round(c * 100) / 100).toString() : "0");
-  const left = (ms) => { const m = Math.max(0, Math.round((ms - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分钟` : `${m} 分钟`; };
+  const waited = (ms) => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? "刚刚发出" : m >= 60 ? `等了 ${Math.floor(m / 60)} 小时 ${m % 60} 分钟` : `等了 ${m} 分钟`; };
   function result(r) {
     if (r.state === "done") return pill("做完了", "ok");
     if (r.state === "needs_owner") return pill("要你回到电脑前", "bad");
@@ -86,7 +86,7 @@
 
   // ---- shared blocks
   function approvalCard(p) {
-    return `<div class="k-appr"><div class="k-ah">${pill("等你确认", "wa")}<b>${title(p)}</b><span class="small muted">还剩 ${left(p.expires_at)}，没回就当不同意</span></div>
+    return `<div class="k-appr"><div class="k-ah">${pill("等你确认", "wa")}<b>${title(p)}</b><span class="small muted">${waited(p.since)}，等你回复</span></div>
       <p>AI 想做：${esc(p.rule_title)}${p.proxied ? "（同意后由 AgentRelay 代为执行）" : ""}</p><div class="k-what mono">${esc(p.workspace)} · ${esc(p.summary)}</div>
       <div class="row"><button class="b pri" data-a="kappr:${p.approval_id}:approved">同意</button><button class="b" data-a="kappr:${p.approval_id}:declined">不同意</button><span class="small muted">在这里点和在聊天工具里点一样，只认第一次。</span></div></div>`;
   }
@@ -104,7 +104,7 @@
     let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
     if (!d) return h + `<div class="small muted">正在读取…</div>`;
     const c = d.counts;
-    h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>没回就当不同意</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
+    h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>一直等你回复</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
     if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
     const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
     if (run.length) h += `<h3>正在做</h3>` + run.map(runningCard).join("");
@@ -178,7 +178,7 @@
     h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 永远不做</span><span class="small muted">🔒 这是安全底线，不能放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。</div></div>`;
     const g = d.global;
     h += `<h3>所有文件夹通用</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="round_grant" ${g.round_grant ? "checked" : ""}></div>
-      <div class="k-sw-row"><div class="grow"><b>确认卡片多久没回，就当不同意</b><span>到时间后 AI 跳过这一步，接着做别的。已经发出的确认不受影响。</span></div><select data-c="kset" data-key="approval_wait">${g.waits.map((m) => `<option value="${m}" ${m === g.wait ? "selected" : ""}>${m >= 60 ? m / 60 + " 小时" : m + " 分钟"}</option>`).join("")}</select></div></div>`;
+      <div class="k-sw-row"><div class="grow"><b>确认卡片一直等你回复</b><span>不会因为没回就当成不同意。等了 1 小时还没回，会在聊天里再提醒你一次；不想做了，回「不同意」或发「停止」。</span></div></div></div>`;
     return h;
   }
   function conn(v) {

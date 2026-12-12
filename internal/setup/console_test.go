@@ -72,7 +72,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil {
 		t.Fatalf("console: %d %s", resp.StatusCode, b)
 	}
-	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant || v.Global.Wait != 30 {
+	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant {
 		t.Fatalf("console view %+v", v)
 	}
 	var git, plain FolderPerms
@@ -101,18 +101,15 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "round_grant", "value": "0"}}); e != "" {
 		t.Fatal(e)
 	}
-	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "10"}}); e != "" {
-		t.Fatal(e)
-	}
-	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "7"}}); e == "" {
-		t.Fatal("an unoffered wait was accepted")
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "10"}}); e == "" {
+		t.Fatal("the removed approval wait setting was accepted")
 	}
 	if fc.grant[len(fc.grant)-1] {
 		t.Fatal("round grant not turned off")
 	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
-	if v.Global.RoundGrant || v.Global.Wait != 10 {
+	if v.Global.RoundGrant {
 		t.Fatalf("global after %+v", v.Global)
 	}
 	for _, fp := range v.Folders {
@@ -131,7 +128,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 4 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 3 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)

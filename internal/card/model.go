@@ -162,11 +162,9 @@ type approvalView struct {
 	Push        *pushView `json:"push,omitempty"`
 	ExpiresAtMs int64     `json:"expires_at,omitempty"`
 	// Title is the round's task title: the first 24 characters of its message.
-	Title string `json:"title,omitempty"`
-	Via   string `json:"via,omitempty"` // console: decided on the Mac
-	// WaitMin is how many minutes the approval waits; 0 is 30.
-	WaitMin      int  `json:"wait_min,omitempty"`
-	NoRoundGrant bool `json:"no_round_grant,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Via          string `json:"via,omitempty"` // console: decided on the Mac
+	NoRoundGrant bool   `json:"no_round_grant,omitempty"`
 }
 
 type verifyView struct {
@@ -309,9 +307,6 @@ func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) stri
 	}
 	if in.Via != "" {
 		v.Via = in.Via
-	}
-	if m := int(in.Wait / time.Minute); m > 0 && m != 30 {
-		v.WaitMin = m
 	}
 	if in.NoRoundGrant {
 		v.NoRoundGrant = true

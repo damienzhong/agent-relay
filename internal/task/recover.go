@@ -40,7 +40,8 @@ type Recovered struct {
 
 // Recover runs once at startup, after leftover processes are reaped, in one
 // transaction: running runs become interrupted; pending approvals expire
-// with source restart; running proxy actions become unknown; an in-progress
+// with source restart, except those of Kiro runs paused for them, which
+// keep waiting (their rounds are left as they are); running proxy actions become unknown; an in-progress
 // round left without a live run goes back to the queue once (replay_count
 // 0 -> 1, grant cleared, prompt prefixed with ReplayNote) and, having the
 // lowest ID, is promoted ahead of the task's other queued rounds; a round
@@ -59,7 +60,13 @@ func (s *Store) Recover(ctx context.Context, valid func(PendingCheck) bool) (Rec
 		if _, err := tx.ExecContext(ctx, `UPDATE run SET state='interrupted', ended_at=? WHERE state='running'`, now); err != nil {
 			return err
 		}
-		pending, err := queryIDs(ctx, tx, `SELECT id FROM approval WHERE state='pending' ORDER BY id`)
+		// A Kiro run paused for its approval holds no process: the
+		// approval keeps waiting, and the owner's answer inserts the
+		// continuation as before the restart. Other pending approvals
+		// (Codex, whose process held the request, and a Kiro run killed
+		// before it paused) expire.
+		pending, err := queryIDs(ctx, tx, `SELECT a.id FROM approval a JOIN run x ON x.id = a.run_id
+			WHERE a.state='pending' AND x.state <> 'paused_for_approval' ORDER BY a.id`)
 		if err != nil {
 			return err
 		}
@@ -88,7 +95,8 @@ func (s *Store) Recover(ctx context.Context, valid func(PendingCheck) bool) (Rec
 			return err
 		}
 		orphans, err := queryIDs(ctx, tx, `SELECT id FROM round WHERE state IN `+activeRound+`
-			AND NOT EXISTS (SELECT 1 FROM run WHERE run.round_id = round.id AND run.state='pending') ORDER BY id`)
+			AND NOT EXISTS (SELECT 1 FROM run WHERE run.round_id = round.id AND run.state='pending')
+			AND NOT EXISTS (SELECT 1 FROM approval a WHERE a.round_id = round.id AND a.state='pending') ORDER BY id`)
 		if err != nil {
 			return err
 		}

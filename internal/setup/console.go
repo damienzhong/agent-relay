@@ -93,7 +93,7 @@ type PendingView struct {
 	Rule       string `json:"rule"`
 	RuleTitle  string `json:"rule_title"`
 	Proxied    bool   `json:"proxied"`
-	ExpiresAt  int64  `json:"expires_at"` // ms
+	Since      int64  `json:"since"` // ms: when the approval was sent
 }
 
 // RoundView is a round in the console's lists.
@@ -128,8 +128,6 @@ type FolderPerms struct {
 // GlobalPerms are the settings for every folder.
 type GlobalPerms struct {
 	RoundGrant bool  `json:"round_grant"`
-	Wait       int   `json:"wait"` // minutes
-	Waits      []int `json:"waits"`
 	DailyHour  int   `json:"daily_hour"`
 	DailyHours []int `json:"daily_hours"`
 	Handoff    bool  `json:"handoff"`
@@ -186,7 +184,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	for _, p := range pend {
 		v.Pending = append(v.Pending, PendingView{ApprovalID: p.ApprovalID, TaskID: p.TaskID, Number: p.Number, Title: p.Title,
 			Workspace: p.Workspace, Summary: p.Summary, Rule: p.RuleID, RuleTitle: policy.RuleTitle(p.RuleID), Proxied: p.Proxied,
-			ExpiresAt: p.ExpiresAt.UnixMilli()})
+			Since: p.Since.UnixMilli()})
 	}
 	active, err := s.tasks.ConsoleRounds(ctx, true, time.Time{}, 0, 50)
 	if err != nil {
@@ -236,7 +234,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Quota = q
 	}
 	st := s.Settings()
-	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, Wait: st.Wait(), Waits: ApprovalWaits, DailyHour: st.Daily(), DailyHours: DailyHours,
+	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
 		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
@@ -520,20 +518,6 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			s.cfg.Console.SetRoundGrant(on)
 		}
 		target, shown = "同意一次后这一轮里别的也直接做", map[bool]string{true: "开", false: "关"}[on]
-	case "approval_wait":
-		m, err := strconv.Atoi(value)
-		ok := false
-		for _, w := range ApprovalWaits {
-			ok = ok || w == m
-		}
-		if err != nil || !ok {
-			return ErrWorkspace{"没有这个时间"}
-		}
-		if err := s.state.update(func(p *persisted) { p.Settings.ApprovalWait = m }); err != nil {
-			return err
-		}
-		s.tasks.SetApprovalTTL(time.Duration(m) * time.Minute)
-		target, shown = "确认卡片多久没回就当不同意", strconv.Itoa(m)+" 分钟"
 	case "handoff":
 		on := value == "1"
 		if err := s.state.update(func(p *persisted) { p.Settings.NoHandoff = !on }); err != nil {
@@ -599,7 +583,6 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 // background; the app calls it once at start.
 func (s *Service) ApplyConsoleSettings() {
 	st := s.Settings()
-	s.tasks.SetApprovalTTL(time.Duration(st.Wait()) * time.Minute)
 	if s.cfg.Console != nil {
 		s.cfg.Console.SetRoundGrant(!st.NoRoundGrant)
 	}

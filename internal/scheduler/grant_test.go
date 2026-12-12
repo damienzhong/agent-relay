@@ -3,7 +3,6 @@ package scheduler
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/kiro"
@@ -113,7 +112,7 @@ func TestRoundGrantBothExecutors(t *testing.T) {
 		}
 
 		// The next round asks again; after a decline the round's next ask
-		// asks again too, and its timeout counts as declined.
+		// asks again too.
 		c.then(ask(askInstall, askUpload))
 		f.send(f.text(chatA, "再来一次"))
 		run = f.started(task.Codex)
@@ -123,13 +122,12 @@ func TestRoundGrantBothExecutors(t *testing.T) {
 		if second.RoundID != next || second.ID == a.ID {
 			t.Fatalf("second approval %+v", second)
 		}
-		f.clock.Advance(task.ApprovalTTL + time.Second)
-		f.s.Tick(f.ctx)
+		f.approve(chatA, second, false)
 		f.waitRound(next, task.RoundDone)
 		if got := verdicts(run.judgements()); fmt.Sprint(got) != "[decline decline]" {
-			t.Errorf("verdicts after decline and timeout %v", got)
+			t.Errorf("verdicts after two declines %v", got)
 		}
-		if got := f.str(`SELECT state || '/' || source FROM approval WHERE id=?`, second.ID); got != "expired/timeout" {
+		if got := f.str(`SELECT state || '/' || source FROM approval WHERE id=?`, second.ID); got != "declined/button" {
 			t.Errorf("second approval %s", got)
 		}
 	})

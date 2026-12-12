@@ -11,8 +11,10 @@ func allValid(PendingCheck) bool { return true }
 
 // Guard: after a restart, in-progress rounds go back to the queue once,
 // ahead of the task's other queued rounds, with the restart note and no
-// round grant; old approvals cannot be decided; a second restart during the
-// replay ends the round not_done(interrupted).
+// round grant; their old approvals cannot be decided; a second restart
+// during the replay ends the round not_done(interrupted). A Kiro round
+// paused for its approval is left waiting: the owner's answer after the
+// restart continues it.
 func TestRecoverReplaysOnceAheadOfQueued(t *testing.T) {
 	e := newEnv(t)
 	codex := e.running(t, Codex)
@@ -40,15 +42,15 @@ func TestRecoverReplaysOnceAheadOfQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(rec.Interrupted, []int64{codex.RunID, granted.RunID}) ||
-		!reflect.DeepEqual(rec.ExpiredApprovals, []int64{codexApproval, kiroApproval}) ||
-		!reflect.DeepEqual(rec.Requeued, []int64{codex.RoundID, kiro.RoundID, granted.RoundID}) ||
+		!reflect.DeepEqual(rec.ExpiredApprovals, []int64{codexApproval}) ||
+		!reflect.DeepEqual(rec.Requeued, []int64{codex.RoundID, granted.RoundID}) ||
 		len(rec.NotDone) != 0 || len(rec.InvalidConfig) != 0 {
 		t.Fatalf("%+v", rec)
 	}
-	if len(rec.Runs) != 4 || rec.Runs[0] != fresh.RunID {
+	if len(rec.Runs) != 3 || rec.Runs[0] != fresh.RunID {
 		t.Fatalf("runs to start %v", rec.Runs)
 	}
-	for _, r := range []Intake{codex, kiro, granted} {
+	for _, r := range []Intake{codex, granted} {
 		row := e.str(t, `SELECT state || '/' || replay_count || '/' || COALESCE(grant_approval_id, 0) FROM round WHERE id=?`, r.RoundID)
 		if row != "accepted/1/0" {
 			t.Fatalf("round %d: %s", r.RoundID, row)
@@ -66,14 +68,19 @@ func TestRecoverReplaysOnceAheadOfQueued(t *testing.T) {
 	if s := e.roundState(t, done.RoundID); s != RoundDone {
 		t.Fatalf("finished round changed: %s", s)
 	}
-	for _, id := range []int64{codexApproval, kiroApproval} {
-		d, err := s2.Decide(e.ctx, DecideInput{ApprovalID: id, Decision: Approved, Source: SourceButton, DedupKey: newKey()})
-		if err != nil || d.Applied || d.State != Expired || d.Source != SourceRestart {
-			t.Fatalf("click after restart: %+v err=%v", d, err)
-		}
+	if s := e.roundState(t, kiro.RoundID); s != RoundWaitingApproval {
+		t.Fatalf("paused Kiro round after restart: %s", s)
 	}
-	if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id IS NOT NULL`); n != 0 {
-		t.Fatal("continuation started after restart")
+	d, err := s2.Decide(e.ctx, DecideInput{ApprovalID: codexApproval, Decision: Approved, Source: SourceButton, DedupKey: newKey()})
+	if err != nil || d.Applied || d.State != Expired || d.Source != SourceRestart {
+		t.Fatalf("Codex click after restart: %+v err=%v", d, err)
+	}
+	d, err = s2.Decide(e.ctx, DecideInput{ApprovalID: kiroApproval, Decision: Approved, Source: SourceButton, DedupKey: newKey()})
+	if err != nil || !d.Applied || d.ContinueRunID == 0 {
+		t.Fatalf("Kiro click after restart: %+v err=%v", d, err)
+	}
+	if n := e.count(t, `SELECT COUNT(*) FROM run WHERE approval_id IS NOT NULL`); n != 1 {
+		t.Fatalf("continuations after restart: %d, want the Kiro one", n)
 	}
 	if _, ok, _ := s2.TakeReply(e.ctx, codexApproval); ok {
 		t.Fatal("reply queued after restart")
@@ -112,7 +119,7 @@ func TestRecoverReplaysOnceAheadOfQueued(t *testing.T) {
 	if n := e.count(t, `SELECT COUNT(*) FROM run WHERE round_id=?`, granted.RoundID); n != 2 {
 		t.Fatalf("runs of the round=%d, want 2 (original and one replay)", n)
 	}
-	if n := e.count(t, `SELECT COUNT(*) FROM audit_event WHERE event_type='round_requeued'`); n != 3 {
+	if n := e.count(t, `SELECT COUNT(*) FROM audit_event WHERE event_type='round_requeued'`); n != 2 {
 		t.Fatalf("round_requeued audits=%d", n)
 	}
 }
