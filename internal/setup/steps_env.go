@@ -142,6 +142,9 @@ type FolderGlance struct {
 	Broad bool `json:"broad,omitempty"`
 	// Guarded: in Desktop, Documents or Downloads, which macOS asks about.
 	Guarded bool `json:"guarded,omitempty"`
+	// Config: the folder's Kiro hook and MCP files not let run yet; Kiro
+	// does not start in the folder until the owner lets each run.
+	Config []ConfigFile `json:"config,omitempty"`
 }
 
 // glance is a cached look at one folder for one executor.
@@ -436,6 +439,9 @@ func (s *Service) envFolder(ctx context.Context, exec string, recent []Recent) *
 			g.Pending = true // counting its uncommitted changes
 		}
 	}
+	if exec == "kiro" && g.Info != nil && !g.Broad && len(g.Projects) == 0 && g.Info.Result.Failure() == nil {
+		g.Config = s.pendingConfig(ctx, g.Info.Path)
+	}
 	return g
 }
 
@@ -546,6 +552,12 @@ func (s *Service) envAct(ctx context.Context, a ActionRequest) error {
 		s.cancelPending()
 		s.setEnvPick(path)
 		return nil
+	case "trust_config": // 「允许」 for a Kiro hook or MCP file of the folder shown
+		folder := strings.TrimSpace(a.Args["folder"])
+		if folder == "" || !filepath.IsAbs(folder) || tooBroad(folder, s.cfg.Home) || !within(a.Args["path"], folder) {
+			return ErrWorkspace{"这个文件不在这个文件夹里"}
+		}
+		return s.trustIn(ctx, folder, a.Args["path"], a.Args["sha256"])
 	case "relook": // 「我提交了，再看一眼」
 		s.mu.Lock()
 		if s.env != nil {

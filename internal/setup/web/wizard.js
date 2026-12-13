@@ -13,7 +13,7 @@
   const order = ["env", "chat", "try"];
   const L = () => Z.st.local.z || (Z.st.local.z = { open: "", started: {}, how: {} });
 
-  const steps = (v) => (v.stages || []).flatMap((g) => g.steps);
+  const steps = (v) => (v.stages || []).flatMap((g) => g.steps || []);
   const find = (v, key) => steps(v).find((s) => s.key === key);
   const stageOf = (v, key) => { const s = find(v, key); return s ? s.stage : "env"; };
   const stage = (v, id) => (v.stages || []).find((g) => g.id === id);
@@ -115,8 +115,38 @@
       if (info.icloud) h += note("在 iCloud 云盘里：没下载到这台 Mac 的文件，AI 看不到。");
       if (info.duplicate && !g.added) h += note("这个文件夹已经在别的工作区里了，换一个。", "bad");
       if (git && !info.default_branch && !g.added) h += `<label class="fld"><span>默认分支</span><select id="z-branch">${(info.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></label>`;
+      if ((g.config || []).length) h += configBox(g.config, "env", true);
     }
-    return { html: h, ok: !broken && !(info.duplicate && !g.added) };
+    return { html: h, ok: !broken && !(info.duplicate && !g.added) && !(g.config || []).length };
+  }
+
+  // configBox is the folder's Kiro hook and MCP files not let run yet, in
+  // words for people who never heard of either: commands set up to run by
+  // themselves while the AI works, outside AgentRelay's limits. Kiro does
+  // not start in the folder until each is let run. where says whose list it
+  // is (the first screen's folder or the third screen's workspace).
+  function configBox(files, where, canSwitch) {
+    const n = files.length, blocked = files.filter((f) => f.state === "blocked");
+    const changed = files.some((f) => f.state === "changed");
+    const name = (f) => f.rel === ".kiro/settings/mcp.json" ? "给 Kiro 接的外部工具" : f.rel === ".kiro" ? ".kiro 文件夹" : f.rel.replace(/^\.kiro\/(hooks|settings)\//, "").replace(/\.json$/, "");
+    let h = `<div class="cfgbox"><b>${changed && n === 1 ? "这个文件夹里给 Kiro 配的自动运行的命令改过了" : `这个文件夹里给 Kiro 配了 ${n} 个自动运行的命令`}</b>`;
+    h += `<p>AI 干活时，${n > 1 ? "它们" : "它"}会自己运行，不受 AgentRelay 的安全限制。是你自己配的、确认没问题，就点「允许」；不确定的话，换一个文件夹。</p>`;
+    if (L().cfgOpen) {
+      h += `<ul>${files.map((f) => {
+        let li = `<li><b>${esc(name(f))}</b>`;
+        if (f.problem) li += `<small>AgentRelay 看不了它的内容（${esc(f.problem.replace(/，不能放行$/, ""))}），不能允许。</small>`;
+        else if ((f.commands || []).length) li += `<small>会运行：</small>${f.commands.map((c) => `<code>${esc(c)}</code>`).join("")}`;
+        else li += `<small>看不出它会运行什么。</small>`;
+        if ((f.refs || []).length) li += `<small class="w">它会用到这个文件夹里的 ${f.refs.map(esc).join("、")}。AI 能改这些文件，等于能借它运行任何命令。</small>`;
+        return li + `</li>`;
+      }).join("")}</ul>`;
+    }
+    const acts = [];
+    if (!blocked.length) acts.push(btn(n > 1 ? "都允许" : "允许", "trustall", "sm", `data-v="${where}"`));
+    acts.push(link(L().cfgOpen ? "收起" : "看一下是什么", "cfgshow"));
+    if (canSwitch) acts.push(link("换一个文件夹", "toggle", 'data-v="folder"'));
+    if (blocked.length) h += `<p class="bad">有 ${blocked.length} 个 AgentRelay 看不了内容，不能允许，Kiro 用不了这个文件夹。换一个文件夹，或者改用 Codex。</p>`;
+    return h + `<div class="row">${acts.join("")}</div></div>`;
   }
 
   function chatPart(d) {
@@ -372,12 +402,24 @@
         h += timeline(2, waiting ? { warn: true, text: " · 等你在手机上确认" } : null);
         return h;
       }
-      h += H(notDone ? "连上了，这一次没做完" : "可以用了", notDone ? "看手机上卡片写的原因，可以接着发别的事。" : `以后在${inChat(ch)}里直接说要做什么就行。`);
+      // The AI helper never started (Kiro files not let run, for one): the
+      // line works, the third step did not happen.
+      const notStarted = notDone && ft && !ft.started;
+      const dd = done.data || {}, cfg = dd.config || [];
+      if (notStarted && ft.code === "kiro_config_in_workspace") {
+        h += H("连上了，AI 这次没开始", cfg.length ? "AI 开工前，要你先允许这个文件夹里的几个命令。" : "");
+        if (cfg.length) h += configBox(cfg, "done", false);
+        else h += `<div class="okbox"><span class="ck">✓</span><div><b>允许好了</b><small>在手机上把刚才那句话再发一次，AI 就会开始。</small></div></div>`;
+      } else {
+        h += H(notStarted ? "连上了，AI 这次没开始" : notDone ? "连上了，这一次没做完" : "可以用了", notDone ? "看手机上卡片写的原因，可以接着发别的事。" : `以后在${inChat(ch)}里直接说要做什么就行。`);
+      }
       // Without a first task the line was checked with the verification
       // message (钉钉): its own three steps, all ticked.
       const vlabels = ["收到你的消息", "卡片发出并原地更新", "你在手机上看到「已验通」"];
-      h += !ft ? timeline(3, null, vlabels) : timeline(notDone ? 3 : 4, notDone ? { warn: true } : null, notDone ? ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "没做完，原因写在卡片上"] : null);
-      h += note("接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。");
+      h += !ft ? timeline(3, null, vlabels)
+        : notStarted ? timeline(2, { warn: true }, ["收到你的消息", "确认是你本人", "AI 没开始，原因写在卡片上"])
+        : timeline(notDone ? 3 : 4, notDone ? { warn: true } : null, notDone ? ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "没做完，原因写在卡片上"] : null);
+      if (!(notStarted && ft.code === "kiro_config_in_workspace")) h += note("接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。");
       h += `<div class="foot">${btn("完成", "finish")}</div>`;
       return h;
     }
@@ -503,6 +545,17 @@
       case "pickpath": z.open = ""; return Z.act({ action: "act", step: "env", value: "pickpath", args: { executor: envSel(d).exec, path: val("#z-path") } });
       case "relook": return Z.act({ action: "act", step: "env", value: "relook" });
       case "dirtyok": z.dirtyOK = true; return Z.render();
+      case "cfgshow": z.cfgOpen = !z.cfgOpen; return Z.render();
+      case "trustall": {
+        // 「允许」: each file the box listed, with the content it showed.
+        const dn = find(v, "t-done"), dd = (dn && dn.data) || {};
+        const [folder, files] = value === "done" ? [dd.config_folder, dd.config] : [d.folder && d.folder.info ? d.folder.info.path : "", d.folder && d.folder.config];
+        for (const f of files || []) {
+          await Z.act({ action: "act", step: "env", value: "trust_config", args: { folder: folder || "", path: f.path, sha256: f.sha256 || "" } });
+          if (Z.st.error) return;
+        }
+        return;
+      }
       case "redetect": return Z.act({ action: "check", step: "ai" });
       case "login": {
         // 「登录」 on the first screen: the AI helper becomes the flow's, then

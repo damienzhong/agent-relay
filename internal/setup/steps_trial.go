@@ -161,6 +161,10 @@ func (s *Service) restartTrial(ctx context.Context) {
 	s.mu.Unlock()
 }
 
+// kiroConfigCode is the Kiro executor's error code for hook or MCP files in
+// the folder not let run (internal/executor/kiro ErrConfigInWorkspace).
+const kiroConfigCode = "kiro_config_in_workspace"
+
 // doneSummary is the line and folders on 「完成」.
 func (s *Service) doneSummary(ctx context.Context, f Flow) map[string]any {
 	out := map[string]any{}
@@ -172,5 +176,11 @@ func (s *Service) doneSummary(ctx context.Context, f Flow) map[string]any {
 	}
 	ws, _ := s.Workspaces(ctx, f.Executor)
 	out["workspaces"] = ws
+	// The first task stopped on Kiro files not let run: the third screen
+	// lists them to let run there.
+	if ft, _ := out["first"].(*FirstTask); ft != nil && ft.Code == kiroConfigCode && f.Executor == "kiro" && len(ws) > 0 && len(ws[0].Folders) > 0 {
+		folder := ws[0].Folders[0].Path
+		out["config_folder"], out["config"] = folder, s.pendingConfig(ctx, folder)
+	}
 	return out
 }

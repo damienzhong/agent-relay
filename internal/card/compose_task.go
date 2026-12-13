@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
@@ -371,6 +372,12 @@ func (p pen) notDone(v *taskView) im.Card {
 		head = d.lines("已中止。", p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	case v.Reason == task.ReasonInvalidConfig:
 		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), "可以长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
+	case v.ErrorCode == kiro.ErrConfigInWorkspace:
+		// Refused before the AI started: nothing to keep, the owner lets
+		// the commands run on the computer and sends it again.
+		head = d.lines(notDoneReason(v.Reason, v.ErrorCode),
+			"回到电脑上"+d.bold(appmode.Open())+"，看一下这些命令，没问题就点「允许」；不确定的话，换一个文件夹。",
+			"允许以后，长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
 	default:
 		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	}
@@ -384,8 +391,11 @@ func (p pen) notDone(v *taskView) im.Card {
 		head = blocks(head, "---", part)
 	}
 	title, status := "出错了", "error"
-	if v.Reason == task.ReasonCancelled {
+	switch {
+	case v.Reason == task.ReasonCancelled:
 		title, status = "已中止", "stopped"
+	case v.ErrorCode == kiro.ErrConfigInWorkspace:
+		title, status = "需要你回到电脑前", "needs_owner"
 	}
 	return im.Card{Title: title, Status: status,
 		Body:   blocks(head, p.unsentBlock(v), tech, p.skipped(v), p.notes(v)),

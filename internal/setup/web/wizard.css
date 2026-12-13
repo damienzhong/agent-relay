@@ -143,3 +143,13 @@
 .w3 .phone .pb{margin:0 8px 8px;background:var(--pri);color:#fff;border-radius:6px;text-align:center;padding:3px}
 .w3 .phone .scan{flex:1;background:#111;display:grid;place-items:center}
 .w3 .phone .scan i{width:100px;height:100px;border:2px solid #4b86f7;border-radius:10px}
+.w3 .cfgbox{background:var(--warn-bg);border-radius:12px;padding:14px 16px;margin-top:12px;font-size:14.5px}
+.w3 .cfgbox > b{display:block;color:var(--warn)}
+.w3 .cfgbox p{margin:6px 0 0;color:var(--sub);font-size:13.5px}
+.w3 .cfgbox p.bad{color:var(--bad)}
+.w3 .cfgbox ul{list-style:none;padding:0;margin:10px 0 0}
+.w3 .cfgbox li{background:#fff;border-radius:8px;padding:8px 12px;margin-top:6px}
+.w3 .cfgbox li small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.w3 .cfgbox li small.w{color:var(--warn)}
+.w3 .cfgbox li code{display:block;font:12px ui-monospace,Menlo,monospace;color:var(--ink);word-break:break-all;margin-top:2px}
+.w3 .cfgbox .row{margin-top:10px;display:flex;align-items:center;gap:14px}
