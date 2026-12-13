@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentRelay 引导第 ②③ 屏 · 简洁版 · 全部场景</title>
+<style>
+:root{--pri:#2f6bff;--ok:#16a34a;--warn:#b45309;--warn-bg:#fff7e6;--bad:#dc2626;--bad-bg:#fdecec;--ink:#1d2129;--sub:#4e5969;--mute:#86909c;--line:#e5e6eb;--bg:#eef0f3}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--ink);background:var(--bg)}
+button{font:inherit}
+.top{max-width:1320px;margin:28px auto 8px;padding:0 20px}
+.top h1{font-size:24px;margin:0 0 6px}
+.top p{margin:0;color:var(--sub);font-size:14px}
+.rules{margin:14px 0 0;padding:14px 18px;background:#fff;border-radius:12px;font-size:13.5px;color:var(--sub)}
+.rules b{color:var(--ink)}
+.rules ul{margin:6px 0 0;padding-left:20px}
+.big{max-width:1320px;margin:40px auto 0;padding:0 20px;font-size:21px}
+section{max-width:1320px;margin:22px auto 0;padding:0 20px}
+section > h2{font-size:17px;margin:0 0 12px;color:var(--sub)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:22px}
+.case > .cap{font-size:13.5px;margin:0 0 8px}
+.case > .cap b{font-size:14px;margin-right:6px}
+.case > .cap span{color:var(--mute)}
+.app{background:#fff;border-radius:16px;box-shadow:0 2px 10px #0000000d;overflow:hidden}
+header{display:flex;align-items:center;gap:12px;padding:12px 22px;border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}
+.logo i{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-style:normal;font-size:11px;display:grid;place-items:center}
+.steps{margin-left:auto;display:flex;gap:5px;font-size:11.5px;color:var(--mute)}
+.steps b{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:#eef0f3;font-size:10px;margin-right:3px}
+.steps .on{color:var(--pri);font-weight:600}.steps .on b{background:var(--pri);color:#fff}
+.steps .done{color:var(--ok)}.steps .done b{background:var(--ok);color:#fff}
+.body{display:flex}
+main{flex:1;padding:30px 34px 26px;min-height:440px;display:flex;flex-direction:column;min-width:0}
+.ph{width:180px;flex:none;background:#f7f8fa;border-left:1px solid var(--line);display:flex;align-items:center;justify-content:center;padding:18px 12px}
+.phone{width:150px;height:290px;border:6px solid #1d2129;border-radius:24px;background:#f2f3f5;overflow:hidden;display:flex;flex-direction:column;font-size:11px}
+.phone .bar{background:#fff;text-align:center;padding:6px 0 4px;font-weight:600;border-bottom:1px solid var(--line)}
+.phone .in{flex:1;padding:8px;display:flex;flex-direction:column;gap:6px}
+.phone .me{align-self:flex-end;background:#cfe1ff;border-radius:8px;padding:4px 7px;max-width:110px}
+.phone .card{background:#fff;border-radius:7px;overflow:hidden}
+.phone .card b{display:block;color:#fff;padding:4px 7px;font-size:10.5px}
+.phone .card p{margin:0;padding:5px 7px}
+.phone .card .pb{margin:0 7px 6px;background:var(--pri);color:#fff;border-radius:5px;text-align:center;padding:2px}
+.phone .scan{flex:1;background:#111;display:grid;place-items:center;color:#fff}
+.phone .scan i{width:84px;height:84px;border:2px solid #4b86f7;border-radius:8px}
+h3{font-size:22px;margin:0 0 4px}
+.lead{color:var(--sub);margin:0 0 18px;font-size:14px}
+.qrrow{display:flex;gap:18px;align-items:center}
+.qr{width:132px;height:132px;flex:none;border-radius:10px;border:1px solid var(--line);padding:9px;background:#fff}
+.qr i{display:block;width:100%;height:100%;background:
+ conic-gradient(from 90deg at 2px 2px,#0000 90deg,#1d2129 0) 0 0/12px 12px,
+ linear-gradient(45deg,#1d2129 25%,#0000 25% 75%,#1d2129 75%) 0 0/9px 9px;opacity:.85}
+.qr.dim i{opacity:.12}
+.qr.small{width:86px;height:86px;padding:6px}
+.qrrow ol{margin:0;padding-left:20px;font-size:14.5px}
+.qrrow ol li{margin:4px 0}
+.st{font-size:13.5px;color:var(--sub);margin-top:8px}
+.spin{width:14px;height:14px;border:2px solid #c9d6f8;border-top-color:var(--pri);border-radius:50%;display:inline-block;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:7px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.link{border:0;background:none;color:var(--pri);padding:0;font-size:13.5px;cursor:pointer}
+.alt{margin-top:14px;font-size:13px;color:var(--mute)}
+.alt .link{font-size:13px}
+.okbox{display:flex;align-items:center;gap:14px;border:2px solid var(--ok);background:#f3fbf6;border-radius:14px;padding:14px 16px}
+.okbox .ck{width:36px;height:36px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.okbox b{font-size:16px}
+.okbox small{display:block;color:var(--sub);font-size:12.5px}
+.fld{display:grid;grid-template-columns:90px 1fr;gap:8px 10px;align-items:center;font-size:13.5px}
+.fld input{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font:13px ui-monospace,Menlo,monospace;color:var(--ink);width:100%}
+.fld .hint{grid-column:2;font-size:12px;color:var(--mute)}
+.miss{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.fix{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;background:var(--warn-bg);color:#7c4a03;font-size:13.5px}
+.fix.bad{background:var(--bad-bg);color:#991b1b}
+.fix .btn{margin-left:auto}
+.list{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.list > div{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:11px;padding:9px 12px;font-size:14px}
+.list > div.now{border:2px solid var(--pri);background:#f7faff;padding:8px 11px}
+.list > div.ok{color:var(--mute)}
+.list .n{width:20px;height:20px;border-radius:50%;background:#eef0f3;font-size:11px;display:grid;place-items:center;flex:none;font-weight:600}
+.list .ok .n{background:var(--ok);color:#fff}
+.list .now .n{background:var(--pri);color:#fff}
+.list .btn{margin-left:auto}
+.code{font:600 26px ui-monospace,Menlo,monospace;letter-spacing:2px;background:#f2f3f5;border-radius:12px;padding:12px 16px;display:flex;align-items:center;gap:12px}
+.code .btn{margin-left:auto}
+.who{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:12px;font-size:14px}
+.who .row{display:flex;gap:8px;margin-top:8px}
+.say{display:flex;flex-direction:column;gap:7px;margin-top:14px}
+.say > div{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px;display:flex;align-items:center}
+.say small{margin-left:auto;color:var(--mute);font-size:12px}
+.tl{list-style:none;padding:0;margin:16px 0 0;font-size:14px}
+.tl li{display:flex;align-items:center;gap:10px;margin:7px 0;color:var(--mute)}
+.tl li i{width:18px;height:18px;border-radius:50%;border:2px solid #d0d3d6;flex:none;display:grid;place-items:center;font-style:normal;font-size:11px}
+.tl li.ok{color:var(--ink)}.tl li.ok i{background:var(--ok);border-color:var(--ok);color:#fff}
+.tl li.on{color:var(--ink);font-weight:600}.tl li.on i{border-color:var(--pri);border-top-color:transparent;animation:sp .8s linear infinite}
+.tl li.w{color:var(--warn);font-weight:600}.tl li.w i{border-color:var(--warn)}
+.sum{display:flex;gap:16px;margin:16px 2px 0;font-size:13.5px;color:var(--sub);flex-wrap:wrap}
+.sum span::before{content:"✓ ";color:var(--ok);font-weight:700}
+.sum span.x{color:#991b1b}.sum span.x::before{content:"✗ ";color:var(--bad)}
+.sum span.wait::before{content:""}
+.sum .link{font-size:12.5px;margin-left:6px}
+.foot{display:flex;align-items:center;gap:14px;margin-top:auto;padding-top:22px}
+.btn{border:0;border-radius:10px;padding:10px 24px;font-size:14.5px;font-weight:600;background:var(--pri);color:#fff;white-space:nowrap}
+.btn.off{background:#c9d6f8}
+.btn.sm{padding:6px 12px;font-size:12.5px}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.back{font-size:13px}
+.help{margin-left:auto;font-size:12px;color:var(--mute)}
+.help .link{font-size:12px}
+.note{font-size:13px;color:var(--mute);margin:8px 2px 0}
+.note.w{color:var(--warn)}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <h1>引导第 ②③ 屏 · 简洁版 · 全部场景</h1>
+  <p>源文件：.kiro/specs/onboarding-console/prototypes/onboarding-s23-simple.html。规则沿用第 ① 屏（onboarding-s1-simple.html）。</p>
+  <div class="rules"><b>这两屏另外的规则</b>
+    <ul>
+      <li>第 ② 屏默认只有一条路：手机扫码。用已有应用、手动创建都收在底部一行小字链接里，点了才展开。</li>
+      <li>右侧手机只在要动手机时出现，画出手机上该看到的东西；不用动手机的状态不画。</li>
+      <li>检查清单不全部列出：都好了就只剩一行「✓ 连上了」；缺什么只列缺的那几条，每条一个按钮直接打开对应页面。</li>
+      <li>AI 助手的安全检查在后台做，只在底部一行显示，没通过才变红，不挡第 ② 屏的「下一步」。</li>
+      <li>第 ③ 屏：第一句话就是真任务。页面上只有一条四步进度，当前这一步告诉你看手机还是看电脑。</li>
+    </ul>
+  </div>
+</div>
+
+<div class="big"><b>第 ② 屏 · 连上 Lark / 钉钉</b></div>
+<section><h2>一、扫码新建机器人（默认）</h2><div class="grid" id="g-scan"></div></section>
+<section><h2>二、用我已经有的 Lark 应用</h2><div class="grid" id="g-own"></div></section>
+<section><h2>三、手动创建（扫码不行时）</h2><div class="grid" id="g-manual"></div></section>
+<section><h2>四、钉钉</h2><div class="grid" id="g-ding"></div></section>
+<section><h2>五、底部的 AI 安全检查</h2><div class="grid" id="g-check"></div></section>
+<div class="big"><b>第 ③ 屏 · 发一句话试试</b></div>
+<section><h2>六、Lark</h2><div class="grid" id="g-try"></div></section>
+<section><h2>七、出了岔子</h2><div class="grid" id="g-tryx"></div></section>
+<section><h2>八、钉钉</h2><div class="grid" id="g-tryd"></div></section>
+<div style="height:60px"></div>
+
+<script>
+const steps = (at, chat = "Lark") => `<div class="steps"><span class="done"><b>✓</b>确认</span>·<span class="${at === 2 ? "on" : "done"}"><b>${at === 2 ? 2 : "✓"}</b>连上 ${chat}</span>·<span class="${at === 3 ? "on" : ""}"><b>3</b>发消息试试</span></div>`;
+const page = (inner, o = {}) => `<div class="app"><header><div class="logo"><i>AR</i>AgentRelay</div>${steps(o.at || 2, o.chat)}</header><div class="body"><main>${inner}</main>${o.phone ? `<div class="ph">${o.phone}</div>` : ""}</div></div>`;
+const H = (t, l) => `<h3>${t}</h3><p class="lead">${l}</p>`;
+const LK = H("连上 Lark", "AgentRelay 用一个 Lark 机器人和你私聊，以后就在这个私聊里派活。");
+const DT = H("连上钉钉", "AgentRelay 用一个钉钉机器人和你单聊，以后就在这里派活。");
+const T3 = (l) => H("在 Lark 里发一句话试试", l);
+const ai = (k = "ok") => ({
+  ok: `<div class="sum"><span>Kiro 安全检查通过</span></div>`,
+  run: `<div class="sum"><span class="wait"><span class="spin"></span>Kiro 安全检查中，不用等</span></div>`,
+  bad: `<div class="sum"><span class="x">Kiro 安全检查没通过<button class="link">看原因</button></span></div>`,
+}[k]);
+const foot = (on, back = true, help = false, label = "下一步") => `<div class="foot"><button class="btn ${on ? "" : "off"}">${label}</button>${back ? `<button class="link back">← 上一步</button>` : ""}${help ? `<div class="help">遇到问题？<button class="link">复制诊断信息</button></div>` : ""}</div>`;
+const fix = (t, b, bad) => `<div class="fix ${bad ? "bad" : ""}">${t}${b ? `<button class="btn sm">${b}</button>` : ""}</div>`;
+const ALT = `<div class="alt">已经有 Lark 应用？<button class="link">用已有的</button> · 扫不了？<button class="link">手动创建</button></div>`;
+const qr = (dim, small) => `<div class="qr ${dim ? "dim" : ""} ${small ? "small" : ""}"><i></i></div>`;
+const phScan = `<div class="phone"><div class="bar">扫一扫</div><div class="scan"><i></i></div></div>`;
+const phCreate = `<div class="phone"><div class="bar">Lark</div><div class="in"><div class="card"><b style="background:#3370ff">创建 Lark CLI 应用</b><p>名字：AgentRelay</p><div class="pb">创建</div></div></div></div>`;
+const phChat = (items) => `<div class="phone"><div class="bar">AgentRelay</div><div class="in">${items}</div></div>`;
+const me = (t) => `<div class="me">${t}</div>`;
+const pcard = (color, t, p, btn) => `<div class="card"><b style="background:${color}">${t}</b><p>${p}</p>${btn ? `<div class="pb">${btn}</div>` : ""}</div>`;
+const tl = (states, extra = "") => `<ul class="tl">${["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活" + extra, "做完了，结果发到 Lark"].map((t, i) => `<li class="${states[i] || ""}"><i>${states[i] === "ok" ? "✓" : ""}</i>${t}</li>`).join("")}</ul>`;
+const say = `<div class="say"><div>「看看这个项目是做什么的」<small>点一下复制</small></div><div>「找找最近一次提交有没有问题」<small>点一下复制</small></div></div>`;
+const open3 = (o = {}) => `<div class="qrrow">${qr(false, true)}<div><b>用手机 Lark 扫码，打开和 AgentRelay 的私聊</b><div class="st">或者 <button class="link">打开电脑上的 Lark</button></div></div></div>`;
+
+const cases = {
+  "g-scan": [
+    ["打开就是二维码", "两步：扫一扫，点「创建」。其他连法收在下面一行小字里。",
+      LK + `<div class="qrrow">${qr()}<ol><li>打开手机 Lark，点右上角 <b>＋ → 扫一扫</b></li><li>手机上点 <b>创建</b></li></ol></div><div class="st"><span class="spin"></span>等你扫码</div>` + ALT + ai("run") + foot(false), { phone: phScan }],
+    ["扫了，等手机上点「创建」", "页面跟着变，告诉你下一步在手机上点哪里。",
+      LK + `<div class="qrrow">${qr(true)}<ol><li style="color:var(--mute)">✓ 扫好了</li><li><b>在手机上点「创建」</b>，名字可以改成 AgentRelay</li></ol></div><div class="st"><span class="spin"></span>等你在手机上点创建</div>` + ALT + ai("run") + foot(false), { phone: phCreate }],
+    ["建好了（最常见的结果）", "检查清单都收起来，只剩一行「连上了」。",
+      LK + `<div class="okbox"><div class="ck">✓</div><div><b>连上了机器人「AgentRelay」</b><small>只有你能用，密钥只存在这台 Mac 上</small></div></div>` + ai("ok") + foot(true)],
+    ["公司要求先发布", "有的公司要管理员同意后新机器人才能用：一个按钮打开发布页，不确定就先跳过。",
+      LK + `<div class="okbox"><div class="ck">✓</div><div><b>建好了机器人「AgentRelay」</b><small>还差一步才能收到你的消息</small></div></div><div class="miss">${fix("公司要求先把机器人发布给你自己", "打开发布页")}</div><div class="note">发布了、或者不确定要不要发布？<button class="link">先下一步</button>，收不到消息时再回来。</div>` + ai("ok") + foot(true)],
+    ["二维码过期了", "10 分钟没扫：二维码变淡，一个按钮重新生成。",
+      LK + `<div class="qrrow">${qr(true)}<div><b>二维码过期了</b><div class="st"><button class="btn sm">重新生成</button></div></div></div>` + ALT + ai("ok") + foot(false)],
+    ["扫码的是飞书账号", "只支持 Lark 国际版：说清楚，给两条路。",
+      LK + `<div class="miss">${fix("扫码的是飞书账号。AgentRelay 只支持 Lark 国际版，换 Lark 账号再扫一次", "重新生成二维码", true)}</div>` + ALT + ai("ok") + foot(false, true, true)],
+  ],
+  "g-own": [
+    ["填 App ID 和 App Secret", "两个框一个按钮。下面一行告诉你在哪里复制。",
+      LK + `<div class="fld"><span>App ID</span><input value="cli_" ><span>App Secret</span><input value=""><div class="hint">在 Lark 开发者后台打开你的应用 →「凭证与基础信息」。<button class="link" style="font-size:12px">打开开发者后台</button></div></div><div class="foot" style="padding-top:12px;margin-top:0"><button class="btn sm">连上</button><button class="link">← 改用扫码新建</button></div>` + ai("run") + foot(false)],
+    ["正在连", "一行转圈，不列清单。",
+      LK + `<div class="fld"><span>App ID</span><input value="cli_a1b2c3d4e5f6a7b8"><span>App Secret</span><input value="••••••••••••••••"></div><div class="st" style="margin-top:12px"><span class="spin"></span>正在连 Lark，检查这个应用…</div>` + ai("run") + foot(false)],
+    ["都好了", "收起成一行；事件订阅和发布查不到，用一句话说「发消息时就知道了」。",
+      LK + `<div class="okbox"><div class="ck">✓</div><div><b>连上了「kiro-assistant」</b><small>事件订阅和发布，下一屏发消息时会确认</small></div></div><div class="note"><button class="link">换一个应用</button></div>` + ai("ok") + foot(true)],
+    ["应用还缺东西", "只列缺的，每条一个按钮直接打开开发者后台对应的页面；改好点「再查一次」。",
+      LK + `<div class="okbox" style="border-color:var(--line);background:#fff"><div class="ck" style="background:#c9cdd4">…</div><div><b>连上了「kiro-assistant」，还差 2 处</b></div></div><div class="miss">${fix("应用里还没有机器人", "去加机器人")}${fix("还差 2 个权限", "去开权限")}</div><div class="note"><button class="link">改好了，再查一次</button></div>` + ai("ok") + foot(false)],
+    ["凭据不对", "Secret 错了，或者填的是飞书应用：两种可能都说。",
+      LK + `<div class="fld"><span>App ID</span><input value="cli_a1b2c3d4e5f6a7b8"><span>App Secret</span><input value="••••••••••••••••" style="border-color:var(--bad)"></div><div class="miss">${fix("Lark 不认这组凭据：Secret 可能贴错了，或者这是飞书的应用", "", true)}</div>` + ai("ok") + foot(false, true, true)],
+    ["这是以前桥接用的应用，桥接还开着", "一个应用只能给一个程序用：一键停掉旧桥接，或者改成新建一个机器人。",
+      LK + `<div class="fld"><span>App ID</span><input value="cli_a1b2c3d4e5f6a7b8"><div class="hint">已填好以前桥接（kiro-bridge）用的应用</div></div><div class="miss">${fix("以前的桥接还在用这个应用，两个程序同时连着会抢消息", "帮我停掉旧桥接")}</div><div class="note">不想停？<button class="link">改成新建一个机器人</button></div>` + ai("ok") + foot(false)],
+  ],
+  "g-manual": [
+    ["四步清单，当前这一步高亮", "每步一行、一个按钮直接打开开发者后台；做完的变灰打勾。没有大段说明，细节点「怎么做」才展开。",
+      LK + `<div class="list"><div class="ok"><span class="n">✓</span>建应用、加机器人、开 3 个权限</div><div class="now"><span class="n">2</span>贴 App ID 和 App Secret<button class="btn sm">打开凭证页</button></div><div><span class="n">3</span>订阅收消息和按钮事件（页面要开着）</div><div><span class="n">4</span>发布给自己</div></div><div class="note"><button class="link">怎么做</button> · <button class="link">← 改回扫码</button></div>` + ai("ok") + foot(false)],
+    ["第 3 步：订阅事件", "这一步 Lark 要求连接在线，所以提醒「页面别关」。做完点「我订好了」。",
+      LK + `<div class="list"><div class="ok"><span class="n">✓</span>建应用、加机器人、开 3 个权限</div><div class="ok"><span class="n">✓</span>贴好凭据，已经连上</div><div class="now"><span class="n">3</span>订阅收消息和按钮事件<button class="btn sm">打开事件页</button></div><div><span class="n">4</span>发布给自己</div></div><div class="note w">保存订阅时 Lark 会检查这台 Mac 在不在线，这个页面先别关。</div><div class="note"><button class="link">我订好了</button></div>` + ai("ok") + foot(false)],
+  ],
+  "g-ding": [
+    ["还没有开发者权限", "说清楚卡在哪；给一段能直接发给管理员的话，复制即可。进度保留。",
+      DT + fix("你在这个组织里还没有开发者权限", "复制给管理员的话") + `<div class="note">管理员开好后回来点 <button class="link">再查一次</button>，进度会保留。</div>` + ai("ok") + foot(false), { chat: "钉钉" }],
+    ["五步清单", "和 Lark 手动创建一样：一步一行，一个按钮。",
+      DT + `<div class="list"><div class="ok"><span class="n">✓</span>建企业内部应用</div><div class="now"><span class="n">2</span>贴 Client ID 和 Client Secret<button class="btn sm">打开凭证页</button></div><div><span class="n">3</span>加机器人，消息接收选 Stream</div><div><span class="n">4</span>开通发消息的权限</div><div><span class="n">5</span>发布，可见范围包括你自己</div></div><div class="note"><button class="link">怎么做</button> · 机器人图标和预览图：<button class="link">在 Finder 里显示</button></div>` + ai("ok") + foot(false), { chat: "钉钉" }],
+    ["发验证码确认是你", "钉钉没有扫码建机器人，所以用验证码：大字号、一键复制。",
+      DT + `<div class="code">验证 ADPM-H4<button class="btn sm">复制</button></div><div class="note">在手机钉钉里打开和机器人的单聊，发出这串字（10 分钟内有效）。</div><div class="st"><span class="spin"></span>等你发</div>` + ai("ok") + foot(false), { chat: "钉钉", phone: phChat(me("验证 ADPM-H4")) }],
+    ["收到了：是你吗？", "显示消息来自谁，你点「是我」就绑好了。",
+      DT + `<div class="who"><b>收到一条单聊消息</b><div class="note" style="margin:2px 0 0">发送人：明（末 6 位 a1b2c3）· 刚刚</div><div class="row"><button class="btn sm">是我</button><button class="btn sm ghost">不是我</button></div></div>` + ai("ok") + foot(false), { chat: "钉钉" }],
+  ],
+  "g-check": [
+    ["安全检查中", "在后台跑一次（约 1 分钟），不挡「下一步」。",
+      LK + `<div class="okbox"><div class="ck">✓</div><div><b>连上了机器人「AgentRelay」</b></div></div>` + ai("run") + foot(true)],
+    ["安全检查没通过", "变红，点「看原因」展开；第 ③ 屏开工前会再等它。",
+      LK + `<div class="okbox"><div class="ck">✓</div><div><b>连上了机器人「AgentRelay」</b></div></div>` + ai("bad") + `<div class="note" style="color:var(--bad)">Kiro 的本地命令沙箱没有激活：更新 kiro-cli 后点「再试一次」。<button class="link">再试一次</button></div>` + foot(true, true, true)],
+  ],
+  "g-try": [
+    ["等你发第一句话", "扫码打开私聊；不知道说什么就点例句复制。第一句话就是真任务。",
+      T3("手机或电脑上的 Lark 都行。") + open3() + say + tl(["on"]), { at: 3, phone: phChat(`<div style="color:var(--mute);text-align:center;margin-top:40px">发一句话试试</div>`) }],
+    ["收到了，等手机上点「是我」", "页面只说一句：看手机。",
+      T3("看手机：机器人回了一张卡片。") + `<div class="fix" style="margin-top:4px">在手机上点 <b>&nbsp;是我，开始干活&nbsp;</b></div>` + tl(["ok", "on"]), { at: 3, phone: phChat(me("看看这个项目是做什么的") + pcard("#3370ff", "连上了你的 Mac", "是你本人在用吗？", "是我，开始干活")) }],
+    ["用已有应用：电脑上也确认一下", "非扫码建的机器人，两边都点「是我」才算（安全）。",
+      T3("Lark 上点好了。是你刚发的这句吗？") + `<div class="who"><b>「看看这个项目是做什么的」</b><div class="note" style="margin:2px 0 0">发送人：明 · 刚刚</div><div class="row"><button class="btn sm">是我</button><button class="btn sm ghost">不是我</button></div></div>` + tl(["ok", "on"]), { at: 3 }],
+    ["AI 在干活", "看手机上卡片的进度，页面不用盯。",
+      T3("AI 在干活，卡片会从「正在做」变成「做完了」。") + tl(["ok", "ok", "on"]), { at: 3, phone: phChat(me("看看这个项目是做什么的") + pcard("#3370ff", "正在做", "在读 README…")) }],
+    ["第一件事就要你确认", "例如要推送：进度停在第 3 步，写「等你在手机上确认」。",
+      T3("手机上来了一张确认卡片。") + tl(["ok", "ok", "w"], " · 等你在手机上确认"), { at: 3, phone: phChat(pcard("#ff8800", "等你确认", "推送 feature 分支到 origin", "同意")) }],
+    ["做完了", "一句话说以后怎么用，一个按钮「完成」，之后打开的是控制台。",
+      H("可以用了", "以后在 Lark 里直接说要做什么就行。") + tl(["ok", "ok", "ok", "ok"]) + `<div class="note">接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。</div>` + foot(true, false, false, "完成"), { at: 3 }],
+  ],
+  "g-tryx": [
+    ["2 分钟还没收到消息", "按最常见的原因列三条，每条一个按钮。",
+      T3("还没收到你的消息。") + `<div class="miss">${fix("确认发到了和「AgentRelay」的私聊，不是群聊", "重新打开私聊")}${fix("用自己的应用时：订阅收消息事件", "打开事件页")}${fix("用自己的应用时：发布给自己", "打开发布页")}</div>` + tl(["on"]) + `<div class="foot"><div class="help">遇到问题？<button class="link">复制诊断信息</button></div></div>`, { at: 3 }],
+    ["不是你发的", "点了「不是我」：这个账号的消息不处理，换你的账号再发。",
+      T3("刚才那条不是你发的，已经忽略。") + `<div class="fix bad">用你自己的 Lark 账号，在和「AgentRelay」的私聊里再发一句</div>` + open3() + tl([]), { at: 3 }],
+    ["安全检查还没做完", "确认了本人，但第 ② 屏的安全检查还在跑：等它做完就开工。",
+      T3("确认好了。") + tl(["ok", "ok", "on"], " · 安全检查做完就开始（约 1 分钟）"), { at: 3 }],
+    ["这一次没做完", "连接本身没问题，看手机卡片写的原因；照样能「完成」。",
+      H("连上了，这一次没做完", "看手机上卡片写的原因，可以接着发别的事。") + tl(["ok", "ok", "ok", "w"]).replace("做完了，结果发到 Lark", "没做完，原因写在卡片上") + foot(true, false, false, "完成"), { at: 3 }],
+  ],
+  "g-tryd": [
+    ["发验通消息", "钉钉没有第一句话就开工：发一条验通消息，看卡片会不会变。",
+      H("在钉钉里发一句话试试", "把这句话发给机器人，看手机上的卡片。") + `<div class="code">验通 24VD<button class="btn sm">复制</button></div><ul class="tl"><li class="on"><i></i>收到你的消息</li><li><i></i>卡片发出并原地更新</li><li><i></i>你在手机上看到「已验通」</li></ul>`, { at: 3, chat: "钉钉", phone: phChat(me("验通 24VD")) }],
+    ["卡片变成「已验通」", "最后一步让你确认眼睛看到了。",
+      H("在钉钉里发一句话试试", "手机上的卡片变成「已验通」了吗？") + `<div class="who" style="margin-top:0"><div class="row" style="margin-top:0"><button class="btn sm">看到了</button><button class="btn sm ghost">没看到</button></div></div><ul class="tl"><li class="ok"><i>✓</i>收到你的消息</li><li class="ok"><i>✓</i>卡片发出并原地更新</li><li class="on"><i></i>你在手机上看到「已验通」</li></ul>`, { at: 3, chat: "钉钉", phone: phChat(me("验通 24VD") + pcard("#16a34a", "已验通", "卡片发送和更新都正常")) }],
+  ],
+};
+for (const [id, list] of Object.entries(cases)) {
+  document.getElementById(id).innerHTML = list.map(([t, d, inner, o]) => `<div class="case"><p class="cap"><b>${t}</b><span>${d}</span></p>${page(inner, o)}</div>`).join("");
+}
+</script>
+</body>
+</html>

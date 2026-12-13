@@ -3,11 +3,13 @@ package setup
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // oldBridgeFile is the configuration of the earlier Lark bridge
@@ -52,6 +54,10 @@ const oldBridgeScript = "lark-kiro-bridge.py"
 type OldBridgeProc struct {
 	Running bool
 	Stop    string
+	// label is the LaunchAgent to boot out, pids the processes to stop
+	// when there is none (StopOldBridge).
+	label string
+	pids  []string
 }
 
 // psOutput lists the command lines of this user's processes; a variable
@@ -84,11 +90,42 @@ func OldBridgeRunning(ctx context.Context, home string) (OldBridgeProc, error) {
 	if len(pids) == 0 {
 		return OldBridgeProc{}, nil
 	}
-	p := OldBridgeProc{Running: true, Stop: "kill " + strings.Join(pids, " ")}
+	p := OldBridgeProc{Running: true, Stop: "kill " + strings.Join(pids, " "), pids: pids}
 	if label := oldBridgeAgent(home); label != "" {
 		p.Stop = "launchctl bootout gui/" + strconv.Itoa(os.Getuid()) + "/" + label
+		p.label = label
 	}
 	return p, nil
+}
+
+// StopOldBridge stops the earlier Lark bridge for the owner's 「帮我停掉
+// 旧桥接」: its LaunchAgent is booted out (it has KeepAlive), else its
+// processes get SIGTERM. Nothing is deleted: the bridge comes back with
+// launchctl bootstrap or the next login. It is a no-op when the bridge
+// does not run.
+func StopOldBridge(ctx context.Context, home string) error {
+	p, err := OldBridgeRunning(ctx, home)
+	if err != nil || !p.Running {
+		return err
+	}
+	if p.label != "" {
+		cmd := exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+p.label)
+		cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("setup: stop the earlier bridge: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	for _, pid := range p.pids {
+		n, err := strconv.Atoi(pid)
+		if err != nil || n <= 1 {
+			continue
+		}
+		if pr, err := os.FindProcess(n); err == nil {
+			_ = pr.Signal(syscall.SIGTERM)
+		}
+	}
+	return nil
 }
 
 // oldBridgeAgent is the label of the LaunchAgent that runs the earlier

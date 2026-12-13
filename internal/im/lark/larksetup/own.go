@@ -219,9 +219,9 @@ func (p *Provider) bridgeBusy(ctx context.Context, app string) (setup.Result, bo
 
 func busyItem(proc setup.OldBridgeProc) setup.Item {
 	it := setup.Item{ID: bridgeLabel[0], Label: bridgeLabel[1], Status: setup.Fail, Code: "old_bridge_running"}
-	it.Fix = &setup.Fix{Title: "以前的桥接还开着",
-		Text:   "它也连着这个应用，两边同时连着时 Lark 会把消息随机分给其中一个，AgentRelay 会漏收。二选一：在「终端」里运行下面这条命令停掉以前的桥接，再点「再查一次」；或者不停它，改成新建一个机器人。",
-		Button: "改成新建一个机器人", Action: "mode_new"}
+	it.Fix = &setup.Fix{Title: "以前的桥接还在用这个应用",
+		Text:   "两个程序同时连着会抢消息。停掉它，或者改成新建一个机器人。",
+		Button: "帮我停掉旧桥接", Action: "stop_bridge"}
 	if proc.Stop != "" {
 		it.Fix.Copy = []string{proc.Stop}
 	}
