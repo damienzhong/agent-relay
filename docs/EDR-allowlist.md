@@ -1,6 +1,6 @@
 # AgentRelay 放行说明（给安全团队）
 
-AgentRelay 是一个 macOS 应用：使用者在手机的 Lark 国际版或钉钉私聊里派任务，这台 Mac 上的 AI 编码助手（Kiro CLI 或 OpenAI Codex）在任务专属的副本里改文件、运行命令，结果发回手机。它以当前登录用户的身份运行，不需要管理员权限，不安装内核扩展、系统扩展或特权助手。曾有一个早期原型被 SentinelOne 隔离，所以这份说明列出它的签名、路径、进程、网络和文件行为，供配置放行规则。
+AgentRelay 是一个 macOS 应用：使用者在手机的 Lark 国际版或钉钉私聊里派任务，这台 Mac 上的 AI 编码助手（Kiro CLI 或 OpenAI Codex）在使用者选的工作区里改文件、运行命令，结果发回手机。它以当前登录用户的身份运行，不需要管理员权限，不安装内核扩展、系统扩展或特权助手。曾有一个早期原型被 SentinelOne 隔离，所以这份说明列出它的签名、路径、进程、网络和文件行为，供配置放行规则。
 
 本文按 AgentRelay 首版的设计和代码整理。标「待实测」的项目还没有在装有 EDR 的机器上核实，核实结果记在仓库的 `.kiro/specs/agentrelay-personal/verification/release-v4.md`。
 
@@ -53,7 +53,7 @@ xcrun stapler validate /Applications/AgentRelay.app
 | --- | --- |
 | `kiro-cli`（`chat --no-interactive --output-format stream-json`、`whoami`、`login`、`chat --list-models`、`--version`） | 选用 Kiro 的线路：每一轮任务、检查登录、伪终端里运行官方登录、读模型列表、读版本 |
 | `codex`（`app-server --listen stdio://`、`login`、`login status`、`--version`） | 选用 Codex 的线路：每一轮任务、登录、检查登录、读版本。只用 `app-server`，不用 `codex exec` |
-| 执行器在沙箱里运行的项目命令 | AI 在任务副本里运行的构建、测试、lint 等命令（`go`、`npm`、`make`、`python` 等，取决于项目）。它们是 `kiro-cli` 或 `codex` 的子孙进程，在执行器的 macOS seatbelt 沙箱里运行：Codex 经 `/usr/bin/sandbox-exec`，Kiro 用它自带的本地命令沙箱（报告 `backend: seatbelt`） |
+| 执行器运行的项目命令 | AI 在工作区里运行的构建、测试、lint、模拟器等命令（`go`、`npm`、`make`、`python`、`xcrun` 等，取决于项目）。它们是 `kiro-cli` 或 `codex` 的子孙进程。Codex 的在 macOS seatbelt 沙箱里运行（经 `/usr/bin/sandbox-exec`）；Kiro 的默认不在沙箱里（使用者选的「和 IDE 一样」，见第 6 节），选了严格模式时在 Kiro 自带的本地命令沙箱里（报告 `backend: seatbelt`） |
 | `/bin/sh -c '<安装路径>/Contents/MacOS/agentrelay guard'` | Kiro 每次执行工具前的钩子（由 `kiro-cli` 启动），以及每轮开始前 AgentRelay 用合成输入做的钩子自检 |
 | 系统的 `git`（`/usr/bin/git`，或使用者 `PATH` 里的其他 git） | 建立任务的 worktree、统计改动、自动提交到任务分支、代为推送。不随包附带 git。只有 `/usr/bin/xcode-select -p` 确认装了命令行开发者工具后才运行 `/usr/bin/git`，不会触发安装弹窗 |
 | `gh`（使用者 `PATH` 里的） | 使用者同意后代为开 PR：`gh auth status`、`gh pr create`，工作目录为 `/` |
@@ -97,7 +97,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 - **Kiro CLI**：Kiro 的服务和登录。官方清单见 [Kiro：Firewalls, proxies, and data perimeters](https://kiro.dev/docs/privacy-and-security/firewalls/)，主要有 `app.kiro.dev`、`prod.us-east-1.auth.desktop.kiro.dev`、`runtime.us-east-1.kiro.dev`、`management.us-east-1.kiro.dev`、`telemetry.us-east-1.kiro.dev`、`q.us-east-1.amazonaws.com`（以及对应的 `eu-central-1` 地址）；允许通配时为 `*.kiro.dev`、`*.app.kiro.dev`、`*.amazonaws.com`。用公司账号（IAM Identity Center）登录时还有 `<目录>.awsapps.com`、`oidc.<区域>.amazonaws.com` 等。
 - **OpenAI Codex**：用 ChatGPT 账号登录时连 `chatgpt.com`（模型请求）和 `auth.openai.com`（登录和刷新），用 API key 时连 `api.openai.com`。参考 [OpenAI 的网络说明](https://help.openai.com/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)；本机没有抓包核实。
 - 两个执行器的登录都在使用者的默认浏览器里完成，走浏览器自己的网络连接。
-- AI 在沙箱里运行的项目命令允许联网（例如下载依赖、访问测试服务），目标取决于项目，无法事先列全。
+- AI 运行的项目命令允许联网（例如下载依赖、访问测试服务），目标取决于项目，无法事先列全。
 
 本机的连接：
 
@@ -131,9 +131,15 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
 | AgentRelay.app 自身的扩展属性 | 移动应用后去掉 `com.apple.quarantine`（第 4 节） |
 
-执行器自己还会写它们的位置（`kiro-cli login` 的登录库、`~/.codex` 的会话和登录），这是官方 CLI 的行为。AI 在沙箱里只能写任务副本、git 提交需要的那部分 `.git`、临时目录和 `cache/`；读不到 `~/.ssh`、`~/.aws`、钥匙串、执行器的认证文件和 AgentRelay 自己的数据。
+执行器自己还会写它们的位置（`kiro-cli login` 的登录库、`~/.codex` 的会话和登录），这是官方 CLI 的行为。
 
-**完全权限（默认关）。** 使用者可以在控制台「权限」里打开「完全权限（Kiro）」，打开前有弹窗说明。打开后 AgentRelay 给 Kiro 写的 `kiro-home/settings/sandbox.json` 是 `{"enabled": false}`，任务的 agent 配置不带路径规则：`kiro-cli` 和 AI 运行的命令不在沙箱里，能读写使用者能访问的所有位置（包括 `~/.ssh`、钥匙串），推送由 AI 自己用使用者的 git 凭据执行，不再经 AgentRelay 代为执行。钩子 `agentrelay guard` 照旧，每个动作仍写进审计记录（`decision` 为 `full_access`）。Codex 不受影响。
+**Kiro 的三档权限（控制台「权限」）。**
+
+- **和 IDE 一样（默认）。** AgentRelay 给 Kiro 写的 `kiro-home/settings/sandbox.json` 是 `{"enabled": false}`，任务的 agent 配置不带路径规则：`kiro-cli` 和 AI 运行的命令不在沙箱里，和使用者在电脑上用 Kiro IDE 一样，能读写使用者能访问的位置。钩子 `agentrelay guard` 逐个判定每个动作：推送和合并、部署和连服务器、上传和写数据库、删除工作区以外的文件或分支、读写凭据位置（`~/.ssh`、`~/.aws`、钥匙串等）、`sudo`、改 AgentRelay 自己或在任务里再开执行器，先在手机上问使用者，同意后才执行；其余直接执行。判定看命令文本，AI 写进脚本再运行的操作不经过它。
+- **严格模式。** `sandbox.json` 开启沙箱，agent 配置带路径规则：AI 只能写工作区、git 提交需要的那部分 `.git`、临时目录和 `cache/`；读不到 `~/.ssh`、`~/.aws`、钥匙串、执行器的认证文件和 AgentRelay 自己的数据；工作区里的 Kiro 钩子和 MCP 配置要使用者先放行。
+- **完全权限。** 和「和 IDE 一样」相同地关掉沙箱，而且所有动作直接执行，推送由 AI 自己用使用者的 git 凭据执行。
+
+三档里钩子 `agentrelay guard` 都照旧，每个动作都写进审计记录（完全权限下 `decision` 为 `full_access`）。Codex 不受影响，始终在它的沙箱里。需要的话，可以要求使用者把 Kiro 设成严格模式。
 
 ## 7. 本机引导服务
 
@@ -175,9 +181,9 @@ AgentRelay 不弹钥匙串授权框，也不需要「完全磁盘访问权限」
 - 移动应用后用 `/bin/sh` 去掉应用自身的 `com.apple.quarantine` 属性并重新打开（第 4 节）。
 - 往 `~/Library/LaunchAgents` 写自己的定义文件并用 `launchctl` 加载，开机登录后自动启动（第 3 节）。只写 `com.agentrelay.agent.plist` 这一个文件，不动其他服务。
 - 后台是 Go 程序（不用 cgo），经 `dlopen` 调用系统的 Security.framework（钥匙串）和 libSystem 的 `proc_pidpath`、`sandbox_check`（核对 socket 对端），并读取其他进程的路径和启动时间。
-- `kiro-cli`、`codex` 下面会出现大量短命的子孙进程：AI 在沙箱里运行的项目命令。
+- `kiro-cli`、`codex` 下面会出现大量短命的子孙进程：AI 运行的项目命令（Kiro 的默认不在沙箱里，见第 6 节）。
 - 在沙箱外由 AgentRelay 运行 `git push` 和 `gh pr create`（只在使用者同意后，只推任务分支）。
-- 使用者打开「完全权限」后，`kiro-cli` 及其子进程不在沙箱里运行，会访问使用者目录下的任意位置，`git push` 由 AI 的进程直接执行。
+- Kiro 默认（「和 IDE 一样」）和完全权限下，`kiro-cli` 及其子进程不在沙箱里运行，会访问使用者目录下的任意位置，可能使用模拟器等系统服务；推到默认分支这类推送在使用者同意后由 AI 的进程直接执行。
 - 放回时由 AgentRelay 写使用者的文件夹。
 
 ## 11. 被隔离或拦截时

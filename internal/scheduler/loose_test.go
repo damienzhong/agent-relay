@@ -1,0 +1,75 @@
+package scheduler
+
+import (
+	"context"
+	"testing"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/task"
+)
+
+// 「和 IDE 一样」 (Kiro, the owner's default): the run gets Loose; what the
+// IDE would just do is accepted at once (a new dependency, a simulator
+// command), and the owner's list is asked about instead of refused (a key
+// read). Codex keeps its sandbox and its rules.
+func TestLooseKiro(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{Loose: true} }
+	k := f.exec[task.Kiro]
+	k.then(ask(askInstall, command("xcrun simctl list devices"), command("cat ~/.ssh/id_ed25519")))
+	f.send(f.text(chatA, "看看模拟器"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	a := f.pendingApproval(f.taskOf(r).ID)
+	checkf(t, l.req.Loose && !l.req.FullAccess, "request %+v", l.req)
+	checkf(t, a.RoundID == r, "the key read was not asked about: %+v", a)
+	js := l.judgements()
+	checkf(t, len(js) >= 2 && js[0].Verdict == executor.Accept && js[1].Verdict == executor.Accept, "judgements %+v", js)
+}
+
+func TestLooseNotForCodex(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	f.s.cfg.Options = func() Options { return Options{Loose: true} }
+	f.exec[task.Codex].then(ask(command("cat ~/.ssh/id_ed25519")))
+	f.send(f.text(chatA, "读一下"))
+	l := f.started(task.Codex)
+	r := f.lastRound(chatA)
+	f.waitRound(r, task.RoundDone)
+	js := l.judgements()
+	checkf(t, !l.req.Loose && len(js) == 1 && js[0].Verdict == executor.Decline, "codex %+v %+v", l.req, js)
+}
+
+type ownerErr string
+
+func (e ownerErr) Error() string { return string(e) }
+func (e ownerErr) Owner() string { return string(e) }
+
+// 「/ws 项目名」 for a project not added yet: AddWorkspace adds it and the
+// chat switches there; when it cannot, its reason is the reply.
+func TestSwitchToAProjectNotAddedYet(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	var asked []string
+	f.s.cfg.AddWorkspace = func(_ context.Context, exec task.Executor, q string) (int64, error) {
+		asked = append(asked, string(exec)+":"+q)
+		if q == "missing" {
+			return 0, ownerErr("没找到叫「missing」的项目")
+		}
+		f.sql(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at) VALUES (9, ?, 'huiying', '', 'plain', 'plain', '', 0)`, string(exec))
+		f.sql(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, default_branch, login_path, added_at) VALUES (9, 0, ?, 'plain', NULL, '', 0)`, f.plain)
+		return 9, nil
+	}
+	f.send(f.text(chatA, "/ws huiying"))
+	f.idle()
+	r := f.lastReply()
+	checkf(t, r.Kind == ReplyWorkspaceSwitched && r.Changed && r.Workspace != nil && r.Workspace.ID == 9, "reply %+v", r)
+	checkf(t, f.count(`SELECT COUNT(*) FROM chat_state WHERE binding_id=1 AND current_workspace_id=9`) == 1, "the chat did not switch")
+	f.send(f.text(chatA, "/ws missing"))
+	f.idle()
+	r = f.lastReply()
+	checkf(t, r.Kind == ReplyWorkspaceUnknown && r.Reason == "没找到叫「missing」的项目", "reply %+v", r)
+	checkf(t, len(asked) == 2 && asked[0] == "kiro:huiying", "asked %v", asked)
+	// A workspace already added is switched to without asking.
+	f.send(f.text(chatA, "/ws notes"))
+	f.idle()
+	checkf(t, len(asked) == 2 && f.lastReply().Kind == ReplyWorkspaceSwitched && !f.lastReply().Changed, "asked %v reply %+v", asked, f.lastReply())
+}

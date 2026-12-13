@@ -239,10 +239,16 @@ func replyText(r scheduler.Reply) string {
 		if r.Workspace == nil {
 			return "好，换好了。下一条消息开一件新的事。"
 		}
+		if r.Changed {
+			return "好，加上了「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）并换到这里。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
+		}
 		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
 	case scheduler.ReplyWorkspaceUnknown:
 		if r.Text == "" { // a /ws card's 切换 on a workspace no longer listed
 			return "这个文件夹已经不在列表里了。现在的文件夹：" + workspaceList(r.Workspaces, r.Current)
+		}
+		if r.Reason != "" { // a project /ws looked for and could not add
+			return r.Reason + "。现在的文件夹：" + workspaceList(r.Workspaces, r.Current)
 		}
 		return "没找到叫「" + r.Text + "」的文件夹，或者有重名。请用编号：" + workspaceList(r.Workspaces, r.Current)
 	case scheduler.ReplyStatus:

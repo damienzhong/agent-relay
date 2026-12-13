@@ -439,7 +439,9 @@ func (s *Service) envFolder(ctx context.Context, exec string, recent []Recent) *
 			g.Pending = true // counting its uncommitted changes
 		}
 	}
-	if exec == "kiro" && g.Info != nil && !g.Broad && len(g.Projects) == 0 && g.Info.Result.Failure() == nil {
+	// Only 严格模式 runs Kiro in the sandbox the folder's hooks would step
+	// out of; otherwise they run as in the IDE and nothing needs letting run.
+	if exec == "kiro" && s.Settings().Strict && g.Info != nil && !g.Broad && len(g.Projects) == 0 && g.Info.Result.Failure() == nil {
 		g.Config = s.pendingConfig(ctx, g.Info.Path)
 	}
 	return g

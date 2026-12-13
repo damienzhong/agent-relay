@@ -109,7 +109,7 @@ var loginText = map[string]Step{
 
 // habitsText is the R2.7 note on 「选模型」.
 var habitsText = map[string]string{
-	Kiro:  "Kiro 会用上你的 steering 和 skills（每次开工前从 `~/.kiro` 复制一份）。你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行。",
+	Kiro:  "Kiro 会用上你的 steering 和 skills（每次开工前从 `~/.kiro` 复制一份）。`~/.kiro` 里配置的 MCP 服务器在手机任务里不可用；项目文件夹里配置的照常可用（严格模式下要先允许）。",
 	Codex: "Codex 会用上你的 `AGENTS.md`（来自 `~/.codex`）。你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行。首期只用 Codex 的默认模型。",
 }
 

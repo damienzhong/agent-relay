@@ -168,26 +168,47 @@
     const d = K.data;
     if (!d) return `<div class="small muted">正在读取…</div>`;
     const g = d.global;
-    let h = `<h1>权限</h1><p class="lead">AI 的每个动作先由 AgentRelay 判定，再在 macOS 的沙箱里执行。这里决定哪些事要先问你。</p>`;
-    h += `<div class="card ${g.full_access ? "k-full on" : "k-full"}"><div class="k-sw-row"><div class="grow"><b>完全权限（Kiro）</b><span>${g.full_access ? "已打开：AI 不在沙箱里运行，所有事直接做，不再问你，和你在电脑上直接用 kiro-cli 一样。AI 做过的事照样记在「记录」里，卡片最下面写「完全权限」。下面的设置现在不生效。" : "打开后 AI 不在沙箱里运行，所有事直接做、不再问你，包括下面「只能先问你」和「不做」的那些。适合没有重要数据、你自己把控风险的电脑。"}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="full_access" ${g.full_access ? "checked" : ""}></div></div>`;
+    const mode = g.full_access ? "full" : g.strict ? "strict" : "ide";
+    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。只对 Kiro 生效，Codex 一直在自己的沙箱里。</p>`;
+    const opt = (id, title, text) => `<button class="k-mode ${mode === id ? "on" : ""}" data-a="kmode:${id}"><b>${title}</b><span>${text}</span></button>`;
+    h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
+    if (mode === "full") h += `<div class="card small muted">完全权限开着：AI 所有事直接做，下面的设置现在不生效。卡片最下面一行写「完全权限」。</div>`;
     const fs = d.folders || [];
-    if (!fs.length) return h + `<div class="card small muted">还没有文件夹。在「连接」里添加一个。</div>`;
-    if (!fs.some((f) => f.root_id === K.folder)) K.folder = fs[0].root_id;
-    const both = new Set(fs.map((f) => f.executor)).size > 1;
-    h += `<div class="k-tabs">${fs.map((f) => `<button class="${f.root_id === K.folder ? "on" : ""}" data-a="kfold:${f.root_id}">${esc(f.workspace)}${both ? `<small>${f.executor === "kiro" ? "Kiro" : "Codex"}</small>` : ""}</button>`).join("")}</div>`;
-    const f = fs.find((x) => x.root_id === K.folder);
-    h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 可以改成直接做</span><span class="small muted">只对「${esc(f.workspace)}」生效 · <span class="mono">${esc(f.path)}</span></span></div>`;
-    for (const p of d.perms) {
-      const gitOnly = p.key !== "dependency";
-      if (gitOnly && f.kind !== "git") continue;
-      const on = !!f.allowed[p.key];
-      h += `<div class="k-sw-row"><div class="grow"><b>${esc(p.title)}</b><span>${esc(p.text)}</span></div><span class="k-lv ${on ? "a" : "q"}">${on ? "直接做" : "先问你"}</span><input type="checkbox" class="k-sw" data-c="kperm" data-root="${f.root_id}" data-key="${esc(p.key)}" ${on ? "checked" : ""}></div>`;
-    }
-    if (f.kind !== "git") h += `<div class="small muted">这是普通文件夹，没有分支和推送，只有「安装新的依赖包」可以放开。</div>`;
-    h += `</div>`;
     const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><input type="checkbox" class="k-sw" disabled></div>`;
-    h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 只能先问你</span><span class="small muted">🔒 不能改</span></div>${locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。")}${locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。")}${locked("改这个文件夹以外的文件、sudo", "会影响这台 Mac 上的其他东西。")}${locked("看不出会做什么的命令（例如内联脚本）", "判断不了的，一律先问你。")}</div>`;
-    h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 完全权限关着时不做</span><span class="small muted">🔒 不能单独放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">为什么不单独给开关：这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。确实要放开，打开最上面的「完全权限」。</div></div>`;
+    if (mode !== "strict") {
+      h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 这些事先在手机上问你</span><span class="small muted">其他的直接做：改文件、装依赖、切分支、跑模拟器……</span></div>`;
+      h += locked("推送和合并", "包括推到 main 这类默认分支、强推、合并 PR。下面可以按文件夹把推送当前分支改成直接做。");
+      h += locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。");
+      h += locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。");
+      h += locked("删除这个文件夹以外的文件、删除分支", "删了不容易找回来。");
+      h += locked("读写密码、密钥、登录信息", "例如 ~/.ssh、钥匙串、AI 助手的登录文件。");
+      h += locked("用管理员权限（sudo）", "会影响整台 Mac。");
+      h += locked("改 AgentRelay 自己，或在任务里再开一个 AI 助手", "再开的 AI 助手做什么，AgentRelay 就管不到了。");
+      h += `<div class="small muted">AgentRelay 是看命令本身来判断的，写得明白的命令都认得出来。AI 先写一个脚本再运行这种，认不出来，就和在 IDE 里一样，靠 AI 自己守规矩。</div></div>`;
+    }
+    if (fs.length && mode !== "full") {
+      if (!fs.some((f) => f.root_id === K.folder)) K.folder = fs[0].root_id;
+      const both = new Set(fs.map((f) => f.executor)).size > 1;
+      const f = fs.find((x) => x.root_id === K.folder);
+      const keys = (f.executor === "kiro" && mode === "ide") ? ["push", "delete_merged"] : null;
+      const rows = d.perms.filter((p) => (p.key === "dependency" || f.kind === "git") && (!keys || keys.includes(p.key)));
+      if (rows.length) {
+        h += `<div class="k-tabs">${fs.map((x) => `<button class="${x.root_id === K.folder ? "on" : ""}" data-a="kfold:${x.root_id}">${esc(x.workspace)}${both ? `<small>${x.executor === "kiro" ? "Kiro" : "Codex"}</small>` : ""}</button>`).join("")}</div>`;
+        h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 可以改成直接做</span><span class="small muted">只对「${esc(f.workspace)}」生效 · <span class="mono">${esc(f.path)}</span></span></div>`;
+        for (const p of rows) {
+          const on = !!f.allowed[p.key];
+          const text = keys && p.key === "push" ? "推到 main 这类默认分支仍然先问你。放开后由 AgentRelay 直接代为推送，不再发确认卡片。" : p.text;
+          h += `<div class="k-sw-row"><div class="grow"><b>${esc(p.title)}</b><span>${esc(text)}</span></div><span class="k-lv ${on ? "a" : "q"}">${on ? "直接做" : "先问你"}</span><input type="checkbox" class="k-sw" data-c="kperm" data-root="${f.root_id}" data-key="${esc(p.key)}" ${on ? "checked" : ""}></div>`;
+        }
+        if (f.kind !== "git" && !keys) h += `<div class="small muted">这是普通文件夹，没有分支和推送，只有「安装新的依赖包」可以放开。</div>`;
+        h += `</div>`;
+      }
+    }
+    if (mode === "strict") {
+      h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 只能先问你</span><span class="small muted">🔒 不能改</span></div>${locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。")}${locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。")}${locked("改这个文件夹以外的文件、sudo", "会影响这台 Mac 上的其他东西。")}${locked("看不出会做什么的命令（例如内联脚本）", "判断不了的，一律先问你。")}</div>`;
+      h += `<div class="card"><div class="ct"><span><span class="k-lv n">不做</span> 严格模式下不做</span><span class="small muted">🔒 不能单独放开</span></div><ul class="small k-ul"><li>读写密码、密钥、登录信息（~/.ssh、钥匙串、AI 助手的登录文件等）</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex、git 配置和钩子</li><li>推送到默认分支、强推、删除默认分支</li><li>关掉沙箱或跳过确认（例如在任务里再调用 kiro-cli、codex）</li></ul><div class="small muted">这些一旦放开，一条混进网页或文件里的指令就可能让 AI 把密钥发出去，或者把保护本身关掉。要做这些，换成上面的「和 IDE 一样」，它们会改成先问你。</div></div>`;
+    }
+    if (!fs.length) h += `<div class="card small muted">还没有文件夹。在「连接」里添加一个。</div>`;
     h += `<h3>所有文件夹通用</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>同意一次后，这一轮里别的「先问你」也直接做</b><span>关掉后，每一项都单独问你。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="round_grant" ${g.round_grant ? "checked" : ""}></div>
       <div class="k-sw-row"><div class="grow"><b>确认卡片一直等你回复</b><span>不会因为没回就当成不同意。等了 1 小时还没回，会在聊天里再提醒你一次；不想做了，回「不同意」或发「停止」。</span></div></div></div>`;
     return h;
@@ -297,6 +318,17 @@
       case "kmore": loadAudit(true).then(render); return true;
       case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
       case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kmode": {
+        // 和 IDE 一样 / 严格模式 / 完全权限 (完全权限 asks first, in its modal).
+        const g = (K.data && K.data.global) || {};
+        if (val === "full") { if (!g.full_access) { K.modal = { full: true }; render(); } return true; }
+        const strict = val === "strict";
+        if (!g.full_access && !!g.strict === strict) return true;
+        (g.full_access ? act({ action: "console_setting", args: { key: "full_access", value: "0" } }) : Promise.resolve())
+          .then(() => act({ action: "console_setting", args: { key: "strict", value: strict ? "1" : "0" } }))
+          .then(() => { K.toast = strict ? "已换成严格模式，下一轮开始生效。" : "已换成「和 IDE 一样」，下一轮开始生效。"; load(render); });
+        return true;
+      }
       case "khealth": K.rechecking = true; render(); act({ action: "health_recheck" }).finally(() => { K.rechecking = false; load(render); }); return true;
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;

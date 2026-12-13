@@ -98,6 +98,8 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		head := "没找到叫「" + e(r.Text) + "」的文件夹，或者有重名。点下面的「切换」，或者发 /ws 编号。"
 		if r.Text == "" {
 			head = "这个文件夹已经不在列表里了。现在的文件夹："
+		} else if r.Reason != "" {
+			head = e(r.Reason) + "。也可以点下面的「切换」。"
 		}
 		return im.Card{Title: "没找到这个文件夹", Status: replyError, Body: head, Rows: workspaceRows(r.Workspaces, r.Current, e)}, true
 	case scheduler.ReplyHelp:

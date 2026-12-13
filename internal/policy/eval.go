@@ -26,6 +26,10 @@ type eval struct {
 	dels     []Deletion
 	delOther bool // an ask.delete finding that is not a literal branch or worktree deletion
 	inDelete bool // deleteHit is recording
+	// own: under Env.Loose, a push PushProxy cannot perform as written (to
+	// the default branch, a URL, from a plain folder): once approved the
+	// executor runs its own command.
+	own bool
 }
 
 func (p *Policy) newEval(cwd string) *eval {
@@ -44,7 +48,16 @@ func (p *Policy) newEval(cwd string) *eval {
 }
 
 // hit records one finding; the first finding at the highest level wins.
+// Under Env.Loose the rule's level is looseLevel's when it has one.
 func (e *eval) hit(l Level, rule, target string) {
+	if e.p.env.Loose {
+		if ll, ok := looseLevel[rule]; ok {
+			l = ll
+		}
+		if rule == RulePushDefault || rule == RulePushTarget || rule == RulePushPlain {
+			e.own = true
+		}
+	}
 	if l == Ask {
 		e.asks = append(e.asks, AskHit{Rule: rule, Folder: e.p.folderIn(e.cmdCwd)})
 		if rule == RuleDelete && !e.inDelete {
@@ -87,7 +100,7 @@ func (e *eval) result() Decision {
 		return Decision{Level: Allow, Rule: RuleDefault}
 	}
 	d := e.best
-	if d.Level == Ask && e.proxy != nil {
+	if d.Level == Ask && e.proxy != nil && !e.own {
 		d = *e.proxy
 	}
 	if d.Level == Ask {
@@ -117,6 +130,12 @@ func (e *eval) path(path string, acc access, prog string) {
 func (e *eval) pathAt(path, cwd string, acc access, prog string) {
 	c, name := e.p.locate(path, cwd, acc)
 	l, rule := grade(c, acc)
+	// Under Env.Loose writing outside the workspace is the AI's own
+	// business; deleting there, or where the path cannot be known, is
+	// asked about.
+	if e.p.env.Loose && (rule == RuleOutsideWrite || rule == RuleUndecidable) && (acc == accDelete || acc == accDeleteTree) {
+		l, rule = Ask, RuleDelete
+	}
 	target := name
 	if prog != "" {
 		target = prog + ": " + name
