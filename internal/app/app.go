@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -182,7 +183,7 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	launch := opts.LaunchGUI
 	if launch == nil {
-		launch = openApp(a.exe)
+		launch = openApp(a.exe, guiRunning, a.log)
 	}
 	gui := control.NewGUIQueue(launch)
 	csrv, err := control.Listen(ControlSocket(a.dataDir), control.Options{
@@ -260,13 +261,30 @@ func fill(c *Components, l *log.Logger) {
 	}
 }
 
-// openApp starts the GUI process of the bundle exe lives in.
-func openApp(exe string) func() error {
+// guiProcess is the GUI process's name (CFBundleExecutable).
+const guiProcess = "AgentRelayApp"
+
+// guiRunning reports whether the owner has a GUI process running, from any
+// copy of the app.
+func guiRunning() bool {
+	return exec.Command("/usr/bin/pgrep", "-x", "-U", strconv.Itoa(os.Getuid()), guiProcess).Run() == nil
+}
+
+// openApp starts the GUI process of the bundle exe lives in, unless one is
+// running: that one takes the request once it polls (right after the
+// background starts it has not yet), and open -a would only send it a
+// reopen event, which the app answers like a double-click by opening the
+// setup page: every start opened two tabs.
+func openApp(exe string, running func() bool, l *log.Logger) func() error {
 	return func() error {
 		bundle, ok := AppBundle(exe)
 		if !ok {
 			return errors.New("agentrelay is not inside AgentRelay.app")
 		}
+		if running() {
+			return nil
+		}
+		l.Printf("app: starting the GUI process for a request")
 		return exec.Command("/usr/bin/open", "-a", bundle, "--args", "--gui-requests").Run()
 	}
 }

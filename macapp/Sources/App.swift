@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let polls = DispatchQueue(label: "agentrelay.polls")
     private let lock = NSLock()
     private var lastRequest = Date()
+    /// When the setup page was last opened, and how long after that a
+    /// reopen event is taken as the same open.
+    private var lastOpened: Date?
+    let reopenQuiet: TimeInterval = 15
 
     /// Quit after this long without a GUI request; the background starts
     /// the app again (open -a) when it needs it.
@@ -51,15 +55,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         polls.async { self.pollLoop() }
     }
 
-    /// Double-clicking the app while it runs opens the setup page again.
+    /// Double-clicking the app while it runs opens the setup page again;
+    /// a reopen right after the page was opened (a second click while the
+    /// app starts, or the background's open -a) does not open another tab.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        flows.async { self.openSetupPage() }
+        lock.lock()
+        let recent = lastOpened.map { Date().timeIntervalSince($0) < reopenQuiet } ?? false
+        lock.unlock()
+        if !recent {
+            flows.async { self.openSetupPage() }
+        }
         return false
     }
 
     // MARK: setup page
 
     func openSetupPage() {
+        lock.lock()
+        lastOpened = Date()
+        lock.unlock()
         do {
             try ensureBackground()
             let reply = try client.call(["op": "ticket"], timeout: 15)
