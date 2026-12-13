@@ -208,6 +208,6 @@ func (p *Provider) codeView() setup.ChannelStep {
 	if p.voided {
 		hint = append(hint, "刚才的验证码已作废，这是新的。")
 	}
-	cs.Data = map[string]any{"code": codeWord + " " + c.code, "hint": strings.Join(hint, "")}
+	cs.Data = map[string]any{"code": c.code, "hint": strings.Join(hint, "")}
 	return cs
 }

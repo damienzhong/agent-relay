@@ -137,7 +137,7 @@ func TestBindAndVerifyOnTheFormalPath(t *testing.T) {
 			})
 
 			ch, err := p.StartVerify(ctx, bid)
-			if err != nil || !strings.HasPrefix(ch.Text, "验通 ") {
+			if err != nil || len(ch.Text) != 4 || strings.Contains(ch.Text, "验通") {
 				t.Fatalf("challenge %+v, %v", ch, err)
 			}
 			post(t, srv, "/api/send", map[string]any{"channel": style, "text": ch.Text})

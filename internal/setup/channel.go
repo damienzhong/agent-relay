@@ -148,7 +148,7 @@ type BindingRecord struct {
 
 // Challenge is what the owner sends in 「试一下」.
 type Challenge struct {
-	Text string `json:"text"` // for example "验通 4M8D"
+	Text string `json:"text"` // the code alone, for example "4M8D"
 	// Hint is a line under it, for example where to send it.
 	Hint string `json:"hint,omitempty"`
 }

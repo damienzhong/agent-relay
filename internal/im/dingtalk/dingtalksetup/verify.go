@@ -51,7 +51,8 @@ func (p *Provider) Reject(context.Context) error {
 	return nil
 }
 
-// verifyWord starts the verification message: 「验通 7KQ2」.
+// verifyWord is what older pages put in front of the verification token,
+// 「验通 7KQ2」. The page shows the token alone now; both forms are taken.
 const verifyWord = "验通"
 
 // Verification failure codes (VerifyStatus items).
@@ -103,7 +104,7 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 	p.mu.Lock()
 	p.trials[bindingID] = t
 	p.mu.Unlock()
-	return setup.Challenge{Text: verifyWord + " " + t.token, Hint: "从手机发到你和机器人的单聊"}, nil
+	return setup.Challenge{Text: t.token, Hint: "从手机发到你和机器人的单聊"}, nil
 }
 
 // VerifyStatus is the check function of 「试一下」: the message arrived

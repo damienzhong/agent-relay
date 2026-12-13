@@ -13,7 +13,8 @@ import (
 	"agentrelay/internal/setup"
 )
 
-// verifyWord starts the verification message: 「验通 7KQ2」.
+// verifyWord is what older pages put in front of the verification token,
+// 「验通 7KQ2」. The page shows the token alone now; both forms are taken.
 const verifyWord = "验通"
 
 // Verification failure codes (VerifyStatus items).

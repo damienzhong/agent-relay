@@ -17,7 +17,9 @@ import (
 // codeLife is how long a one-time code works (design「绑定」: 10 分钟内).
 const codeLife = 10 * time.Minute
 
-// codeWord starts the one-time code message: 「验证 4M8D-R2」.
+// codeWord is what older pages put in front of the one-time code, 「验证
+// 4M8D-R2」. The page shows the code alone now, and a message with either
+// form is taken.
 const codeWord = "验证"
 
 // Reasons a message with the code is not a binding candidate (Item.Code
@@ -81,15 +83,14 @@ func normalize(text string) string {
 	return strings.TrimRight(t, "。.！! ")
 }
 
-// parseWord returns what follows word in text ("验证 4m8d-r2" → "4M8D-R2"),
-// spaces removed and upper-cased.
+// parseWord returns the code in text: the message itself ("4m8d-r2" →
+// "4M8D-R2"), or what follows word (「验证 4M8D-R2」, the form older pages
+// showed), spaces removed and upper-cased. Text that cannot be a code (a
+// character outside the code alphabet, or longer than 16) is not one.
 func parseWord(text, word string) (string, bool) {
-	t := normalize(text)
-	if !strings.HasPrefix(t, word) {
-		return "", false
-	}
-	rest := strings.ToUpper(strings.Join(strings.Fields(t[len(word):]), ""))
-	if rest == "" || len(rest) > 16 {
+	t := strings.TrimSpace(strings.TrimPrefix(normalize(text), word))
+	rest := strings.ToUpper(strings.Join(strings.Fields(t), ""))
+	if rest == "" || len(rest) > 16 || strings.Trim(rest, alphabet+"-") != "" {
 		return "", false
 	}
 	return rest, true

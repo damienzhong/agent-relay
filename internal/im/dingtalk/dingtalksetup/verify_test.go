@@ -31,7 +31,7 @@ func TestVerificationThreeLinks(t *testing.T) {
 		t.Fatalf("before StartVerify: %s", show(r))
 	}
 	c, err := f.p.StartVerify(f.ctx, id)
-	if err != nil || !strings.HasPrefix(c.Text, verifyWord+" ") {
+	if err != nil || len(c.Text) != 4 || strings.Contains(c.Text, verifyWord) {
 		t.Fatalf("challenge %+v %v", c, err)
 	}
 	r, _ := f.p.VerifyStatus(f.ctx, id)

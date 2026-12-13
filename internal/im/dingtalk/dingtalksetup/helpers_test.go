@@ -259,12 +259,13 @@ func (f *fx) waitFor(what string, cond func() bool) {
 	}
 }
 
-// codeText is the binding step's code message.
+// codeText is the binding step's code message: the code alone, no word in
+// front of it (the page cannot say whether the word is to be sent).
 func (f *fx) codeText() string {
 	f.t.Helper()
 	d, _ := f.step(stepCode).Data.(map[string]any)
 	s, _ := d["code"].(string)
-	if !strings.HasPrefix(s, codeWord+" ") {
+	if len(s) != 7 || strings.Contains(s, codeWord) || strings.Contains(s, " ") {
 		f.t.Fatalf("no code: %v", f.step(stepCode).Data)
 	}
 	return s
