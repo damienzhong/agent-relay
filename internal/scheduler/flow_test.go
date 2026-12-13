@@ -26,7 +26,7 @@ func TestFourCombinations(t *testing.T) {
 			t2 := flowNewAndWorkspace(t, f, c)
 			flowApproveAndGrant(t, f, c, t2)
 			flowDecline(t, f, c, t2)
-			flowTimeout(t, f, c, t2)
+			flowReminder(t, f, c, t2)
 			flowStop(t, f, c, t2)
 			flowRestartReplay(t, f, c, t2)
 			flowProxyPush(t, f, c, t2)

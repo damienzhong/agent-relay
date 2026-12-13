@@ -242,3 +242,33 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// 完全权限: the agent has no permission rules and sandbox.json turns
+// kiro-cli's sandbox off; the hook stays.
+func TestAgentConfigFullAccess(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	e.req.FullAccess = true
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	a := readAgent(t, e)
+	if len(a.Permissions.Rules) != 0 || len(a.Hooks) != 1 {
+		t.Fatalf("agent %+v", a)
+	}
+	b, err := os.ReadFile(SandboxFile(e.kiroHome))
+	if err != nil || strings.TrimSpace(string(b)) != strings.TrimSpace(string(sandboxOffJSON)) {
+		t.Fatalf("sandbox.json %s %v", b, err)
+	}
+	e.req.FullAccess = false
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	if a := readAgent(t, e); len(a.Permissions.Rules) == 0 {
+		t.Fatal("rules missing after turning full access off")
+	}
+	if b, _ := os.ReadFile(SandboxFile(e.kiroHome)); strings.TrimSpace(string(b)) != strings.TrimSpace(string(sandboxJSON)) {
+		t.Fatalf("sandbox.json after turning full access off: %s", b)
+	}
+}

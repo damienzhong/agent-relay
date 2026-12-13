@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,15 +132,22 @@ func flows(t *testing.T, b *backend) {
 		}
 	})
 
-	b.step("approval_timeout", func() {
+	b.step("approval_reminder", func() {
 		b.send("/new 问 pip install requests")
 		n := b.lastTask()
 		b.waitCard(n, "approval", "ask")
-		// 30 minutes pass: the scheduler's tick expires it (R5.5).
-		b.exec1(`UPDATE approval SET expires_at=? WHERE state='pending'`, time.Now().Add(-time.Second).UnixMilli())
+		after := b.seq()
+		// An hour passes: the scheduler's tick sends the one reminder; the
+		// approval keeps waiting (approvals never expire).
+		b.exec1(`UPDATE approval SET created_at=? WHERE state='pending'`, time.Now().Add(-61*time.Minute).UnixMilli())
+		b.waitText(after, fmt.Sprintf("#%d 还在等你确认", n))
+		if got := b.one(`SELECT a.state FROM approval a JOIN task t ON t.id=a.task_id WHERE t.number=?`, n); got != "pending" {
+			b.t.Errorf("approval %s after the reminder, want pending", got)
+		}
+		b.decide(n, false)
 		b.taskCard(n, "done")
-		if got := b.one(`SELECT a.state || '/' || a.source FROM approval a JOIN task t ON t.id=a.task_id WHERE t.number=?`, n); got != "expired/timeout" {
-			b.t.Errorf("approval %s, want expired/timeout", got)
+		if got := b.one(`SELECT a.state FROM approval a JOIN task t ON t.id=a.task_id WHERE t.number=?`, n); got != "declined" {
+			b.t.Errorf("approval %s, want declined", got)
 		}
 	})
 

@@ -192,9 +192,6 @@ type Settings struct {
 	// Console (控制台「权限」) settings; the zero value is the default.
 	// NoRoundGrant turns off 「同意一次后，这一轮里别的『先问你』也直接做」.
 	NoRoundGrant bool `json:"no_round_grant,omitempty"`
-	// ApprovalWait is how many minutes an approval waits before it counts
-	// as declined; 0 is 30.
-	ApprovalWait int `json:"approval_wait,omitempty"`
 	// DailyHour is the hour (local time) from which the daily status goes
 	// out; 0 is 9.
 	DailyHour int `json:"daily_hour,omitempty"`
@@ -203,6 +200,9 @@ type Settings struct {
 	// default.
 	NoHandoff bool `json:"no_handoff,omitempty"`
 	AutoModel bool `json:"auto_model,omitempty"`
+	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
+	// nothing asked, every action done like on the owner's own terminal.
+	FullAccess bool `json:"full_access,omitempty"`
 	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
 	// limit.
 	MaxRuns int `json:"max_runs,omitempty"`
@@ -234,15 +234,4 @@ func (st Settings) Daily() int {
 		return 9
 	}
 	return st.DailyHour
-}
-
-// ApprovalWaits are the waits the console offers, in minutes.
-var ApprovalWaits = []int{10, 30, 60, 120}
-
-// Wait is the approval wait in minutes.
-func (st Settings) Wait() int {
-	if st.ApprovalWait <= 0 {
-		return 30
-	}
-	return st.ApprovalWait
 }

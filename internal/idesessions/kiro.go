@@ -209,6 +209,9 @@ type Turn struct {
 type entry struct {
 	role string // "user" or "assistant"; "" for anything else
 	text string
+	// ctx is a session_metadata contextUsage line's usagePercentage (the
+	// IDE's Context Usage), with role "".
+	ctx *float64
 }
 
 // parseEntry reads a line of messages.jsonl. The old bridge reads the
@@ -231,8 +234,18 @@ func parseEntry(line []byte) entry {
 		Type          string          `json:"type"`
 		OperationType *string         `json:"operationType"`
 		Content       json.RawMessage `json:"content"`
+		Key           string          `json:"key"`
+		Value         struct {
+			UsagePercentage *float64 `json:"usagePercentage"`
+		} `json:"value"`
 	}
 	if json.Unmarshal(body, &p) != nil {
+		return entry{}
+	}
+	if p.Type == "session_metadata" && p.Key == "contextUsage" && p.Value.UsagePercentage != nil {
+		if v := *p.Value.UsagePercentage; v >= 0 && v <= 100 {
+			return entry{ctx: &v}
+		}
 		return entry{}
 	}
 	op := ""
@@ -306,7 +319,7 @@ func (s KiroSession) tail() ([]entry, error) {
 	for {
 		line, err := readLine(r)
 		if len(line) > 0 && !first {
-			if e := parseEntry(line); e.role != "" {
+			if e := parseEntry(line); e.role != "" || e.ctx != nil {
 				out = append(out, e)
 			}
 		}
@@ -357,6 +370,22 @@ func (s KiroSession) LastReply() (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// ContextPct is the session's latest context usage in percent (Kiro
+// IDE's Context Usage, session_metadata contextUsage); ok is false when
+// the end of messages.jsonl has none.
+func (s KiroSession) ContextPct() (pct float64, ok bool) {
+	entries, err := s.tail()
+	if err != nil {
+		return 0, false
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].ctx != nil {
+			return *entries[i].ctx, true
+		}
+	}
+	return 0, false
 }
 
 // LastTurns returns the last n exchanges, oldest first. An exchange starts

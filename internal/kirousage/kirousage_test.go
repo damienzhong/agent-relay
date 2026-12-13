@@ -88,3 +88,19 @@ func TestFetchRefused(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestUsageText(t *testing.T) {
+	for _, c := range []struct {
+		u    *Usage
+		want string
+	}{
+		{&Usage{Used: 842.13, Limit: 10000}, "已用 842.1 / 10000（8%）"},
+		{&Usage{Used: 9634.5, Limit: 10000}, "已用 9634.5 / 10000（96%）"},
+		{&Usage{Used: 12.04}, "已用 12.0"},
+		{nil, ""},
+	} {
+		if got := c.u.Text(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.u, got, c.want)
+		}
+	}
+}

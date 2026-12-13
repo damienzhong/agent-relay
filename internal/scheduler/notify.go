@@ -137,6 +137,17 @@ type TaskCard struct {
 	Model     string        // the run's model and effort; empty for the defaults
 	Effort    string
 	Route     string // why that model (自动选的原因, 你指定的); "" without a choice
+	// FullAccess: the round ran with the owner's 完全权限 (no sandbox,
+	// nothing asked); the card says so.
+	FullAccess bool
+	// The end's small print (kiro-bridge's result footer): the session's
+	// context usage at the round's end (ContextKnown false: not reported),
+	// the Kiro account's credits (「已用 842.1 / 10000（8%）」, "" unknown)
+	// and when the round ended.
+	ContextPct   float64
+	ContextKnown bool
+	Quota        string
+	EndedAt      time.Time
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:
@@ -163,13 +174,10 @@ type ApprovalCard struct {
 	Summary    string // the action, redacted: rule title and target
 	RuleID     string
 	Push       *PushPlan // set for a push or PR AgentRelay performs
-	ExpiresAt  time.Time
-	ReplyTo    string // the owner's message that started the round; the card answers it (R1.1)
-	RoundID    int64  // the round the action belongs to
-	Via        string // task.ViaConsole when decided in the console
-	// Wait is how long the approval waits before it counts as declined
-	// (控制台「确认卡片多久没回」); 0 is task.ApprovalTTL.
-	Wait time.Duration
+	ExpiresAt  time.Time // approvals from before they stopped expiring; zero now
+	ReplyTo    string    // the owner's message that started the round; the card answers it (R1.1)
+	RoundID    int64     // the round the action belongs to
+	Via        string    // task.ViaConsole when decided in the console
 	// NoRoundGrant: the owner turned the round grant off, approving lets
 	// only this action through.
 	NoRoundGrant bool
@@ -207,6 +215,9 @@ const (
 	ReplyFilesNotSent      ReplyKind = "files_not_sent"     // Files: the round's files not sent and why (attachments.ReasonText), a red card under the result
 	ReplyWorkspaceMoved    ReplyKind = "workspace_moved"    // Workspace: 原来的工作区已移除，当前工作区改为 <名字> (nil when none is left)
 	ReplyContinue          ReplyKind = "continue"           // Number: 接着这件事 made #n the current task
+	// ReplyApprovalReminder: Number's approval has waited an hour (Text:
+	// what the AI wants to do); ReplyTo is the approval card.
+	ReplyApprovalReminder ReplyKind = "approval_reminder"
 	// ReplyNotice is a message of internal/ops in the notification chat
 	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
@@ -292,6 +303,14 @@ type IDENotice struct {
 	Title      string
 	Conclusion string // the session's last assistant reply
 	Model      string // the session's model; "" when unknown
+	// The footer's facts (kiro-bridge's IDE push): this Mac's name, the
+	// session's context usage (ContextKnown false: unknown), the Kiro
+	// account's credits text and when the turn ended.
+	Host         string
+	ContextPct   float64
+	ContextKnown bool
+	Quota        string
+	At           time.Time
 }
 
 func (TaskCard) intent()     {}

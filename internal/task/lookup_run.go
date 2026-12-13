@@ -168,6 +168,11 @@ type RoundSummary struct {
 	EndedAt   time.Time // zero while active
 	Active    time.Duration
 	Credits   float64
+	// ContextPct is the session's context usage (0–100) the round's latest
+	// run reported at its end (run.context_pct); ContextKnown is false when
+	// none did.
+	ContextPct   float64
+	ContextKnown bool
 	// Declined are the summaries of the round's approvals the owner
 	// declined or let expire: the steps that were not done.
 	Declined []string
@@ -196,6 +201,12 @@ func (s *Store) Round(ctx context.Context, id int64) (RoundSummary, error) {
 	if started.Valid {
 		r.StartedAt = time.UnixMilli(started.Int64)
 	}
+	var pct sql.NullFloat64
+	if err := s.db.QueryRowContext(ctx, `SELECT context_pct FROM run WHERE round_id=? AND context_pct IS NOT NULL ORDER BY id DESC LIMIT 1`, id).
+		Scan(&pct); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return RoundSummary{}, err
+	}
+	r.ContextPct, r.ContextKnown = pct.Float64, pct.Valid
 	if ended.Valid {
 		r.EndedAt = time.UnixMilli(ended.Int64)
 	}

@@ -48,6 +48,9 @@ type Config struct {
 	Notifier scheduler.Notifier
 	// Settings returns the current setup settings; nil means no push.
 	Settings func() Settings
+	// Quota is the Kiro account's credits for the push's footer
+	// (kirousage.Usage.Text); nil leaves it out.
+	Quota func() string
 	// AppData is the application data directory, its real path.
 	AppData string
 	// KiroHome is AgentRelay's own KIRO_HOME; empty is <AppData>/kiro-home.

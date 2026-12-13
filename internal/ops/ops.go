@@ -68,6 +68,10 @@ type Config struct {
 	// Usage is the Kiro account's credits for the daily status
 	// (kirousage.Cache.Get); nil leaves the line out.
 	Usage func() (*kirousage.Usage, error)
+	// Facts are the status lines beyond the database (kiro-bridge's
+	// status card): the proxy, the model, Kiro IDE, the power. Nil leaves
+	// them out.
+	Facts func(ctx context.Context) Facts
 	// Requeued is scheduler.Recovery.Requeued of this start: the rounds
 	// the restart put back in the queue, for the first 恢复在线.
 	Requeued int
@@ -80,6 +84,21 @@ type Config struct {
 	HeartbeatEvery, CheckEvery time.Duration
 	// Logf gets diagnostics.
 	Logf func(format string, args ...any)
+}
+
+// Facts are what the status lines say about this Mac.
+type Facts struct {
+	// Proxy is the system proxy (host:port) the AI assistants use, ""
+	// when none is set.
+	Proxy string
+	// Model is what Kiro runs on: a model ID, "" for kiro-cli's default;
+	// AutoModel when 自动选模型 is on.
+	Model     string
+	AutoModel bool
+	// IDE says whether Kiro IDE runs; nil when unknown.
+	IDE *bool
+	// Power is the power source in words (doctor), "" when unknown.
+	Power string
 }
 
 // Ops is safe for concurrent use; Run drives it.
@@ -174,7 +193,7 @@ func (o *Ops) Beat(ctx context.Context) error {
 		return err
 	}
 	if first { // every start says so (kiro-bridge 已上线)
-		o.send(ctx, scheduler.NoticeStarted, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。")
+		o.send(ctx, scheduler.NoticeStarted, o.withStatus(ctx, now, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。"))
 	}
 	if !last.Valid {
 		return nil // the first start ever
@@ -189,8 +208,8 @@ func (o *Ops) Beat(ctx context.Context) error {
 	}
 	from := time.UnixMilli(last.Int64).In(o.loc).Format("01-02 15:04")
 	to := now.In(o.loc).Format("01-02 15:04")
-	o.send(ctx, scheduler.NoticeOnline, fmt.Sprintf("离线了约 **%s**（%s → %s）。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 %d 个轮次。",
-		Duration(gap), from, to, requeued))
+	o.send(ctx, scheduler.NoticeOnline, o.withStatus(ctx, now, fmt.Sprintf("离线了约 **%s**（%s → %s），可能是 Mac 睡眠或断网。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 %d 个轮次。",
+		Duration(gap), from, to, requeued)))
 	return nil
 }
 
@@ -459,25 +478,16 @@ func (o *Ops) daily(ctx context.Context, lines []line, problems map[string]strin
 }
 
 func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, problems map[string]string) (string, error) {
-	since := now.Add(-24 * time.Hour).UnixMilli()
-	var tasks int
-	var credits float64
+	status, err := o.status(ctx, now, lines)
+	if err != nil {
+		return "", err
+	}
 	var intake string
-	if err := o.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task WHERE created_at >= ?`, since).Scan(&tasks); err != nil {
-		return "", err
-	}
-	if err := o.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(x.credits), 0) FROM run x JOIN task t ON t.id = x.task_id
-		WHERE t.executor='kiro' AND x.ended_at >= ?`, since).Scan(&credits); err != nil {
-		return "", err
-	}
 	if err := o.db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&intake); err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "**任务**：%d 个（过去 24 小时）\n**Kiro credits**：%s\n", tasks, credit(credits))
-	if q := o.quotaLine(lines); q != "" {
-		b.WriteString("**Kiro 额度**：" + q + "\n")
-	}
+	b.WriteString(status)
 	if intake == "paused" {
 		b.WriteString("**接单**：已暂停（发 /resume 恢复）\n")
 	} else {
@@ -510,8 +520,88 @@ func (o *Ops) dailyText(ctx context.Context, now time.Time, lines []line, proble
 	return b.String(), nil
 }
 
-// quotaLine is the month's Kiro credits for the daily status (the same
-// figure as the console's), "" without a Kiro line or a Usage.
+// status is the status lines of kiro-bridge's status card, each ending in
+// a newline: the proxy, the model, Kiro IDE and the power (Config.Facts),
+// the Kiro account's credits, and the past 24 hours: rounds, rounds done,
+// Kiro credits.
+func (o *Ops) status(ctx context.Context, now time.Time, lines []line) (string, error) {
+	since := now.Add(-24 * time.Hour).UnixMilli()
+	var rounds, done int
+	var credits float64
+	if err := o.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(state='done'), 0) FROM round WHERE created_at >= ?`, since).
+		Scan(&rounds, &done); err != nil {
+		return "", err
+	}
+	if err := o.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(x.credits), 0) FROM run x JOIN task t ON t.id = x.task_id
+		WHERE t.executor='kiro' AND x.ended_at >= ?`, since).Scan(&credits); err != nil {
+		return "", err
+	}
+	kiro := false
+	for _, l := range lines {
+		kiro = kiro || l.executor == task.Kiro
+	}
+	var b strings.Builder
+	if o.cfg.Facts != nil {
+		f := o.cfg.Facts(ctx)
+		switch {
+		case f.Proxy != "":
+			b.WriteString("**代理**：开着（" + f.Proxy + "）\n")
+		case kiro:
+			b.WriteString("**代理**：没开（不走代理时，Kiro 可能用不了 Claude 模型）\n")
+		default:
+			b.WriteString("**代理**：没开\n")
+		}
+		if kiro {
+			switch {
+			case f.AutoModel:
+				b.WriteString("**模型**：自动选（Haiku / Sonnet / Opus）\n")
+			case f.Model != "":
+				b.WriteString("**模型**：" + f.Model + "\n")
+			default:
+				b.WriteString("**模型**：kiro-cli 的默认模型\n")
+			}
+			if f.IDE != nil {
+				if *f.IDE {
+					b.WriteString("**Kiro IDE**：开着\n")
+				} else {
+					b.WriteString("**Kiro IDE**：没开\n")
+				}
+			}
+		}
+		if f.Power != "" {
+			b.WriteString("**电源**：" + f.Power + "\n")
+		}
+	}
+	if q := o.quotaLine(lines); q != "" {
+		b.WriteString("**Kiro 额度**：" + q + "\n")
+	}
+	fmt.Fprintf(&b, "**过去 24 小时**：派活 %d 次，做完 %d 次", rounds, done)
+	if credits > 0 {
+		b.WriteString("，花费 " + credit(credits) + " credits")
+	}
+	b.WriteString("\n")
+	return b.String(), nil
+}
+
+// withStatus is text, a blank line and the status lines (恢复在线 and 已上
+// 线, as kiro-bridge's); text alone when they cannot be read.
+func (o *Ops) withStatus(ctx context.Context, now time.Time, text string) string {
+	lines, err := o.lines(ctx)
+	if err != nil {
+		o.logf("ops: lines: %v", err)
+		return text
+	}
+	st, err := o.status(ctx, now, lines)
+	if err != nil {
+		o.logf("ops: status: %v", err)
+		return text
+	}
+	return text + "\n\n" + strings.TrimSuffix(st, "\n")
+}
+
+// quotaLine is the month's Kiro credits for the status lines (the same
+// figure as the console's, written as kiro-bridge did: 已用 842.1 / 10000
+// （8%）), "" without a Kiro line or a Usage.
 func (o *Ops) quotaLine(lines []line) string {
 	kiro := false
 	for _, l := range lines {
@@ -520,16 +610,14 @@ func (o *Ops) quotaLine(lines []line) string {
 	if o.cfg.Usage == nil || !kiro {
 		return ""
 	}
-	u, _ := o.cfg.Usage()
+	u, err := o.cfg.Usage()
 	switch {
-	case u == nil:
+	case u != nil:
+		return u.Text()
+	case err != nil:
 		return "查不到"
-	case u.Limit <= 0:
-		return "本月用了 " + credit(u.Used)
-	case u.Used > u.Limit:
-		return "超出 " + credit(u.Used-u.Limit) + "（本月用了 " + credit(u.Used) + " / " + credit(u.Limit) + "）"
 	}
-	return "本月还剩 " + credit(u.Limit-u.Used) + " / " + credit(u.Limit)
+	return "" // the first read has not ended yet (right after a start)
 }
 
 func credit(c float64) string {

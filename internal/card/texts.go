@@ -294,6 +294,12 @@ func replyText(r scheduler.Reply) string {
 			s += "还在做：" + numbers(r.Running) + "。"
 		}
 		return s
+	case scheduler.ReplyApprovalReminder:
+		what := ""
+		if t := oneLine(r.Text, 120); t != "" { // the approval summary, already redacted
+			what = "：" + t
+		}
+		return fmt.Sprintf("#%d 还在等你确认%s。回上面那张确认卡片「同意」或「不同意」就行，也可以在电脑上的控制台里处理。不着急，不回不会当成不同意。", n, what)
 	case scheduler.ReplyNoApproval:
 		return fmt.Sprintf("#%d 现在没有等你确认的事。", n)
 	case scheduler.ReplyAlreadyDecided:

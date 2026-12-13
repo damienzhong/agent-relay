@@ -10,8 +10,9 @@ import (
 )
 
 // approval draws an approval card (R5.5): what the AI wants to do, its
-// impact and the rule, the 30-minute limit and that agreeing lets the
-// round's other ask-first actions run; later who decided when.
+// impact and the rule, that it waits for the owner (one reminder after an
+// hour, no expiry) and that agreeing lets the round's other ask-first
+// actions run; later who decided when.
 func (p pen) approval(v *approvalView) im.Card {
 	d := p.d
 	what := []string{d.bold(fmt.Sprintf("#%d 想做：", v.Number)) + d.esc(v.Summary)}
@@ -28,19 +29,14 @@ func (p pen) approval(v *approvalView) im.Card {
 	if v.Title != "" {
 		title += "｜" + v.Title
 	}
-	wait := "30 分钟"
-	if v.WaitMin > 0 {
-		wait = waitText(v.WaitMin)
-	}
 	if v.State == "pending" || v.State == "" {
 		grant := "同意后，这一轮里其他需要确认的动作也会直接做。"
 		if v.NoRoundGrant {
 			grant = "同意只放行这一步，之后需要确认的动作还会再问你。"
 		}
 		c := im.Card{Title: title, Status: "ask",
-			Body: blocks(d.lines(what...), grant),
-			Footer: joinDot(
-				fmt.Sprintf("%s内没回就当不同意（%s 前）", wait, clockOf(v.ExpiresAtMs, p.loc)))}
+			Body:   blocks(d.lines(what...), grant),
+			Footer: "不着急，等你回复；1 小时后还没回，会再提醒你一次"}
 		id := itoa(v.ApprovalID)
 		if d.buttons {
 			c.Buttons = []im.Button{
@@ -66,7 +62,7 @@ func (p pen) approval(v *approvalView) im.Card {
 	case v.State == string(task.Declined):
 		state, result = "已不同意", "你在 "+at+" 不同意，这一步不做。"
 	case v.Source == string(task.SourceTimeout):
-		state, result = "已不同意", wait+"内没回，按不同意处理，这一步不做。"
+		state, result = "已不同意", "当时没回，按不同意处理，这一步没做。"
 	case v.Source == string(task.SourceStop):
 		state, result = "已失效", "任务停下了，这个确认已失效。"
 	case v.Source == string(task.SourceRestart):
@@ -174,7 +170,7 @@ func (p pen) notice(v *noticeView) im.Card {
 	if model == "" {
 		model = "-"
 	}
-	c := im.Card{Title: title, Status: status, Body: body, Footer: joinDot("IDE", p.d.esc(v.Workspace), p.d.esc(v.Title), p.d.esc(model))}
+	c := im.Card{Title: title, Status: status, Body: body, Footer: p.noticeFooter(v, model)}
 	if p.d.ch == Lark && v.Page == 1 && v.CardID != 0 {
 		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackNotice, ID: itoa(v.CardID)}}}
@@ -198,9 +194,27 @@ func asksBack(s string) bool {
 }
 
 // waitText says an approval wait in minutes or hours: 「10 分钟」「1 小时」.
-func waitText(min int) string {
-	if min >= 60 && min%60 == 0 {
-		return fmt.Sprintf("%d 小时", min/60)
+
+// noticeFooter is an IDE push's small print, as kiro-bridge's: IDE, this
+// Mac, the workspace, the model, the session's context usage, the account's
+// credits and when the turn ended. The session title is the card's title.
+func (p pen) noticeFooter(v *noticeView, model string) string {
+	parts := []string{"IDE"}
+	if v.Host != "" {
+		parts = append(parts, "电脑："+p.d.esc(v.Host))
 	}
-	return fmt.Sprintf("%d 分钟", min)
+	if v.Workspace != "" {
+		parts = append(parts, "工作区："+p.d.esc(v.Workspace))
+	}
+	parts = append(parts, p.d.esc(model))
+	if v.CtxPct != nil {
+		parts = append(parts, contextText(*v.CtxPct))
+	}
+	if v.Quota != "" {
+		parts = append(parts, "账号"+p.d.esc(v.Quota))
+	}
+	if v.AtMs != 0 {
+		parts = append(parts, time.UnixMilli(v.AtMs).In(p.loc).Format("01-02 15:04"))
+	}
+	return joinDot(parts...)
 }

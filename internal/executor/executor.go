@@ -78,6 +78,11 @@ type Request struct {
 	// such file in Workspace is in it with its current content
 	// (internal/kiroconfig). Codex ignores it.
 	TrustedConfig map[string]string
+	// FullAccess is the owner's 「完全权限」 (Kiro only): kiro-cli runs
+	// without its sandbox and without AgentRelay's path rules, like on the
+	// owner's own terminal. The guard hook stays: every action is still
+	// reported and audited, and the scheduler accepts it.
+	FullAccess bool
 }
 
 // Step is a redacted progress step, for example "在跑 go test".

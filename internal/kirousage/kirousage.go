@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -218,4 +220,17 @@ func (c *Cache) refresh() {
 	} else if c.Logf != nil {
 		c.Logf("kiro usage: %v", err)
 	}
+}
+
+// Text is the credits as the old bridge's footer said them: 「已用 842.1 /
+// 10000（8%）」, without a limit 「已用 842.1」. "" for nil.
+func (u *Usage) Text() string {
+	if u == nil {
+		return ""
+	}
+	s := "已用 " + strconv.FormatFloat(u.Used, 'f', 1, 64)
+	if u.Limit > 0 {
+		s += " / " + strconv.FormatFloat(u.Limit, 'f', -1, 64) + "（" + strconv.Itoa(int(math.Round(u.Used*100/u.Limit))) + "%）"
+	}
+	return s
 }

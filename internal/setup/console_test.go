@@ -72,7 +72,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil {
 		t.Fatalf("console: %d %s", resp.StatusCode, b)
 	}
-	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant || v.Global.Wait != 30 {
+	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant {
 		t.Fatalf("console view %+v", v)
 	}
 	var git, plain FolderPerms
@@ -101,18 +101,24 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "round_grant", "value": "0"}}); e != "" {
 		t.Fatal(e)
 	}
-	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "10"}}); e != "" {
-		t.Fatal(e)
-	}
-	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "7"}}); e == "" {
-		t.Fatal("an unoffered wait was accepted")
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "approval_wait", "value": "10"}}); e == "" {
+		t.Fatal("the removed approval wait setting was accepted")
 	}
 	if fc.grant[len(fc.grant)-1] {
 		t.Fatal("round grant not turned off")
 	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "full_access", "value": "1"}}); e != "" {
+		t.Fatal(e)
+	}
+	if !f.svc.Settings().FullAccess || !strings.Contains(fc.notices[len(fc.notices)-1], "「完全权限（Kiro）」改成了：开") {
+		t.Fatalf("full access %v, notices %v", f.svc.Settings().FullAccess, fc.notices)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "full_access", "value": "0"}}); e != "" || f.svc.Settings().FullAccess {
+		t.Fatalf("full access off: %q", e)
+	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
-	if v.Global.RoundGrant || v.Global.Wait != 10 {
+	if v.Global.RoundGrant {
 		t.Fatalf("global after %+v", v.Global)
 	}
 	for _, fp := range v.Folders {
@@ -131,7 +137,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 4 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 5 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)

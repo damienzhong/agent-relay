@@ -137,14 +137,14 @@ type ConsolePending struct {
 	Summary    string // redacted: rule title and target
 	RuleID     string
 	Proxied    bool
-	ExpiresAt  time.Time
+	Since      time.Time // when the approval was sent
 }
 
 // PendingApprovals returns the approvals waiting for the owner whose card
 // is registered (announced), oldest first.
 func (s *Store) PendingApprovals(ctx context.Context) ([]ConsolePending, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.task_id, t.number, a.round_id, `+roundTitle+`,
-		w.name, a.summary, a.rule_id, a.proxied, a.expires_at
+		w.name, a.summary, a.rule_id, a.proxied, a.created_at
 		FROM approval a JOIN round r ON r.id = a.round_id JOIN task t ON t.id = a.task_id JOIN workspace w ON w.id = t.workspace_id
 		WHERE a.state = 'pending' AND a.card_id IS NOT NULL ORDER BY a.id`)
 	if err != nil {
@@ -154,12 +154,12 @@ func (s *Store) PendingApprovals(ctx context.Context) ([]ConsolePending, error) 
 	var out []ConsolePending
 	for rows.Next() {
 		var p ConsolePending
-		var expires int64
+		var since int64
 		if err := rows.Scan(&p.ApprovalID, &p.TaskID, &p.Number, &p.RoundID, &p.Title, &p.Workspace, &p.Summary,
-			&p.RuleID, &p.Proxied, &expires); err != nil {
+			&p.RuleID, &p.Proxied, &since); err != nil {
 			return nil, err
 		}
-		p.ExpiresAt = time.UnixMilli(expires)
+		p.Since = time.UnixMilli(since)
 		out = append(out, p)
 	}
 	return out, rows.Err()

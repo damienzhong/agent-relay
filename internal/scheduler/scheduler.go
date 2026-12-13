@@ -114,6 +114,9 @@ type Config struct {
 	TmpDir    string // the real path of the owner's $TMPDIR
 	Lang      string
 	Git       string // git for AgentRelay's own calls; empty is "git"
+	// Quota is the Kiro account's credits for a Kiro round's result card
+	// (kirousage.Usage.Text of the cached read); nil or "" leaves it out.
+	Quota func() string
 	// Proxy is the system proxy, read when a run starts (netproxy.System)
 	// and given to its executor process, the automatic model choice and
 	// the handoff. Nil is no proxy.
@@ -247,20 +250,12 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 }
 
-// Tick is one timer pass: approvals whose 30 minutes are up expire as
-// declined (R5.5), rounds over 30 minutes without output or 6 hours in
-// total end as timed_out (R5.3), and any pending run nobody started is
-// started.
+// Tick is one timer pass: approvals waiting an hour get their one
+// reminder (approvals never expire), rounds over 30 minutes without
+// output or 6 hours in total end as timed_out (R5.3), and any pending run
+// nobody started is started.
 func (s *Scheduler) Tick(ctx context.Context) {
-	due, err := s.store.DueApprovals(ctx)
-	if err != nil {
-		s.logf("scheduler: due approvals: %v", err)
-	}
-	for _, id := range due {
-		if _, err := s.decide(ctx, task.DecideInput{ApprovalID: id, Decision: task.Expired, Source: task.SourceTimeout}); err != nil {
-			s.logf("scheduler: expire approval %d: %v", id, err)
-		}
-	}
+	s.remind(ctx)
 	over, err := s.store.TimedOutRounds(ctx)
 	if err != nil {
 		s.logf("scheduler: timed out rounds: %v", err)
@@ -386,6 +381,7 @@ type roundMem struct {
 	model   string
 	effort  string
 	route   string // why that model (自动选的原因, 你指定的)
+	full    bool   // the latest run had the owner's 完全权限
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push
@@ -436,4 +432,22 @@ func (s *Scheduler) netProxy(ctx context.Context) netproxy.Settings {
 		return netproxy.Settings{}
 	}
 	return s.cfg.Proxy(ctx)
+}
+
+// remind sends 「#n 还在等你确认」 once for each approval waiting
+// task.ReminderAfter, as a reply to its approval card.
+func (s *Scheduler) remind(ctx context.Context) {
+	due, err := s.store.DueReminders(ctx)
+	if err != nil {
+		s.logf("scheduler: due reminders: %v", err)
+		return
+	}
+	for _, r := range due {
+		chat, err := s.chat(ctx, r.BindingID)
+		if err != nil {
+			s.logf("scheduler: reminder of approval %d: %v", r.ApprovalID, err)
+			continue
+		}
+		s.notify(ctx, Reply{Chat: chat, ReplyTo: r.CardPlatformID, Kind: ReplyApprovalReminder, Number: r.Number, Text: r.Summary})
+	}
 }

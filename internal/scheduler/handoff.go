@@ -25,6 +25,9 @@ type Options struct {
 	// MaxRuns is how many runs may execute at once, over all tasks; 0 is
 	// no limit.
 	MaxRuns int
+	// FullAccess is the owner's 「完全权限」 (Kiro): new runs get no
+	// sandbox and every action is accepted (still audited).
+	FullAccess bool
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):

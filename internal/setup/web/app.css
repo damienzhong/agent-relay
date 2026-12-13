@@ -214,3 +214,4 @@ a{color:var(--ac)}
 .k-modal h4{margin:0 0 8px;font-size:17px}.k-modal p{color:var(--mu);margin:0 0 10px;font-size:14px}.k-modal ul{margin:0 0 12px;padding-left:20px;color:var(--mu);font-size:14px}
 .pill.wa{background:var(--wal);color:#9A5B00}.pill.blue{background:var(--acl);color:var(--ac)}.pill.bad{background:var(--badl);color:#991B1B}
 @media (max-width:900px){.k-body{grid-template-columns:1fr}.k-nav{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--ln)}.k-nav button{width:auto}.k-sep{display:none}.k-stats{grid-template-columns:1fr}}
+.k-full.on{border-color:#F5B95B;background:var(--wal)}.k-full.on b{color:#9A5B00}

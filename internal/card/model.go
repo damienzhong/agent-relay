@@ -111,7 +111,13 @@ type taskView struct {
 	Model     string      `json:"model,omitempty"`
 	Effort    string      `json:"effort,omitempty"`
 	Route     string      `json:"route,omitempty"` // why that model
-	Total     int         `json:"total,omitempty"`
+	Full      bool        `json:"full,omitempty"`  // the round ran with the owner's 完全权限
+	// The end's small print: context usage (nil: not reported), the
+	// account's credits text and the end time.
+	CtxPct  *float64 `json:"ctx,omitempty"`
+	Quota   string   `json:"quota,omitempty"`
+	EndedMs int64    `json:"ended,omitempty"`
+	Total   int      `json:"total,omitempty"`
 }
 
 type gitView struct {
@@ -162,11 +168,9 @@ type approvalView struct {
 	Push        *pushView `json:"push,omitempty"`
 	ExpiresAtMs int64     `json:"expires_at,omitempty"`
 	// Title is the round's task title: the first 24 characters of its message.
-	Title string `json:"title,omitempty"`
-	Via   string `json:"via,omitempty"` // console: decided on the Mac
-	// WaitMin is how many minutes the approval waits; 0 is 30.
-	WaitMin      int  `json:"wait_min,omitempty"`
-	NoRoundGrant bool `json:"no_round_grant,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Via          string `json:"via,omitempty"` // console: decided on the Mac
+	NoRoundGrant bool   `json:"no_round_grant,omitempty"`
 }
 
 type verifyView struct {
@@ -191,6 +195,13 @@ type noticeView struct {
 	Ask bool `json:"ask,omitempty"`
 	// Model is the session's model for the footer; "" shows a dash.
 	Model string `json:"model,omitempty"`
+	// Host, CtxPct, Quota and AtMs are the footer's facts (kiro-bridge):
+	// this Mac, the session's context usage, the account's credits and
+	// when the turn ended.
+	Host   string   `json:"host,omitempty"`
+	CtxPct *float64 `json:"ctx,omitempty"`
+	Quota  string   `json:"quota,omitempty"`
+	AtMs   int64    `json:"at,omitempty"`
 }
 
 // lineView is a one-line text message (a completion reminder).
@@ -286,6 +297,13 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.Notes = append([]string(nil), in.Notes...)
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
 	v.Model, v.Effort, v.Route = in.Model, in.Effort, oneLine(screen(in.Route), 16)
+	v.Full = in.FullAccess
+	v.CtxPct = nil
+	if in.ContextKnown {
+		pct := in.ContextPct
+		v.CtxPct = &pct
+	}
+	v.Quota, v.EndedMs = oneLine(screen(in.Quota), 40), ms(in.EndedAt)
 }
 
 func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) string) {
@@ -309,9 +327,6 @@ func (v *approvalView) merge(in scheduler.ApprovalCard, screen func(string) stri
 	}
 	if in.Via != "" {
 		v.Via = in.Via
-	}
-	if m := int(in.Wait / time.Minute); m > 0 && m != 30 {
-		v.WaitMin = m
 	}
 	if in.NoRoundGrant {
 		v.NoRoundGrant = true

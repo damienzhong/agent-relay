@@ -48,6 +48,8 @@ type runState struct {
 	routeTier    string
 	routeCredits float64
 	handedOff    bool
+	// full: the run has the owner's 完全权限 (executor.Request.FullAccess).
+	full bool
 }
 
 func (r *runState) isClaimed() bool {
@@ -210,6 +212,9 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		}
 		return
 	}
+	req.FullAccess = info.Task.Executor == task.Kiro && s.options().FullAccess
+	rs.full = req.FullAccess
+	s.editRound(info.RoundID, func(m *roundMem) { m.full = req.FullAccess })
 	rs.model, rs.effort = req.Model, req.Effort
 	s.route(ctx, rs, ex, &req)
 	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)

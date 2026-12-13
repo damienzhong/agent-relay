@@ -133,6 +133,8 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 
 执行器自己还会写它们的位置（`kiro-cli login` 的登录库、`~/.codex` 的会话和登录），这是官方 CLI 的行为。AI 在沙箱里只能写任务副本、git 提交需要的那部分 `.git`、临时目录和 `cache/`；读不到 `~/.ssh`、`~/.aws`、钥匙串、执行器的认证文件和 AgentRelay 自己的数据。
 
+**完全权限（默认关）。** 使用者可以在控制台「权限」里打开「完全权限（Kiro）」，打开前有弹窗说明。打开后 AgentRelay 给 Kiro 写的 `kiro-home/settings/sandbox.json` 是 `{"enabled": false}`，任务的 agent 配置不带路径规则：`kiro-cli` 和 AI 运行的命令不在沙箱里，能读写使用者能访问的所有位置（包括 `~/.ssh`、钥匙串），推送由 AI 自己用使用者的 git 凭据执行，不再经 AgentRelay 代为执行。钩子 `agentrelay guard` 照旧，每个动作仍写进审计记录（`decision` 为 `full_access`）。Codex 不受影响。
+
 ## 7. 本机引导服务
 
 - 监听 `127.0.0.1` 上系统分配的随机端口，只接受本机连接。
@@ -175,6 +177,7 @@ AgentRelay 不弹钥匙串授权框，也不需要「完全磁盘访问权限」
 - 后台是 Go 程序（不用 cgo），经 `dlopen` 调用系统的 Security.framework（钥匙串）和 libSystem 的 `proc_pidpath`、`sandbox_check`（核对 socket 对端），并读取其他进程的路径和启动时间。
 - `kiro-cli`、`codex` 下面会出现大量短命的子孙进程：AI 在沙箱里运行的项目命令。
 - 在沙箱外由 AgentRelay 运行 `git push` 和 `gh pr create`（只在使用者同意后，只推任务分支）。
+- 使用者打开「完全权限」后，`kiro-cli` 及其子进程不在沙箱里运行，会访问使用者目录下的任意位置，`git push` 由 AI 的进程直接执行。
 - 放回时由 AgentRelay 写使用者的文件夹。
 
 ## 11. 被隔离或拦截时

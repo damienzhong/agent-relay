@@ -107,7 +107,8 @@ var snapCases = []snapCase{
 		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 18, RoundID: roundID, Executor: task.Kiro,
 			Kind: task.KindGit, State: scheduler.CardNotDone, Reason: task.ReasonCancelled, Kept: true,
 			Git: &scheduler.GitStats{Branch: "contract-check"}, Files: []scheduler.FileChange{{Path: "合同.md", Change: "modified"}},
-			Elapsed: 30 * time.Second, Credits: 0.1})
+			Elapsed: 30 * time.Second, Credits: 0.1, Model: "claude-sonnet-5.5", Effort: "medium", Route: "小改动",
+			ContextPct: 71, ContextKnown: true, Quota: "已用 842.1 / 10000（8%）", EndedAt: time.Date(2026, 12, 12, 9, 4, 0, 0, time.UTC)})
 		return lastCard(f, b)
 	}},
 	{"task-needs-owner", func(f *fixture, b int64) im.Card {
@@ -150,7 +151,9 @@ var snapCases = []snapCase{
 	}},
 	{"ide-notice", func(f *fixture, b int64) im.Card {
 		if _, err := f.n.IDENotice(context.Background(), IDENotice{Chat: chatFor(b), Session: "s-1", Title: "重构支付回调",
-			Conclusion: "改完了：\n- 去掉了重复入账\n- 补了 3 个测试"}); err != nil {
+			Conclusion: "改完了：\n- 去掉了重复入账\n- 补了 3 个测试", Workspace: "shop", Model: "claude-opus-5.5",
+			Host: "示例的 MacBook Pro", ContextPct: 23.4, ContextKnown: true, Quota: "已用 842.1 / 10000（8%）",
+			At: time.Date(2026, 12, 12, 9, 4, 22, 0, time.UTC)}); err != nil {
 			f.t.Fatal(err)
 		}
 		f.settle()

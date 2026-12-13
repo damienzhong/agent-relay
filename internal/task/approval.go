@@ -8,25 +8,14 @@ import (
 	"time"
 )
 
-// ApprovalTTL is how long an approval waits before it expires as declined,
-// unless the owner set another time in the console (SetApprovalTTL).
-const ApprovalTTL = 30 * time.Minute
+// NoExpiry is approval.expires_at since approvals stopped expiring: an
+// approval waits until the owner answers, the task stops, or (Codex, a
+// running Kiro run) the background restarts.
+const NoExpiry int64 = 253402300799999 // 9999-12-31
 
-// SetApprovalTTL sets how long approvals created from now on wait; d <= 0
-// restores ApprovalTTL. Approvals already sent keep their expires_at.
-func (s *Store) SetApprovalTTL(d time.Duration) {
-	if d <= 0 {
-		d = 0
-	}
-	s.ttl.Store(int64(d))
-}
-
-func (s *Store) approvalTTL() time.Duration {
-	if d := time.Duration(s.ttl.Load()); d > 0 {
-		return d
-	}
-	return ApprovalTTL
-}
+// ReminderAfter is how long an approval waits before the one reminder
+// (「#n 还在等你确认」, DueReminders).
+const ReminderAfter = time.Hour
 
 // Via says how an approval was decided beyond its source (approval.via).
 const (
@@ -40,7 +29,7 @@ type Decision string
 const (
 	Approved Decision = "approved"
 	Declined Decision = "declined"
-	Expired  Decision = "expired" // source timeout counts as declined; stop and restart end the round
+	Expired  Decision = "expired" // stop and restart end the round; source timeout (approvals from before they stopped expiring) counted as declined
 )
 
 // Source says who decided an approval.
@@ -49,7 +38,7 @@ type Source string
 const (
 	SourceButton  Source = "button"
 	SourceReply   Source = "reply"
-	SourceTimeout Source = "timeout"
+	SourceTimeout Source = "timeout" // approvals from before they stopped expiring
 	SourceStop    Source = "stop"
 	SourceRestart Source = "restart"
 )
@@ -89,7 +78,6 @@ type Requested struct {
 	// Otherwise a new pending approval ApprovalID was created and the round
 	// is waiting_approval.
 	ApprovalID int64
-	ExpiresAt  time.Time
 	// OwnerRule: ApprovalID was recorded approved at once (ApprovalInput.OwnerRule).
 	OwnerRule bool
 }
@@ -133,11 +121,10 @@ func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (Requeste
 			out = Requested{Granted: true, ApprovalID: grant.Int64}
 			return nil
 		}
-		expires := now + s.approvalTTL().Milliseconds()
 		res, err := tx.ExecContext(ctx, `INSERT INTO approval (task_id, round_id, run_id, executor_request_id, executor_item_id,
 			proxied, rule_id, summary, state, expires_at, created_at)
 			VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, 'pending', ?, ?) ON CONFLICT DO NOTHING`,
-			taskID, roundID, in.RunID, in.ExecutorRequestID, in.ExecutorItemID, in.Proxied, in.RuleID, in.Summary, expires, now)
+			taskID, roundID, in.RunID, in.ExecutorRequestID, in.ExecutorItemID, in.Proxied, in.RuleID, in.Summary, NoExpiry, now)
 		if err != nil {
 			return err
 		}
@@ -149,7 +136,6 @@ func (s *Store) RequestApproval(ctx context.Context, in ApprovalInput) (Requeste
 			return tx.QueryRowContext(ctx, `SELECT id FROM approval WHERE round_id=? AND state='pending'`, roundID).Scan(&out.ApprovalID)
 		}
 		out.ApprovalID, _ = res.LastInsertId()
-		out.ExpiresAt = time.UnixMilli(expires)
 		res, err = tx.ExecContext(ctx, `UPDATE round SET state='waiting_approval' WHERE id=? AND state IN ('running', 'waiting_approval')`, roundID)
 		if err := affectedOne(res, err); err != nil {
 			return err
@@ -176,7 +162,7 @@ func (s *Store) RoundGrant(ctx context.Context, runID int64) (int64, error) {
 	return grant.Int64, notFound(err)
 }
 
-// DecideInput is a button, reply or timeout decision. DedupKey is the
+// DecideInput is a button or reply decision. DedupKey is the
 // platform callback or message id when there is one.
 type DecideInput struct {
 	ApprovalID int64
@@ -209,7 +195,6 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 	case in.Via != "":
 		return Decided{}, fmt.Errorf("task: invalid decision via %q", in.Via)
 	case (in.Source == SourceButton || in.Source == SourceReply) && (in.Decision == Approved || in.Decision == Declined):
-	case in.Source == SourceTimeout && in.Decision == Expired:
 	default:
 		return Decided{}, fmt.Errorf("task: invalid decision %q from %q", in.Decision, in.Source)
 	}
@@ -263,7 +248,7 @@ func loadDecision(ctx context.Context, tx *sql.Tx, approvalID int64, out *Decide
 }
 
 // decideTx is the single conditional update shared by buttons, replies,
-// timeouts, stop, round ends and restart. Stop and restart only expire the
+// stop, round ends and restart. Stop and restart only expire the
 // approval; their callers end the round.
 func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src Source, via string, now int64) (applied bool, continueRunID int64, err error) {
 	res, err := tx.ExecContext(ctx, `UPDATE approval SET state=?, decided_at=?, source=?, via=NULLIF(?, '') WHERE id=? AND state='pending'`,
@@ -336,4 +321,48 @@ func auditSource(src Source, via string) string {
 		return via
 	}
 	return string(src)
+}
+
+// Reminder is a pending approval due for its reminder (DueReminders).
+type Reminder struct {
+	ApprovalID int64
+	TaskID     int64
+	Number     int64
+	BindingID  int64
+	Summary    string
+	// CardPlatformID is the approval card's message (Lark message_id,
+	// DingTalk card id), "" when unknown; the reminder replies to it.
+	CardPlatformID string
+	Since          time.Time // when the approval was sent
+}
+
+// DueReminders claims the pending approvals sent ReminderAfter ago or
+// more that were not reminded yet: each is marked reminded in the same
+// statement, so it is returned once.
+func (s *Store) DueReminders(ctx context.Context) ([]Reminder, error) {
+	now := s.nowMs()
+	rows, err := s.db.QueryContext(ctx, `UPDATE approval SET reminded_at=? WHERE state='pending' AND reminded_at IS NULL AND created_at <= ?
+		RETURNING id`, now, now-ReminderAfter.Milliseconds())
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanInts(rows)
+	if err != nil {
+		return nil, err
+	}
+	var out []Reminder
+	for _, id := range ids {
+		var r Reminder
+		var platform sql.NullString
+		var created int64
+		err := s.db.QueryRowContext(ctx, `SELECT a.id, a.task_id, t.number, t.binding_id, a.summary, c.platform_id, a.created_at
+			FROM approval a JOIN task t ON t.id = a.task_id LEFT JOIN card c ON c.id = a.card_id WHERE a.id=?`, id).
+			Scan(&r.ApprovalID, &r.TaskID, &r.Number, &r.BindingID, &r.Summary, &platform, &created)
+		if err != nil {
+			return nil, err
+		}
+		r.CardPlatformID, r.Since = platform.String, time.UnixMilli(created)
+		out = append(out, r)
+	}
+	return out, nil
 }

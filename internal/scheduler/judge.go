@@ -25,7 +25,11 @@ const (
 	JudgedExecutorAuto  = "executor_auto"  // Codex ran it without an approval request (decision source)
 
 	sourcePolicy = "policy"
-	sourceGrant  = "round_grant"
+	// JudgedFullAccess and sourceFullAccess: accepted under the owner's
+	// 完全权限, whatever the rules say.
+	JudgedFullAccess = "full_access"
+	sourceFullAccess = "full_access"
+	sourceGrant      = "round_grant"
 )
 
 // proxyPlan is what an approved push or PR needs: the Policy decision and
@@ -78,6 +82,13 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 			s.logf("scheduler: push of #%d: %v", rs.info.Task.Number, err) // "" refuses it
 		}
 		d = rs.policy.OnBranch(d, branch)
+	}
+	if rs.full {
+		// 完全权限: the owner chose to run the AI like on their own
+		// terminal. Everything is accepted (pushes are the AI's own); the
+		// level the rules would have given is kept in the audit record.
+		s.auditJudged(db, rs, d, JudgedFullAccess, sourceFullAccess)
+		return executor.Judgement{Verdict: executor.Accept}
 	}
 	switch d.Level {
 	case policy.Allow:
@@ -255,9 +266,8 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 		push = &PushPlan{Remote: remote, Branch: branch, PR: d.ProxyKind == policy.ProxyPR, Base: f.DefaultBranch}
 	}
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
-		State: "pending", Summary: summary, RuleID: d.Rule, Push: push, ExpiresAt: r.ExpiresAt,
-		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID,
-		Wait: r.ExpiresAt.Sub(s.now()).Round(time.Minute), NoRoundGrant: s.noRoundGrant.Load()})
+		State: "pending", Summary: summary, RuleID: d.Rule, Push: push,
+		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID, NoRoundGrant: s.noRoundGrant.Load()})
 	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
 	s.runningCard(ctx, rs)
 }
@@ -386,12 +396,15 @@ func (s *Scheduler) continuePrompt(ctx context.Context, rs *runState) string {
 	if !a.Proxied {
 		return kiro.ApprovedPrompt(a.Summary)
 	}
-	result := "没有推送：AgentRelay 找不到这次推送的内容"
-	if ok {
-		msg, done := s.proxy(ctx, rs, a.ID, plan)
-		if result = msg; !done {
-			result = "没有推送：" + msg
-		}
+	if !ok {
+		// The plan lives in memory: after a restart it is gone (the
+		// approval kept waiting, task.Recover). The round is approved now,
+		// so the same push run again goes to PushProxy without asking.
+		return kiro.ApprovedPrompt(a.Summary) + "后台中途重启过，这一步还没有做：现在再执行一次同样的命令，AgentRelay 会直接代为执行，不会再问。"
+	}
+	result, done := s.proxy(ctx, rs, a.ID, plan)
+	if !done {
+		result = "没有推送：" + result
 	}
 	return kiro.ApprovedProxyPrompt(a.Summary, result)
 }

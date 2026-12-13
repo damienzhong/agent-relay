@@ -293,6 +293,13 @@ type IDENotice struct {
 	Title      string // the session's title
 	Conclusion string // the last assistant reply
 	Model      string // the session's model, for the footer; "" shows -
+	// Host, the context usage, the account's credits and the time, for
+	// the footer (scheduler.IDENotice).
+	Host         string
+	ContextPct   float64
+	ContextKnown bool
+	Quota        string
+	At           time.Time
 }
 
 // IDENotice sends 「IDE 做完了｜<标题>」 with the conclusion as cards, paged and
