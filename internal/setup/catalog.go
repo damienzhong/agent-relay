@@ -89,7 +89,7 @@ var builtin = map[string]Step{
 		Adv: "在应用数据目录的一个合成临时仓库里做一次真实运行，AI 直接在里面干活，和正式任务一样，用完删除（这台 Mac 没有可用的 git 时用普通的临时文件夹）。git 仓库和普通文件夹共用这一次验证。"},
 	stepTest: {ID: stepTest, Title: "试一下", Heading: "从手机发一条验证消息", Widget: "verify", Check: "我已发送，检查一下", Demo: "firstTask",
 		Why:  "这一步把整条线跑一遍：手机 → 这台 Mac → 手机。",
-		How:  []string{"打开手机上和 AgentRelay 的私聊", "把下面这句话原样发过去", "看手机：会收到一张卡片，很快变成「已验通」", "回到这里确认"},
+		How:  []string{"打开手机上和 AgentRelay 的私聊", "把下面这串码原样发过去（点「复制」，不要加别的字）", "看手机：会收到一张卡片，很快变成「已验通」", "回到这里确认"},
 		Wait: "等你从手机发消息…", OK: "整条线通了。",
 		Adv: "验通走正式的接收路径：去重、核对绑定的本人后回复一张验证卡片，再原地更新一次。Lark 的卡片还要点一次「收到了」，证明按钮回调可用。只连上、只发出卡片都不算完成。"},
 	stepDone: {ID: stepDone, Title: "完成", Heading: "全部设好了", Widget: "done", Demo: "daily",
