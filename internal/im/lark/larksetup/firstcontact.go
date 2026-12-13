@@ -3,6 +3,7 @@ package larksetup
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"time"
 	"unicode/utf8"
 
@@ -126,13 +127,35 @@ func (p *Provider) onFirst(ctx context.Context, in lark.Inbound) bool {
 	return false
 }
 
+// codeShape is the one-time code, 「4M8D-R2」: a message of this shape is a code
+// that went to the wrong place (expired), never somebody's first message.
+var codeShape = regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{2}$`)
+
+// setupMessage reports whether text is meant for a setup step and not a first
+// message: a code of that shape, or the token of a verification trial that is
+// running. A four-letter first message such as "test" is neither.
+func (p *Provider) setupMessage(text string) bool {
+	if code, ok := parseWord(text, codeWord); ok && codeShape.MatchString(code) {
+		return true
+	}
+	token, ok := parseWord(text, verifyWord)
+	if !ok {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, t := range p.trials {
+		if sameCode(t.token, token) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) firstMessage(ctx context.Context, in lark.Inbound) bool {
 	ev := in.Event
-	if _, code := parseWord(ev.Text, codeWord); code {
-		return false // the one-time code of 「重新配置应用」
-	}
-	if _, word := parseWord(ev.Text, verifyWord); word {
-		return false
+	if p.setupMessage(ev.Text) {
+		return false // a one-time code of 「重新配置应用」 or a live verification token
 	}
 	if in.FromBot || ev.SenderID == "" || ev.ChatType != im.ChatDirect || in.External || ev.Tenant == "" ||
 		ev.Tenant != in.AppTenant || ev.ChatID == "" || ev.AppID == "" {

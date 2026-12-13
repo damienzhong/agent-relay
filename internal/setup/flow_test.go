@@ -263,3 +263,26 @@ func (f *fixture) taskExecutor(id int64) string {
 func itoa(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
+
+// The model list is cached in memory only. After a restart the console's
+// 「模型」 box has to load it by itself; otherwise it offers nothing but
+// 「默认」 and the owner can pick nothing.
+func TestConfiguredViewLoadsModelsAfterRestart(t *testing.T) {
+	f := newFixture(t)
+	f.walkToWorkspace()
+	f.finishWizard()
+	f.do(ActionRequest{Action: "act", Step: stepDone, Value: "finish"})
+	f.settled()
+	f.svc.mu.Lock()
+	f.svc.models = map[string][]Model{} // what a restart does
+	f.svc.mu.Unlock()
+	v := f.view()
+	if v.Configured == nil || v.Configured.Kiro == nil || len(v.Configured.Kiro.Models) != 0 || !v.Busy {
+		t.Fatalf("while loading, the page should be busy with no models yet: busy=%v %+v", v.Busy, v.Configured)
+	}
+	v = f.settled()
+	ms := v.Configured.Kiro.Models
+	if len(ms) != 1 || ms[0].ID != "claude-haiku-5.5" {
+		t.Fatalf("models after loading: %+v", ms)
+	}
+}

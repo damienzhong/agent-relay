@@ -383,7 +383,7 @@
     }
     if (cv.mode !== "contact") {
       // DingTalk: the verification message.
-      h += H(`在${inChat(ch)}里发一句话试试`, t && (t.data || {}).ask_seen ? "手机上的卡片变成「已验通」了吗？" : "把这句话发给机器人，看手机上的卡片。");
+      h += H(`在${inChat(ch)}里发一串验通码`, t && (t.data || {}).ask_seen ? "手机上的卡片变成「已验通」了吗？" : "把下面这串码发给机器人，看手机上的卡片。");
       // The verification message waits for the AI helper's safety check
       // (「先在…试跑一次」); other blocks are said as they are.
       if (t && t.block) {

@@ -38,6 +38,16 @@ const (
 	guiAlive = MaxGUIWait + 10*time.Second
 	// relaunchGap spaces out attempts to start the GUI process.
 	relaunchGap = 10 * time.Second
+	// guiWatch is how often a request that nobody has taken is checked: when
+	// no GUI process is polling (it quit, was killed, or was replaced) one is
+	// started.
+	guiWatch = 2 * time.Second
+	// staleSettle is how long after a GUI process answered gui_stale the next
+	// one is started, so that the old one has quit (open -a would otherwise
+	// find it still running and not start a new process).
+	staleSettle = 2 * time.Second
+	// staleRetries is how often a request is asked again after gui_stale.
+	staleRetries = 2
 )
 
 // GUIQueue carries operations that need a GUI session from the background
@@ -56,6 +66,7 @@ type GUIQueue struct {
 	lastPoll   time.Time
 	lastLaunch time.Time
 	closed     bool
+	gap, watch time.Duration // relaunchGap and guiWatch; tests shorten them
 }
 
 type guiCall struct {
@@ -74,12 +85,15 @@ type guiOutcome struct {
 func NewGUIQueue(launch func() error) *GUIQueue {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	return &GUIQueue{launch: launch, prefix: hex.EncodeToString(b), calls: map[string]*guiCall{}, wake: make(chan struct{})}
+	return &GUIQueue{launch: launch, prefix: hex.EncodeToString(b), calls: map[string]*guiCall{}, wake: make(chan struct{}),
+		gap: relaunchGap, watch: guiWatch}
 }
 
 // Submit asks the GUI process to do kind with params (marshalled to JSON,
 // nil for none) and waits for the result. ctx bounds the wait, which
 // includes the user's time in a panel. A failed request returns *GUIError.
+// A GUI process that answers gui_stale is replaced and the request asked
+// again.
 func (q *GUIQueue) Submit(ctx context.Context, kind string, params any) (json.RawMessage, error) {
 	var p json.RawMessage
 	if params != nil {
@@ -89,6 +103,19 @@ func (q *GUIQueue) Submit(ctx context.Context, kind string, params any) (json.Ra
 		}
 		p = b
 	}
+	for try := 0; ; try++ {
+		raw, err := q.submitOnce(ctx, kind, p)
+		var ge *GUIError
+		if try < staleRetries && errors.As(err, &ge) && ge.Code == GUIStale {
+			q.mu.Lock()
+			q.lastLaunch = time.Now().Add(staleSettle - q.gap) // due in staleSettle
+			q.mu.Unlock()
+			continue
+		}
+		return raw, err
+	}
+}
+func (q *GUIQueue) submitOnce(ctx context.Context, kind string, p json.RawMessage) (json.RawMessage, error) {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
@@ -100,25 +127,57 @@ func (q *GUIQueue) Submit(ctx context.Context, kind string, params any) (json.Ra
 	q.calls[c.req.ID] = c
 	q.signal()
 	now := time.Now()
-	launch := q.launch != nil && q.pollers == 0 && now.Sub(q.lastPoll) > guiAlive && now.Sub(q.lastLaunch) > relaunchGap
+	launch := q.launch != nil && q.pollers == 0 && now.Sub(q.lastPoll) > guiAlive && now.Sub(q.lastLaunch) > q.gap
 	if launch {
 		q.lastLaunch = now
 	}
 	q.mu.Unlock()
-
 	if launch {
 		if err := q.launch(); err != nil {
 			q.forget(c.req.ID)
 			return nil, &GUIError{Code: GUIUnavailable, Message: err.Error()}
 		}
 	}
-	select {
-	case out := <-c.done:
-		return out.result, out.err
-	case <-ctx.Done():
-		q.forget(c.req.ID)
-		return nil, ctx.Err()
+	tick := time.NewTicker(q.watch)
+	defer tick.Stop()
+	for {
+		select {
+		case out := <-c.done:
+			return out.result, out.err
+		case <-ctx.Done():
+			q.forget(c.req.ID)
+			return nil, ctx.Err()
+		case <-tick.C:
+			if q.relaunchDue(c.req.ID) {
+				if err := q.launch(); err != nil {
+					q.forget(c.req.ID)
+					return nil, &GUIError{Code: GUIUnavailable, Message: err.Error()}
+				}
+			}
+		}
 	}
+}
+
+// relaunchDue reports whether request id is still untaken with no GUI
+// process polling, and the last start was long enough ago; it records the
+// start.
+func (q *GUIQueue) relaunchDue(id string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.launch == nil || q.closed || q.pollers > 0 {
+		return false
+	}
+	now := time.Now()
+	if now.Sub(q.lastLaunch) <= q.gap {
+		return false
+	}
+	for _, c := range q.waiting {
+		if c.req.ID == id {
+			q.lastLaunch = now
+			return true
+		}
+	}
+	return false
 }
 
 // Pollers is the number of GUI processes waiting in Next.

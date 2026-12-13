@@ -289,6 +289,19 @@ func (p *Provider) Submit(ctx context.Context, step string, values, _ map[string
 	return p.checkCred(ctx), nil
 }
 
+// reveal puts files where the owner can pick them (Config.RevealAssets). The
+// reason of a failure reaches the page: the owner has to be told what to do
+// instead, a bare 「没有成功」 says nothing.
+func (p *Provider) reveal(ctx context.Context, files []string, where string) error {
+	if p.cfg.RevealAssets == nil {
+		return setup.ErrWorkspace{Reason: "这个版本没法替你打开它们：" + where + "。"}
+	}
+	if err := p.cfg.RevealAssets(ctx, files); err != nil {
+		return setup.ErrWorkspace{Reason: err.Error()}
+	}
+	return nil
+}
+
 // Act runs a step's extra buttons: the permission answer, showing the icon
 // and preview image, and the waiting-for-an-administrator marks.
 func (p *Provider) Act(ctx context.Context, step, action string) error {
@@ -300,15 +313,9 @@ func (p *Provider) Act(ctx context.Context, step, action string) error {
 		p.save()
 		return nil
 	case step == stepBot && action == "icons":
-		if p.cfg.RevealAssets == nil {
-			return errors.New("这个版本没法打开图标所在的文件夹：图标和预览图在 AgentRelay.app 的资源里（" + strings.Join(Assets, "、") + "）")
-		}
-		return p.cfg.RevealAssets(ctx, Assets)
+		return p.reveal(ctx, Assets, "图标和预览图在 AgentRelay.app 的资源里（"+strings.Join(Assets, "、")+"）")
 	case step == stepCard && action == "template":
-		if p.cfg.RevealAssets == nil {
-			return errors.New("这个版本没法打开卡片模板所在的文件夹：模板在 AgentRelay.app 的资源里（" + TemplateFile + "）")
-		}
-		return p.cfg.RevealAssets(ctx, []string{TemplateFile})
+		return p.reveal(ctx, []string{TemplateJSON, TemplateFile}, "卡片模板在 AgentRelay.app 的资源里（"+TemplateJSON+"）")
 	case step == stepCard && action == "card_skip":
 		return p.setTemplate(ctx, "")
 	case (step == stepPermset || step == stepPub) && action == "review":

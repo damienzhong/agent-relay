@@ -219,6 +219,11 @@ const (
 	GUITargetExists = "target_exists" // move_app: an AgentRelay.app is already there
 	GUIFailed       = "failed"        // anything else; Message says what
 	GUIUnsupported  = "unsupported"   // kind not known to this GUI
+	// GUIStale: the GUI process was started from an AgentRelayApp file that
+	// has since been replaced (an update, a rebuild). The system can no
+	// longer show panels for it, so it answers with this and quits; Submit
+	// asks a new GUI process.
+	GUIStale = "gui_stale"
 	// GUIUnavailable is never sent by the GUI: Submit returns it when the
 	// GUI process cannot be started.
 	GUIUnavailable = "gui_unavailable"

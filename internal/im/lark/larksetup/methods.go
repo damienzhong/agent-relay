@@ -93,7 +93,7 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 	p.mu.Lock()
 	p.trials[bindingID] = t
 	p.mu.Unlock()
-	return setup.Challenge{Text: verifyWord + " " + t.token, Hint: "从手机发到你和机器人的私聊"}, nil
+	return setup.Challenge{Text: t.token, Hint: "从手机发到你和机器人的私聊"}, nil
 }
 
 // VerifyStatus is the check function of 「试一下」: the message arrived

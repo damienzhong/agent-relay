@@ -183,9 +183,19 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 		if l.Executor == Kiro && c.Kiro == nil {
 			p, err := s.profile(ctx, l.ProfileID)
 			if err == nil {
+				// The list lives in memory only, so after a restart (or
+				// with the three-screen wizard, which has no model step) it
+				// is empty and the page offers nothing but 「默认」. Load it
+				// once; the page refreshes while it loads.
+				key := strconv.FormatInt(p.ID, 10)
 				s.mu.Lock()
-				models := s.models[strconv.FormatInt(p.ID, 10)]
+				models, cached := s.models[key]
 				s.mu.Unlock()
+				if !cached && p.Login == "passed" {
+					prof := *p
+					s.goCheck("models/"+key, func(ctx context.Context) { s.fetchModels(ctx, prof) })
+				}
+				c.Busy = c.Busy || s.isRunning("models/"+key)
 				c.Kiro = &ModelView{Profile: p.ID, Model: p.Model, Effort: p.Effort, Models: models, Efforts: Efforts}
 			}
 		}

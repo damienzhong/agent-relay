@@ -9,6 +9,9 @@
   const req = (o) => esc(JSON.stringify(o));
   const MAC = (ic, title, text, btns, pri) => `<div class="mac"><div class="ic">${ic}</div><b>${esc(title)}</b>${esc(text)}${btns.length ? `<div class="bt">${btns.map((b) => `<span class="${b === pri ? "p" : ""}">${esc(b)}</span>`).join("")}</div>` : ""}</div>`;
   const SYS = (lead, mac) => `<div class="sysd">${mac}<div><b class="sys-t">接下来 macOS 会弹出这样一个窗口</b>${lead}</div></div>`;
+  // codeBox is a code the owner sends from the phone: the code alone (no word
+  // in front of it) and a copy button that copies exactly that.
+  const codeBox = (t) => `<div class="big-code"><span class="cd">${esc(t)}</span><button class="b pri" data-a="copy" data-text="${esc(t)}">复制</button></div>`;
   const cp = (t) => `<span class="cp">${esc(t)}<button data-a="copy" data-text="${esc(t)}">复制</button></span>`;
   const pill = (t, k) => `<span class="pill ${k || ""}">${esc(t)}</span>`;
   const opt = (id, on, icon, cls, title, desc, tags, rec) => `<div class="oc ${on ? "on" : ""}" data-a="choose:${esc(id)}">${rec ? `<span class="pill ok rec">${esc(rec)}</span>` : ""}<div class="ot"><span class="oi ${esc(cls)}">${esc(icon)}</span>${esc(title)}</div><p>${esc(desc)}</p><div class="tags">${(tags || []).map((t) => pill(t)).join("")}</div></div>`;
@@ -114,7 +117,7 @@
   function verify(s) {
     const d = s.data || {};
     if (!d.challenge) return "";
-    let h = `<div class="big-code">${esc(d.challenge.text)}</div><div class="btnrow">${cp(d.challenge.text)}${d.challenge.hint ? `<span class="small muted">${esc(d.challenge.hint)}</span>` : ""}<button class="b link" data-a="act:restart">换一条</button></div>`;
+    let h = `${codeBox(d.challenge.text)}<div class="btnrow">${d.challenge.hint ? `<span class="small muted">${esc(d.challenge.hint)}</span>` : ""}<button class="b link" data-a="act:restart">换一条</button></div>`;
     if (d.ask_seen) {
       h += `<div class="chk who"><div class="ct">看一眼手机</div><div>手机上的卡片变成「已验通」了吗？</div><div class="btnrow"><button class="b pri" data-a="act:seen">看到了</button><button class="b" data-a="act:not_seen">没看到</button></div>${d.not_seen ? `<div class="fix"><b>我们这边显示卡片已经更新了</b>下拉刷新一下聊天。还是没有的话，点「复制诊断信息」发给帮你安装的人。</div>` : ""}</div>`;
     }
@@ -132,7 +135,7 @@
     const d = s.data || {};
     let h = "";
     const pd = s.widget === "bind" && d.candidate ? d.step || {} : d;
-    if (pd.code) h += `<div class="big-code">${esc(pd.code)}</div><div class="btnrow">${cp(pd.code)}${pd.hint ? `<span class="small muted">${esc(pd.hint)}</span>` : ""}</div>`;
+    if (pd.code) h += `${codeBox(pd.code)}${pd.hint ? `<div class="btnrow"><span class="small muted">${esc(pd.hint)}</span></div>` : ""}`;
     if (pd.image) h += `<div class="qrbox"><img alt="二维码" src="${esc(pd.image)}"><div class="small">${pd.title ? `<b>${esc(pd.title)}</b><br>` : ""}${pd.expires ? esc(pd.expires) + "<br>" : ""}${pd.url ? `手机不在身边？${cp(pd.url)}` : ""}</div></div>`;
     if (s.widget === "bind" && d.candidate) {
       h += `<div class="chk who"><div class="ct">这是你吗？</div><div>${esc(d.candidate.summary)}</div>${d.candidate.details ? `<details class="adv"><summary>详细信息</summary>${esc(d.candidate.details)}</details>` : ""}<div class="small muted">确认后，只有这个账号发的消息会被处理。不是你就点「不是我」，验证码会作废。</div><div class="btnrow"><button class="b pri" data-a="act:yes">是我</button><button class="b" data-a="act:no">不是我</button></div></div>`;

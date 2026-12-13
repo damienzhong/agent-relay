@@ -88,7 +88,13 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		return
 	}
 	if prev, err := s.store.TaskTier(db, info.Task.ID); err == nil {
-		r = modelroute.Raise(r, modelroute.ParseTier(prev), "")
+		before := modelroute.ParseTier(prev)
+		r = modelroute.Raise(r, before, "")
+		if rs.dir.tier == "" { // an automatic choice: fixed words, not the classifier's
+			r.Reason = modelroute.Note(before, r.Tier)
+		}
+	} else if rs.dir.tier == "" {
+		r.Reason = modelroute.Note(modelroute.None, r.Tier)
 	}
 	if canAsk {
 		if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {

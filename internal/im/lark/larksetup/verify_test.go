@@ -46,7 +46,7 @@ func TestVerificationFourLinks(t *testing.T) {
 	f := newFx(t)
 	id := f.bindOwner()
 	ch, err := f.p.StartVerify(f.ctx, id)
-	if err != nil || !strings.HasPrefix(ch.Text, "验通 ") {
+	if err != nil || len(ch.Text) != 4 || strings.Contains(ch.Text, "验通") {
 		t.Fatalf("challenge %+v, %v", ch, err)
 	}
 	status := func() setup.Result {

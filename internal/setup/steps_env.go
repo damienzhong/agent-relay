@@ -159,7 +159,7 @@ const glanceFor = 15 * time.Second
 type envCache struct {
 	at      time.Time
 	im      IMApps
-	recent  []Recent
+	recent  map[string][]Recent // executor → its recent folders
 	bridge  string
 	glances map[string]*glance // executor + "\x00" + path
 	pick    string             // the folder the owner selected on the first screen
@@ -167,7 +167,7 @@ type envCache struct {
 
 const envCacheFor = 30 * time.Second
 
-func (s *Service) envDetections() (IMApps, []Recent, string) {
+func (s *Service) envDetections() (IMApps, map[string][]Recent, string) {
 	s.mu.Lock()
 	c := s.env
 	s.mu.Unlock()
@@ -175,7 +175,10 @@ func (s *Service) envDetections() (IMApps, []Recent, string) {
 		return c.im, c.recent, c.bridge
 	}
 	im := DetectIM(s.cfg.Home)
-	recent := RecentFolders(s.cfg.Home, s.cfg.DataDir, s.cfg.TmpDir)
+	recent := map[string][]Recent{
+		Kiro:  RecentFolders(s.cfg.Home, s.cfg.DataDir, s.cfg.TmpDir),
+		Codex: RecentCodexFolders(s.cfg.Home, s.cfg.DataDir, s.cfg.TmpDir),
+	}
 	bridge := OldBridgeApp(s.cfg.Home)
 	s.mu.Lock()
 	if s.env == nil {
@@ -307,8 +310,8 @@ func (s *Service) viewEnv(ctx context.Context, f Flow) StepView {
 	if !known && !s.isRunning(stepAI) {
 		_ = s.Check(stepAI)
 	}
-	im, recent, bridge := s.envDetections()
-	ev := EnvView{IM: im, Executors: execs, Folders: recent, OldBridge: bridge, NoWindow: s.headless(), Rules: rulesText}
+	im, recents, bridge := s.envDetections()
+	ev := EnvView{IM: im, Executors: execs, Folders: recents[Kiro], OldBridge: bridge, NoWindow: s.headless(), Rules: rulesText}
 	ev.Scanning = !known || s.isRunning(stepAI)
 	for _, id := range s.order {
 		if f.Adding && f.Channel != id {
@@ -328,6 +331,8 @@ func (s *Service) viewEnv(ctx context.Context, f Flow) StepView {
 	}
 	ev.Executor = envExecutor(f, execs)
 	if ev.Executor != "" {
+		recent := recents[ev.Executor] // what the chosen AI helper was used in
+		ev.Folders = recent
 		ev.Folder = s.envFolder(ctx, ev.Executor, recent)
 		if ev.Folder != nil && ev.Folder.Pending {
 			ev.Scanning = true

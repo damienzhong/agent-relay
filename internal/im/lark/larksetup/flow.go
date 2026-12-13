@@ -91,6 +91,6 @@ func (p *Provider) codeView(id string, scanPath bool) setup.ChannelStep {
 	if p.voided {
 		hint += "刚才的验证码已作废，这是新的。"
 	}
-	cs.Data = map[string]any{"code": codeWord + " " + c.code, "hint": hint}
+	cs.Data = map[string]any{"code": c.code, "hint": hint}
 	return cs
 }

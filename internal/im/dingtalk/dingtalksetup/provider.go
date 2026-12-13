@@ -50,6 +50,9 @@ var Assets = []string{"assets/agentrelay-240.png", "assets/agentrelay-preview.pn
 // (agentrelay-card.json) is next to it.
 const TemplateFile = "assets/dingtalk/agentrelay-card.md"
 
+// TemplateJSON is the template itself, which the owner imports.
+const TemplateJSON = "assets/dingtalk/agentrelay-card.json"
+
 // Config wires a Provider.
 type Config struct {
 	Channel *dingtalk.Channel // the channel whose Stream connections are shared
@@ -59,8 +62,9 @@ type Config struct {
 	// StateFile keeps the provider's progress (no secrets), for example
 	// <app data>/dingtalk-setup.json.
 	StateFile string
-	// RevealAssets shows Assets in Finder (the GUI process, tasks 14 and
-	// 21) for 「下载图标和预览图」; nil: the step says where they are.
+	// RevealAssets puts the files (paths relative to the app's resources) where
+	// the owner can pick them and shows them in Finder, for 「下载图标和预览图」
+	// and 「显示卡片模板」. nil: the page says they are in the app's resources.
 	RevealAssets func(ctx context.Context, paths []string) error
 	// Location of the times shown; nil is time.Local.
 	Location *time.Location

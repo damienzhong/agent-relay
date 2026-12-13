@@ -33,9 +33,9 @@ func TestModelRoute(t *testing.T) {
 	checkf(t, len(k.asks) == 1 && strings.HasPrefix(k.asks[0], "claude-haiku-5.5|low|") && strings.Contains(k.asks[0], "改一下登录页"),
 		"asks %v", k.asks)
 	end := f.endCard(r2)
-	checkf(t, end.Model == "claude-sonnet-5.5" && end.Effort == "medium" && end.Route == "一般改代码", "card %+v", end)
+	checkf(t, end.Model == "claude-sonnet-5.5" && end.Effort == "medium" && end.Route == "自动选的中档", "card %+v", end)
 	checkf(t, f.str(`SELECT model || ' ' || effort || ' ' || route_tier || ' ' || route_reason || ' ' || round(route_credits, 2) FROM run WHERE round_id=?`, r2) ==
-		"claude-sonnet-5.5 medium sonnet 一般改代码 0.01", "run %s", f.str(`SELECT model || ' ' || route_tier FROM run WHERE round_id=?`, r2))
+		"claude-sonnet-5.5 medium sonnet 自动选的中档 0.01", "run %s", f.str(`SELECT model || ' ' || route_tier FROM run WHERE round_id=?`, r2))
 
 	// Only up: haiku chosen, sonnet kept.
 	k.answers = []string{`{"tier":"haiku","effort":"low","reason":"查个数"}`}
@@ -43,6 +43,14 @@ func TestModelRoute(t *testing.T) {
 	l3 := f.started(task.Kiro)
 	f.waitRound(r3, task.RoundDone)
 	checkf(t, l3.req.Model == "claude-sonnet-5.5", "only up %+v", l3.req)
+	// The footer does not repeat itself: same tier as before, no words.
+	checkf(t, f.endCard(r3).Route == "", "same tier again %q", f.endCard(r3).Route)
+	// A higher tier says so, in fixed words (not the classifier's reason).
+	k.answers = []string{`{"tier":"opus","effort":"high","reason":"架构设计，涉及三个模块"}`}
+	r3b := f.followUp(f.taskOf(r1), "把缓存层整个重新设计", false)
+	l3b := f.started(task.Kiro)
+	f.waitRound(r3b, task.RoundDone)
+	checkf(t, l3b.req.Model == "claude-opus-5.5" && f.endCard(r3b).Route == "升到最强档", "raised %+v %q", l3b.req, f.endCard(r3b).Route)
 
 	// /opus: no turn, the owner's tier.
 	asks := len(k.asks)

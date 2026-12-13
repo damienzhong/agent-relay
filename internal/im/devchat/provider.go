@@ -20,8 +20,8 @@ import (
 
 // Words of the setup messages, as on the real channels.
 const (
-	codeWord   = "验证" // 「验证 4M8D-R2」: the one-time code
-	verifyWord = "验通" // 「验通 7KQ2」: the verification
+	codeWord   = "验证" // 「验证 4M8D-R2」: what older pages put in front of the one-time code
+	verifyWord = "验通" // 「验通 7KQ2」: the same for the verification token
 	codeLife   = 10 * time.Minute
 )
 
@@ -101,14 +101,13 @@ func randomHex() string {
 	return hex.EncodeToString(b[:])
 }
 
-// parseWord returns what follows word in text, spaces removed, upper-cased.
+// parseWord returns the code in text: the message itself, or what follows
+// word (the form older pages showed), spaces removed, upper-cased. Text with
+// a character outside the code alphabet is not a code.
 func parseWord(text, word string) (string, bool) {
-	t := strings.TrimRight(strings.TrimSpace(text), "。.！! ")
-	if !strings.HasPrefix(t, word) {
-		return "", false
-	}
-	rest := strings.ToUpper(strings.Join(strings.Fields(t[len(word):]), ""))
-	return rest, rest != "" && len(rest) <= 16
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimRight(strings.TrimSpace(text), "。.！! "), word))
+	rest := strings.ToUpper(strings.Join(strings.Fields(t), ""))
+	return rest, rest != "" && len(rest) <= 16 && strings.Trim(rest, alphabet+"-") == ""
 }
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
@@ -141,7 +140,7 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 	code := p.codeFor().code
 	p.mu.Unlock()
 	api := p.s.URL()
-	send := `POST ` + api + `/api/send {"channel":"` + string(p.id.Channel) + `","text":"` + codeWord + ` ` + code + `"}`
+	send := `POST ` + api + `/api/send {"channel":"` + string(p.id.Channel) + `","text":"` + code + `"}`
 	return []setup.ChannelStep{
 		{Step: setup.Step{ID: StepChat, Title: "本机模拟渠道", Heading: "用本机模拟渠道扮演手机",
 			Why:   "这是开发用的模拟渠道：本机 HTTP 接口 `" + api + "` 扮演你和聊天工具，消息不出这台 Mac。",
@@ -150,7 +149,7 @@ func (p *Provider) Steps(context.Context) ([]setup.ChannelStep, error) {
 		{Step: setup.Step{ID: StepCode, Title: "发验证码", Heading: "从模拟渠道发验证码",
 			Why: "和真实渠道一样用一次性验证码确认本人，验证码 10 分钟内有效、只用一次。", Widget: setup.WidgetBind,
 			Check: "我已发送，检查一下", Wait: "等你从模拟渠道发验证码…", Pend: "还没收到验证码"},
-			Data: map[string]string{"code": codeWord + " " + code, "hint": send}},
+			Data: map[string]string{"code": code, "hint": send}},
 	}, nil
 }
 
@@ -277,8 +276,8 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 	p.mu.Lock()
 	p.trials[bindingID] = t
 	p.mu.Unlock()
-	return setup.Challenge{Text: verifyWord + " " + t.token,
-		Hint: `用模拟渠道发出：POST ` + p.s.URL() + `/api/send {"channel":"` + string(p.id.Channel) + `","text":"` + verifyWord + ` ` + t.token + `"}`}, nil
+	return setup.Challenge{Text: t.token,
+		Hint: `用模拟渠道发出：POST ` + p.s.URL() + `/api/send {"channel":"` + string(p.id.Channel) + `","text":"` + t.token + `"}`}, nil
 }
 
 func (p *Provider) verifyLabels() [][2]string {
@@ -321,8 +320,10 @@ func (p *Provider) VerifyStatus(_ context.Context, bindingID int64) (setup.Resul
 func (p *Provider) take(ctx context.Context, ev im.Event) bool {
 	switch ev.Kind {
 	case im.EventMessage:
-		if code, ok := parseWord(ev.Text, codeWord); ok {
-			return p.takeCode(ev, code)
+		// The code and the token are told apart by value now, not by the word in
+		// front of them: a message that is not the code may be the token.
+		if code, ok := parseWord(ev.Text, codeWord); ok && p.takeCode(ev, code) {
+			return true
 		}
 		if token, ok := parseWord(ev.Text, verifyWord); ok {
 			return p.takeVerify(ev, token)
@@ -473,12 +474,12 @@ func (p *Provider) state() state {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var st state
-	st.Code = codeWord + " " + p.codeFor().code
+	st.Code = p.codeFor().code
 	st.Candidate, st.Tried = p.cand != nil, p.tried
 	var latest int64
 	for id, t := range p.trials {
 		if id > latest {
-			latest, st.Verify = id, verifyWord+" "+t.token
+			latest, st.Verify = id, t.token
 		}
 	}
 	return st

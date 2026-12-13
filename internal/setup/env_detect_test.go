@@ -156,3 +156,70 @@ func TestOldBridgeRunning(t *testing.T) {
 		t.Fatal("ps failed without an error")
 	}
 }
+
+// Codex's recent folders come from the session files' first line, newest
+// first; Kiro's places are not mixed in, and a file that is not a
+// session_meta line is skipped.
+func TestRecentCodexFolders(t *testing.T) {
+	home := t.TempDir()
+	data := filepath.Join(home, "Library", "Application Support", "AgentRelay")
+	tmp := filepath.Join(home, "tmp")
+	mk := func(name string) string {
+		p := filepath.Join(home, name)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b, inData := mk("Projects/alpha"), mk("Projects/beta"), mk("Library/Application Support/AgentRelay/copies")
+	kiroOnly := mk("Projects/kiro-only")
+	now := time.Now()
+	sess := filepath.Join(home, ".codex", "sessions")
+	put := func(day, name, body string, age time.Duration) {
+		p := filepath.Join(sess, day, name)
+		putFile(t, p, body)
+		_ = os.Chtimes(p, now.Add(-age), now.Add(-age))
+	}
+	meta := func(cwd string) string {
+		return `{"timestamp":"x","type":"session_meta","payload":{"cwd":"` + cwd + `","instructions":"` + strings.Repeat("x", 40000) + `"}}` + "\n" + `{"type":"event_msg"}` + "\n"
+	}
+	put("2026/12/10", "rollout-2026-12-10T10-00-00-a.jsonl", meta(b), 48*time.Hour)
+	put("2026/12/11", "rollout-2026-12-11T10-00-00-b.jsonl", meta(a), time.Hour)
+	put("2026/12/11", "rollout-2026-12-11T11-00-00-c.jsonl", meta(inData), time.Minute)
+	put("2026/12/11", "rollout-2026-12-11T12-00-00-d.jsonl", `{"type":"event_msg","payload":{"cwd":"`+kiroOnly+`"}}`+"\n", time.Minute)
+	put("2026/12/11", "rollout-2026-12-11T13-00-00-e.jsonl", "not json", time.Minute)
+	putFile(t, filepath.Join(home, ".kiro", "sessions", "cli", "x.json"), `{"cwd":"`+kiroOnly+`","updated_at":"`+now.UTC().Format(time.RFC3339Nano)+`"}`)
+	got := RecentCodexFolders(home, data, tmp)
+	var names []string
+	for _, r := range got {
+		names = append(names, r.Name+"/"+r.Source)
+	}
+	if want := "alpha/codex beta/codex"; strings.Join(names, " ") != want {
+		t.Fatalf("codex recent = %v, want %s", names, want)
+	}
+	if k := RecentFolders(home, data, tmp); len(k) != 1 || k[0].Name != "kiro-only" {
+		t.Fatalf("kiro recent must not include codex folders: %+v", k)
+	}
+}
+
+// 「选别的文件夹…」 on the first screen: the panel answers, the folder is
+// looked at and shows as the selected one.
+func TestEnvPickShowsThePickedFolder(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(t.TempDir(), "picked-project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.gui.set(func(g *fakeGUI) { g.folder = dir })
+	f.do(ActionRequest{Action: "check", Step: stepAI})
+	f.do(ActionRequest{Action: "act", Step: stepEnv, Value: "pick", Args: map[string]string{"executor": Kiro}})
+	v := f.settled()
+	ev, ok := findStep(v, stepEnv).Data.(EnvView)
+	if !ok || ev.Folder == nil {
+		t.Fatalf("no folder on the first screen: %+v", findStep(v, stepEnv).Data)
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	if ev.Folder.Path != real || ev.Folder.Source != "picked" || ev.Folder.Pending {
+		t.Fatalf("selected folder = %+v, want %s picked", ev.Folder, real)
+	}
+}

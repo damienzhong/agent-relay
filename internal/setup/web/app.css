@@ -78,7 +78,9 @@ a{color:var(--ac)}
 .fld input,.fld select{border:1px solid #CDD2DA;border-radius:8px;padding:9px 12px;font-size:14px;font-family:inherit;background:#fff}
 .fld input:focus{outline:2px solid #2F6BFF55;border-color:var(--ac)}
 .fld small{color:var(--mu);font-size:12px}
-.big-code{font:700 30px/1.2 "SF Mono",Menlo,monospace;letter-spacing:.08em;background:#fff;border:1.5px dashed #9DB6FF;border-radius:10px;padding:14px 20px;text-align:center}
+.big-code{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;background:#fff;border:1.5px dashed #9DB6FF;border-radius:10px;padding:14px 20px}
+.big-code .cd{font:700 30px/1.2 "SF Mono",Menlo,monospace;letter-spacing:.08em;user-select:all}
+.big-code .b{padding:7px 16px}
 .qrbox{display:flex;gap:18px;align-items:center;background:#fff;border:1px solid var(--ln);border-radius:12px;padding:16px}
 .qr{display:inline-grid;grid-template-columns:repeat(25,6px);background:#fff;padding:8px;border:1px solid #eee}
 .qr i{width:6px;height:6px}.qr i.k{background:#111}

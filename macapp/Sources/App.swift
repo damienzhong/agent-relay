@@ -27,6 +27,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let idleQuit: TimeInterval = 3600
     /// Quit when the background has been unreachable this long.
     let goneQuit: TimeInterval = 120
+    /// The app's own file as it was when this process started. macOS shows
+    /// the open panel through a service that checks the code signature of
+    /// the file the process came from; once an update or a rebuild replaces
+    /// that file, panels no longer appear and fail as if cancelled.
+    let startImage = AppDelegate.imageID()
+    static func imageID() -> String? {
+        guard let url = Bundle.main.executableURL,
+              let a = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        return "\(a[.systemFileNumber] ?? 0)-\(a[.modificationDate] ?? "")"
+    }
+    /// Whether the file this process started from has been replaced or removed.
+    var replaced: Bool {
+        guard let start = startImage else { return false }
+        return AppDelegate.imageID() != start
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -215,6 +230,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func handle(_ req: [String: Any]) {
         guard let id = req["id"] as? String, let kind = req["kind"] as? String else { return }
         let params = req["params"] as? [String: Any] ?? [:]
+        if replaced {
+            // Say so, then quit: the background starts a new process and asks again.
+            _ = try? client.call(["op": "gui-result", "id": id, "error": "gui_stale",
+                                  "message": "AgentRelayApp 的程序文件已被替换"], timeout: 10)
+            quit()
+            return
+        }
         var after: (() -> Void)?
         let outcome: Outcome
         switch kind {

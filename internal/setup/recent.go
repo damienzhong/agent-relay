@@ -2,6 +2,7 @@ package setup
 
 import (
 	"encoding/json"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 type Recent struct {
 	Path   string `json:"path"` // real path
 	Name   string `json:"name"`
-	Source string `json:"source"` // "ide" (Kiro IDE) or "cli" (kiro-cli)
+	Source string `json:"source"` // "ide" (Kiro IDE), "cli" (kiro-cli) or "codex"
 	At     int64  `json:"at"`     // Unix milliseconds of the last use; 0 when unknown
 }
 
@@ -38,6 +39,28 @@ const recentMax = 5
 //     lastModifiedAt (Kiro IDE and Kiro chat sessions);
 //  4. ~/.kiro/sessions/cli/*.json: cwd and updated_at (kiro-cli).
 func RecentFolders(home, dataDir, tmpDir string) []Recent {
+	return recentFrom(home, dataDir, tmpDir, func(add func(string, string, time.Time)) {
+		kiro := filepath.Join(home, "Library", "Application Support", "Kiro", "User")
+		ideWorkspaces(filepath.Join(kiro, "workspaceStorage"), add)
+		ideStorage(filepath.Join(kiro, "globalStorage", "storage.json"), add)
+		sessionRoots(filepath.Join(home, ".kiro", "sessions"), add)
+		cliSessions(filepath.Join(home, ".kiro", "sessions", "cli"), add)
+	})
+}
+
+// RecentCodexFolders is the same for Codex: the working folder each of its
+// sessions started in (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, whose
+// first line is {"type":"session_meta","payload":{"cwd":...}}), dated by
+// the file. Codex's own project list is not read: the desktop app moved it
+// from a JSON file into a database.
+func RecentCodexFolders(home, dataDir, tmpDir string) []Recent {
+	return recentFrom(home, dataDir, tmpDir, func(add func(string, string, time.Time)) {
+		codexSessions(filepath.Join(home, ".codex", "sessions"), add)
+	})
+}
+
+// recentFrom collects folders through gather, newest first.
+func recentFrom(home, dataDir, tmpDir string, gather func(add func(string, string, time.Time))) []Recent {
 	seen := map[string]*Recent{}
 	add := func(path, source string, at time.Time) {
 		real, ok := usableFolder(path, home, dataDir, tmpDir)
@@ -59,11 +82,7 @@ func RecentFolders(home, dataDir, tmpDir string) []Recent {
 		}
 		seen[real] = &Recent{Path: real, Name: filepath.Base(real), Source: source, At: ms}
 	}
-	kiro := filepath.Join(home, "Library", "Application Support", "Kiro", "User")
-	ideWorkspaces(filepath.Join(kiro, "workspaceStorage"), add)
-	ideStorage(filepath.Join(kiro, "globalStorage", "storage.json"), add)
-	sessionRoots(filepath.Join(home, ".kiro", "sessions"), add)
-	cliSessions(filepath.Join(home, ".kiro", "sessions", "cli"), add)
+	gather(add)
 	out := make([]Recent, 0, len(seen))
 	for _, r := range seen {
 		out = append(out, *r)
@@ -260,4 +279,73 @@ func cliSessions(dir string, add func(string, string, time.Time)) {
 		}
 		add(s.Cwd, "cli", at)
 	}
+}
+
+// codexScanMax bounds how many session files are opened, newest first.
+const codexScanMax = 300
+
+// codexSessions reads the working folder of the newest sessions. The year,
+// month, day folders and the file names sort by time, so walking them in
+// reverse is newest first.
+func codexSessions(dir string, add func(string, string, time.Time)) {
+	n := 0
+	for _, y := range subdirsDesc(dir) {
+		for _, m := range subdirsDesc(filepath.Join(dir, y)) {
+			for _, d := range subdirsDesc(filepath.Join(dir, y, m)) {
+				day := filepath.Join(dir, y, m, d)
+				ents, err := os.ReadDir(day)
+				if err != nil {
+					continue
+				}
+				for i := len(ents) - 1; i >= 0; i-- {
+					name := ents[i].Name()
+					if ents[i].IsDir() || !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+						continue
+					}
+					if n++; n > codexScanMax {
+						return
+					}
+					path := filepath.Join(day, name)
+					if cwd := codexCwd(path); cwd != "" {
+						add(cwd, "codex", modTime(path))
+					}
+				}
+			}
+		}
+	}
+}
+
+// codexCwd is the cwd in the session_meta first line of a rollout file, or "".
+func codexCwd(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var first struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Cwd string `json:"cwd"`
+		} `json:"payload"`
+	}
+	// The first line is about 30 KB (it carries the session's instructions).
+	if json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&first) != nil || first.Type != "session_meta" {
+		return ""
+	}
+	return first.Payload.Cwd
+}
+
+// subdirsDesc lists the sub-folders of dir, largest name first.
+func subdirsDesc(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for i := len(ents) - 1; i >= 0; i-- {
+		if ents[i].IsDir() {
+			out = append(out, ents[i].Name())
+		}
+	}
+	return out
 }
