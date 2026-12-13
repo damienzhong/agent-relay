@@ -141,7 +141,17 @@
     for (const f of (K.data && K.data.health) || []) {
       const model = f.name.startsWith("模型服务"), cls = f.level === "fail" ? "bad" : f.level === "warn" ? "wa" : "";
       const text = model ? (f.level === "ok" ? "连得上" : "连不上") : f.text;
-      cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span></div>`);
+      // A model service that cannot be reached says why in words and can
+      // be checked again now (it is checked again every minute anyway).
+      let why = "";
+      if (model && f.level === "fail") {
+        const who = f.name.replace(/^模型服务\s*/, "");
+        why = f.text.startsWith("连不上代理") ? "连不上代理软件：打开它，或在系统设置里关掉代理。"
+          : f.text.startsWith("经代理") ? `代理软件开着，但它的线路连不上 ${who}，换一条线路试试。`
+          : `这台 Mac 连不上 ${who}，检查一下网络。`;
+        why = `<small class="k-why">${esc(why)}1 分钟后会自动再查。</small>${K.rechecking ? `<small class="k-why">正在查…</small>` : `<a href="#" class="link k-re" data-a="khealth">再查一次</a>`}`;
+      }
+      cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span>${why}</div>`);
     }
     return cells.join("");
   }
@@ -287,6 +297,7 @@
       case "kmore": loadAudit(true).then(render); return true;
       case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
       case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "khealth": K.rechecking = true; render(); act({ action: "health_recheck" }).finally(() => { K.rechecking = false; load(render); }); return true;
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":

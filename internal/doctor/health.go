@@ -26,6 +26,11 @@ var ModelHosts = map[string]struct{ Host, Name string }{
 // dialTimeout bounds one model service check.
 const dialTimeout = 8 * time.Second
 
+// retryPause is the wait before the one retry of a failed check: a proxy
+// line that stalls for a moment made the overview say 「连不上」 for a
+// minute while tasks ran fine.
+var retryPause = time.Second
+
 // dial is the real check: TCP to host:443, through the proxy the executors
 // get when one is set (netproxy.Settings.For), then a TLS handshake.
 func dial(ctx context.Context, p netproxy.Settings, host string) error {
@@ -75,6 +80,13 @@ func Models(ctx context.Context, dialFn func(context.Context, netproxy.Settings,
 			f.Text = "经代理 " + via + " 连得上 " + m.Host
 		}
 		err := dialFn(ctx, p, m.Host)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(retryPause):
+				err = dialFn(ctx, p, m.Host)
+			}
+		}
 		switch {
 		case err == nil:
 		case via != "" && errors.Is(err, netproxy.ErrProxy):

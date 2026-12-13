@@ -39,6 +39,7 @@ func TestPower(t *testing.T) {
 // The model service: Kiro's host once however many lines use Kiro, Codex
 // not checked; a failed connection names the host and what to check.
 func TestModels(t *testing.T) {
+	retryPause = 0
 	var dialed []string
 	fail := false
 	dial := func(_ context.Context, _ netproxy.Settings, host string) error {
@@ -53,10 +54,21 @@ func TestModels(t *testing.T) {
 		fs[0].Text != "连得上 "+ModelHosts["kiro"].Host {
 		t.Fatalf("findings %+v dialed %v", fs, dialed)
 	}
-	fail = true
+	fail, dialed = true, nil
 	fs = Models(context.Background(), dial, netproxy.Settings{}, []string{"kiro"})
-	if fs[0].Level != Fail || !strings.Contains(fs[0].Text, "no such host") || !strings.Contains(fs[0].Hint, "检查网络或代理") {
-		t.Fatalf("failed %+v", fs)
+	if fs[0].Level != Fail || !strings.Contains(fs[0].Text, "no such host") || !strings.Contains(fs[0].Hint, "检查网络或代理") || len(dialed) != 2 {
+		t.Fatalf("failed %+v dialed %v", fs, dialed)
+	}
+	// One failure followed by a connection is a moment's stall, not 「连不上」.
+	n := 0
+	once := func(context.Context, netproxy.Settings, string) error {
+		if n++; n == 1 {
+			return errors.New("i/o timeout")
+		}
+		return nil
+	}
+	if fs := Models(context.Background(), once, netproxy.Settings{}, []string{"kiro"}); fs[0].Level != OK || n != 2 {
+		t.Fatalf("after one stall %+v (%d dials)", fs, n)
 	}
 	if fs := Models(context.Background(), dial, netproxy.Settings{}, []string{"codex"}); len(fs) != 0 {
 		t.Fatalf("codex %+v", fs)
@@ -67,6 +79,7 @@ func TestModels(t *testing.T) {
 // says so; a proxy that cannot be reached is told apart from a model
 // service the proxy cannot reach.
 func TestModelsThroughProxy(t *testing.T) {
+	retryPause = 0
 	p := netproxy.Settings{HTTPS: "127.0.0.1:7890", HTTP: "127.0.0.1:7890"}
 	var err error
 	var got netproxy.Settings

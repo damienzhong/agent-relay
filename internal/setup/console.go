@@ -431,6 +431,14 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		s.doctor = &DoctorView{At: s.nowMs(), Findings: fs, Failed: doctor.Failed(fs)}
 		s.mu.Unlock()
 		return nil
+	case "health_recheck": // the overview's 「再查一次」
+		s.mu.Lock()
+		b := s.cfg.Console
+		s.mu.Unlock()
+		if d, ok := b.(interface{ RecheckHealth(context.Context) }); ok {
+			d.RecheckHealth(ctx)
+		}
+		return nil
 	case "test_notify":
 		if s.cfg.Console == nil || !s.cfg.Console.Notice(ctx, "test", "这是从电脑上的 AgentRelay 控制台发的测试消息。收到了就说明通知能发到这里。") {
 			return ErrWorkspace{"还没有可以发通知的私聊"}

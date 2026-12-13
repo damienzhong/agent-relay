@@ -356,6 +356,7 @@ type console struct {
 
 func (c console) Doctor(ctx context.Context) []doctor.Finding { return c.checkup.Doctor(ctx) }
 func (c console) Health(ctx context.Context) []doctor.Finding { return c.checkup.Health(ctx) }
+func (c console) RecheckHealth(ctx context.Context)           { c.checkup.RecheckHealth(ctx) }
 
 func (c console) Notice(ctx context.Context, kind, text string) bool {
 	return c.ops.Notice(ctx, kind, text)
