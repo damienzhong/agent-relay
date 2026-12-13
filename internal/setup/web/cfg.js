@@ -51,12 +51,9 @@
     const blocking = files.some((f) => f.state !== "trusted");
     const st = { trusted: pill("已允许", "ok"), new: pill("还没允许", "bad"), changed: pill("允许后改过", "bad"), blocked: pill("不能允许", "bad") };
     let h = `<div class="card"><div class="ct"><span>自动运行的命令</span>${blocking ? pill("还有没允许的，Kiro 不在这里干活", "bad") : pill("都已允许", "ok")}</div>`;
-    h += `<div class="small muted">这个文件夹里给 Kiro 配了自动运行的命令（放在 <code>.kiro/hooks</code> 和 <code>.kiro/settings</code> 里）。AI 干活时它们会自己运行，不受 AgentRelay 的安全限制，能做你本人能做的任何事。只允许你看过、确认没问题的；它们一改就要重新允许。</div>`;
+    h += `<div class="small muted">这个文件夹里给 Kiro 配了自动运行的命令（放在 <code>.kiro/hooks</code> 和 <code>.kiro/settings</code> 里）。AI 干活时它们会自己运行，不受 AgentRelay 的安全限制，能做你本人能做的任何事。只允许你看过、确认没问题的；它们一改就要重新允许。下面的说明是配置的人写在文件里的。</div>`;
     h += files.map((f) => {
-      let d = `<div class="ws"><div class="grow"><span class="small mono">${esc(f.rel)}</span> ${st[f.state] || ""}`;
-      if (f.problem) d += `<div class="small">${esc(f.problem)}</div>`;
-      else if ((f.commands || []).length) d += `<div class="small">会运行：</div><ul class="small">${f.commands.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ul>`;
-      else d += `<div class="small muted">看不出它会运行什么，先在电脑上打开这个文件看一下。</div>`;
+      let d = `<div class="ws"><div class="grow"><div class="cfgi">${W.configItem(f)}</div>${st[f.state] || ""}`;
       if ((f.refs || []).length) d += `<div class="small"><b>注意：</b>它会用到这个文件夹里的 ${f.refs.map((r) => `<code>${esc(r)}</code>`).join("、")}。AI 能改这些文件，等于能借它运行任何命令，确认真的需要再允许。</div>`;
       d += `</div>`;
       if (f.state === "new" || f.state === "changed") d += btn("允许", { action: "workspace", args: { op: "trust_config", id: String(w.id), path: f.path, sha256: f.sha256 } }, "");

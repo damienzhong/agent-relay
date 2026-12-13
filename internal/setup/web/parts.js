@@ -167,5 +167,40 @@
       `<div class="small muted">🔒 密钥只保存在这台 Mac 上 AgentRelay 的数据目录里（只有你能读，AI 读不到），页面上不会再显示，只显示末 4 位。</div><div class="btnrow"><button class="b pri" data-a="save">保存</button></div>`;
   }
 
-  window.ARW = { esc, rich, host, req, MAC, SYS, cp, pill, kindText, bytes, widget, form, folderCard };
+  // configItem says in words what one Kiro hook or MCP file of a folder
+  // does and when it runs, for owners who never heard of either: the
+  // author's own description (the list says it is theirs: a file can claim
+  // anything), when it runs from the trigger, and the raw commands folded
+  // under 「技术细节」. A file that says nothing says so.
+  const triggers = {
+    UserPromptSubmit: "你每次发消息时", promptSubmit: "你每次发消息时", PreToolUse: "AI 每次动手之前", PostToolUse: "AI 每次动手之后",
+    Stop: "AI 每次做完时", AgentStop: "AI 每次做完时", agentStop: "AI 每次做完时", AgentSpawn: "每次开始干活时", SessionStart: "每次开始干活时",
+    PostFileSave: "保存文件时", fileEdited: "改文件时", fileCreated: "新建文件时", fileDeleted: "删除文件时", userTriggered: "你手动点它时",
+  };
+  const tools = [[/read|fs_read/, "读文件"], [/write|fs_write/, "写文件"], [/bash|shell|execute/, "运行命令"]];
+  function whenText(h) {
+    const base = triggers[h.trigger] || (h.trigger ? `在「${h.trigger}」时` : "");
+    const m = h.matcher || "";
+    if (/^(PreToolUse|PostToolUse)$/.test(h.trigger) && m && m !== "*") {
+      const what = tools.filter(([re]) => re.test(m)).map(([, w]) => w);
+      if (what.length) return `AI 每次${what.join("、")}${h.trigger === "PreToolUse" ? "之前" : "之后"}`;
+    }
+    const exts = (m.match(/\.\w+/g) || []).map((x) => x.replace(/^\\/, ""));
+    if (/file|File/.test(h.trigger) && exts.length) return base.replace("文件时", ` ${exts.join("、")} 文件时`);
+    return base;
+  }
+  function configItem(f) {
+    const tech = `<details class="tech"><summary>技术细节</summary><small>${esc(f.rel)}</small>${(f.commands || []).map((c) => `<code>${esc(c)}</code>`).join("")}</details>`;
+    if (f.problem) return `<b>${esc(f.rel)}</b><small>AgentRelay 看不了它的内容（${esc(f.problem.replace(/，不能放行$/, ""))}），不能允许。</small>`;
+    if ((f.servers || []).length) return `<b>给 Kiro 接的外部工具：${f.servers.map(esc).join("、")}</b><small>AI 需要时会启动${f.servers.length > 1 ? "它们" : "它"}。</small>${tech}`;
+    const hooks = f.hooks || [], file = f.rel.replace(/^\.kiro\/(hooks|settings)\//, "").replace(/\.json$/, "");
+    if (!hooks.length) return `<b>${esc(file)}</b><small class="w">文件里没写它是做什么的，不确定就别允许。</small>${tech}`;
+    return hooks.map((h) => {
+      // The first sentence, without the parts in brackets (paths, defaults).
+      const said = (h.description || "").split(/(?<=[。！？!?])/)[0].replace(/（[^）]*）|\([^)]*\)/g, "").trim();
+      const when = whenText(h);
+      return `<b>${esc(said || h.name || file)}</b>${when ? `<small>什么时候运行：${esc(when)}</small>` : ""}${said ? "" : `<small class="w">文件里没写它是做什么的，不确定就别允许。</small>`}`;
+    }).join("") + tech;
+  }
+  window.ARW = { esc, rich, host, req, MAC, SYS, cp, pill, kindText, bytes, widget, form, folderCard, configItem };
 })();

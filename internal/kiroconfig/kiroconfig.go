@@ -71,7 +71,24 @@ type File struct {
 	// name. The AI may change them, and through them what the hook does
 	// outside the sandbox; the page warns about each.
 	Refs []string `json:"refs,omitempty"`
+	// Hooks are the hooks a hook file defines, with what their author wrote
+	// about them, for the page to say in words what each does and when.
+	Hooks []Hook `json:"hooks,omitempty"`
+	// Servers are the MCP servers an MCP configuration names.
+	Servers []string `json:"servers,omitempty"`
 }
+
+// Hook is one hook of a hook file as its author wrote it: the page shows
+// the description as the author's, not as AgentRelay's word.
+type Hook struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Trigger     string `json:"trigger,omitempty"` // UserPromptSubmit, PreToolUse, PostFileSave, Stop …
+	Matcher     string `json:"matcher,omitempty"` // a tool or file pattern, as written
+}
+
+// maxText bounds a hook's name and description on the page.
+const maxText = 200
 
 // Scan lists the configuration files of folder (an absolute real path), in
 // path order. A folder without .kiro has none. .kiro being a symbolic link
@@ -164,7 +181,70 @@ func file(folder, path string, info fs.FileInfo) File {
 	f.SHA256 = hex.EncodeToString(sum[:])
 	f.Commands = Commands(b)
 	f.Refs = refs(folder, f.Commands)
+	f.Hooks, f.Servers = describe(b)
 	return f
+}
+
+// describe reads a hook file's hooks ("hooks": [{name, description,
+// trigger, matcher}], or Kiro IDE's "when": {type, patterns}) and an MCP
+// configuration's server names ("mcpServers" keys).
+func describe(b []byte) ([]Hook, []string) {
+	var v struct {
+		Hooks      []json.RawMessage `json:"hooks"`
+		When       json.RawMessage   `json:"when"`
+		MCPServers map[string]any    `json:"mcpServers"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return nil, nil
+	}
+	var hooks []Hook
+	one := func(raw []byte) {
+		var h struct {
+			Name, Description, Trigger string
+			Matcher                    any `json:"matcher"`
+			When                       struct {
+				Type     string   `json:"type"`
+				Patterns []string `json:"patterns"`
+			} `json:"when"`
+		}
+		if json.Unmarshal(raw, &h) != nil {
+			return
+		}
+		x := Hook{Name: clip(h.Name), Description: clip(h.Description), Trigger: clip(h.Trigger)}
+		if m, ok := h.Matcher.(string); ok {
+			x.Matcher = clip(m)
+		}
+		if x.Trigger == "" && h.When.Type != "" {
+			x.Trigger, x.Matcher = clip(h.When.Type), clip(strings.Join(h.When.Patterns, " "))
+		}
+		if x != (Hook{}) {
+			hooks = append(hooks, x)
+		}
+	}
+	for _, h := range v.Hooks {
+		one(h)
+	}
+	if len(v.Hooks) == 0 && len(v.When) > 0 {
+		one(b)
+	}
+	servers := make([]string, 0, len(v.MCPServers))
+	for k := range v.MCPServers {
+		servers = append(servers, clip(k))
+	}
+	sort.Strings(servers)
+	if len(servers) == 0 {
+		servers = nil
+	}
+	return hooks, servers
+}
+
+// clip trims s and cuts it at maxText characters.
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > maxText {
+		return string(r[:maxText]) + "…"
+	}
+	return s
 }
 
 // readRegular reads path without following a symbolic link put in its

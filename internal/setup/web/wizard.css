@@ -153,3 +153,7 @@
 .w3 .cfgbox li small.w{color:var(--warn)}
 .w3 .cfgbox li code{display:block;font:12px ui-monospace,Menlo,monospace;color:var(--ink);word-break:break-all;margin-top:2px}
 .w3 .cfgbox .row{margin-top:10px;display:flex;align-items:center;gap:14px}
+.w3 .cfgbox li > b{display:block;margin-top:2px}
+.w3 .cfgbox li > b + small{margin-top:4px}
+.w3 .cfgbox details.tech{margin-top:6px;font-size:12.5px;color:var(--mute)}
+.w3 .cfgbox details.tech summary{cursor:pointer}

@@ -136,3 +136,23 @@ func TestCommandsIgnoresNonJSON(t *testing.T) {
 		t.Fatalf("commands %q", c)
 	}
 }
+
+// The page says what a hook does and when in words: describe reads what
+// the hook file's author wrote (name, description, trigger, matcher, or
+// Kiro IDE's "when") and an MCP configuration's server names.
+func TestDescribe(t *testing.T) {
+	hooks, servers := describe([]byte(`{"version":"v1","hooks":[{"name":"Hot Reload on Save","trigger":"PostFileSave","description":"保存 Dart 文件后自动热重载","matcher":"\\.dart$","action":{"type":"command","command":"kill -USR1 1"}}]}`))
+	if len(hooks) != 1 || hooks[0].Description != "保存 Dart 文件后自动热重载" || hooks[0].Trigger != "PostFileSave" || hooks[0].Matcher != `\.dart$` || servers != nil {
+		t.Fatalf("hook file: %+v %v", hooks, servers)
+	}
+	hooks, _ = describe([]byte(`{"name":"Lint","when":{"type":"fileEdited","patterns":["*.ts","*.tsx"]},"then":{"type":"runCommand","command":"npm run lint"}}`))
+	if len(hooks) != 1 || hooks[0].Trigger != "fileEdited" || hooks[0].Matcher != "*.ts *.tsx" || hooks[0].Name != "Lint" {
+		t.Fatalf("IDE hook: %+v", hooks)
+	}
+	if _, servers = describe([]byte(`{"mcpServers":{"github":{"command":"gh"},"db":{"command":"psql"}}}`)); len(servers) != 2 || servers[0] != "db" {
+		t.Fatalf("mcp servers %v", servers)
+	}
+	if hooks, servers = describe([]byte(`not json`)); hooks != nil || servers != nil {
+		t.Fatal("described content that is not JSON")
+	}
+}
