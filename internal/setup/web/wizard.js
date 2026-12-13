@@ -128,22 +128,11 @@
   function configBox(files, where, canSwitch) {
     const n = files.length, blocked = files.filter((f) => f.state === "blocked");
     const changed = files.some((f) => f.state === "changed");
-    const name = (f) => f.rel === ".kiro/settings/mcp.json" ? "给 Kiro 接的外部工具" : f.rel === ".kiro" ? ".kiro 文件夹" : f.rel.replace(/^\.kiro\/(hooks|settings)\//, "").replace(/\.json$/, "");
     let h = `<div class="cfgbox"><b>${changed && n === 1 ? "这个文件夹里给 Kiro 配的自动运行的命令改过了" : `这个文件夹里给 Kiro 配了 ${n} 个自动运行的命令`}</b>`;
-    h += `<p>AI 干活时，${n > 1 ? "它们" : "它"}会自己运行，不受 AgentRelay 的安全限制。是你自己配的、确认没问题，就点「允许」；不确定的话，换一个文件夹。</p>`;
-    if (L().cfgOpen) {
-      h += `<ul>${files.map((f) => {
-        let li = `<li><b>${esc(name(f))}</b>`;
-        if (f.problem) li += `<small>AgentRelay 看不了它的内容（${esc(f.problem.replace(/，不能放行$/, ""))}），不能允许。</small>`;
-        else if ((f.commands || []).length) li += `<small>会运行：</small>${f.commands.map((c) => `<code>${esc(c)}</code>`).join("")}`;
-        else li += `<small>看不出它会运行什么。</small>`;
-        if ((f.refs || []).length) li += `<small class="w">它会用到这个文件夹里的 ${f.refs.map(esc).join("、")}。AI 能改这些文件，等于能借它运行任何命令。</small>`;
-        return li + `</li>`;
-      }).join("")}</ul>`;
-    }
+    h += `<p>AI 干活时，${n > 1 ? "它们" : "它"}会自己运行，不受 AgentRelay 的安全限制。是你自己配的、确认没问题，就点「允许」；不确定的话，换一个文件夹。下面的说明是配置的人写在文件里的。</p>`;
+    h += `<ul>${files.map((f) => `<li>${W.configItem(f)}${(f.refs || []).length ? `<small class="w">它会用到这个文件夹里的 ${f.refs.map(esc).join("、")}。AI 能改这些文件，等于能借它运行任何命令。</small>` : ""}</li>`).join("")}</ul>`;
     const acts = [];
     if (!blocked.length) acts.push(btn(n > 1 ? "都允许" : "允许", "trustall", "sm", `data-v="${where}"`));
-    acts.push(link(L().cfgOpen ? "收起" : "看一下是什么", "cfgshow"));
     if (canSwitch) acts.push(link("换一个文件夹", "toggle", 'data-v="folder"'));
     if (blocked.length) h += `<p class="bad">有 ${blocked.length} 个 AgentRelay 看不了内容，不能允许，Kiro 用不了这个文件夹。换一个文件夹，或者改用 Codex。</p>`;
     return h + `<div class="row">${acts.join("")}</div></div>`;
@@ -545,7 +534,6 @@
       case "pickpath": z.open = ""; return Z.act({ action: "act", step: "env", value: "pickpath", args: { executor: envSel(d).exec, path: val("#z-path") } });
       case "relook": return Z.act({ action: "act", step: "env", value: "relook" });
       case "dirtyok": z.dirtyOK = true; return Z.render();
-      case "cfgshow": z.cfgOpen = !z.cfgOpen; return Z.render();
       case "trustall": {
         // 「允许」: each file the box listed, with the content it showed.
         const dn = find(v, "t-done"), dd = (dn && dn.data) || {};
