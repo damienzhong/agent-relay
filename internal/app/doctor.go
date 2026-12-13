@@ -70,6 +70,32 @@ func (c *checkup) Health(context.Context) []doctor.Finding {
 	return c.health
 }
 
+// RecheckHealth is the overview's 「再查一次」: a check now, waited for
+// (one already running is waited for instead of starting another).
+func (c *checkup) RecheckHealth(ctx context.Context) {
+	c.mu.Lock()
+	start := !c.running
+	c.running = true
+	c.mu.Unlock()
+	if start {
+		c.refresh()
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+		c.mu.Lock()
+		running := c.running
+		c.mu.Unlock()
+		if !running {
+			return
+		}
+	}
+}
+
 func (c *checkup) refresh() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -79,6 +105,11 @@ func (c *checkup) refresh() {
 		execs = append(execs, l.Executor)
 	}
 	fs := doctor.Health(ctx, c.config(st), execs)
+	for _, f := range fs {
+		if f.Level == doctor.Fail && c.sys.logf != nil {
+			c.sys.logf("health: %s: %s", f.Name, f.Text)
+		}
+	}
 	c.mu.Lock()
 	c.health, c.at, c.running = fs, time.Now(), false
 	c.mu.Unlock()

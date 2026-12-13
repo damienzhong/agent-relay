@@ -208,7 +208,13 @@ func (f *fixture) addWorkspace(exec, name, dir, kind string) {
 // doctorConsole is a backend with the health check.
 type doctorConsole struct {
 	fakeConsole
-	runs int
+	runs, rechecks int
+}
+
+func (c *doctorConsole) RecheckHealth(context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rechecks++
 }
 
 func (c *doctorConsole) Doctor(context.Context) []doctor.Finding {
@@ -246,6 +252,10 @@ func TestConsoleDoctor(t *testing.T) {
 	v, _ = f.svc.Console(context.Background())
 	if dc.runs != 1 || v.Doctor == nil || !v.Doctor.Failed || len(v.Doctor.Findings) != 2 || v.Doctor.Findings[1].Action != doctor.ActLogin || v.Doctor.At == 0 {
 		t.Fatalf("after: %+v", v.Doctor)
+	}
+	// The overview's 「再查一次」 checks the model services again now.
+	if e := p.action(ActionRequest{Action: "health_recheck"}); e != "" || dc.rechecks != 1 {
+		t.Fatalf("recheck: %q, %d", e, dc.rechecks)
 	}
 }
 

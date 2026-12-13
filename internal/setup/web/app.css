@@ -222,3 +222,5 @@ a{color:var(--ac)}
 .cfgi small.w{color:#b45309}
 .cfgi details.tech{margin-top:4px;font-size:12.5px;color:#86909c}
 .cfgi details.tech code{display:block;word-break:break-all;margin-top:2px}
+.k-health small.k-why{display:block;margin-top:6px;color:#4e5969;font-size:12.5px;line-height:1.5}
+.k-health a.k-re{display:inline-block;margin-top:6px;font-size:12.5px}
