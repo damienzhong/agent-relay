@@ -20,7 +20,7 @@
 
 - `README.md` 是上手说明，`docs/user-guide.md` 是详细说明。打包时分别放进压缩包，名为 `使用说明.md`、`详细说明.md`，图片 `docs/images/` 放进压缩包的 `images/`，链接由 `scripts/package.sh` 改写。
 - `docs/images/overview.svg` 是手写的示意图。其余 PNG 是截图，用无头 Chrome（视口 1280×900、2 倍）截整页，再缩到 1400 宽：
-  - 引导页 `setup-*.png`：第 ② ③ 屏要真实的 Lark 渠道（devchat 的第 ② ③ 屏是模拟渠道专用的验证码），用 `serve --foreground --data-dir <临时目录>` 加合成仓库和测试用的 Lark 应用走一遍。截图前把页面上的 App ID 换成假的、机器人名换成 AgentRelay，第 ③ 屏打开私聊的二维码做模糊处理。
+  - 引导页 `setup-*.png`：第 ② ③ 屏要真实的 Lark 渠道（devchat 的第 ② ③ 屏是模拟渠道专用的验证码），用 `serve --foreground --data-dir <临时目录>` 加合成仓库和测试用的 Lark 应用走一遍。截图前把页面上的 App ID 换成假的、机器人名换成 AgentRelay、第 ① 屏的登录邮箱换成 `you@example.com`、文件夹路径换成 `/Users/you/projects/demo-app`，第 ② 屏建机器人的二维码和第 ③ 屏打开私聊的二维码做模糊处理。
   - 控制台 `console-*.png`：`serve --foreground --dev` 加临时数据目录和合成仓库，走完引导，派几件真实任务（其中一件要推送，留一个等你确认）再截。
   - 手机卡片 `phone-*.png`：取 devchat `GET /api/messages` 的真实卡片内容，按 Lark 私聊的样式画出来；`phone-first.png` 是 `internal/card` 里「连上了你的 Mac」卡片的文案。
   - 引导页、控制台或卡片文案改了，重新截对应的图。

@@ -260,7 +260,7 @@ func TestOwnAppOldBridgeRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	fl := r.Failure()
-	if fl == nil || fl.ID != "old_bridge" || fl.Fix == nil || fl.Fix.Action != "mode_new" ||
+	if fl == nil || fl.ID != "old_bridge" || fl.Fix == nil || fl.Fix.Action != "stop_bridge" ||
 		strings.Join(fl.Fix.Copy, "") != proc.Stop || f.step(stepOwn).Done {
 		t.Fatalf("bridge running: %s %+v", show(r), fl)
 	}

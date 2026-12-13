@@ -230,6 +230,16 @@ func (p *Provider) Act(ctx context.Context, step, action string) error {
 			p.ch.Release(old)
 		}
 		return nil
+	case action == "stop_bridge" && step == stepOwn:
+		// 「帮我停掉旧桥接」: stop it, then the page's 「再查一次」 connects.
+		if p.cfg.StopOldBridge == nil {
+			return setup.ErrWorkspace{Reason: "停不了以前的桥接，在「终端」里运行页面上的命令"}
+		}
+		if err := p.cfg.StopOldBridge(ctx); err != nil {
+			p.logf("stop the earlier bridge: %v", err)
+			return setup.ErrWorkspace{Reason: "没能停掉以前的桥接，在「终端」里运行页面上的命令"}
+		}
+		return nil
 	case action == "regen" && step == stepScan:
 		p.startScan(ctx)
 		return nil

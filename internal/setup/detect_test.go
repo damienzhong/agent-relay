@@ -269,7 +269,8 @@ func TestKiroIDELoginReuse(t *testing.T) {
 
 // The login check says how the CLI is logged in, in everyday words, and
 // never shows the CLI's own output (the company's sign-in address, part of
-// an API key, the email): R4.3. The walkthrough found kiro-cli whoami's
+// an API key): R4.3. The email is shown on its own, parsed from the
+// 「Email:」 line. The walkthrough found kiro-cli whoami's
 // first line on the login step twice.
 func TestLoginNoteIsAnAccountKind(t *testing.T) {
 	for line, want := range map[string]string{
@@ -294,10 +295,15 @@ func TestLoginNoteIsAnAccountKind(t *testing.T) {
 		t.Fatalf("login step: %+v", s.Result)
 	}
 	b, _ := json.Marshal(v)
-	for _, raw := range []string{"awsapps", "tester@", "Logged in"} {
+	for _, raw := range []string{"awsapps", "Logged in", "Email:"} {
 		if strings.Contains(string(b), raw) {
 			t.Fatalf("the page state carries the CLI's output %q", raw)
 		}
+	}
+	// The first screen names the account by its email (简化版第一屏「Kiro ·
+	// 邮箱」), taken from the 「Email:」 line alone.
+	if !strings.Contains(string(b), `"tester@example.invalid"`) {
+		t.Fatal("the page state does not name the account by its email")
 	}
 }
 

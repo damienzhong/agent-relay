@@ -95,7 +95,8 @@ func (larkFactory) New(env ChannelEnv) (*Channel, error) {
 		OldBridgeRunning: func(ctx context.Context) (setup.OldBridgeProc, error) {
 			return setup.OldBridgeRunning(ctx, env.Home)
 		},
-		MenuEnabled: func() bool { return env.Settings().LarkMenu }, Logf: env.Logf})
+		StopOldBridge: func(ctx context.Context) error { return setup.StopOldBridge(ctx, env.Home) },
+		MenuEnabled:   func() bool { return env.Settings().LarkMenu }, Logf: env.Logf})
 	if err != nil {
 		ch.Close()
 		return nil, err

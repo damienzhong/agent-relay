@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -192,7 +193,14 @@ type LoginStatus struct {
 	LoggedIn bool   `json:"logged_in"`
 	Account  string `json:"account,omitempty"` // the CLI's first line, for the page
 	Code     string `json:"code,omitempty"`    // not_logged_in, cli_failed
+	// Email is the account's email when the CLI prints an 「Email:」 line
+	// (kiro-cli whoami): the only part of its output the first screen
+	// shows besides Account, so the owner sees which account works.
+	Email string `json:"email,omitempty"`
 }
+
+// emailLine finds kiro-cli whoami's 「Email: <address>」.
+var emailLine = regexp.MustCompile(`(?mi)^\s*email:\s*([^\s@]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24})\s*$`)
 
 // CheckLogin runs the executor's own login check (R2.2, R2.5).
 func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus {
@@ -211,7 +219,11 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 	if line == "" {
 		line = oneLine(res.Stderr, 120)
 	}
-	return LoginStatus{LoggedIn: true, Account: accountKind(line)}
+	ls := LoginStatus{LoggedIn: true, Account: accountKind(line)}
+	if m := emailLine.FindStringSubmatch(res.Stdout); m != nil {
+		ls.Email = m[1]
+	}
+	return ls
 }
 
 // accountKind says in everyday words how the CLI is logged in, from the
@@ -242,6 +254,11 @@ type readiness struct {
 	Found    *Detected `json:"found,omitempty"`
 	LoggedIn bool      `json:"logged_in"`
 	Ready    bool      `json:"ready"` // a verified version, logged in
+	// Account is the login's account (email or organization) when known;
+	// InstallURL the official install instructions. The first screen
+	// fills them.
+	Account    string `json:"account,omitempty"`
+	InstallURL string `json:"install_url,omitempty"`
 }
 
 // readyState detects exec and checks its login.
@@ -263,7 +280,7 @@ func (s *Service) readyState(ctx context.Context, exec string) readiness {
 // rememberLogin keeps the latest login check per CLI for the views.
 func (s *Service) rememberLogin(exec, real string, l LoginStatus) {
 	_ = s.record("login-status/"+exec+"/"+real, Result{At: s.nowMs(), Note: l.Account,
-		Items: []Item{{ID: "login", Label: "已登录", Status: map[bool]Status{true: Pass, false: Fail}[l.LoggedIn], Code: l.Code}}})
+		Items: []Item{{ID: "login", Label: "已登录", Status: map[bool]Status{true: Pass, false: Fail}[l.LoggedIn], Code: l.Code, Detail: l.Email}}})
 }
 
 func (s *Service) loginKnown(exec, real string) (bool, bool) {

@@ -109,6 +109,12 @@ type EnvView struct {
 	NoWindow  bool          `json:"no_window,omitempty"` // script mode: the folder is typed in
 	SystemOK  bool          `json:"system_ok"`           // the location and the login item are fine
 	Rules     string        `json:"rules"`
+	// Login is the selected AI helper's login in the browser, started from
+	// the first screen's 「登录」.
+	Login loginState `json:"login"`
+	// Quota is the Kiro account's credits when Kiro is selected and they
+	// are known; the page mentions them only when nearly or all used.
+	Quota *QuotaView `json:"quota,omitempty"`
 }
 
 type envChoice struct {
@@ -128,14 +134,23 @@ type FolderGlance struct {
 	Dirty   int         `json:"dirty"` // uncommitted changes of a git repository
 	// Added: already a workspace folder of the selected AI helper.
 	Added bool `json:"added,omitempty"`
+	// Projects: the folder holds several projects (at least two git
+	// repositories inside) and was not picked by the owner: the page asks
+	// for one of them instead.
+	Projects []Recent `json:"projects,omitempty"`
+	// Broad: the home folder, a folder above it or the disk, refused.
+	Broad bool `json:"broad,omitempty"`
+	// Guarded: in Desktop, Documents or Downloads, which macOS asks about.
+	Guarded bool `json:"guarded,omitempty"`
 }
 
 // glance is a cached look at one folder for one executor.
 type glance struct {
-	at    time.Time
-	info  FolderInfo
-	dirty int
-	err   error
+	at       time.Time
+	info     FolderInfo
+	dirty    int
+	projects []Recent
+	err      error
 }
 
 const glanceFor = 15 * time.Second
@@ -207,6 +222,9 @@ func (s *Service) lookAt(path, exec string) (*glance, bool) {
 		ng := &glance{at: s.now(), info: info, err: err}
 		if err == nil && info.Kind() == KindGit {
 			ng.dirty = s.dirtyCount(ctx, info.Path)
+		}
+		if err == nil && info.Kind() != KindGit {
+			ng.projects = childProjects(info.Path)
 		}
 		s.mu.Lock()
 		s.env.glances[k] = ng
@@ -319,6 +337,29 @@ func (s *Service) viewEnv(ctx context.Context, f Flow) StepView {
 	v.Running = ev.Scanning || s.isRunning(stepPick)
 	bs, sysKnown := s.banners(ctx)
 	ev.SystemOK = sysKnown && len(bs) == 0
+	for i := range ev.Executors {
+		r := &ev.Executors[i]
+		if r.Found != nil && r.Found.Verified {
+			if lr, ok := s.lastResult("login-status/" + r.Executor + "/" + r.Found.RealPath); ok && r.LoggedIn {
+				r.Account = shortAccount(lr.Note)
+				if len(lr.Items) > 0 && lr.Items[0].Detail != "" {
+					r.Account = lr.Items[0].Detail
+				}
+			}
+		}
+		r.InstallURL = officialInstallPage(r.Executor)
+	}
+	if ev.Executor != "" {
+		ev.Login = s.loginState(ev.Executor)
+		if ev.Login.Running {
+			v.Running = true
+		}
+	}
+	if ev.Executor == Kiro && s.cfg.Usage != nil {
+		if u, _ := s.cfg.Usage(); u != nil {
+			ev.Quota = &QuotaView{Known: true, Used: u.Used, Limit: u.Limit, Plan: u.Plan, At: u.At.UnixMilli()}
+		}
+	}
 	v.Data = ev
 	if st, err := s.appStatus(ctx); err == nil && st.Translocated {
 		v.Block = "先把 AgentRelay 放进「应用程序」"
@@ -365,6 +406,7 @@ func (s *Service) envFolder(ctx context.Context, exec string, recent []Recent) *
 		return nil
 	}
 	g.Added = added[g.Path]
+	g.Broad, g.Guarded = tooBroad(g.Path, s.cfg.Home), guarded(g.Path, s.cfg.Home)
 	if g.Info == nil {
 		lk, ok := s.lookAt(g.Path, exec)
 		switch {
@@ -378,6 +420,9 @@ func (s *Service) envFolder(ctx context.Context, exec string, recent []Recent) *
 			info := lk.info
 			info.Result = withFixes(info.Result, "")
 			g.Info, g.Dirty = &info, lk.dirty
+			if g.Source != "picked" && g.Source != "workspace" && !g.Added {
+				g.Projects = lk.projects
+			}
 		}
 	} else if g.Info.Kind() == KindGit {
 		if lk, ok := s.lookAt(g.Path, exec); ok {
@@ -416,6 +461,9 @@ func (s *Service) confirmEnv(ctx context.Context, args map[string]string) error 
 	real, err := filepath.EvalSymlinks(folder)
 	if err != nil {
 		return ErrWorkspace{"找不到这个文件夹，换一个"}
+	}
+	if tooBroad(real, s.cfg.Home) {
+		return ErrWorkspace{"不能把整个主目录交给 AI，选一个具体的项目"}
 	}
 	have := false
 	for _, w := range ws {
@@ -502,4 +550,16 @@ func (s *Service) envAct(ctx context.Context, a ActionRequest) error {
 		return nil
 	}
 	return ErrWorkspace{"不认识的操作"}
+}
+
+// shortAccount is accountKind's words shortened for the first screen's one
+// line (「Kiro · 公司账号」), when there is no email.
+func shortAccount(kind string) string {
+	for k, v := range map[string]string{"IAM Identity Center": "公司账号", "Builder ID": "AWS Builder ID", "Google": "Google 账号",
+		"GitHub": "GitHub 账号", "ChatGPT": "ChatGPT 账号", "API key": "API key"} {
+		if strings.Contains(kind, k) {
+			return v
+		}
+	}
+	return ""
 }

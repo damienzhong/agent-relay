@@ -1,14 +1,17 @@
 "use strict";
-// The setup wizard's three screens (prototypes/onboarding.html): 确认环境,
-// 连上 Lark / 钉钉, 发消息试试. Data driven like the rest of the page: the
-// server owns the steps and their results; this file only draws them and
-// posts the owner's choices. No inline styles or handlers (CSP).
+// The setup wizard's three screens, the simple version
+// (prototypes/onboarding-s1-simple.html and onboarding-s23-simple.html):
+// 确认 → 连上 Lark / 钉钉 → 发消息试试. One question per screen, little
+// text: what is fine shrinks to one line, what needs the owner is one row
+// with one button, and only then. Data driven like the rest of the page:
+// the server owns the steps and their results; this file only draws them
+// and posts the owner's choices. No inline styles or handlers (CSP).
 (function () {
   const W = window.ARW;
   const { esc, rich } = W;
   const Z = { st: null, act: null, send: null, render: null };
   const order = ["env", "chat", "try"];
-  const L = () => Z.st.local.z || (Z.st.local.z = { open: "", started: {} });
+  const L = () => Z.st.local.z || (Z.st.local.z = { open: "", started: {}, how: {} });
 
   const steps = (v) => (v.stages || []).flatMap((g) => g.steps);
   const find = (v, key) => steps(v).find((s) => s.key === key);
@@ -16,15 +19,17 @@
   const stage = (v, id) => (v.stages || []).find((g) => g.id === id);
   const btn = (label, a, cls, extra) => `<button class="btn ${cls || ""}" data-a="z:${a}" ${extra || ""}>${esc(label)}</button>`;
   const link = (label, a, extra) => `<button class="link" data-a="z:${a}" ${extra || ""}>${esc(label)}</button>`;
-  const ext = (label, url, cls) => `<a class="btn ghost sm ${cls || ""}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
+  const ext = (label, url, cls) => `<a class="btn sm ${cls || ""}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  const extLink = (label, url) => `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   const chip = (t) => `<button class="chip" data-a="copy" data-text="${esc(t)}">${esc(t)}</button>`;
   const spin = `<span class="spin"></span>`;
-  const icons = { lark: ["lark", "L"], dingtalk: ["ding", "钉"], kiro: ["kiro", "K"], codex: ["codex", "C"] };
-  const ic = (k) => { const [c, t] = icons[k] || ["none", "?"]; return `<span class="ic ${c}">${esc(t)}</span>`; };
   const chatName = (id) => ({ lark: "Lark", dingtalk: "钉钉" }[id] || "聊天工具");
-  const upTo = (id) => (id === "dingtalk" ? "连上钉钉" : id === "lark" ? "连上 Lark" : "连上聊天工具");
-  const inChat = (id) => (id === "dingtalk" ? "钉钉" : " Lark ");
+  const inChat = (id) => chatName(id) === "Lark" ? " Lark " : chatName(id);
+  const chatFull = (id) => ({ lark: "Lark 国际版", dingtalk: "钉钉" }[id] || "");
   const execName = (id) => ({ kiro: "Kiro", codex: "OpenAI Codex" }[id] || "AI 助手");
+  const H = (title, lead) => `<h1>${esc(title)}</h1>${lead ? `<p class="lead">${lead}</p>` : ""}`;
+  const fixRow = (text, buttons, bad) => `<div class="fix ${bad ? "bad" : ""}"><span>${text}</span>${buttons || ""}</div>`;
+  const note = (text, cls) => `<div class="note ${cls || ""}">${text}</div>`;
 
   function when(ms) {
     if (!ms) return "";
@@ -33,342 +38,430 @@
     if (days <= 0) return "今天";
     if (days === 1) return "昨天";
     if (days < 7) return days + " 天前";
-    if (days < 14) return "上周";
     return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
   }
-  const srcText = (r) => (r.source === "cli" ? "kiro-cli 里用过" : r.source === "picked" ? "你选的" : r.source === "workspace" ? "已经是工作文件夹" : "Kiro IDE 里最近打开") + (r.at ? " · " + when(r.at) : "");
-
-  // fix renders a failure's reason with its buttons.
-  function fixHTML(it, key) {
-    const f = it.fix;
-    if (!f) return "";
-    let h = `<div class="fixbox"><b>${esc(f.title)}</b>${rich(f.text)}`;
-    if ((f.copy || []).length) h += `<div>${f.copy.map(chip).join("")}</div>`;
-    const row = [];
-    if (f.url) row.push(ext("去改", f.url));
-    if (f.action) row.push(btn(f.button || "处理", `act`, "ghost sm", `data-step="${esc(key)}" data-v="${esc(f.action)}"`));
-    if (f.jump) row.push(btn("回去改", "screen", "ghost sm", `data-v="${esc(stageOf(Z.st.view, f.jump))}"`));
-    if (row.length) h += `<div class="row">${row.join("")}</div>`;
-    return h + `</div>`;
-  }
-  const statusText = { pass: ["ok", "✓ 好了"], recorded: ["ok", "✓ 记下了"], fail: ["bad", "要改"], later: ["later", "发消息时确认"], waiting: ["run", "检查中…"], todo: ["later", "—"] };
-  function itemsHTML(r, key) {
-    if (!r || !(r.items || []).length) return "";
-    return `<ul class="ck">${r.items.map((it) => {
-      const [cls, txt] = statusText[it.status] || statusText.todo;
-      return `<li><div class="l"><b>${esc(it.label)}</b><span class="s ${cls}">${txt}</span></div>${it.status === "fail" ? fixHTML(it, key) : ""}</li>`;
-    }).join("")}</ul>`;
-  }
   const failed = (r) => r && (r.items || []).find((i) => i.status === "fail");
+  const failures = (r) => (r && r.items ? r.items.filter((i) => i.status === "fail") : []);
   const passedR = (r) => r && (r.items || []).length && r.items.every((i) => ["pass", "recorded", "later"].includes(i.status));
 
-  function formHTML(s, values) {
-    return (s.form || []).map((f) => `<div class="field">${esc(f.label)}<input data-zf="${esc(f.name)}" ${f.secret ? 'type="password" autocomplete="off"' : ""} placeholder="${esc(f.saved ? "已保存 " + f.saved : f.placeholder || "")}" value="${esc((values || {})[f.name] || "")}"></div>`).join("");
+  // fixButtons are a failure's buttons: open the page that fixes it, run
+  // the fix, or go back to the screen it belongs to.
+  function fixButtons(it, key) {
+    const f = it.fix || {}, out = [];
+    if (f.url) out.push(ext("去改", f.url));
+    if (f.action) out.push(btn(f.button || "处理", "act", "sm", `data-step="${esc(key)}" data-v="${esc(f.action)}"`));
+    if (f.jump) out.push(btn("回去改", "screen", "sm ghost", `data-v="${esc(stageOf(Z.st.view, f.jump))}"`));
+    return out.join("");
   }
-
-  /* ---------- banners ---------- */
-  function banners(v) {
-    return (v.banner || []).map((b) => {
-      const main = b.button ? btn(b.button, "banner", "sm", `data-step="${esc(b.step)}" data-v="${esc(b.action || "")}"`) : "";
-      const alt = b.alt ? link(b.alt, "banner", `data-step="${esc(b.step)}" data-v="${esc(b.alt_act || "")}"`) : "";
-      return `<div class="banner">${b.code === "moving" ? spin : "⚠"} <span><b>${esc(b.title)}</b>${esc(b.text)}</span>${main}${alt}</div>`;
+  // failRows are a result's failures, one row each; copyable commands go
+  // under them.
+  function failRows(r, key, bad) {
+    return failures(r).map((it) => {
+      const f = it.fix || {};
+      const copy = (f.copy || []).length ? `<div class="copy">${f.copy.map(chip).join("")}</div>` : "";
+      return fixRow(`<b>${esc(f.title || it.label)}</b>${f.text ? " " + esc(f.text) : ""}${copy}`, fixButtons(it, key), bad);
     }).join("");
   }
 
-  /* ---------- screen 1 ---------- */
-  function envSel(d) {
-    const z = L();
-    return { chat: z.chat || d.channel || "", exec: d.executor || "" };
-  }
-  function chatRow(d) {
-    const sel = envSel(d).chat, z = L();
-    let b, sm, pill;
-    if (sel === "lark") {
-      b = "Lark 国际版";
-      sm = d.im.lark && d.im.dingtalk ? `<small>这台 Mac 上装了 Lark 和钉钉。默认用 Lark，钉钉要找管理员开权限</small>` : d.im.lark ? `<small>这台 Mac 上装了 Lark</small>` : `<small>手机上有 Lark 国际版就行，电脑上不装没关系</small>`;
-      pill = `<span class="pill ok">✓ 已选好</span>`;
-    } else if (sel === "dingtalk") {
-      b = "钉钉";
-      sm = `<small class="w">要在钉钉开发者后台建应用，一般要公司管理员开权限，约 15 分钟</small>`;
-      pill = `<span class="pill ok">✓ 已选好</span>`;
-    } else {
-      b = d.im.feishu ? "检测到飞书" : "没检测到 Lark";
-      sm = d.im.feishu ? `<small class="w">AgentRelay 只支持 Lark 国际版，飞书暂不支持。手机上有 Lark 国际版的话，选它就行</small>` : `<small class="w">手机上有 Lark 国际版也可以，电脑上不装没关系</small>`;
-      pill = `<span class="pill w">请选一个</span>`;
-    }
-    let h = `<div class="det"><div class="h"><span class="k">聊天工具</span>${ic(sel)}<div class="t"><b>${esc(b)}</b>${sm}</div>${pill}${link(sel ? "换一个" : "选一个", "toggle", 'data-v="chat"')}</div>`;
-    if (z.open === "chat" || !sel) {
-      h += `<div class="opts">${(d.channels || []).map((c) => `<label class="opt" data-a="z:chat" data-v="${esc(c.id)}"><input type="radio" name="zc" ${c.id === sel ? "checked" : ""}><div class="t"><b>${esc(c.title)}</b><span>${esc((c.tags || []).join(" · "))}</span></div></label>`).join("")}</div>`;
-    }
-    return h + `</div>`;
-  }
-  function execState(r) {
-    if (!r) return ["w", "请选一个", "选一个你有账号的，下一步自动装好"];
-    if (r.ready) return ["ok", "✓ 已选好", "已经装好、登录好了"];
-    if (r.found && r.found.verified) return ["w", "下一步登录", "已经装好，还没登录。下一步在浏览器里登录一次"];
-    if (r.found) return ["w", "下一步安装", "装的版本太旧。下一步装一份新的，不影响你已有的那份"];
-    return ["w", "下一步安装", r.executor === "codex" ? "下一步自动安装，再用 ChatGPT 账号登录" : "下一步自动安装，再用 Kiro 账号登录"];
-  }
-  function aiRow(d) {
-    const sel = envSel(d).exec, z = L();
-    const r = (d.executors || []).find((e) => e.executor === sel);
-    const [k, pill, sm] = execState(r);
-    let h = `<div class="det"><div class="h"><span class="k">AI 助手</span>${ic(sel)}<div class="t"><b>${esc(sel ? execName(sel) : "没找到 AI 助手")}</b><small class="${k === "ok" ? "" : "w"}">${esc(sm)}</small></div><span class="pill ${k}">${esc(pill)}</span>${link(sel ? "换一个" : "选一个", "toggle", 'data-v="ai"')}</div>`;
-    if (z.open === "ai" || !sel) {
-      h += `<div class="opts">${(d.executors || []).map((e) => `<label class="opt" data-a="z:exec" data-v="${esc(e.executor)}"><input type="radio" name="ze" ${e.executor === sel ? "checked" : ""}><div class="t"><b>${esc(execName(e.executor))}</b><span>${esc(execState(e)[2])}</span></div></label>`).join("")}</div>`;
-    }
-    return h + `</div>`;
-  }
-  function folderRow(d) {
-    const g = d.folder, z = L();
-    let h = `<div class="det sel"><div class="h"><span class="k">干活的<br>文件夹</span><span class="ic folder"></span>`;
-    if (!g) {
-      h += `<div class="t"><b>还没选</b><small class="w">选一个放着你想让 AI 处理的文件的文件夹</small></div><span class="pill w">请选一个</span>${link("选一个", "toggle", 'data-v="folder"')}</div>`;
-    } else {
-      const info = g.info || {};
-      const kind = info.detected === "git" ? "git 仓库" : info.detected ? "普通文件夹" : "";
-      const bad = failed(info.result);
-      const pill = g.pending ? `<span class="pill">${spin}</span>` : bad ? `<span class="pill w">要换一个</span>` : `<span class="pill ok">✓ 已选好</span>`;
-      h += `<div class="t"><b>${esc(g.name)}</b><span class="path">${esc(g.path)}</span><small>${esc([kind, g.added ? "已经是 " + execName(d.executor) + " 的工作文件夹" : srcText(g)].filter(Boolean).join(" · "))}</small></div>${pill}${link("换一个", "toggle", 'data-v="folder"')}</div>`;
-    }
-    if (z.open === "folder" || !g) {
-      h += `<div class="opts">${(d.folders || []).map((r) => `<label class="opt" data-a="z:folder" data-v="${esc(r.path)}"><input type="radio" name="zf" ${g && r.path === g.path ? "checked" : ""}><div class="t"><b>${esc(r.name)}</b><span>${esc(r.path)}</span></div><small class="muted">${esc(srcText(r))}</small></label>`).join("")}`;
-      h += d.no_window ? `<div class="field">文件夹的完整路径<input id="z-path" placeholder="例如 /Users/你/项目"></div><div class="row">${btn("用这个文件夹", "pickpath", "ghost sm")}</div>` : `<div class="row">${btn("选别的文件夹…", "pick", "ghost sm")}</div>`;
-      h += `</div>`;
-    }
-    h += `</div>`;
-    if (!g || g.pending) return h;
-    const info = g.info || {};
-    const bad = failed(info.result);
-    if (bad && bad.fix) h += `<div class="tip w"><b>${esc(bad.fix.title)}</b>${esc(bad.fix.text)}</div>`;
-    if (info.duplicate && !g.added) h += `<div class="tip w"><b>这个文件夹已经在别的工作区里了</b>换一个文件夹。</div>`;
-    if (info.detected === "git" && !info.default_branch && !g.added) {
-      h += `<div class="field">这个仓库的默认分支（推送和开 PR 时不碰它）<select id="z-branch">${(info.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></div>`;
-    }
-    if (info.icloud) h += `<div class="tip info">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到。</div>`;
-    if (g.dirty > 0 && !z.dirtyOK) {
-      h += `<div class="tip w"><b>${esc(g.name)} 里有 ${g.dirty} 个改动还没提交</b>AI 的改动会和它们混在一起，分不清。建议先提交，或者不管它直接用。<div class="row">${btn("我提交了，再看一眼", "relook", "ghost sm")}${link("不管它，直接用", "dirtyok")}</div></div>`;
-    }
-    return h;
-  }
-  function screen1(v) {
-    const s = find(v, "env"), d = s.data || {};
-    const sel = envSel(d);
-    let h = `<h1>欢迎使用 AgentRelay</h1><p class="lead">在手机${sel.chat === "dingtalk" ? "钉钉" : " Lark "}里说一句话，这台 Mac 上的 AI 就会去干活，做完把结果发回手机。</p>`;
-    if (Z.st.error) h += `<div class="err">${esc(Z.st.error)}</div>`;
-    const ready = sel.chat && sel.exec && d.folder && !d.folder.pending && !failed((d.folder.info || {}).result);
-    h += d.scanning ? `<div class="scanline">${spin}正在检查这台 Mac 上装了什么…</div>` : `<div class="scanline ok">✓ 检查好了，已经替你选好。${ready ? "没问题就点「下一步」。" : "还差一项要你选。"}</div>`;
-    h += chatRow(d) + aiRow(d) + folderRow(d);
-    if (d.system_ok) h += `<div class="sys">✓ 应用位置、后台运行都正常</div>`;
-    const r = (d.executors || []).find((e) => e.executor === sel.exec);
-    const more = !r ? "" : !r.found || !r.found.verified ? `、安装 ${execName(sel.exec)}` : !r.ready ? `、登录 ${execName(sel.exec)}` : "";
-    h += `<div class="foot">${btn(s.next || "下一步", "next1", "", ready && s.can_next ? "" : "disabled")}<span class="hint">${s.block ? esc(s.block) : `下一步：${esc(upTo(sel.chat))}${esc(more)}`}</span></div>`;
-    h += `<p class="rules">${esc(d.rules)}</p>`;
-    h += `<details><summary>看完整规则</summary><div class="cols"><div><h4 class="ok">直接做</h4><ul><li>看、改、新建、删除文件夹里的文件</li><li>跑测试、构建、检查</li><li>git 仓库：在当前分支上提交</li></ul></div><div><h4 class="w">先问你</h4><ul><li>推送和开 PR</li><li>丢掉没提交的改动、切换分支</li><li>安装新的软件包</li><li>上传、发布、连服务器</li><li>改文件夹以外的文件</li></ul></div><div><h4 class="bad">不做</h4><ul><li>读写密码、密钥、登录信息</li><li>推送到主分支</li><li>改 AgentRelay 自己的设置</li><li>关掉安全限制</li></ul></div></div></details>`;
-    if (s.adv) h += `<details class="adv"><summary>详细信息（给技术人员看）</summary><div>${rich(s.adv)}</div></details>`;
-    return h;
+  function formHTML(s, values) {
+    return (s.form || []).map((f) => `<label class="fld"><span>${esc(f.label)}</span><input data-zf="${esc(f.name)}" ${f.secret ? 'type="password" autocomplete="off"' : ""} placeholder="${esc(f.saved ? "已保存 " + f.saved : f.placeholder || "")}" value="${esc((values || {})[f.name] || "")}"></label>`).join("");
   }
 
-  /* ---------- screen 2 ---------- */
-  function seg(v, chat, key) {
-    const own = chat.some((s) => s.id === "lo-own");
-    return `<div class="seg"><button class="${own ? "" : "on"}" data-a="z:act" data-step="${esc(key)}" data-v="mode_new"><i></i><div><b>新建一个机器人</b><span>手机扫码就建好，什么都不用填 · 约 2 分钟</span></div></button><button class="${own ? "on" : ""}" data-a="z:act" data-step="${esc(key)}" data-v="mode_own"><i></i><div><b>用我已经有的 Lark 应用</b><span>填 App ID 和 App Secret，缺什么这里会告诉你</span></div></button></div>`;
+  /* ---------- this Mac: the old banners as rows in the page ---------- */
+  const bannerText = {
+    moving: "正在把 AgentRelay 放进「应用程序」…",
+    move_required: "先放进「应用程序」，重启电脑后才能接着接活",
+    not_in_applications: "放进「应用程序」更稳妥，安全软件不容易拦",
+  };
+  function macRows(v) {
+    return (v.banner || []).map((b) => {
+      const main = b.button ? btn(b.button, "banner", "sm", `data-step="${esc(b.step)}" data-v="${esc(b.action || "")}"`) : "";
+      const alt = b.alt ? link(b.alt, "banner", `data-step="${esc(b.step)}" data-v="${esc(b.alt_act || "")}"`) : "";
+      const text = bannerText[b.code] || b.title;
+      return fixRow((b.code === "moving" ? spin : "") + esc(text), main + alt, b.level === "bad");
+    }).join("");
   }
-  function scanHTML(s) {
+  // macBlocks: a row that must be handled before 「下一步」.
+  const macBlocks = (v) => (v.banner || []).some((b) => b.level === "bad" || b.code === "moving" || (b.button && b.code !== "not_in_applications"));
+
+  /* ---------- screen 1: AI 在哪个文件夹干活？ ---------- */
+  function envSel(d) { const z = L(); return { chat: z.chat || d.channel || "", exec: d.executor || "" }; }
+
+  function folderPart(d) {
+    const g = d.folder, z = L();
+    const pickMore = d.no_window
+      ? `<div class="pathin"><input id="z-path" placeholder="文件夹的完整路径，例如 /Users/你/项目">${btn("用这个", "pickpath", "sm ghost")}</div>`
+      : link("选别的文件夹…", "pick");
+    if (!g) return { html: `<div class="empty">还没选文件夹<div>${d.no_window ? "" : btn("选择文件夹…", "pick")}</div>${d.no_window ? pickMore : ""}</div>`, ok: false };
+    if (g.pending) return { html: `<div class="sk"></div>`, ok: false };
+    if ((g.projects || []).length) {
+      const items = g.projects.map((p) => `<button class="proj" data-a="z:folder" data-v="${esc(p.path)}"><b>${esc(p.name)}</b><small>${p.source === "child_git" ? "git 仓库" : "普通文件夹"}${p.at ? " · " + esc(when(p.at)) : ""}</small></button>`).join("");
+      return { html: `<div class="projs">${items}</div><div class="more">${pickMore}</div>`, ok: false, pick: true };
+    }
+    const info = g.info || {}, bad = failed(info.result);
+    const git = info.detected === "git";
+    const tag = info.detected ? `<span class="tag ${git ? "" : "w"}">${git ? "git 仓库" : "普通文件夹"}</span>` : "";
+    const broken = g.broad || !!bad;
+    let h = `<div class="folder ${broken ? "bad" : ""}"><span class="fi ${g.broad ? "home" : ""}"></span><div class="t"><b>${esc(g.name)}</b>${tag}<div class="path">${esc(g.path)}</div></div>${link("换一个", "toggle", 'data-v="folder"')}</div>`;
+    if (z.open === "folder") {
+      h += `<div class="dlg">${(d.folders || []).map((r) => `<button class="${r.path === g.path ? "sel" : ""}" data-a="z:folder" data-v="${esc(r.path)}"><b>${esc(r.name)}</b><small>${esc(when(r.at))}</small></button>`).join("")}<div class="dlgmore">${pickMore}</div></div>`;
+    }
+    if (g.broad) h += note("不能把整个主目录交给 AI，选一个具体的项目。", "bad");
+    else if (bad) h += fixRow(`<b>${esc((bad.fix || {}).title || "这个文件夹用不了")}</b> ${esc((bad.fix || {}).text || "")}`, fixButtons(bad, "env"), true);
+    else {
+      if (!git && info.detected) h += note("不是 git 仓库：AI 改了的文件没法一键撤回。", "w");
+      if (g.dirty > 0 && !z.dirtyOK) h += note(`有 ${g.dirty} 个文件还没提交，建议先提交再开始。${link("提交好了", "relook")} · ${link("不管它", "dirtyok")}`, "w");
+      if (g.guarded && !g.added) h += note("macOS 会问一次能不能访问这个文件夹，点「允许」。", "w");
+      if (info.icloud) h += note("在 iCloud 云盘里：没下载到这台 Mac 的文件，AI 看不到。");
+      if (info.duplicate && !g.added) h += note("这个文件夹已经在别的工作区里了，换一个。", "bad");
+      if (git && !info.default_branch && !g.added) h += `<label class="fld"><span>默认分支</span><select id="z-branch">${(info.branches || []).map((b) => `<option>${esc(b)}</option>`).join("")}</select></label>`;
+    }
+    return { html: h, ok: !broken && !(info.duplicate && !g.added) };
+  }
+
+  function chatPart(d) {
+    const sel = envSel(d).chat, z = L();
+    const opts = () => `<div class="choose">${(d.channels || []).map((c) => `<button class="${c.id === sel ? "sel" : ""}" data-a="z:chat" data-v="${esc(c.id)}"><span class="ic ${c.id === "dingtalk" ? "ding" : "lark"}">${c.id === "dingtalk" ? "钉" : "L"}</span><span><b>${esc(chatFull(c.id) || c.title)}</b><small>${esc(c.id === "dingtalk" ? "需要组织的开发者权限" : d.im.lark ? "这台 Mac 上装了" : "手机扫码就能建机器人")}</small></span></button>`).join("")}</div>`;
+    if (!sel) {
+      return { item: "", block: opts() + note(d.im.feishu ? "检测到的是飞书。AgentRelay 只支持 Lark 国际版，手机上装 Lark 国际版就行。" : "手机上装好 Lark 国际版或钉钉就行，Mac 上不装也可以。"), ok: false };
+    }
+    return { item: `<span class="ok">${esc(chatFull(sel))}${link("换", "toggle", 'data-v="chat"')}</span>`, block: z.open === "chat" ? opts() : "", ok: true };
+  }
+
+  function aiPart(d) {
+    const sel = envSel(d).exec, z = L();
+    const r = (d.executors || []).find((e) => e.executor === sel);
+    const kiro = (d.executors || []).find((e) => e.executor === "kiro") || {};
+    const codex = (d.executors || []).find((e) => e.executor === "codex") || {};
+    const swap = (d.executors || []).filter((e) => e.found).length > 1 ? link("换", "toggle", 'data-v="ai"') : "";
+    const opts = z.open === "ai" ? `<div class="choose">${(d.executors || []).filter((e) => e.found).map((e) => `<button class="${e.executor === sel ? "sel" : ""}" data-a="z:exec" data-v="${esc(e.executor)}"><span class="ic ${e.executor}">${e.executor === "codex" ? "C" : "K"}</span><span><b>${esc(execName(e.executor))}</b><small>${e.ready ? "已登录" : "还没登录"}</small></span></button>`).join("")}</div>` : "";
+    if (!r || !r.found) {
+      if (d.scanning) return { item: `<span class="wait">${spin}正在找 AI 助手</span>`, block: "", ok: false };
+      return { item: `<span class="x">还没有 AI 助手${ext("去装 Kiro", kiro.install_url || "https://kiro.dev/docs/cli/installation/")}${extLink("我用 Codex", codex.install_url || "https://github.com/openai/codex")}${link("装好了，再找一次", "redetect")}</span>`, block: "", ok: false };
+    }
+    if (!r.found.verified) return { item: `<span class="x">${esc(execName(sel))} 版本太旧${ext("去更新", r.install_url || kiro.install_url)}${link("更新好了，再找一次", "redetect")}</span>`, block: opts, ok: false };
+    if (!r.logged_in) {
+      const ls = d.login || {};
+      if (ls.running) return { item: `<span class="wait">${spin}在浏览器里登录完会自动继续</span>`, block: "", ok: false };
+      return { item: `<span class="x">${esc(execName(sel))} 还没登录${btn("登录", "login", "sm")}${swap}</span>`, block: opts, ok: false };
+    }
+    let item = `<span class="ok">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""}${swap}</span>`;
+    let extra = "";
+    const q = d.quota;
+    if (sel === "kiro" && q && q.known && q.limit > 0) {
+      const left = q.limit - q.used;
+      if (left <= 0) extra = note("Kiro 这个月的额度用完了，接下来按超额计费；超额上限也用完就做不了事。", "w");
+      else if (left < q.limit * 0.1) item = `<span class="ok w">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""} · 只剩 ${Math.floor(left)} credits${swap}</span>`;
+    }
+    return { item, block: opts + extra, ok: true };
+  }
+
+  function screen1(v) {
+    const s = find(v, "env"), d = s.data || {}, z = L();
+    if (d.scanning && !d.folder && !(d.executors || []).some((e) => e.found)) {
+      return H("AI 在哪个文件夹干活？", `${spin}正在看这台 Mac…`) + `<div class="sk"></div><div class="sk s"></div>` + `<div class="foot">${btn("下一步", "next1", "", "disabled")}</div>`;
+    }
+    // The login started here ended: look again.
+    if (d.login && d.login.started && !d.login.running && !z.loginLooked) { z.loginLooked = true; setTimeout(() => Z.act({ action: "check", step: "ai" }), 0); }
+    if (d.login && d.login.running) z.loginLooked = false;
+    const f = folderPart(d), c = chatPart(d), a = aiPart(d);
+    let h = H(f.pick ? "选一个让 AI 干活的项目" : "AI 在哪个文件夹干活？", "它会直接改里面的文件，要紧的事先在手机上问你。");
+    if (Z.st.error) h += fixRow(esc(Z.st.error), "", true);
+    h += f.html;
+    h += `<div class="sum">${c.item}${a.item}</div>${c.block}${a.block}`;
+    h += macRows(v);
+    const ready = f.ok && c.ok && a.ok && s.can_next && !macBlocks(v);
+    const trouble = !ready && !d.scanning && (!a.ok || failed(((d.folder || {}).info || {}).result) || macBlocks(v));
+    h += `<div class="foot">${btn("下一步", "next1", "", ready ? "" : "disabled")}${trouble ? help() : ""}</div>`;
+    return h;
+  }
+  const help = () => `<div class="help">遇到问题？<a href="#" class="link" data-a="diag">复制诊断信息</a></div>`;
+
+  /* ---------- screen 2: 连上 Lark / 钉钉 ---------- */
+  function aiLine(v) {
+    const inst = find(v, "ai-inst"), login = find(v, "ai-login"), rc = find(v, "ws-verify");
+    if (!inst) return "";
+    const ex = (inst.data || {}).executor || "kiro", name = execName(ex);
+    const line = (cls, body) => `<div class="sum"><span class="${cls}">${body}</span></div>`;
+    if (!inst.done) {
+      const d = inst.data || {};
+      if (inst.running || d.installing) return line("wait", `${spin}正在安装 ${esc(name)}`);
+      const acts = (inst.alt || []).map((a) => a.kind === "ext" ? ext(a.label, a.url) : btn(a.label, "act", "sm", `data-step="ai-inst" data-v="${esc(a.id)}"`)).join("");
+      return line("x", `还没装 ${esc(name)}${acts}${link("再找一次", "check", 'data-step="ai-inst"')}`);
+    }
+    if (!login.done) {
+      const ls = (login.data || {}).login || {};
+      if (ls.running) return line("wait", `${spin}在浏览器里登录完会自动继续${link("我登录好了", "check", 'data-step="ai-login"')}`);
+      return line("x", `${esc(name)} 还没登录${btn("登录", "act", "sm", 'data-step="ai-login" data-v="login"')}`);
+    }
+    if (!rc || rc.done) return line("ok", `${esc(name)} 安全检查通过`);
+    const bad = failed(rc.result);
+    if (bad && !rc.running) {
+      const why = bad.fix ? `${esc(bad.fix.title)}：${esc(bad.fix.text)}` : "";
+      const open = L().why;
+      return line("x", `${esc(name)} 安全检查没通过${link(open ? "收起" : "看原因", "why")}${link("再试一次", "check", 'data-step="ws-verify"')}`) + (open && why ? note(why, "bad") : "");
+    }
+    return line("wait", `${spin}${esc(name)} 安全检查中，不用等`);
+  }
+
+  const ALT = (key) => `<div class="alt">已经有 Lark 应用？${link("用已有的", "act", `data-step="${esc(key)}" data-v="mode_own"`)} · 扫不了？${link("手动创建", "act", `data-step="${esc(key)}" data-v="existing"`)}</div>`;
+
+  function scanHTML(s, pub) {
     const d = s.data || {}, z = L();
-    if (s.done) return `<div class="done-line">机器人建好了。下一步在 Lark 里和它说话</div>`;
+    if (s.done) {
+      let h = `<div class="okbox"><span class="ck">✓</span><div><b>${pub && !pub.done && !pub.skipped ? "建好了机器人" : "连上了机器人"}</b><small>只有你能用，密钥只存在这台 Mac 上</small></div></div>`;
+      if (pub && !pub.done && !pub.skipped && (pub.alt || []).some((a) => a.id === "approved")) {
+        h += fixRow("公司要求先把机器人发布给你自己", (pub.ext ? ext("打开发布页", pub.ext.url) : "") + btn("发布好了", "act", "sm ghost", `data-step="${esc(pub.key)}" data-v="approved"`));
+        h += note(`不确定要不要发布？${link("先下一步", "act", `data-step="${esc(pub.key)}" data-v="skip"`)}，收不到消息时再回来。`);
+      }
+      return h;
+    }
     if (!s.result && !s.running && !d.image && !z.started[s.key]) {
       z.started[s.key] = true;
       setTimeout(() => Z.act({ action: "check", step: s.key }), 0);
     }
-    let h = "";
     const bad = failed(s.result);
-    if (d.image) {
-      h += `<div class="qrwrap"><div class="qr"><img alt="用手机 Lark 扫这个二维码建机器人" src="${esc(d.image)}"></div><div><ul class="steps"><li>打开手机 Lark，点右上角 <b>＋</b> → <b>扫一扫</b></li><li>扫左边的码。手机上会显示「创建 Lark CLI 应用」，名字可以改成 AgentRelay，点「创建」</li></ul><div class="scanline">${spin}等你扫码…${d.expires ? "（" + esc(d.expires) + "）" : ""}</div>${link("重新生成二维码", "act", `data-step="${esc(s.key)}" data-v="regen"`)}</div></div>`;
-    } else if (bad) {
-      h += `<div class="tip w"><b>${esc((bad.fix || {}).title || "二维码没有生成")}</b>${esc((bad.fix || {}).text || "")}<div class="row">${btn("再试一次", "check", "ghost sm", `data-step="${esc(s.key)}"`)}</div></div>`;
-    } else {
-      h += `<div class="scanline">${spin}正在生成二维码…</div>`;
-    }
-    if (s.result && (s.result.items || []).some((i) => i.id === "created" && i.status === "pass")) h += itemsHTML(s.result, s.key);
-    return h + link("扫了没反应？改用手动创建（约 10 分钟）", "act", `data-step="${esc(s.key)}" data-v="existing"`);
-  }
-  const manualText = {
-    "lm-app": ["建一个应用，加上机器人", "在开发者后台点「创建企业自建应用」，名字填 AgentRelay，再在「添加应用能力」里加上「机器人」。"],
-    "lm-cred": ["把两串钥匙贴过来", "在应用的「凭证与基础信息」里复制。贴好后 AgentRelay 会当场连上 Lark。"],
-    "lm-event": ["开 3 个权限、订阅 2 个事件", "在「权限管理」逐个搜索开通；在「事件与回调」选「使用长连接接收事件」后添加。现在已经连上 Lark，可以保存了。"],
-    "lm-pub": ["发布，只给自己用", "在「版本管理与发布」创建版本，可用范围选「仅自己」。公司要审核的，通过后再回来。"],
-  };
-  function manualHTML(chat) {
-    const items = chat.filter((s) => manualText[s.id]);
-    const cur = items.find((s) => !s.done && !s.skipped);
-    let h = `<div class="tip info">按顺序做下面 4 件事，做完一件打一个勾。</div>`;
-    for (const s of items) {
-      const ok = s.done || s.skipped;
-      const on = s === cur;
-      h += `<div class="mi ${on ? "cur" : ""}"><div class="h"><span class="pill ${ok ? "ok" : on ? "w" : ""}">${ok ? "✓ 好了" : on ? "下一步" : "待做"}</span><b>${esc(manualText[s.id][0])}</b>${!ok && s.ext ? ext(s.ext.label, s.ext.url) : ""}</div>`;
-      if (on) {
-        h += `<p>${esc(manualText[s.id][1])}</p>`;
-        if (s.id === "lm-event") h += `<div>${["im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:resource", "im.message.receive_v1", "card.action.trigger"].map(chip).join("")}</div>`;
-        if ((s.form || []).length) h += `<div data-zscope="${esc(s.key)}">${formHTML(s)}</div><div class="row">${btn("保存并连上", "save", "sm", `data-step="${esc(s.key)}"`)}</div>`;
-        const acts = (s.alt || []).filter((a) => a.id !== "scan").map((a) => btn(a.id === "done" ? "好了" : a.label, "act", "ghost sm", `data-step="${esc(s.key)}" data-v="${esc(a.id)}"`));
-        if (s.check && !(s.form || []).length) acts.push(btn(s.id === "lm-event" ? "好了，检查一下" : s.check, "check", "ghost sm", `data-step="${esc(s.key)}"`));
-        if (acts.length) h += `<div class="row">${acts.join("")}</div>`;
-        h += itemsHTML(s.result, s.key);
-      }
-      h += `</div>`;
-    }
-    const app = items.find((s) => s.id === "lm-app");
-    return h + (app ? link("← 回到扫码", "act", `data-step="${esc(app.key)}" data-v="scan"`) : "");
-  }
-  function ownHTML(s) {
-    const d = s.data || {}, r = s.result;
     let h = "";
-    if (d.old_bridge && (!d.app_id || d.app_id === d.old_bridge)) h += `<div class="tip w"><b>找到了以前的桥接（kiro-bridge）用的应用${d.prefill ? "，已经替你填好 App ID" : ""}</b>一个 Lark 应用只能给一个程序用，两个程序同时连着时，Lark 会把消息随机发给其中一个。所以以前的桥接还开着时，AgentRelay 先不连这个应用，会给你停掉它的命令；不想停，就新建一个机器人。</div>`;
+    if (d.image) {
+      h += `<div class="qrrow"><div class="qr"><img alt="用手机 Lark 扫这个二维码建机器人" src="${esc(d.image)}"></div><ol><li>打开手机 Lark，点右上角 <b>＋ → 扫一扫</b></li><li>手机上点 <b>创建</b></li></ol></div><div class="st">${spin}等你扫码${link("重新生成", "act", `data-step="${esc(s.key)}" data-v="regen"`)}</div>`;
+    } else if (bad) {
+      const code = bad.code || "";
+      const expired = /expire|timeout/.test(code);
+      h += `<div class="qrrow"><div class="qr dim"></div><div><b>${esc(expired ? "二维码过期了" : (bad.fix || {}).title || "二维码没有生成")}</b>${!expired && bad.fix && bad.fix.text ? `<div class="note">${esc(bad.fix.text)}</div>` : ""}<div class="row">${btn(expired ? "重新生成" : "再试一次", "act", "sm", `data-step="${esc(s.key)}" data-v="regen"`)}</div></div></div>`;
+    } else {
+      h += `<div class="qrrow"><div class="qr dim"></div><div class="st">${spin}正在生成二维码</div></div>`;
+    }
+    return h + ALT(s.key);
+  }
+
+  function ownHTML(s) {
+    const d = s.data || {}, r = s.result, z = L();
     const values = { app_id: d.app_id || d.prefill || "" };
-    h += `<div data-zscope="${esc(s.key)}">${formHTML(s, values)}</div>`;
-    h += `<p class="small muted">在 Lark 开发者后台打开你的应用，在「凭证与基础信息」里复制。${s.ext ? `<a href="${esc(s.ext.url)}" target="_blank" rel="noopener noreferrer">打开开发者后台 ↗</a>` : ""}</p>`;
-    h += `<div class="row">${btn(r ? "重新连上并检查" : "连上并检查", "save", "ghost", `data-step="${esc(s.key)}" ${s.running ? "disabled" : ""}`)}${r && d.app_id ? link("再查一次", "check", `data-step="${esc(s.key)}"`) : ""}</div>`;
-    if (s.running) h += `<div class="scanline">${spin}正在连上并检查…</div>`;
-    if (r) {
-      h += itemsHTML(r, s.key);
-      if (passedR(r)) h += `<p class="small">标「发消息时确认」的几项用应用凭据查不到，下一步你在 Lark 里发消息时，收到了就说明没问题。</p>`;
+    const ok = r && passedR(r) && !s.running;
+    if (ok && !z.ownEdit) {
+      return `<div class="okbox"><span class="ck">✓</span><div><b>连上了你的 Lark 应用</b><small>事件订阅和发布，下一屏发消息时会确认</small></div></div>` + note(link("换一个应用", "ownedit"));
+    }
+    let h = `<div data-zscope="${esc(s.key)}" class="flds">${formHTML(s, values)}</div>`;
+    h += note(`在 Lark 开发者后台打开你的应用 →「凭证与基础信息」。${s.ext ? extLink("打开开发者后台", s.ext.url) : ""}`);
+    if (d.old_bridge && d.prefill && (!d.app_id || d.app_id === d.old_bridge) && !r) h += note("已填好以前桥接（kiro-bridge）用的应用。");
+    h += `<div class="row">${btn(r ? "再连一次" : "连上", "save", "sm", `data-step="${esc(s.key)}" ${s.running ? "disabled" : ""}`)}${link("← 改用扫码新建", "act", `data-step="${esc(s.key)}" data-v="mode_new"`)}</div>`;
+    if (s.running) h += `<div class="st">${spin}正在连 Lark，检查这个应用…</div>`;
+    else if (r && !passedR(r)) {
+      const bridge = failures(r).find((i) => i.code === "old_bridge_running");
+      h += `<div class="miss">${failRows(r, s.key, failures(r).some((i) => i.id === "cred"))}</div>`;
+      if (bridge) h += note(`不想停？${link("改成新建一个机器人", "act", `data-step="${esc(s.key)}" data-v="mode_new"`)}`);
+      else h += note(link("改好了，再查一次", "check", `data-step="${esc(s.key)}"`));
     }
     return h;
   }
-  function genericStep(s) {
-    let h = `<div class="mi ${s.done ? "" : "cur"} stepcard"><div class="h"><span class="pill ${s.done || s.skipped ? "ok" : "w"}">${s.done || s.skipped ? "✓ 好了" : "要做"}</span><b>${esc(s.h || s.t)}</b>${s.ext && !s.done ? ext(s.ext.label, s.ext.url) : ""}</div>`;
-    if (s.done || s.skipped) return h + (s.skipped ? `<p>${esc(s.skipped)}</p>` : "") + `</div>`;
-    if (s.why) h += `<p>${rich(s.why)}</p>`;
-    if ((s.how || []).length) h += `<ol>${s.how.map((x) => `<li>${rich(x)}</li>`).join("")}</ol>`;
-    h += W.widget(s, Z.st.view, Z.st);
-    if ((s.form || []).length) h += `<div data-zscope="${esc(s.key)}">${formHTML(s)}</div><div class="row">${btn("保存", "save", "sm", `data-step="${esc(s.key)}"`)}</div>`;
-    const acts = (s.alt || []).map((a) => a.kind === "ext" ? ext(a.label, a.url) : btn(a.label, "act", "ghost sm", `data-step="${esc(s.key)}" data-v="${esc(a.id)}"`));
-    if (s.check) acts.push(btn(s.result ? "重新检查" : s.check, "check", "ghost sm", `data-step="${esc(s.key)}" ${s.running ? "disabled" : ""}`));
-    if (acts.length) h += `<div class="row">${acts.join("")}</div>`;
-    if (s.running) h += `<div class="scanline">${spin}正在检查…</div>`;
-    h += itemsHTML(s.result, s.key);
+
+  // compactSteps are a channel's steps one row each (手动创建, 钉钉): done
+  // rows tick, the current one has its button, its form and checks, and
+  // 「怎么做」 opens the details.
+  const shortTitle = {
+    "lm-app": "建应用、加机器人", "lm-cred": "贴 App ID 和 App Secret", "lm-event": "开 3 个权限、订阅收消息和按钮事件", "lm-pub": "发布给自己",
+  };
+  // scoped points the old wizard's widget buttons (「是我」「不是我」「看到了」…)
+  // at their own step: app.js would send them to the old wizard's current
+  // step, which the three screens don't have.
+  const scoped = (html, key) => html
+    .replace(/data-a="act:([^"]*)"/g, (_, v) => `data-a="z:act" data-step="${esc(key)}" data-v="${v}"`)
+    .replace(/data-a="check"/g, `data-a="z:check" data-step="${esc(key)}"`);
+  function compactSteps(list) {
+    const items = list.filter((s) => !s.optional || !s.done);
+    const cur = items.find((s) => !s.done && !s.skipped);
+    let h = `<div class="list">`;
+    items.forEach((s, i) => {
+      const ok = s.done || s.skipped, on = s === cur;
+      const id = s.key.split("/")[1] || s.key;
+      const title = shortTitle[id] || s.t || s.h;
+      h += `<div class="li ${ok ? "ok" : on ? "now" : ""}"><span class="n">${ok ? "✓" : i + 1}</span><span class="lt">${esc(title)}</span>${on && s.ext ? ext(s.ext.label, s.ext.url) : ""}</div>`;
+      if (!on) return;
+      let body = "";
+      if (id === "lm-event") body += `<div class="copy">${["im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:resource", "im.message.receive_v1", "card.action.trigger"].map(chip).join("")}</div>` + note("保存订阅时 Lark 会检查这台 Mac 在不在线，这个页面先别关。", "w");
+      body += scoped(W.widget(s, Z.st.view, Z.st), s.key);
+      if ((s.form || []).length) body += `<div data-zscope="${esc(s.key)}" class="flds">${formHTML(s)}</div><div class="row">${btn("保存", "save", "sm", `data-step="${esc(s.key)}"`)}</div>`;
+      const acts = (s.alt || []).filter((a) => a.id !== "scan").map((a) => a.kind === "ext" ? ext(a.label, a.url) : btn(a.id === "done" ? "做好了" : a.label, "act", "sm ghost", `data-step="${esc(s.key)}" data-v="${esc(a.id)}"`));
+      if (s.check && !(s.form || []).length) acts.push(btn(s.result ? "再查一次" : s.check, "check", "sm ghost", `data-step="${esc(s.key)}" ${s.running ? "disabled" : ""}`));
+      const how = L().how[s.key];
+      if (s.why || (s.how || []).length) acts.push(link(how ? "收起" : "怎么做", "how", `data-step="${esc(s.key)}"`));
+      if (acts.length) body += `<div class="row">${acts.join("")}</div>`;
+      if (how) body += `<div class="howbox">${s.why ? `<p>${rich(s.why)}</p>` : ""}${(s.how || []).length ? `<ol>${s.how.map((x) => `<li>${rich(x)}</li>`).join("")}</ol>` : ""}</div>`;
+      if (s.running) body += `<div class="st">${spin}正在检查…</div>`;
+      body += failRows(s.result, s.key);
+      h += `<div class="libody">${body}</div>`;
+    });
     return h + `</div>`;
   }
-  function aiPanel(v) {
-    const inst = find(v, "ai-inst"), login = find(v, "ai-login"), rc = find(v, "ws-verify");
-    if (!inst) return "";
-    const ex = (inst.data || {}).executor || "kiro", name = execName(ex);
-    const mini = (body, right) => `<div class="mini">${ic(ex)}<div class="grow">${body}</div>${right || ""}</div>`;
-    if (!inst.done) {
-      const d = inst.data || {}, bad = failed(inst.result);
-      if (inst.running || d.installing) return mini(`<b>正在安装 ${esc(name)}</b>，装好后会接着登录`, spin);
-      let h = mini(`<b>还没装 ${esc(name)}</b>${bad && bad.fix ? "：" + esc(bad.fix.text) : ""}`);
-      const acts = (inst.alt || []).map((a) => a.kind === "ext" ? ext(a.label, a.url) : btn(a.label, "act", "ghost sm", `data-step="ai-inst" data-v="${esc(a.id)}"`));
-      return h + `<div class="row">${acts.join("")}${btn("重新检测", "check", "ghost sm", 'data-step="ai-inst"')}</div>`;
-    }
-    if (!login.done) {
-      const d = login.data || {}, ls = d.login || {}, bad = failed(login.result);
-      if (login.block) return mini(esc(login.block));
-      if (login.running) return mini(`正在检查 ${esc(name)} 的登录…`, spin);
-      let h = mini(ls.running ? `<b>已经在浏览器里打开登录页</b>：登录完这里自动打勾` : `<b>${esc(name)} 还没登录</b>：在浏览器里登录一次，登录完这里自动打勾${bad && bad.code !== "not_logged_in" && bad.fix ? "（" + esc(bad.fix.title) + "）" : ""}`,
-        ls.running ? spin : btn(ex === "codex" ? "用 ChatGPT 账号登录" : "在浏览器里登录", "act", "ghost sm", 'data-step="ai-login" data-v="login"'));
-      const more = [];
-      if (ls.running || ls.started) more.push(btn("我已登录，检查一下", "check", "ghost sm", 'data-step="ai-login"'));
-      if (d.ide && d.ide.present && !d.ide.enabled) more.push(link("用 Kiro IDE 的登录", "act", 'data-step="ai-login" data-v="use_ide"'));
-      return h + (more.length ? `<div class="row">${more.join("")}</div>` : "");
-    }
-    if (!rc) return mini(`${esc(name)} 已登录`, `<span class="pill ok">✓</span>`);
-    if (rc.done) return mini(`${esc(name)} 安全检查通过：只能在你选的文件夹里干活`, `<span class="pill ok">✓</span>`);
-    const bad = failed(rc.result);
-    if (bad && !rc.running) return mini(`<b>${esc(name)} 的安全检查没通过</b>：${esc((bad.fix || {}).title || "")}${bad.fix ? "。" + esc(bad.fix.text) : ""}`, btn("再试一次", "check", "ghost sm", 'data-step="ws-verify"'));
-    return mini(`${esc(name)} 正在做安全检查（约 1 分钟），不用等`, spin);
-  }
+
   function screen2(v) {
     const g = stage(v, "chat");
     const chatSteps = (g ? g.steps : []).filter((s) => !["ai-inst", "ai-login", "ws-verify"].includes(s.key));
     const ch = (v.flow || {}).channel;
     const ids = chatSteps.map((s) => ({ ...s, id: s.key.split("/")[1] }));
-    let h = `<h1>${esc(upTo(ch))}</h1><p class="lead">AgentRelay 通过一个${ch === "dingtalk" ? "钉钉" : " Lark "}机器人和你私聊，以后就在这个私聊里派活。</p>`;
-    if (Z.st.error) h += `<div class="err">${esc(Z.st.error)}</div>`;
-    const larkIDs = ["lk-scan", "lm-app", "lo-own"];
-    if (ch === "lark" && ids.some((s) => larkIDs.includes(s.id))) {
+    let h = H(`连上${ch === "dingtalk" ? "钉钉" : " Lark"}`, `AgentRelay 用一个${ch === "dingtalk" ? "钉钉" : " Lark "}机器人和你${ch === "dingtalk" ? "单聊" : "私聊"}，以后就在这里派活。`);
+    if (Z.st.error) h += fixRow(esc(Z.st.error), "", true);
+    if (ch === "lark" && ids.some((s) => ["lk-scan", "lm-app", "lo-own"].includes(s.id))) {
       const scan = ids.find((s) => s.id === "lk-scan"), own = ids.find((s) => s.id === "lo-own");
-      const chatDone = ids.filter((s) => !s.optional && s.id !== "menu").every((s) => s.done || s.skipped);
-      if (!chatDone || own) h += seg(v, ids, (scan || own || ids[0]).key);
-      if (own) h += ownHTML(own);
-      else if (scan) h += scanHTML(scan);
-      else h += manualHTML(ids);
       const pub = ids.find((s) => s.id === "lk-pub");
-      if (scan && scan.done && pub && !pub.done && (pub.alt || []).some((a) => a.id === "approved")) h += genericStep(pub);
+      if (own) h += ownHTML(own);
+      else if (scan) h += scanHTML(scan, pub);
+      else {
+        const app = ids.find((s) => s.id === "lm-app");
+        h += compactSteps(ids.filter((s) => s.id && s.id.startsWith("lm-"))) + (app ? note(link("← 改回扫码", "act", `data-step="${esc(app.key)}" data-v="scan"`)) : "");
+      }
     } else {
-      h += chatSteps.map(genericStep).join("");
+      h += compactSteps(chatSteps);
     }
-    h += `<div class="muted small zlabel">AI 助手</div>${aiPanel(v)}`;
+    h += aiLine(v);
     const ready = g && g.done;
-    h += `<div class="foot">${btn("下一步", "screen", "", `data-v="try" ${ready ? "" : "disabled"}`)}<span class="hint">${ready ? `下一步：在${esc(inChat(ch))}里发一句话试试` : "机器人连上、AI 助手登录好就能继续"}</span>${link("← 上一步", "screen", 'data-v="env"')}</div>`;
+    const anyFail = chatSteps.some((s) => failed(s.result));
+    h += `<div class="foot">${btn("下一步", "screen", "", `data-v="try" ${ready ? "" : "disabled"}`)}${link("← 上一步", "screen", 'data-v="env"')}${anyFail ? help() : ""}</div>`;
     return h;
   }
 
-  /* ---------- screen 3 ---------- */
-  function timeline(at, extra) {
-    const items = ["收到你的消息", "确认是你本人", "AI 正在这台 Mac 上干活", "做完了，结果已经发到 Lark"];
-    return `<ul class="tl">${items.map((t, i) => `<li class="${i < at || at >= 4 ? "ok" : i === at ? "on" : ""}"><i></i>${esc(t)}${i === 2 && extra ? esc(extra) : ""}</li>`).join("")}</ul>`;
+  /* ---------- screen 3: 发一句话试试 ---------- */
+  function timeline(at, mark, labels) {
+    const items = labels || ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "做完了，结果发到 Lark"];
+    return `<ul class="tl">${items.map((t, i) => {
+      const cls = i < at ? "ok" : i === at ? (mark && mark.warn ? "w" : "on") : "";
+      return `<li class="${cls}"><i>${i < at ? "✓" : ""}</i>${esc(t)}${i === at && mark && mark.text ? esc(mark.text) : ""}</li>`;
+    }).join("")}</ul>`;
+  }
+  function openChat(cv) {
+    return `<div class="qrrow">${cv.qr ? `<div class="qr small"><img alt="用手机 Lark 扫码打开和机器人的私聊" src="${esc(cv.qr)}"></div>` : ""}<div><b>用手机 Lark 扫码，打开和「${esc(cv.bot || "机器人")}」的私聊</b>${cv.link && cv.lark_app ? `<div class="st">或者 ${extLink("打开电脑上的 Lark", cv.link)}</div>` : ""}</div></div>`;
+  }
+  // verifyHTML is the verification message (钉钉 and the simulated
+  // channel): the phrase to send, then a timeline of what came back.
+  function verifyHTML(t, v) {
+    const d = t.data || {}, z = L();
+    if (!d.challenge) return `<div class="st">${spin}正在准备验证消息…</div>`;
+    const items = ((t.result || {}).items || []);
+    const pass = (id) => items.some((i) => i.id === id && i.status === "pass");
+    const hasBtn = items.some((i) => i.id === "button");
+    const labels = ["收到你的消息", "卡片发出并原地更新"].concat(hasBtn ? ["在卡片上点「收到了」"] : [], ["你在手机上看到「已验通」"]);
+    let at = pass("message") ? (pass("card_sent") && pass("card_updated") ? 2 : 1) : 0;
+    if (at === 2 && hasBtn && pass("button")) at = 3;
+    let h = "";
+    if (d.ask_seen) {
+      h += `<div class="who"><div class="row" style="margin-top:0">${btn("看到了", "act", "sm", 'data-step="t-first" data-v="seen"')}${btn("没看到", "act", "sm ghost", 'data-step="t-first" data-v="not_seen"')}</div></div>`;
+      if (d.not_seen) h += fixRow("<b>这边显示卡片已经更新了</b> 在手机上下拉刷新一下聊天。还是没有，点「复制诊断信息」发给帮你安装的人。", "");
+      at = labels.length - 1;
+    } else {
+      h += `<div class="code"><span>${esc(d.challenge.text)}</span><button class="btn sm ghost" data-a="copy" data-text="${esc(d.challenge.text)}">复制</button></div>`;
+      h += `<div class="alt">${d.challenge.hint ? `<span>${esc(d.challenge.hint)}</span> · ` : ""}${link("换一条", "act", 'data-step="t-first" data-v="restart"')}</div>`;
+    }
+    h += timeline(at, null, labels);
+    h += failRows(t.result, t.key);
+    if (d.not_seen) h += `<div class="foot">${help()}</div>`;
+    return h;
   }
   function screen3(v) {
-    const t = find(v, "t-first"), done = find(v, "t-done");
+    const t = find(v, "t-first"), done = find(v, "t-done"), z = L();
     const ch = (v.flow || {}).channel;
-    let h = "";
-    if (Z.st.error) h += `<div class="err">${esc(Z.st.error)}</div>`;
     const cv = (t && t.data) || {};
+    let h = "";
     if (t && t.done && done) {
       const ft = (done.data || {}).first;
       const state = ft ? ft.state : "done";
-      const at = !ft ? 4 : state === "done" ? 4 : ["running", "waiting_approval"].includes(state) ? 2 : state === "not_done" || state === "needs_owner" ? 3 : 2;
       const fin = !ft || ["done", "not_done", "needs_owner"].includes(state);
-      h += `<h1>${fin ? "可以用了" : `在${esc(inChat(ch))}里发一句话试试`}</h1><p class="lead">${fin ? `结果已经在${esc(inChat(ch))}上了。` : `看${esc(inChat(ch))}：卡片会从「正在做」变成「做完了」。`}</p>`;
-      if (ft) h += timeline(at, state === "waiting_approval" ? " · 等你在手机上确认" : "");
-      if (state === "not_done" || state === "needs_owner") h += `<div class="tip w"><b>这一次没做完</b>看手机上的卡片写了什么原因。连接本身没问题，可以接着发别的事。</div>`;
-      if (fin) h += `<div class="done-line">可以用了。以后在${esc(inChat(ch))}里直接说要做什么就行。</div><div class="tip info">接着说，就是接着这件事做；发 <b>/new 内容</b> 开一件新的事；发 <b>停止</b> 停下来；忘了就发「帮助」。</div>`;
-      h += `<div class="foot">${btn("完成", "finish", fin ? "" : "ghost")}<span class="hint">之后双击 AgentRelay 打开的就是控制台</span></div>`;
+      const notDone = state === "not_done" || state === "needs_owner";
+      if (!fin) {
+        const waiting = state === "waiting_approval";
+        h += H(`在${inChat(ch)}里发一句话试试`, waiting ? "手机上来了一张确认卡片。" : "AI 在干活，卡片会从「正在做」变成「做完了」。");
+        h += timeline(2, waiting ? { warn: true, text: " · 等你在手机上确认" } : null);
+        return h;
+      }
+      h += H(notDone ? "连上了，这一次没做完" : "可以用了", notDone ? "看手机上卡片写的原因，可以接着发别的事。" : `以后在${inChat(ch)}里直接说要做什么就行。`);
+      // Without a first task the line was checked with the verification
+      // message (钉钉): its own three steps, all ticked.
+      const vlabels = ["收到你的消息", "卡片发出并原地更新", "你在手机上看到「已验通」"];
+      h += !ft ? timeline(3, null, vlabels) : timeline(notDone ? 3 : 4, notDone ? { warn: true } : null, notDone ? ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "没做完，原因写在卡片上"] : null);
+      h += note("接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。");
+      h += `<div class="foot">${btn("完成", "finish")}</div>`;
       return h;
     }
     if (cv.mode !== "contact") {
-      // DingTalk: the verification code, unchanged.
-      h += `<h1>在${esc(inChat(ch))}里发一句话试试</h1><p class="lead">把下面这句话发给机器人，看手机上的卡片。</p>`;
-      if (t) h += genericStep(t);
+      // DingTalk: the verification message.
+      h += H(`在${inChat(ch)}里发一句话试试`, t && (t.data || {}).ask_seen ? "手机上的卡片变成「已验通」了吗？" : "把这句话发给机器人，看手机上的卡片。");
+      // The verification message waits for the AI helper's safety check
+      // (「先在…试跑一次」); other blocks are said as they are.
+      if (t && t.block) {
+        const ex = execName((v.flow || {}).executor);
+        h += /试跑/.test(t.block) ? `<div class="st">${spin}${esc(ex)} 安全检查还没做完，做完就能发</div>` : fixRow(esc(t.block), btn("再查一次", "check", "sm ghost", `data-step="${esc(t.key)}"`), true);
+        return h;
+      }
+      if (t) h += verifyHTML(t, v);
       return h;
     }
-    const lead = { wait: "手机或电脑上的 Lark 都行。不知道说什么，可以照抄下面一句：", got: "看 Lark：机器人回了一张卡片，点上面的「是我，开始干活」。", confirm: "Lark 上点好了。是你刚发的话吗？在这里也点一下「是我」。", bound: "确认好了，马上开始干活。" }[cv.phase] || "";
-    h += `<h1>在 Lark 里发一句话试试</h1><p class="lead">${esc(lead)}</p>`;
-    if (cv.phase === "wait") {
-      h += `<div class="open">${cv.qr ? `<div class="qr"><img alt="用手机 Lark 扫码打开和机器人的私聊" src="${esc(cv.qr)}"></div>` : ""}<div class="grow"><b>打开和 ${esc(cv.bot || "机器人")} 的私聊</b>用手机 Lark 扫这个码；或者用这台 Mac 上的 Lark。</div>${cv.link && cv.lark_app ? ext("打开电脑上的 Lark", cv.link) : ""}</div>`;
-      h += `<div class="say">${(cv.says || []).map((x) => `<button data-a="copy" data-text="${esc(x)}"><span class="t">「${esc(x)}」</span><em>点一下复制，再到 Lark 里发出</em></button>`).join("")}</div>`;
-    }
     const c = cv.candidate;
-    if (c && (cv.phase === "got" || cv.phase === "confirm")) {
-      h += `<div class="cand"><b>${esc(c.summary)}</b>${c.auto ? `<div class="small">在 Lark 上点一下卡片上的「是我，开始干活」就行。</div>` : `<div class="small">${c.phone ? "Lark 上已经点了「是我」。" : "在 Lark 上点卡片上的「是我，开始干活」，"}也在这里确认一下是你本人。确认后只处理这个账号的消息。</div><div class="row">${btn("是我", "act", "sm", 'data-step="t-first" data-v="yes"')}${btn("不是我", "act", "ghost sm", 'data-step="t-first" data-v="no"')}</div>`}</div>`;
+    if (cv.phase === "wait") {
+      if (!z.waitSince) z.waitSince = Date.now();
+      const late = Date.now() - z.waitSince > 120000;
+      if (z.rejected) {
+        h += H("在 Lark 里发一句话试试", "刚才那条不是你发的，已经忽略。");
+        h += fixRow("用你自己的 Lark 账号，在和机器人的私聊里再发一句", "", true) + openChat(cv);
+      } else {
+        h += H("在 Lark 里发一句话试试", late ? "还没收到你的消息。" : "手机或电脑上的 Lark 都行。");
+        h += openChat(cv);
+        if (late) {
+          h += `<div class="miss">${fixRow(`确认发到了和「${esc(cv.bot || "机器人")}」的私聊，不是群聊`, "")}${fixRow("用自己的应用时：订阅收消息事件、发布给自己", btn("回去看看", "screen", "sm ghost", 'data-v="chat"'))}</div>`;
+        } else {
+          h += `<div class="say">${(cv.says || []).map((x) => `<button data-a="copy" data-text="${esc(x)}"><span>「${esc(x)}」</span><small>点一下复制</small></button>`).join("")}</div>`;
+        }
+      }
+      h += timeline(0) + (late ? `<div class="foot">${help()}</div>` : "");
+      return h;
     }
-    if (cv.checking) h += `<div class="tip ${cv.check_err ? "w" : "info"}">${cv.check_err ? `<b>AI 助手的安全检查没通过</b>${esc(cv.check_err)}<div class="row">${btn("回去看看", "screen", "ghost sm", 'data-v="chat"')}</div>` : "AI 助手的安全检查还在做，做完就开始干活（约 1 分钟）。"}</div>`;
+    z.waitSince = 0; z.rejected = false;
+    if (cv.phase === "got" && c && (c.auto || !c.phone)) {
+      h += H("在 Lark 里发一句话试试", "看手机：机器人回了一张卡片。");
+      h += fixRow("在手机上点 <b>是我，开始干活</b>", c.auto ? "" : "");
+      if (!c.auto) h += whoBox(c, "也可以在这里确认是你：");
+      return h + timeline(1);
+    }
+    if (c && (cv.phase === "confirm" || cv.phase === "got")) {
+      h += H("在 Lark 里发一句话试试", "Lark 上点好了。是你刚发的这句吗？");
+      return h + whoBox(c, "") + timeline(1);
+    }
+    // bound: waiting for the card and the AI helper's check.
+    h += H("在 Lark 里发一句话试试", "确认好了。");
+    if (cv.checking && cv.check_err) h += fixRow(`<b>AI 助手的安全检查没通过</b> ${esc(cv.check_err)}`, btn("回去看看", "screen", "sm ghost", 'data-v="chat"'), true);
+    h += timeline(2, cv.checking && !cv.check_err ? { text: " · 安全检查做完就开始（约 1 分钟）" } : null);
     const bad = failed(t.result);
-    if (bad) h += fixHTML(bad, t.key);
-    const at = { wait: 0, got: 1, confirm: 1, bound: 2 }[cv.phase] || 0;
-    h += timeline(at);
-    if (cv.phase === "wait") h += `<p class="small muted">收不到回复？检查机器人的私聊是不是发对了；用自己的应用时，确认事件订阅和发布都做好了。</p>`;
+    if (bad) h += failRows(t.result, t.key);
     return h;
   }
+  function whoBox(c, lead) {
+    return `<div class="who">${lead ? `<div class="note">${esc(lead)}</div>` : ""}<b>「${esc(c.text || c.summary)}」</b><div class="note">${esc(c.summary)}</div><div class="row">${btn("是我", "act", "sm", 'data-step="t-first" data-v="yes"')}${btn("不是我", "notme", "sm ghost")}</div></div>`;
+  }
 
-  /* ---------- the phone on the side ---------- */
+  /* ---------- the phone on the side: only when the phone is in play ---------- */
   function phone(v, scr) {
-    const top = `<div class="notch">9:41</div><div class="ph-top"><span class="av">AR</span>AgentRelay</div>`;
-    const input = (t) => `<div class="ph-in"><div>${esc(t || "发消息…")}</div></div>`;
-    if (scr === "env") return `<div class="notch">9:41</div><div class="home-ph"><div class="big">📱</div>这一步不用动手机</div>`;
+    const bar = (t) => `<div class="bar">${esc(t)}</div>`;
+    const me = (t) => `<div class="me">${esc(t)}</div>`;
+    const card = (color, t, p, b) => `<div class="pcard"><b class="${color}">${esc(t)}</b><p>${esc(p)}</p>${b ? `<div class="pb">${esc(b)}</div>` : ""}</div>`;
     if (scr === "chat") {
       const scan = steps(v).find((s) => s.key === "lark/lk-scan");
-      if (scan && !scan.done) return `<div class="notch">9:41</div><div class="scan"><div class="fr"></div>对准电脑上的二维码</div>`;
-      return `<div class="notch">9:41</div><div class="home-ph"><div class="big">💻</div>这一步在电脑上做</div>`;
+      if (scan && !scan.done && (scan.data || {}).image) return bar("扫一扫") + `<div class="scan"><i></i></div>`;
+      return "";
     }
+    if (scr !== "try") return "";
     const t = find(v, "t-first"), cv = (t && t.data) || {}, c = cv.candidate;
-    const said = c ? c.text : "看看这个项目是做什么的";
-    if (!t || cv.mode !== "contact") return top + `<div class="ph-body"></div>` + input();
-    if (t.done) return top + `<div class="ph-body"><div class="bub me">${esc(said)}</div><div class="pcard"><div class="hd blue">连上了你的 Mac</div><div class="bd"><p>确认是你本人。</p></div><button class="bt dis">✓ 是我</button></div><div class="pcard"><div class="hd green">正在做 / 做完了</div><div class="bd"><p>进度和结果都在这张卡片上。</p></div></div></div>` + input();
-    if (cv.phase === "wait") return top + `<div class="ph-body"><div class="hint-ph">机器人建好了，发一句话试试</div></div>` + input("看看这个项目是做什么的…");
-    return top + `<div class="ph-body"><div class="bub me">${esc(said)}</div><div class="pcard"><div class="hd blue">连上了你的 Mac</div><div class="bd"><p>收到。开始之前确认一下：是你本人在用吗？</p></div><button class="bt ${c && c.phone ? "dis" : "tap"}">${c && c.phone ? "已在 Lark 上确认" : "是我，开始干活"}</button></div></div>` + input();
+    if (!t || t.done) return "";
+    if (cv.mode !== "contact") {
+      if (!cv.challenge) return "";
+      const items = ((t.result || {}).items || []), got = items.some((i) => i.id === "message" && i.status === "pass");
+      const pass = (id) => items.some((i) => i.id === id && i.status === "pass");
+      // Lark-style cards wait for 「收到了」 before they turn 「已验通」.
+      const tap = items.some((i) => i.id === "button") && !pass("button");
+      const ok = pass("card_updated") && !tap;
+      return bar("AgentRelay") + `<div class="in">${got ? me(cv.challenge.text) + (ok ? card("green", "已验通", "卡片发送和更新都正常") : card("blue", "验通：卡片能更新", tap && pass("card_updated") ? "点下面的「收到了」" : "收到了，正在更新卡片", tap && pass("card_updated") ? "收到了" : "")) : `<div class="hint">发「${esc(cv.challenge.text)}」</div>`}</div>`;
+    }
+    const said = c ? c.text : "";
+    if (cv.phase === "wait") return bar(cv.bot || "AgentRelay") + `<div class="in"><div class="hint">发一句话试试</div></div>`;
+    if (cv.phase === "got" || cv.phase === "confirm") return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}${card("blue", "连上了你的 Mac", "是你本人在用吗？", c && c.phone ? "已确认" : "是我，开始干活")}</div>`;
+    return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}${card("blue", "正在做", "确认好了，马上开始")}</div>`;
   }
 
   /* ---------- page ---------- */
@@ -379,11 +472,13 @@
   }
   function page(v) {
     const scr = current(v);
-    const names = { env: "确认环境", chat: upTo((v.flow || {}).channel || L().chat || ""), try: "发消息试试" };
+    const ch = (v.flow || {}).channel || L().chat || ((find(v, "env") || {}).data || {}).channel || "";
+    const names = { env: "确认", chat: `连上${chatName(ch) === "Lark" ? " Lark" : chatName(ch)}`, try: "发消息试试" };
     const done = (id) => { const g = stage(v, id); return g && g.done; };
-    const prog = order.map((id, i) => { const on = id === scr, dn = !on && order.indexOf(id) < order.indexOf(scr) && done(id); return `<span class="${on ? "on" : dn ? "done" : ""}"><b>${dn ? "✓" : i + 1}</b>${esc(names[id])}</span>`; }).join("");
+    const prog = order.map((id, i) => { const on = id === scr, dn = !on && order.indexOf(id) < order.indexOf(scr) && done(id); return `<span class="${on ? "on" : dn ? "done" : ""}"><b>${dn ? "✓" : i + 1}</b>${esc(names[id])}</span>`; }).join("<em>·</em>");
     const main = scr === "env" ? screen1(v) : scr === "chat" ? screen2(v) : screen3(v);
-    return `<div class="w3"><div class="w3-app">${banners(v)}<div class="w3-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="prog">${prog}</div><div class="saved">✓ 进度会自动保存</div></div><div class="body"><div class="main">${main}<p class="small muted help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</p></div><div class="side"><div class="cap">你的手机上会看到</div><div class="phone"><div class="scr">${phone(v, scr)}</div></div></div></div></div></div>`;
+    const ph = phone(v, scr);
+    return `<div class="w3"><div class="w3-app"><div class="w3-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="prog">${prog}</div></div><div class="body ${ph ? "" : "solo"}"><div class="main">${main}</div>${ph ? `<div class="side"><div class="phone">${ph}</div></div>` : ""}</div></div></div>`;
   }
 
   // fast: the third screen follows the phone closely.
@@ -408,6 +503,16 @@
       case "pickpath": z.open = ""; return Z.act({ action: "act", step: "env", value: "pickpath", args: { executor: envSel(d).exec, path: val("#z-path") } });
       case "relook": return Z.act({ action: "act", step: "env", value: "relook" });
       case "dirtyok": z.dirtyOK = true; return Z.render();
+      case "redetect": return Z.act({ action: "check", step: "ai" });
+      case "login": {
+        // 「登录」 on the first screen: the AI helper becomes the flow's, then
+        // its official login opens in the browser.
+        const ex = envSel(d).exec;
+        z.loginLooked = false;
+        await Z.act({ action: "choose", step: "ai", value: ex });
+        if (!Z.st.error) await Z.act({ action: "act", step: "ai-login", value: "login" });
+        return;
+      }
       case "next1": {
         const sel = envSel(d);
         await Z.act({ action: "act", step: "env", value: "confirm", args: { channel: sel.chat, executor: sel.exec, folder: d.folder ? d.folder.path : "", branch: val("#z-branch") } });
@@ -416,9 +521,19 @@
       }
       case "screen": z.screen = value; window.scrollTo(0, 0); return Z.render();
       case "banner": return value ? Z.act({ action: "act", step, value }) : Z.act({ action: "check", step });
-      case "act": return Z.act({ action: "act", step, value });
+      case "act": {
+        await Z.act({ action: "act", step, value });
+        // After the earlier bridge stopped, connect the app again.
+        if (value === "stop_bridge" && !Z.st.error) return Z.act({ action: "check", step });
+        if (value === "mode_own" || value === "mode_new") z.ownEdit = false;
+        return;
+      }
       case "check": return Z.act({ action: "check", step });
-      case "save": return Z.send("/api/credentials", { step, values: values(step) });
+      case "save": z.ownEdit = false; return Z.send("/api/credentials", { step, values: values(step) });
+      case "ownedit": z.ownEdit = true; return Z.render();
+      case "how": z.how[step] = !z.how[step]; return Z.render();
+      case "why": z.why = !z.why; return Z.render();
+      case "notme": z.rejected = true; z.waitSince = Date.now(); return Z.act({ action: "act", step: "t-first", value: "no" });
       case "finish": z.screen = ""; return Z.act({ action: "act", step: "t-done", value: "finish" });
     }
   }
