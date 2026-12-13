@@ -114,3 +114,36 @@ func TestVerificationWithButton(t *testing.T) {
 		t.Fatalf("the verification reached the scheduler: %+v", f.admitted())
 	}
 }
+
+// A line with a card template whose button card the app is refused (the
+// template is wrong, or the interactive card permission is not on): the
+// channel falls back to a card without a button, so the fourth item has
+// nothing to wait for. The trial passes once that card is updated, instead
+// of waiting for a tap on a button that does not exist.
+func TestVerificationFallsBackToACardWithoutButton(t *testing.T) {
+	f := newFx(t)
+	f.configure()
+	if _, err := f.p.Submit(f.ctx, stepCard, map[string]string{"template_id": tmplA}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.RefuseTemplate(tmplA)
+	f.push(ownerMsg("msgB", f.codeText()))
+	f.until(stepCode, func(r setup.Result) bool { return r.Passed() })
+	id := f.bind()
+	c, err := f.p.StartVerify(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.push(ownerMsg("msgV3", c.Text))
+	f.waitFor("the verification, with no button to tap", func() bool {
+		r, _ := f.p.VerifyStatus(f.ctx, id)
+		return r.Passed()
+	})
+	r, _ := f.p.VerifyStatus(f.ctx, id)
+	if len(r.Items) != 3 {
+		t.Fatalf("items %s; a card without a button has no fourth item", show(r))
+	}
+	if len(f.srv.Cards()) == 0 {
+		t.Fatal("no StandardCard was sent after the refusal")
+	}
+}

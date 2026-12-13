@@ -74,7 +74,7 @@ type trial struct {
 	cardID    int64
 	sent      bool
 	updated   bool
-	buttons   bool // the line has a card template: the card has 「收到了」
+	buttons   bool // the line has a card template: the card has 「收到了」 (cleared when the button card is refused)
 	button    bool // its callback arrived
 	done      bool // the card says 已验通
 	failCode  string
@@ -109,7 +109,8 @@ func (p *Provider) StartVerify(ctx context.Context, bindingID int64) (setup.Chal
 // VerifyStatus is the check function of 「试一下」: the message arrived
 // with the bound identity, the card was sent, the card was updated, and
 // on a line with a card template the 「收到了」 button's callback arrived
-// (a StandardCard has no button, so it has no fourth item).
+// (a StandardCard has no button, so it has no fourth item: a line whose
+// button card was refused loses it once the fallback card is updated).
 func (p *Provider) VerifyStatus(_ context.Context, bindingID int64) (setup.Result, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -226,6 +227,13 @@ func (p *Provider) runTrial(t *trial) {
 		return
 	}
 	t.updated = true
+	p.mu.Unlock()
+	// The button card may have been refused meanwhile (the template or the
+	// card permission): the channel then sent a card without a button, and
+	// there is no tap to wait for. Ask again now, not at the start.
+	buttons := p.ch.CardButtons(t.binding.ChatID)
+	p.mu.Lock()
+	t.buttons = t.buttons && buttons
 	pressed := t.button && !t.done
 	p.mu.Unlock()
 	if pressed {
