@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"strconv"
 	"sync"
@@ -160,6 +161,11 @@ func firstAck(bindingID int64) string { return "first/" + strconv.FormatInt(bind
 type FirstTask struct {
 	State string `json:"state"` // "", queued, running, waiting_approval, done, not_done, needs_owner
 	Title string `json:"title,omitempty"`
+	// Started: the AI helper began on it. A task refused before that (for
+	// example by Kiro files not let run) ends not_done without starting.
+	Started bool `json:"started,omitempty"`
+	// Code is the last run's error code, empty when it had none.
+	Code string `json:"code,omitempty"`
 }
 
 // firstTask is the progress of the task the third screen started.
@@ -172,7 +178,11 @@ func (s *Service) firstTask(ctx context.Context, bindingID int64) *FirstTask {
 	ft := &FirstTask{}
 	r, err := s.tasks.FirstRound(ctx, bindingID, time.UnixMilli(at).Add(-time.Minute))
 	if err == nil && r != nil {
-		ft.State, ft.Title = r.State, r.Title
+		ft.State, ft.Title, ft.Started = r.State, r.Title, !r.StartedAt.IsZero()
+		var code sql.NullString
+		if s.db.QueryRowContext(ctx, `SELECT error_code FROM run WHERE round_id = ? ORDER BY id DESC LIMIT 1`, r.RoundID).Scan(&code) == nil {
+			ft.Code = code.String
+		}
 	}
 	return ft
 }

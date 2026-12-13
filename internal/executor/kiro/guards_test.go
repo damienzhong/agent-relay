@@ -98,7 +98,7 @@ func TestCopyChecksRefuse(t *testing.T) {
 			}
 		})
 	}
-	if got := Reason(ErrConfigInWorkspace); got != "这个文件夹里有还没放行的 Kiro 钩子或 MCP 配置（或者放行后改过），它们会在沙箱外运行，所以没有运行。回到电脑上打开 AgentRelay，在「已配置」的工作区里看过后放行；也可以改用 Codex" {
+	if got := Reason(ErrConfigInWorkspace); got != "这个文件夹里给 Kiro 配了自动运行的命令，它们不受 AgentRelay 的安全限制，要你先允许，所以 AI 这次没有开始" {
 		t.Fatalf("reason %q", got)
 	}
 }

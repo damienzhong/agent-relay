@@ -95,6 +95,13 @@ func (s *Service) TrustConfig(ctx context.Context, id int64, path, sum string) e
 	if err != nil {
 		return err
 	}
+	return s.trustIn(ctx, folder, path, sum)
+}
+
+// trustIn lets the configuration file at path in folder run with the
+// content whose SHA-256 is sum: TrustConfig for a workspace, and the first
+// and third screens of the wizard for the folder they show.
+func (s *Service) trustIn(ctx context.Context, folder, path, sum string) error {
 	for _, c := range configFiles(folder, nil) {
 		if c.Path != path {
 			continue
@@ -103,7 +110,7 @@ func (s *Service) TrustConfig(ctx context.Context, id int64, path, sum string) e
 		case c.Problem != "":
 			return ErrWorkspace{c.Rel + c.Problem}
 		case c.SHA256 != sum:
-			return ErrWorkspace{c.Rel + " 刚刚改过，看一下新内容再放行"}
+			return ErrWorkspace{c.Rel + " 刚刚改过，看一下新内容再允许"}
 		}
 		if _, err := s.db.ExecContext(ctx, `INSERT INTO kiro_config_trust (path, sha256, trusted_at) VALUES (?, ?, ?)
 			ON CONFLICT (path) DO UPDATE SET sha256 = excluded.sha256, trusted_at = excluded.trusted_at`,
@@ -132,4 +139,20 @@ func (s *Service) UntrustConfig(ctx context.Context, id int64, path string) erro
 	}
 	s.logf("Kiro configuration no longer let run: %s", path)
 	return nil
+}
+
+// pendingConfig is folder's configuration files that keep Kiro from
+// starting there: never let run, changed since, or not able to be let run.
+func (s *Service) pendingConfig(ctx context.Context, folder string) []ConfigFile {
+	trusted, err := s.trustedConfig(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []ConfigFile
+	for _, c := range configFiles(folder, trusted) {
+		if c.State != ConfigTrusted {
+			out = append(out, c)
+		}
+	}
+	return out
 }

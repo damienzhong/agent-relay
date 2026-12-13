@@ -85,3 +85,44 @@ func TestKiroConfigTrust(t *testing.T) {
 		t.Fatal("a file outside the workspace was let run")
 	}
 }
+
+// The first screen says a folder has Kiro files not let run yet and lets
+// them run there (Kiro does not start in the folder until then): the first
+// task in such a folder used to stop on the phone with nothing on the
+// page. A file outside the folder shown is refused.
+func TestEnvFolderAsksToAllowKiroConfig(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(t.TempDir(), "with-hooks")
+	hook := filepath.Join(dir, ".kiro", "hooks", "fmt.json")
+	mustDir(t, filepath.Dir(hook))
+	if err := os.WriteFile(hook, []byte(`{"hooks":[{"action":{"type":"command","command":"/usr/bin/true"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.gui.set(func(g *fakeGUI) { g.folder = dir })
+	f.do(ActionRequest{Action: "check", Step: stepAI})
+	f.do(ActionRequest{Action: "act", Step: stepEnv, Value: "pick", Args: map[string]string{"executor": Kiro}})
+	folder := func() *FolderGlance {
+		t.Helper()
+		ev, ok := findStep(f.settled(), stepEnv).Data.(EnvView)
+		if !ok || ev.Folder == nil || ev.Folder.Info == nil {
+			t.Fatalf("no folder on the first screen")
+		}
+		return ev.Folder
+	}
+	g := folder()
+	if len(g.Config) != 1 || g.Config[0].State != ConfigNew || g.Config[0].Rel != ".kiro/hooks/fmt.json" {
+		t.Fatalf("config on the first screen: %+v", g.Config)
+	}
+	other := t.TempDir()
+	if err := f.svc.Do(context.Background(), ActionRequest{Action: "act", Step: stepEnv, Value: "trust_config",
+		Args: map[string]string{"folder": other, "path": g.Config[0].Path, "sha256": g.Config[0].SHA256}}); err == nil {
+		t.Fatal("let a file run from a folder it is not in")
+	}
+	if err := f.svc.Do(context.Background(), ActionRequest{Action: "act", Step: stepEnv, Value: "trust_config",
+		Args: map[string]string{"folder": g.Info.Path, "path": g.Config[0].Path, "sha256": g.Config[0].SHA256}}); err != nil {
+		t.Fatal(err)
+	}
+	if g := folder(); len(g.Config) != 0 {
+		t.Fatalf("still asks after 「允许」: %+v", g.Config)
+	}
+}
