@@ -60,6 +60,29 @@
   function offline() { $("#app").innerHTML = `<div class="expired"><h4>连不上 AgentRelay</h4><p>AgentRelay 的后台好像没在运行。重新打开引导页，会打开新的页面。进度都保存着。</p></div>`; }
   function expired() { clearTimeout(st.timer); $("#app").innerHTML = `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，引导页的地址只能打开一次。请重新打开引导页：在 AgentRelay 里双击打开，或者在终端运行 <code>setup</code> 命令（脚本安装的，见「先看我」），会打开新的页面。进度都保存着。</p></div>`; }
 
+  // fill replaces the page and keeps what the owner was typing: the page
+  // renders again on every poll (the AI helper's safety check, the scan),
+  // and an App ID pasted before switching tabs to copy the secret was gone
+  // when they came back. Fields are matched by id or by step and field name.
+  function fill(app, html) {
+    const keyOf = (el) => el.id ? "#" + el.id : el.dataset.zf || el.dataset.field ? `${(el.closest("[data-zscope]") || { dataset: {} }).dataset.zscope || ""}|${el.dataset.zf || el.dataset.field}` : "";
+    const typed = {};
+    let focus = "", sel = null;
+    app.querySelectorAll("input,textarea").forEach((el) => {
+      const k = keyOf(el);
+      if (!k || el.type === "checkbox" || el.type === "radio") return;
+      if (el.value !== "") typed[k] = el.value;
+      if (el === document.activeElement) { focus = k; sel = [el.selectionStart, el.selectionEnd]; }
+    });
+    app.innerHTML = html;
+    app.querySelectorAll("input,textarea").forEach((el) => {
+      const k = keyOf(el);
+      if (!k) return;
+      if (k in typed) el.value = typed[k];
+      if (k === focus) { el.focus(); try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } }
+    });
+  }
+
   function render() {
     const v = st.view;
     if (!v) return;
@@ -67,7 +90,7 @@
     const app = $("#app");
     app.className = Z.isNew(v) ? "" : "page";
     if (v.mode === "configured") { app.innerHTML = K.page(v, st.error); return; }
-    if (Z.isNew(v)) { app.innerHTML = Z.page(v); return; }
+    if (Z.isNew(v)) { fill(app, Z.page(v)); return; }
     const s = find(st.cur) || all()[0];
     st.cur = s.key;
     const stage = v.stages.find((g) => g.id === s.stage);
@@ -87,7 +110,7 @@
     const canNext = s.can_next && !(s.key === "ws-rule" && !s.done && !st.local.ack);
     const back = v.flow && (v.flow.executor_only || v.flow.reconfigure) ? `<button class="b" data-a="req" data-req="${W.req({ action: "flow", value: "back" })}">${v.flow.reconfigure ? "不改了，" : ""}回到「已配置」</button>` : "";
     const foot = `${isFirst ? "" : `<button class="b" data-a="prev">← 上一步</button>`}${back}<span class="help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span>${last ? "" : `<button class="b ${canNext ? "pri" : ""}" data-a="next" ${canNext ? "" : "disabled"}>${esc(s.next || (s.stage === "welcome" && i === 0 ? "开始" : "继续"))} →</button>`}`;
-    $("#app").innerHTML = `<div class="wz"><div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages">${head}</div><div class="save">✓ 进度已自动保存</div></div><div class="wz-b"><div class="rail">${rail}</div><div class="stepv"><div class="split"><div class="col">${left}</div>${demo}</div></div></div><div class="wz-f">${foot}</div></div>`;
+    fill(app, `<div class="wz"><div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages">${head}</div><div class="save">✓ 进度已自动保存</div></div><div class="wz-b"><div class="rail">${rail}</div><div class="stepv"><div class="split"><div class="col">${left}</div>${demo}</div></div></div><div class="wz-f">${foot}</div></div>`);
     if (s.how && s.how.length > 1) {
       st.hl = 0;
       st.demo = setInterval(() => {
