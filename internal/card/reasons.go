@@ -129,6 +129,14 @@ var ruleTexts = map[string][2]string{
 	policy.RuleOutsideWrite: {"会改到这个文件夹以外的文件", "改这个文件夹以外的东西要先问你"},
 	policy.RuleUndecidable:  {"看不出这一步具体会做什么", "看不出影响的动作要先问你"},
 	policy.RulePrivilege:    {"会用管理员权限运行", "用管理员权限要先问你"},
+	// Asked about instead of refused when the AI runs like in the IDE
+	// (「和 IDE 一样」, policy Env.Loose).
+	policy.RuleCredential:    {"会读写密码、密钥或登录信息", "碰密码和密钥要先问你"},
+	policy.RuleAgentRelay:    {"会改到 AgentRelay 自己的设置、数据或规则", "改 AgentRelay 自己要先问你"},
+	policy.RuleSandboxBypass: {"会在任务里再开一个 AI 助手，它做的事 AgentRelay 管不到", "跳过确认的动作要先问你"},
+	policy.RulePushDefault:   {"会推到默认分支（例如 main）、强推或合并，别人马上能看到", "推送和合并要先问你"},
+	policy.RulePushTarget:    {"会推到一个网址或本机路径，而不是仓库里配好的远端", "推送要先问你"},
+	policy.RulePushPlain:     {"会在这个文件夹以外的仓库里推送", "推送要先问你"},
 }
 
 // ruleImpact is the 影响 row of an approval card.

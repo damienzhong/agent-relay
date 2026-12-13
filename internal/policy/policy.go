@@ -257,6 +257,30 @@ type Env struct {
 	OtherWorkspaces []string // the folders of the other workspaces, of both executors; writes are Ask
 
 	Inbox string // the task's inbox: reads are Allow, writes Deny
+	// Loose is 「和 IDE 一样」, the default for Kiro: the AI runs without
+	// the sandbox and may work outside the workspace, which is only where
+	// it starts. Only the owner's list is asked about (pushes and merges,
+	// deploys and servers, uploads and data writes, deleting outside the
+	// workspace or branches, passwords and keys, sudo, AgentRelay itself
+	// and skipping it); everything else is Allow (looseLevel). Off is
+	// 严格模式: the rule table as it is, for a run in the sandbox.
+	Loose bool
+}
+
+// looseLevel is the level of a rule under Env.Loose, for the rules whose
+// level differs from the rule table's.
+var looseLevel = map[string]Level{
+	RuleCredential:      Ask,
+	RuleAgentRelay:      Ask,
+	RuleSandboxBypass:   Ask,
+	RulePushDefault:     Ask,
+	RulePushPlain:       Ask,
+	RulePushTarget:      Ask,
+	RuleWorkspaceConfig: Allow,
+	RuleDependency:      Allow,
+	RuleOutsideWrite:    Allow,
+	RuleUndecidable:     Allow,
+	RuleDiscard:         Allow,
 }
 
 // Folder is one more folder of the task's workspace.
@@ -323,6 +347,9 @@ func New(env Env) (*Policy, error) {
 // The caller reads the branch outside the sandbox right before.
 //
 // The branch is the one checked out in d.Folder.
+//
+// Under Env.Loose it is an Ask instead, which the executor runs itself once
+// approved (no sandbox keeps its push from the remote).
 func (p *Policy) OnBranch(d Decision, branch string) Decision {
 	f := p.folder(d.Folder)
 	if !d.Proxy || f.Kind != WorkspaceGit {
@@ -330,6 +357,9 @@ func (p *Policy) OnBranch(d Decision, branch string) Decision {
 	}
 	if branch != "" && !strings.EqualFold(branch, f.DefaultBranch) {
 		return d
+	}
+	if p.env.Loose {
+		return Decision{Level: Ask, Rule: RulePushDefault, Target: d.Target, Asks: []AskHit{{Rule: RulePushDefault, Folder: d.Folder}}}
 	}
 	return Decision{Level: Deny, Rule: RulePushDefault, Target: d.Target}
 }

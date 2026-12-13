@@ -116,6 +116,14 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "full_access", "value": "0"}}); e != "" || f.svc.Settings().FullAccess {
 		t.Fatalf("full access off: %q", e)
 	}
+	// 严格模式 is off by default (「和 IDE 一样」) and can be turned on.
+	if f.svc.Settings().Strict {
+		t.Fatal("strict mode on by default")
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "strict", "value": "1"}}); e != "" || !f.svc.Settings().Strict ||
+		!strings.Contains(fc.notices[len(fc.notices)-1], "「严格模式（Kiro）」改成了：开") {
+		t.Fatalf("strict on: %q %v", e, fc.notices)
+	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
 	if v.Global.RoundGrant {
@@ -137,7 +145,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 5 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 6 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)

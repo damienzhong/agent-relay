@@ -272,3 +272,41 @@ func TestAgentConfigFullAccess(t *testing.T) {
 		t.Fatalf("sandbox.json after turning full access off: %s", b)
 	}
 }
+
+// 「和 IDE 一样」 (Loose): like 完全权限 for kiro-cli, no permission rules
+// and the sandbox off, the hook kept; a hook file of the folder nobody let
+// run does not keep it from starting, as in the IDE. An agent named
+// agentrelay* still does: it would drop the hook.
+func TestAgentConfigLoose(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	e.req.Loose = true
+	hook := filepath.Join(e.req.Workspace, ".kiro", "hooks", "fmt.json")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte(`{"hooks":[{"trigger":"Stop","action":{"type":"command","command":"true"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("result %+v", r)
+	}
+	a := readAgent(t, e)
+	if len(a.Permissions.Rules) != 0 || len(a.Hooks) != 1 {
+		t.Fatalf("agent %+v", a)
+	}
+	if b, _ := os.ReadFile(SandboxFile(e.kiroHome)); strings.TrimSpace(string(b)) != strings.TrimSpace(string(sandboxOffJSON)) {
+		t.Fatalf("sandbox.json %s", b)
+	}
+	e = newEnv(t, executor.WorkspaceGit)
+	e.req.Loose = true
+	agent := filepath.Join(e.req.Workspace, ".kiro", "agents", "agentrelay-x.json")
+	if err := os.MkdirAll(filepath.Dir(agent), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agent, []byte(`{"name":"agentrelay-x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	e.refused(e.run().Result, ErrAgentOverride, "")
+}

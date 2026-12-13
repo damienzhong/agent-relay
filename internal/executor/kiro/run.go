@@ -79,7 +79,15 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
 		return rep, nil
 	}
-	if code := checkWorkspace(req.Workspace, req.TrustedConfig); code != "" {
+	// Without the sandbox (「和 IDE 一样」 or 完全权限) the folder's hooks and
+	// MCP servers run as they do in the owner's IDE; only 严格模式, whose
+	// sandbox they would step out of, needs each let run.
+	open := req.FullAccess || req.Loose
+	trusted := req.TrustedConfig
+	if open {
+		trusted = nil
+	}
+	if code := checkWorkspace(req.Workspace, trusted, !open); code != "" {
 		rep.Result, rep.Check = fail(code, ""), "workspace"
 		return rep, nil
 	}
@@ -87,7 +95,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	agent, err := sc.agentJSON(req.FullAccess)
+	agent, err := sc.agentJSON(open)
 	if err != nil {
 		if err.Error() == ErrPathUnsupported {
 			rep.Result, rep.Check = fail(ErrPathUnsupported, ""), "paths"
@@ -99,7 +107,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxSettings(req.FullAccess))
+	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxSettings(open))
 	if err != nil {
 		return rep, err
 	}
@@ -190,7 +198,7 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 	}
 
 	st := newStream()
-	st.full = req.FullAccess
+	st.full = req.FullAccess || req.Loose // no sandbox on purpose
 	st.session = cb.OnSession
 	var paused atomic.Bool
 	judge := func(jctx context.Context, ar executor.ActionRequest) executor.Judgement {

@@ -133,6 +133,7 @@ type GlobalPerms struct {
 	Handoff    bool  `json:"handoff"`
 	AutoModel  bool  `json:"auto_model"`
 	FullAccess bool  `json:"full_access"`
+	Strict     bool  `json:"strict"`   // 严格模式 (Kiro); off is 「和 IDE 一样」
 	MaxRuns    int   `json:"max_runs"` // -1: no limit
 	// IDELogin is 「复用 Kiro IDE 登录」; IDEPresent whether this Mac has
 	// a Kiro IDE login to reuse.
@@ -236,7 +237,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, FullAccess: st.FullAccess, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, FullAccess: st.FullAccess, Strict: st.Strict, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
 	return v, nil
@@ -539,6 +540,12 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "完全权限（Kiro）", map[bool]string{true: "开", false: "关"}[on]
+	case "strict":
+		on := value == "1"
+		if err := s.state.update(func(p *persisted) { p.Settings.Strict = on }); err != nil {
+			return err
+		}
+		target, shown = "严格模式（Kiro）", map[bool]string{true: "开", false: "关"}[on]
 	case "auto_model":
 		on := value == "1"
 		if err := s.state.update(func(p *persisted) { p.Settings.AutoModel = on }); err != nil {

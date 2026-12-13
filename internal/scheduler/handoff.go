@@ -28,6 +28,10 @@ type Options struct {
 	// FullAccess is the owner's 「完全权限」 (Kiro): new runs get no
 	// sandbox and every action is accepted (still audited).
 	FullAccess bool
+	// Loose is 「和 IDE 一样」 (Kiro), the owner's default: new runs get no
+	// sandbox and only the owner's list is asked about (policy Env.Loose).
+	// Off is 严格模式: the sandbox and the full rule table.
+	Loose bool
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):

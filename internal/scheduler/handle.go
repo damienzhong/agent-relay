@@ -319,6 +319,27 @@ func (h handler) switchWorkspace(ctx context.Context, a router.Action) error {
 			match = append(match, w)
 		}
 	}
+	added := false
+	if len(match) == 0 && a.Workspace == 0 && arg != "" && h.s.cfg.AddWorkspace != nil {
+		// A project not added yet: find it by name or path and add it.
+		exec, err := h.s.store.LineExecutor(ctx, h.chat.BindingID)
+		if err != nil {
+			return err
+		}
+		id, err := h.s.cfg.AddWorkspace(ctx, exec, arg)
+		var why interface{ Owner() string }
+		if errors.As(err, &why) {
+			return h.replyOnce(ctx, Reply{Kind: ReplyWorkspaceUnknown, Text: arg, Reason: why.Owner(), Workspaces: list, Current: chat.CurrentWorkspaceID})
+		}
+		if err != nil {
+			return err
+		}
+		w, err := h.s.store.Workspace(ctx, id)
+		if err != nil {
+			return err
+		}
+		match, added = []task.WorkspaceInfo{w}, true
+	}
 	if len(match) != 1 {
 		return h.replyOnce(ctx, Reply{Kind: ReplyWorkspaceUnknown, Text: arg, Workspaces: list, Current: chat.CurrentWorkspaceID})
 	}
@@ -332,7 +353,7 @@ func (h handler) switchWorkspace(ctx context.Context, a router.Action) error {
 	if err != nil {
 		return err
 	}
-	return h.reply(ctx, Reply{Kind: ReplyWorkspaceSwitched, Workspace: &match[0]})
+	return h.reply(ctx, Reply{Kind: ReplyWorkspaceSwitched, Workspace: &match[0], Changed: added})
 }
 
 func (h handler) status(ctx context.Context) error {

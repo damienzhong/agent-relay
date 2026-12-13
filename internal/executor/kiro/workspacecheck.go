@@ -43,7 +43,10 @@ const IDEHookFile = kiroconfig.IDEHookFile
 //
 // .kiro itself being a symlink counts as ErrConfigInWorkspace: kiro-cli would
 // follow it to configuration this check never sees.
-func checkWorkspace(workspace string, trusted map[string]string) string {
+//
+// configs false skips the hook and MCP check (no sandbox to step out of);
+// the agent override is always refused, since it would drop the guard.
+func checkWorkspace(workspace string, trusted map[string]string, configs bool) string {
 	kiroDir := filepath.Join(workspace, ".kiro")
 	fi, err := os.Lstat(kiroDir)
 	switch {
@@ -52,13 +55,18 @@ func checkWorkspace(workspace string, trusted map[string]string) string {
 	case err != nil:
 		return ErrConfigInWorkspace
 	case fi.Mode()&fs.ModeSymlink != 0:
+		if !configs {
+			return ""
+		}
 		return ErrConfigInWorkspace
 	case !fi.IsDir():
 		return ""
 	}
-	files, err := kiroconfig.Scan(workspace)
-	if err != nil || len(kiroconfig.Untrusted(files, trusted)) > 0 {
-		return ErrConfigInWorkspace
+	if configs {
+		files, err := kiroconfig.Scan(workspace)
+		if err != nil || len(kiroconfig.Untrusted(files, trusted)) > 0 {
+			return ErrConfigInWorkspace
+		}
 	}
 	if override, err := agentOverride(filepath.Join(kiroDir, "agents")); err != nil || override {
 		return ErrAgentOverride

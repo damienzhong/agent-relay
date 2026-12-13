@@ -122,7 +122,7 @@ func flows(t *testing.T, b *backend) {
 	})
 
 	b.step("decline", func() {
-		b.send("/new 问 npm install left-pad")
+		b.send("/new 问 kubectl apply -f deploy.yaml")
 		n := b.lastTask()
 		b.waitCard(n, "approval", "ask")
 		b.decide(n, false)
@@ -133,7 +133,7 @@ func flows(t *testing.T, b *backend) {
 	})
 
 	b.step("approval_reminder", func() {
-		b.send("/new 问 pip install requests")
+		b.send("/new 问 sudo true")
 		n := b.lastTask()
 		b.waitCard(n, "approval", "ask")
 		after := b.seq()

@@ -178,13 +178,13 @@
   function screen1(v) {
     const s = find(v, "env"), d = s.data || {}, z = L();
     if (d.scanning && !d.folder && !(d.executors || []).some((e) => e.found)) {
-      return H("AI 在哪个文件夹干活？", `${spin}正在看这台 Mac…`) + `<div class="sk"></div><div class="sk s"></div>` + `<div class="foot">${btn("下一步", "next1", "", "disabled")}</div>`;
+      return H("AI 默认在哪个项目干活？", `${spin}正在看这台 Mac…`) + `<div class="sk"></div><div class="sk s"></div>` + `<div class="foot">${btn("下一步", "next1", "", "disabled")}</div>`;
     }
     // The login started here ended: look again.
     if (d.login && d.login.started && !d.login.running && !z.loginLooked) { z.loginLooked = true; setTimeout(() => Z.act({ action: "check", step: "ai" }), 0); }
     if (d.login && d.login.running) z.loginLooked = false;
     const f = folderPart(d), c = chatPart(d), a = aiPart(d);
-    let h = H(f.pick ? "选一个让 AI 干活的项目" : "AI 在哪个文件夹干活？", "它会直接改里面的文件，要紧的事先在手机上问你。");
+    let h = H(f.pick ? "选一个让 AI 默认干活的项目" : "AI 默认在哪个项目干活？", "AI 从这里开工，直接改里面的文件，需要时也能去别的地方；要紧的事先在手机上问你。以后在 Lark 里发「/ws 项目名」就能换。");
     if (Z.st.error) h += fixRow(esc(Z.st.error), "", true);
     h += f.html;
     h += `<div class="sum">${c.item}${a.item}</div>${c.block}${a.block}`;

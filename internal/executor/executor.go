@@ -83,6 +83,13 @@ type Request struct {
 	// owner's own terminal. The guard hook stays: every action is still
 	// reported and audited, and the scheduler accepts it.
 	FullAccess bool
+	// Loose is 「和 IDE 一样」 (Kiro only), the owner's default: kiro-cli
+	// runs without its sandbox and AgentRelay's path rules, like the
+	// owner's IDE, and the folder's hooks and MCP servers run as they do
+	// there; the guard hook still asks about the owner's list (policy
+	// Env.Loose). Off is 严格模式: the sandbox, the path rules, and the
+	// folder's hook and MCP files only once the owner let them.
+	Loose bool
 }
 
 // Step is a redacted progress step, for example "在跑 go test".

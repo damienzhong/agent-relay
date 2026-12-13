@@ -298,6 +298,9 @@ type ErrWorkspace struct{ Reason string }
 
 func (e ErrWorkspace) Error() string { return "setup: " + e.Reason }
 
+// Owner is the reason in the owner's words, for replies in the chat.
+func (e ErrWorkspace) Owner() string { return e.Reason }
+
 // folderBranch checks the owner's branch for an analysed folder and
 // returns the default branch to store (NULL for a plain folder).
 func folderBranch(f FolderInfo, branch string) (sql.NullString, error) {

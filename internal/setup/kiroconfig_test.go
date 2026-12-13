@@ -86,12 +86,15 @@ func TestKiroConfigTrust(t *testing.T) {
 	}
 }
 
-// The first screen says a folder has Kiro files not let run yet and lets
-// them run there (Kiro does not start in the folder until then): the first
+// 严格模式: the first screen says a folder has Kiro files not let run yet
+// and lets them run there (Kiro does not start in the folder until then): the first
 // task in such a folder used to stop on the phone with nothing on the
 // page. A file outside the folder shown is refused.
 func TestEnvFolderAsksToAllowKiroConfig(t *testing.T) {
 	f := newFixture(t)
+	if err := f.svc.state.update(func(p *persisted) { p.Settings.Strict = true }); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(t.TempDir(), "with-hooks")
 	hook := filepath.Join(dir, ".kiro", "hooks", "fmt.json")
 	mustDir(t, filepath.Dir(hook))
@@ -124,5 +127,24 @@ func TestEnvFolderAsksToAllowKiroConfig(t *testing.T) {
 	}
 	if g := folder(); len(g.Config) != 0 {
 		t.Fatalf("still asks after 「允许」: %+v", g.Config)
+	}
+}
+
+// 「和 IDE 一样」 (the default): the folder's hooks run as in the IDE, so the
+// first screen does not ask about them.
+func TestEnvFolderLooseDoesNotAskAboutKiroConfig(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(t.TempDir(), "with-hooks")
+	hook := filepath.Join(dir, ".kiro", "hooks", "fmt.json")
+	mustDir(t, filepath.Dir(hook))
+	if err := os.WriteFile(hook, []byte(`{"hooks":[{"action":{"type":"command","command":"/usr/bin/true"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.gui.set(func(g *fakeGUI) { g.folder = dir })
+	f.do(ActionRequest{Action: "check", Step: stepAI})
+	f.do(ActionRequest{Action: "act", Step: stepEnv, Value: "pick", Args: map[string]string{"executor": Kiro}})
+	ev, ok := findStep(f.settled(), stepEnv).Data.(EnvView)
+	if !ok || ev.Folder == nil || ev.Folder.Info == nil || len(ev.Folder.Config) != 0 {
+		t.Fatalf("first screen %+v", ev.Folder)
 	}
 }

@@ -80,6 +80,9 @@ func (s *Scheduler) policyFor(ctx context.Context, info task.RunInfo, p prepared
 		CacheDir: executor.CacheDir(s.cfg.AppData), Workspace: info.Workspace.RealPath,
 		DefaultBranch: info.Workspace.DefaultBranch, WorkspaceKind: policyKind(info.Workspace.Kind),
 		OtherWorkspaces: others, Inbox: p.inbox,
+		// Kiro runs without the sandbox unless the owner chose 严格模式;
+		// Codex always runs in its own.
+		Loose: info.Task.Executor == task.Kiro && s.options().Loose,
 	}
 	for _, f := range info.Workspace.Folders[1:] {
 		env.MoreFolders = append(env.MoreFolders, policy.Folder{Path: f.RealPath, Kind: policyKind(f.Kind), DefaultBranch: f.DefaultBranch})

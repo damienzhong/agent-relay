@@ -203,6 +203,10 @@ type Settings struct {
 	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
 	// nothing asked, every action done like on the owner's own terminal.
 	FullAccess bool `json:"full_access,omitempty"`
+	// Strict is 「严格模式」 (Kiro), off by default: the AI runs in the
+	// macOS sandbox and may only change the workspace. Off, it runs like
+	// in the IDE and only the owner's list is asked about.
+	Strict bool `json:"strict,omitempty"`
 	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
 	// limit.
 	MaxRuns int `json:"max_runs,omitempty"`

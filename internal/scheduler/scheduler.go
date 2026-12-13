@@ -114,6 +114,12 @@ type Config struct {
 	TmpDir    string // the real path of the owner's $TMPDIR
 	Lang      string
 	Git       string // git for AgentRelay's own calls; empty is "git"
+	// AddWorkspace is 「/ws 项目名」 for a project that is not a workspace
+	// yet: it finds the folder by name or path and adds it as a workspace
+	// of exec, returning its ID; an error of type interface{ Owner()
+	// string } says why to the owner. Nil leaves /ws to the workspaces
+	// already added.
+	AddWorkspace func(ctx context.Context, exec task.Executor, query string) (int64, error)
 	// Quota is the Kiro account's credits for a Kiro round's result card
 	// (kirousage.Usage.Text of the cached read); nil or "" leaves it out.
 	Quota func() string
