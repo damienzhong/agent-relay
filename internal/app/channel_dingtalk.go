@@ -22,7 +22,7 @@ func (dingtalkFactory) New(env ChannelEnv) (*Channel, error) {
 		return nil, err
 	}
 	prov, err := dingtalksetup.New(dingtalksetup.Config{Channel: ch, DB: env.DB, Secrets: env.Secrets, Cards: env.Cards,
-		StateFile: filepath.Join(env.DataDir, "dingtalk-setup.json"), Logf: env.Logf})
+		StateFile: filepath.Join(env.DataDir, "dingtalk-setup.json"), RevealAssets: revealAssets(env.Home), Logf: env.Logf})
 	if err != nil {
 		ch.Close()
 		return nil, err

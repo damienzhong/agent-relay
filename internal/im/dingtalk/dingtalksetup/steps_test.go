@@ -1,8 +1,11 @@
 package dingtalksetup
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -173,5 +176,29 @@ func TestCredentials(t *testing.T) {
 	f.kc.Set(dingtalk.KeychainService, clientA, "locked")
 	if r := f.check(stepCred); item(r, "cred").Code != CodeSecretMissing {
 		t.Fatalf("unreadable: %s", show(r))
+	}
+}
+
+// The two buttons that put files in front of the owner (「下载图标和预览图」,
+// 「显示卡片模板」) hand the right files over, and when they cannot the page
+// is told why: a bare 「没有成功」 left the owner clicking a dead button.
+func TestRevealButtonsHandOverTheFilesAndSayWhyTheyFail(t *testing.T) {
+	var got [][]string
+	f := newFx(t)
+	f.p.cfg.RevealAssets = func(_ context.Context, paths []string) error { got = append(got, paths); return nil }
+	if err := f.p.Act(f.ctx, stepBot, "icons"); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], Assets) {
+		t.Fatalf("icons: %v, %v", got, err)
+	}
+	if err := f.p.Act(f.ctx, stepCard, "template"); err != nil || len(got) != 2 || !reflect.DeepEqual(got[1], []string{TemplateJSON, TemplateFile}) {
+		t.Fatalf("template: %v, %v", got, err)
+	}
+	f.p.cfg.RevealAssets = func(context.Context, []string) error { return errors.New("找不到素材") }
+	var we setup.ErrWorkspace
+	if err := f.p.Act(f.ctx, stepBot, "icons"); !errors.As(err, &we) || we.Reason != "找不到素材" {
+		t.Fatalf("a failure must reach the page with its reason: %v", err)
+	}
+	f.p.cfg.RevealAssets = nil
+	if err := f.p.Act(f.ctx, stepCard, "template"); !errors.As(err, &we) || !strings.Contains(we.Reason, TemplateJSON) {
+		t.Fatalf("without a revealer the page says where the file is: %v", err)
 	}
 }
