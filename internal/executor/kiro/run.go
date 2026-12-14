@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,7 +131,12 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if _, err := writeFile(CLIFile(home), cliJSON); err != nil {
 		return rep, err
 	}
-	if rep.SyncNote, err = e.syncContext(req.Env.Home, home); err != nil {
+	if open && e.IDEHome != "" {
+		// Like the IDE: the owner's steering and skills themselves.
+		if err := e.shareContext(req.Env.Home, home); err != nil {
+			return rep, err
+		}
+	} else if rep.SyncNote, err = e.syncContext(req.Env.Home, home); err != nil {
 		return rep, err
 	}
 	hookCmd, err := hookCommandOf(agent)
@@ -186,6 +193,14 @@ func realOr(p string) string {
 }
 
 func (e *Executor) syncContext(home, kiroHome string) (string, error) {
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
+	return syncContext(e.contextPairs(home, kiroHome))
+}
+
+// contextPairs are the owner's steering and skills (SteeringDir and
+// SkillsDir, else ~/.kiro's) and their places in kiroHome.
+func (e *Executor) contextPairs(home, kiroHome string) []syncPair {
 	steering, skills := e.SteeringDir, e.SkillsDir
 	if steering == "" {
 		steering = filepath.Join(home, ".kiro", "steering")
@@ -193,12 +208,39 @@ func (e *Executor) syncContext(home, kiroHome string) (string, error) {
 	if skills == "" {
 		skills = filepath.Join(home, ".kiro", "skills")
 	}
-	e.syncMu.Lock()
-	defer e.syncMu.Unlock()
-	return syncContext([]syncPair{
+	return []syncPair{
 		{name: "steering", src: steering, dst: filepath.Join(kiroHome, "steering")},
 		{name: "skills", src: skills, dst: filepath.Join(kiroHome, "skills")},
-	})
+	}
+}
+
+// shareContext links kiroHome's steering and skills to the owner's (a run
+// without the sandbox, like the IDE): every rule and skill, links in them
+// followed, with no copy and no size limit. A copy an earlier sync left
+// there is AgentRelay's own and is replaced; a source the owner does not
+// have leaves none.
+func (e *Executor) shareContext(home, kiroHome string) error {
+	e.syncMu.Lock()
+	defer e.syncMu.Unlock()
+	for _, p := range e.contextPairs(home, kiroHome) {
+		if fi, err := os.Lstat(p.dst); err == nil && fi.IsDir() {
+			if err := os.RemoveAll(p.dst); err != nil { // an earlier sync's copy
+				return fmt.Errorf("kiro: %s: %w", p.name, err)
+			}
+		}
+		if fi, err := os.Stat(p.src); err != nil || !fi.IsDir() {
+			if fi, err := os.Lstat(p.dst); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+				if err := os.Remove(p.dst); err != nil {
+					return fmt.Errorf("kiro: %s: %w", p.name, err)
+				}
+			}
+			continue
+		}
+		if err := ensureLink(p.dst, p.src); err != nil {
+			return fmt.Errorf("kiro: %s: %w", p.name, err)
+		}
+	}
+	return nil
 }
 
 // launch starts kiro-cli, registers it with the guard, hands it the prompt
