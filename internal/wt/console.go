@@ -196,6 +196,21 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
+	case "replace_skill":
+		// The owner chose to put AgentRelay's skill in the place of one it
+		// did not write: theirs goes to the Trash, never deleted.
+		where, err := s.trashSkill()
+		if err != nil {
+			return "", err
+		}
+		if err := s.st.update(func(c *Config) error { c.Enabled = true; return nil }); err != nil {
+			return "", err
+		}
+		if err := s.writeSkill(); err != nil {
+			return "", err
+		}
+		s.checkSoon()
+		return "原来的 skill 已挪进废纸篓（" + where + "），工作站点已打开", nil
 	case "allow_host":
 		h := strings.TrimSpace(args["host"])
 		if err := s.allowHost(h); err != nil {
