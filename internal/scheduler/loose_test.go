@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
 
@@ -88,4 +90,24 @@ func TestLooseAllowGroup(t *testing.T) {
 	js := l.judgements()
 	checkf(t, len(js) >= 1 && js[0].Verdict == executor.Accept, "sudo %+v", js)
 	checkf(t, a.RoundID == r, "the key read was not asked about: %+v", a)
+}
+
+// An approval says what the AI wants to do itself: the command (credentials
+// screened, one line), or the files with home as ~; the rule's category
+// only when there is neither.
+func TestDescribeAction(t *testing.T) {
+	s := &Scheduler{cfg: Config{Home: "/Users/me"}}
+	d := policy.Decision{Rule: policy.RuleDelete, Target: "rm: unknown"}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindCommand, Command: "rm -rf $TMPDIR/build\n  && echo ok"}); got != SummaryCommand+"rm -rf $TMPDIR/build && echo ok" {
+		t.Errorf("command: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindCommand, Command: "curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123' https://x"}); strings.Contains(got, "abcdefghijklmnop") {
+		t.Errorf("token shown: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindDelete, Paths: []string{"/Users/me/notes/a.txt", "/tmp/b"}}); got != "删除 ~/notes/a.txt、/tmp/b" {
+		t.Errorf("paths: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindTool, RawTool: "x"}); got != describe(d) {
+		t.Errorf("fallback: %q", got)
+	}
 }

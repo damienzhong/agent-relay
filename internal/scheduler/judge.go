@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"agentrelay/internal/executor"
@@ -10,6 +12,7 @@ import (
 	"agentrelay/internal/guard"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/pushproxy"
+	"agentrelay/internal/redact"
 	"agentrelay/internal/task"
 )
 
@@ -37,6 +40,48 @@ const (
 type proxyPlan struct {
 	decision policy.Decision
 	command  string
+}
+
+// SummaryCommand starts an approval summary that is the command itself:
+// the card shows what follows as code.
+const SummaryCommand = "运行命令："
+
+// maxSummaryCommand bounds the command an approval shows.
+const maxSummaryCommand = 300
+
+// describeAction is what an approval asks about, in the owner's terms: the
+// command the AI wants to run (SummaryCommand, credentials screened), or
+// the files it wants to read, change or delete (home as ~). Other actions
+// fall back to describe. The owner judges by it, so it is the action
+// itself, not the rule's category.
+func (s *Scheduler) describeAction(d policy.Decision, a policy.Action) string {
+	switch a.Kind {
+	case policy.KindCommand:
+		if c := strings.TrimSpace(a.Command); c != "" {
+			c = strings.Join(strings.Fields(redact.Screen(c)), " ")
+			if r := []rune(c); len(r) > maxSummaryCommand {
+				c = string(r[:maxSummaryCommand-1]) + "…"
+			}
+			return SummaryCommand + c
+		}
+	case policy.KindRead, policy.KindWrite, policy.KindDelete:
+		if len(a.Paths) > 0 {
+			verb := map[policy.Kind]string{policy.KindRead: "读", policy.KindWrite: "改", policy.KindDelete: "删除"}[a.Kind]
+			var ps []string
+			for i, p := range a.Paths {
+				if i == 3 {
+					ps = append(ps, fmt.Sprintf("等 %d 个文件", len(a.Paths)))
+					break
+				}
+				if s.cfg.Home != "" && (p == s.cfg.Home || strings.HasPrefix(p, s.cfg.Home+"/")) {
+					p = "~" + p[len(s.cfg.Home):]
+				}
+				ps = append(ps, p)
+			}
+			return verb + " " + strings.Join(ps, "、")
+		}
+	}
+	return describe(d)
 }
 
 // describe is an approval's action text, redacted: the rule title and the
@@ -99,7 +144,7 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 		return executor.Judgement{Verdict: executor.Decline, Message: guard.DenyMessage(policy.RuleTitle(d.Rule))}
 	}
 	codex := rs.info.Task.Executor == task.Codex
-	summary := describe(d)
+	summary := s.describeAction(d, req.Action)
 	plan := proxyPlan{decision: d, command: req.Action.Command}
 	if s.ownerAllows(db, rs, d) {
 		// The owner allowed this for the folder (控制台「权限」): 直接做,
