@@ -88,3 +88,29 @@ func TestQuotaExhaustedCode(t *testing.T) {
 		t.Fatalf("code %q", got)
 	}
 }
+
+// A generic tool title becomes what the call does: the command (screened,
+// cut short) or the file; a title that says it is kept.
+func TestToolStep(t *testing.T) {
+	long := "go build -o /tmp/ar-z/agentrelay ./cmd/agentrelay && HOME=/tmp/ar-z/home ./agentrelay serve --foreground --dev"
+	for _, c := range []struct{ title, kind, cmd, path, want string }{
+		{"Run Command", "execute", "git   status\n--short", "", "运行：git status --short"},
+		{"Run Command", "execute", long, "", "运行：" + string([]rune(long)[:stepCommandRunes-1]) + "…"},
+		{"Run Command", "execute", "curl -H 'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789' x", "", ""},
+		{"Read File", "read", "", "/Users/me/work/app/internal/a.go", "读 internal/a.go"},
+		{"Write File", "edit", "", "notes.txt", "改 notes.txt"},
+		{"Run the Go test suite", "execute", "go test ./...", "", "Run the Go test suite"},
+		{"", "other", "", "", ""},
+	} {
+		got := toolStep(c.title, c.kind, c.cmd, c.path)
+		if c.want == "" && c.cmd != "" {
+			if strings.Contains(got, "ghp_abcdef") || !strings.HasPrefix(got, "运行：curl") {
+				t.Errorf("not screened: %q", got)
+			}
+			continue
+		}
+		if got != c.want {
+			t.Errorf("toolStep(%q, %q) = %q, want %q", c.title, c.cmd+c.path, got, c.want)
+		}
+	}
+}

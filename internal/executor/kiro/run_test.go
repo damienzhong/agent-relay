@@ -36,7 +36,7 @@ func TestRunSucceeds(t *testing.T) {
 			if r.Test == nil || r.Test.Command != "go test" || r.Test.ExitCode != 0 {
 				t.Fatalf("test result %+v", r.Test)
 			}
-			if want := []string{"Read File", "Write File", "Run the Go test suite"}; !reflect.DeepEqual(e.steps, want) {
+			if want := []string{"读 ws/notes.txt", "改 ws/hello.txt", "Run the Go test suite"}; !reflect.DeepEqual(e.steps, want) {
 				t.Fatalf("steps %q; want %q", e.steps, want)
 			}
 			if e.outputs != 59 || e.started != 1 {
