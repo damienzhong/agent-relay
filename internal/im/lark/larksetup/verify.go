@@ -45,6 +45,7 @@ type trial struct {
 	button    bool // the owner's tap on 「收到了」 arrived
 	done      bool // the card shows 已验通
 	failCode  string
+	failErr   error // why, for the page
 	seen      map[string]bool
 }
 
@@ -124,25 +125,32 @@ func (p *Provider) onVerify(ctx context.Context, in lark.Inbound) bool {
 	return false
 }
 
-// runTrial sends the verification card and updates it once, then shows
-// 已验通 when the button's callback came meanwhile.
+// runTrial sends the verification card (unless it went out before a
+// 「重试」) and updates it once, then shows 已验通 when the button's callback
+// came meanwhile.
 func (p *Provider) runTrial(t *trial) {
 	ctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
 	defer cancel()
-	d, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), VerifyID: t.verifyID, State: card.VerifyReceived, At: t.at})
 	p.mu.Lock()
-	if err != nil {
-		t.failCode = CodeCardSend
-		p.mu.Unlock()
-		p.logf("lark setup: verification card not sent: %v", err)
-		return
-	}
-	t.cardID, t.sent = d.CardID, true
+	id, sent := t.cardID, t.sent
 	p.mu.Unlock()
-	_, err = p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: d.CardID, VerifyID: t.verifyID, State: card.VerifyUpdated, At: t.at})
+	if !sent {
+		d, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), VerifyID: t.verifyID, State: card.VerifyReceived, At: t.at})
+		p.mu.Lock()
+		if err != nil {
+			t.failCode, t.failErr = CodeCardSend, err
+			p.mu.Unlock()
+			p.logf("lark setup: verification card not sent: %v", err)
+			return
+		}
+		t.cardID, t.sent = d.CardID, true
+		id = d.CardID
+		p.mu.Unlock()
+	}
+	_, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: id, VerifyID: t.verifyID, State: card.VerifyUpdated, At: t.at})
 	p.mu.Lock()
 	if err != nil {
-		t.failCode = CodeCardUpdate
+		t.failCode, t.failErr = CodeCardUpdate, err
 		p.mu.Unlock()
 		p.logf("lark setup: verification card not updated: %v", err)
 		return
@@ -153,6 +161,39 @@ func (p *Provider) runTrial(t *trial) {
 	if pressed {
 		p.verifyDone(ctx, t)
 	}
+}
+
+// retryTrial is 「重试」 for a verification whose card failed: sent again
+// (also when it was recalled or deleted in Lark) or updated again. It
+// reports whether there was something to retry. The caller holds p.mu.
+func (p *Provider) retryTrial(t *trial) bool {
+	if t == nil || t.failCode == "" || t.at.IsZero() {
+		return false
+	}
+	if t.failCode == CodeCardSend || gone(t.failErr) {
+		t.sent, t.cardID = false, 0
+	}
+	t.failCode, t.failErr = "", nil
+	go p.runTrial(t)
+	return true
+}
+
+// RetryVerify is 「重试」 on the third screen: the first message's card
+// (bindingID 0 before its binding) or the verification card is sent or
+// updated again.
+func (p *Provider) RetryVerify(_ context.Context, bindingID int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c := p.contactFor(bindingID)
+	if bindingID == 0 {
+		c = p.activeContact()
+	}
+	if c != nil {
+		p.retryContact(c)
+		return nil
+	}
+	p.retryTrial(p.trials[bindingID])
+	return nil
 }
 
 // verifyDone turns the card 「已验通」.
@@ -182,14 +223,13 @@ func trialResult(t *trial) setup.Result {
 		return chainResult(verifyLabels, 0, setup.Waiting, "")
 	case t.failCode == CodeCardSend:
 		r := chainResult(verifyLabels, 1, setup.Fail, CodeCardSend)
-		r.Items[1].Fix = &setup.Fix{Title: "验通卡片没发出去",
-			Text: "检查应用已开通 im:message:send_as_bot、版本已发布，然后点「换一条」重新验证。"}
+		r.Items[1].Fix, r.Items[1].Detail = cardTrouble(t.failErr, true), detail(t.failErr)
 		return r
 	case !t.sent:
 		return chainResult(verifyLabels, 1, setup.Waiting, "")
 	case t.failCode == CodeCardUpdate:
 		r := chainResult(verifyLabels, 2, setup.Fail, CodeCardUpdate)
-		r.Items[2].Fix = &setup.Fix{Title: "卡片没能原地更新", Text: "AgentRelay 会接着重试；还是不行，点「换一条」重新验证，或复制诊断信息。"}
+		r.Items[2].Fix, r.Items[2].Detail = cardTrouble(t.failErr, false), detail(t.failErr)
 		return r
 	case !t.updated:
 		return chainResult(verifyLabels, 2, setup.Waiting, "")

@@ -236,10 +236,15 @@ type VerifyCard struct {
 // Verify shows the verification card in state v.State (sent the first
 // time, updated in place afterwards) and waits until the platform has it,
 // so the setup page can show each step's result. The error is the
-// delivery's when it failed or ctx ended first.
+// delivery's when it failed or ctx ended first; it wraps the last
+// attempt's error (the platform's refusal) when there was one.
+//
+// A call is the owner's request now: a card waiting to try again after a
+// failure, or given up, tries again at once (the page's 「重试」).
 func (n *Notifier) Verify(ctx context.Context, v VerifyCard) (Delivery, error) {
 	ch := make(chan waitResult, 1)
 	var out Delivery
+	var sl *slot
 	err := n.do(ctx, func(dctx context.Context) {
 		s, err := n.slotFor(dctx, v.CardID, func() (int64, error) {
 			return n.store.RegisterCard(dctx, task.CardInput{Kind: task.CardVerify, Channel: string(v.Chat.Channel), ChatID: v.Chat.ChatID})
@@ -257,6 +262,10 @@ func (n *Notifier) Verify(ctx context.Context, v VerifyCard) (Delivery, error) {
 			e.Verify.DoneAtMs = ms(n.clock.Now())
 		}
 		n.want(dctx, s, false, false)
+		if s.sent < s.desired && (s.state == StateRetrying || s.state == StateFailed) {
+			s.failures, s.retryAt, s.failSince, s.state = 0, time.Time{}, time.Time{}, StatePending
+		}
+		sl = s
 		out.CardID = s.id
 		s.waiters = append(s.waiters, waiter{rev: s.desired, ch: ch})
 		n.settle(s, true)
@@ -269,8 +278,15 @@ func (n *Notifier) Verify(ctx context.Context, v VerifyCard) (Delivery, error) {
 		out.PlatformID = r.platform
 		return out, r.err
 	case <-ctx.Done():
-		return out, ctx.Err()
 	}
+	// Still trying: say why the attempts so far failed.
+	var last error
+	qctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if n.do(qctx, func(context.Context) { last = sl.lastErr }) == nil && last != nil {
+		return out, fmt.Errorf("%w; last attempt: %w", ctx.Err(), last)
+	}
+	return out, ctx.Err()
 }
 
 // Text sends a text message the scheduler does not know of: the welcome

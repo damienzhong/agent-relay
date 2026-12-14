@@ -210,6 +210,8 @@ func (s *Service) act(ctx context.Context, a ActionRequest) error {
 		case "restart":
 			s.restartTrial(ctx)
 			return nil
+		case "retry":
+			return s.retryTrial(ctx)
 		}
 	case stepDone:
 		if a.Value == "finish" {

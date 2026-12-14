@@ -47,8 +47,11 @@ type slot struct {
 	failures  int
 	retryAt   time.Time
 	failSince time.Time
-	lastSend  time.Time
-	sends     window
+	// lastErr is the last failed attempt's error, nil once a send went
+	// through: a waiter that gives up says why.
+	lastErr  error
+	lastSend time.Time
+	sends    window
 	// uncertain: the last create attempt may or may not have created the
 	// card. old: Lark, too old to update.
 	uncertain bool
@@ -245,11 +248,23 @@ func (n *Notifier) settle(s *slot, ok bool) {
 	s.waiters = waiters
 }
 
-type deliveryError struct{ id int64 }
+// deliveryError is a card given up; err is the last attempt's error (the
+// platform's refusal), for errors.As.
+type deliveryError struct {
+	id  int64
+	err error
+}
 
-func (e deliveryError) Error() string { return "card: delivery of card " + itoa(e.id) + " failed" }
+func (e deliveryError) Error() string {
+	if e.err == nil {
+		return "card: delivery of card " + itoa(e.id) + " failed"
+	}
+	return "card: delivery of card " + itoa(e.id) + " failed: " + e.err.Error()
+}
 
-func errDelivery(s *slot) error { return deliveryError{s.id} }
+func (e deliveryError) Unwrap() error { return e.err }
+
+func errDelivery(s *slot) error { return deliveryError{s.id, s.lastErr} }
 
 // depMet reports whether the card's first send may go: its predecessor
 // delivered the revision it waits for, or gave up.

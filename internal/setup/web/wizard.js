@@ -9,7 +9,7 @@
 (function () {
   const W = window.ARW;
   const { esc, rich } = W;
-  const Z = { st: null, act: null, send: null, render: null };
+  const Z = { st: null, act: null, send: null, render: null, reload: null };
   const order = ["env", "chat", "try"];
   const L = () => Z.st.local.z || (Z.st.local.z = { open: "", started: {}, how: {} });
 
@@ -195,6 +195,22 @@
     return h;
   }
   const help = () => `<div class="help">遇到问题？<a href="#" class="link" data-a="diag">复制诊断信息</a></div>`;
+  /* ---------- the third screen's failures: every one has a way out ---------- */
+  // ways are a failure's buttons on the third screen: 「重试」 (what the
+  // failure says to retry), 「← 返回上一步」 (to 「连上 Lark」) and 「复制诊断信息」.
+  const diagBtn = () => `<button class="btn sm ghost" data-a="diag">复制诊断信息</button>`;
+  const ways = (retry) => `<div class="acts">${retry || btn("重试", "reload", "sm")}${btn("← 返回上一步", "screen", "sm ghost", 'data-v="chat"')}${diagBtn()}</div>`;
+  // fail3 are a result's failures on the third screen: the fix's own
+  // buttons, its 「重试」 (Action; a failure without one gets a new try of
+  // the verification) and the two ways back.
+  function fail3(r, key) {
+    return failures(r).map((it) => {
+      const f = it.fix || {};
+      const copy = (f.copy || []).length ? `<div class="copy">${f.copy.map(chip).join("")}</div>` : "";
+      const retry = (f.url ? ext("去改", f.url) : "") + btn(f.action ? f.button || "重试" : "重试", "act", "sm", `data-step="${esc(key)}" data-v="${esc(f.action || "retry")}"`);
+      return fixRow(`<b>${esc(f.title || it.label)}</b>${f.text ? " " + esc(f.text) : ""}${copy}`, ways(retry), true);
+    }).join("");
+  }
 
   /* ---------- screen 2: 连上 Lark / 钉钉 ---------- */
   function aiLine(v) {
@@ -364,15 +380,14 @@
     let h = "";
     if (d.ask_seen) {
       h += `<div class="who"><div class="row" style="margin-top:0">${btn("看到了", "act", "sm", 'data-step="t-first" data-v="seen"')}${btn("没看到", "act", "sm ghost", 'data-step="t-first" data-v="not_seen"')}</div></div>`;
-      if (d.not_seen) h += fixRow("<b>这边显示卡片已经更新了</b> 在手机上下拉刷新一下聊天。还是没有，点「复制诊断信息」发给帮你安装的人。", "");
+      if (d.not_seen) h += fixRow("<b>这边显示卡片已经更新了</b> 在手机上下拉刷新一下聊天。还是没有，点「重试」换一条重新验证，或者点「复制诊断信息」发给帮你安装的人。", ways(btn("重试", "act", "sm", 'data-step="t-first" data-v="restart"')));
       at = labels.length - 1;
     } else {
       h += `<div class="code"><span>${esc(d.challenge.text)}</span><button class="btn sm ghost" data-a="copy" data-text="${esc(d.challenge.text)}">复制</button></div>`;
       h += `<div class="alt">${d.challenge.hint ? `<span>${esc(d.challenge.hint)}</span> · ` : ""}${link("换一条", "act", 'data-step="t-first" data-v="restart"')}</div>`;
     }
     h += timeline(at, null, labels);
-    h += failRows(t.result, t.key);
-    if (d.not_seen) h += `<div class="foot">${help()}</div>`;
+    h += fail3(t.result, t.key);
     return h;
   }
   function screen3(v) {
@@ -380,6 +395,8 @@
     const ch = (v.flow || {}).channel;
     const cv = (t && t.data) || {};
     let h = "";
+    // An action that did not go through (the server's message).
+    const err = Z.st.error ? fixRow(esc(Z.st.error), ways(), true) : "";
     if (t && t.done && done) {
       const ft = (done.data || {}).first;
       const state = ft ? ft.state : "done";
@@ -388,7 +405,7 @@
       if (!fin) {
         const waiting = state === "waiting_approval";
         h += H(`在${inChat(ch)}里发一句话试试`, waiting ? "手机上来了一张确认卡片。" : "AI 在干活，卡片会从「正在做」变成「做完了」。");
-        h += timeline(2, waiting ? { warn: true, text: " · 等你在手机上确认" } : null);
+        h += err + timeline(2, waiting ? { warn: true, text: " · 等你在手机上确认" } : null);
         return h;
       }
       // The AI helper never started (Kiro files not let run, for one): the
@@ -409,7 +426,7 @@
         : notStarted ? timeline(2, { warn: true }, ["收到你的消息", "确认是你本人", "AI 没开始，原因写在卡片上"])
         : timeline(notDone ? 3 : 4, notDone ? { warn: true } : null, notDone ? ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "没做完，原因写在卡片上"] : null);
       if (!(notStarted && ft.code === "kiro_config_in_workspace")) h += note("接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。");
-      h += `<div class="foot">${btn("完成", "finish")}</div>`;
+      h += err + `<div class="foot">${btn("完成", "finish")}</div>`;
       return h;
     }
     if (cv.mode !== "contact") {
@@ -419,21 +436,24 @@
       // (「先在…试跑一次」); other blocks are said as they are.
       if (t && t.block) {
         const ex = execName((v.flow || {}).executor);
-        h += /试跑/.test(t.block) ? `<div class="st">${spin}${esc(ex)} 安全检查还没做完，做完就能发</div>` : fixRow(esc(t.block), btn("再查一次", "check", "sm ghost", `data-step="${esc(t.key)}"`), true);
+        h += err + (/试跑/.test(t.block) ? `<div class="st">${spin}${esc(ex)} 安全检查还没做完，做完就能发</div>` : fixRow(esc(t.block), ways(btn("重试", "check", "sm", `data-step="${esc(t.key)}"`)), true));
         return h;
       }
+      h += err;
       if (t) h += verifyHTML(t, v);
       return h;
     }
+    const H3 = (title, lead) => H(title, lead) + err;
+    const bad3 = t && failed(t.result) ? fail3(t.result, t.key) : "";
     const c = cv.candidate;
     if (cv.phase === "wait") {
       if (!z.waitSince) z.waitSince = Date.now();
       const late = Date.now() - z.waitSince > 120000;
       if (z.rejected) {
-        h += H("在 Lark 里发一句话试试", "刚才那条不是你发的，已经忽略。");
+        h += H3("在 Lark 里发一句话试试", "刚才那条不是你发的，已经忽略。");
         h += fixRow("用你自己的 Lark 账号，在和机器人的私聊里再发一句", "", true) + openChat(cv);
       } else {
-        h += H("在 Lark 里发一句话试试", late ? "还没收到你的消息。" : "手机或电脑上的 Lark 都行。");
+        h += H3("在 Lark 里发一句话试试", late ? "还没收到你的消息。" : "手机或电脑上的 Lark 都行。");
         h += openChat(cv);
         if (late) {
           h += `<div class="miss">${fixRow(`确认发到了和「${esc(cv.bot || "机器人")}」的私聊，不是群聊`, "")}${fixRow("用自己的应用时：订阅收消息事件、发布给自己", btn("回去看看", "screen", "sm ghost", 'data-v="chat"'))}</div>`;
@@ -445,22 +465,27 @@
       return h;
     }
     z.waitSince = 0; z.rejected = false;
+    if (cv.phase === "got" && c && c.fail) {
+      // The card did not go out: nothing to tap on the phone.
+      h += H3("在 Lark 里发一句话试试", "收到你的消息了，但机器人没能回你卡片。");
+      return h + bad3 + timeline(1, { warn: true });
+    }
     if (cv.phase === "got" && c && (c.auto || !c.phone)) {
-      h += H("在 Lark 里发一句话试试", "看手机：机器人回了一张卡片。");
+      h += H3("在 Lark 里发一句话试试", "看手机：机器人回了一张卡片。");
       h += fixRow("在手机上点 <b>是我，开始干活</b>", c.auto ? "" : "");
       if (!c.auto) h += whoBox(c, "也可以在这里确认是你：");
-      return h + timeline(1);
+      return h + bad3 + timeline(1);
     }
     if (c && (cv.phase === "confirm" || cv.phase === "got")) {
-      h += H("在 Lark 里发一句话试试", "Lark 上点好了。是你刚发的这句吗？");
-      return h + whoBox(c, "") + timeline(1);
+      h += H3("在 Lark 里发一句话试试", "Lark 上点好了。是你刚发的这句吗？");
+      return h + whoBox(c, "") + bad3 + timeline(1);
     }
     // bound: waiting for the card and the AI helper's check.
-    h += H("在 Lark 里发一句话试试", "确认好了。");
-    if (cv.checking && cv.check_err) h += fixRow(`<b>AI 助手的安全检查没通过</b> ${esc(cv.check_err)}`, btn("回去看看", "screen", "sm ghost", 'data-v="chat"'), true);
-    h += timeline(2, cv.checking && !cv.check_err ? { text: " · 安全检查做完就开始（约 1 分钟）" } : null);
-    const bad = failed(t.result);
-    if (bad) h += failRows(t.result, t.key);
+    h += H3("在 Lark 里发一句话试试", bad3 ? "确认好了，但中间有一步出错了。" : "确认好了。");
+    if (cv.checking && cv.check_err) h += fixRow(`<b>AI 助手的安全检查没通过</b> ${esc(cv.check_err)}`, ways(btn("重试", "check", "sm", 'data-step="ws-verify"')), true);
+    h += bad3;
+    // A failure stops the clock: no spinner on the step after it.
+    h += bad3 ? timeline(2, { warn: true, text: " · 还没开始，先处理上面的问题" }) : timeline(2, cv.checking && !cv.check_err ? { text: " · 安全检查做完就开始（约 1 分钟）" } : null);
     return h;
   }
   function whoBox(c, lead) {
@@ -490,6 +515,9 @@
       return bar("AgentRelay") + `<div class="in">${got ? me(cv.challenge.text) + (ok ? card("green", "已验通", "卡片发送和更新都正常") : card("blue", "验通：卡片能更新", tap && pass("card_updated") ? "点下面的「收到了」" : "收到了，正在更新卡片", tap && pass("card_updated") ? "收到了" : "")) : `<div class="hint">发「${esc(cv.challenge.text)}」</div>`}</div>`;
     }
     const said = c ? c.text : "";
+    const bad = failed(t.result);
+    if (bad && bad.id === "card_sent") return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}<div class="hint">机器人没回卡片</div></div>`;
+    if (bad && bad.id === "card_updated") return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}${card("blue", "连上了你的 Mac", "卡片没能变成「✓ 是我」")}</div>`;
     if (cv.phase === "wait") return bar(cv.bot || "AgentRelay") + `<div class="in"><div class="hint">发一句话试试</div></div>`;
     if (cv.phase === "got" || cv.phase === "confirm") return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}${card("blue", "连上了你的 Mac", "是你本人在用吗？", c && c.phone ? "已确认" : "是我，开始干活")}</div>`;
     return bar(cv.bot || "AgentRelay") + `<div class="in">${me(said)}${card("blue", "正在做", "确认好了，马上开始")}</div>`;
@@ -561,6 +589,7 @@
         return;
       }
       case "screen": z.screen = value; window.scrollTo(0, 0); return Z.render();
+      case "reload": return Z.reload();
       case "banner": return value ? Z.act({ action: "act", step, value }) : Z.act({ action: "check", step });
       case "act": {
         await Z.act({ action: "act", step, value });
