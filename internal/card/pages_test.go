@@ -147,3 +147,62 @@ func plainTables(md string) int {
 	}
 	return n
 }
+
+// kiro-bridge: a reply over 3 pages goes out as its first 3 pages and the
+// whole reply as a Markdown file after them, when the channel sends files;
+// the task card says where the rest is. A file that cannot be sent is
+// listed as not sent, and the card says to read it on the computer.
+func TestLongReplySendsWholeReplyAsFile(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		f := newFixture(t)
+		f.sendsFiles[Lark] = true
+		if fail {
+			f.outs[Lark].fail = func(c call, _ int) error {
+				if c.op == "send_file" {
+					return fmt.Errorf("synthetic: upload refused")
+				}
+				return nil
+			}
+		}
+		taskID, roundID, cardID := f.newTask(1, 9, 2, "codex")
+		reply := heavyReply()
+		f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: cardID, ReplyTo: "om_owner", TaskID: taskID, Number: 9, RoundID: roundID,
+			Executor: task.Codex, Kind: task.KindGit, State: scheduler.CardDone, Reply: reply,
+			Git: &scheduler.GitStats{Branch: "ar/9/fix"}, Elapsed: time.Minute})
+		f.advance(20*time.Second, 250*time.Millisecond)
+		var cards, files []call
+		for _, c := range f.outs[Lark].snapshot() {
+			switch c.op {
+			case "send_card":
+				if c.err == nil {
+					cards = append(cards, c)
+				}
+			case "send_file":
+				files = append(files, c)
+			}
+		}
+		if len(cards) != 3 || cards[2].card.Title != "已完成｜续 3/3" {
+			t.Fatalf("fail=%v: %d cards, last %q", fail, len(cards), cards[len(cards)-1].card.Title)
+		}
+		if len(files) != 1 || files[0].text != "任务9-完整回复.md" || files[0].chatID != "chat-a" ||
+			files[0].card.Body != strings.TrimSpace(reply)+"\n" {
+			t.Fatalf("fail=%v: files %+v", fail, len(files))
+		}
+		if !files[0].at.After(cards[2].at) && !files[0].at.Equal(cards[2].at) {
+			t.Fatalf("the file went out before the last page")
+		}
+		last := ""
+		for _, c := range f.outs[Lark].ok() {
+			if c.ref.ID == "om_1" || c.op == "update_card" {
+				last = c.card.Body
+			}
+		}
+		want, not := "回复太长，这里只发前 3 页，完整的回复在后面的文件「任务9-完整回复.md」里。", "没有发送"
+		if fail {
+			want, not = "没有发送：任务9-完整回复.md：发送失败", "完整的回复在后面的文件"
+		}
+		if !strings.Contains(last, want) || strings.Contains(last, not) {
+			t.Fatalf("fail=%v: task card\n%s", fail, last)
+		}
+	}
+}

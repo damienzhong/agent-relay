@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -211,23 +212,25 @@ func (tooOldErr) TooOld() bool  { return true }
 // fixture: a database with binding 1 (chat-a) and one task per test that
 // needs it, a Notifier on fake senders for both channels and a fake clock.
 type fixture struct {
-	t       *testing.T
-	ctx     context.Context
-	cancel  context.CancelFunc
-	db      *sql.DB
-	store   *task.Store
-	clock   *fakeClock
-	outs    map[im.ID]*fakeOut
-	n       *Notifier
-	secrets []string
-	files   Files
-	running chan error
-	seq     int64
+	t      *testing.T
+	ctx    context.Context
+	cancel context.CancelFunc
+	db     *sql.DB
+	store  *task.Store
+	clock  *fakeClock
+	outs   map[im.ID]*fakeOut
+	// sendsFiles makes a channel's sender an im.Files (filesOut).
+	sendsFiles map[im.ID]bool
+	n          *Notifier
+	secrets    []string
+	files      Files
+	running    chan error
+	seq        int64
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, clock: newClock(), outs: map[im.ID]*fakeOut{}}
+	f := &fixture{t: t, clock: newClock(), outs: map[im.ID]*fakeOut{}, sendsFiles: map[im.ID]bool{}}
 	f.outs[Lark] = newOut(Lark, f.clock)
 	f.outs[DingTalk] = newOut(DingTalk, f.clock)
 	var err error
@@ -252,9 +255,14 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) start() {
 	f.t.Helper()
 	n, err := New(Config{DB: f.db, Store: f.store, Clock: f.clock, Location: time.UTC, Files: f.files,
-		Outbound: func(ch im.ID) im.Outbound { return f.outs[ch] },
-		Secrets:  func() []string { return f.secrets },
-		Logf:     func(string, ...any) {}})
+		Outbound: func(ch im.ID) im.Outbound {
+			if f.sendsFiles[ch] {
+				return filesOut{f.outs[ch]}
+			}
+			return f.outs[ch]
+		},
+		Secrets: func() []string { return f.secrets },
+		Logf:    func(string, ...any) {}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -454,4 +462,23 @@ func keys(m map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// filesOut is a sender that also sends files (im.Files): a send is a
+// send_file call with the file's name in text and its content in card.Body.
+type filesOut struct{ *fakeOut }
+
+func (f filesOut) Download(context.Context, im.FileRequest) (io.ReadCloser, error) {
+	return nil, im.ErrFileUnavailable
+}
+
+func (f filesOut) SendFile(_ context.Context, m im.FileMessage) (im.MessageRef, error) {
+	f.mu.Lock()
+	f.seq++
+	ref := im.MessageRef{Channel: f.ch, ID: fmt.Sprintf("%s-file-%d", f.ch, f.seq)}
+	f.mu.Unlock()
+	if err := f.record(call{op: "send_file", chatID: m.ChatID, replyTo: m.ReplyTo, text: m.Name, card: im.Card{Body: string(m.Data)}, ref: ref}); err != nil {
+		return im.MessageRef{}, err
+	}
+	return ref, nil
 }

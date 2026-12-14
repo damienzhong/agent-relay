@@ -86,13 +86,17 @@ type taskView struct {
 	Stop      bool   `json:"stop,omitempty"`
 	// The reply: its first page (card markdown), how many pages it has in
 	// all, the cards of the others, and whether it was cut at maxPages.
-	First     string    `json:"first,omitempty"`
-	Paged     bool      `json:"paged,omitempty"`
-	Pages     int       `json:"pages,omitempty"`
-	PageCards []int64   `json:"page_cards,omitempty"`
-	Cut       int       `json:"cut,omitempty"`
-	Out       []OutFile `json:"-"`                // the 【图片】/【文件】 lines; raw paths, never stored
-	Unsent    []Unsent  `json:"unsent,omitempty"` // shown as 没有发送
+	First     string  `json:"first,omitempty"`
+	Paged     bool    `json:"paged,omitempty"`
+	Pages     int     `json:"pages,omitempty"`
+	PageCards []int64 `json:"page_cards,omitempty"`
+	Cut       int     `json:"cut,omitempty"`
+	// FullText is the name of the file the whole reply is sent in when it
+	// is longer than fullTextPages pages (kiro-bridge: 完整 .md); "" when
+	// none is sent or sending it failed.
+	FullText string    `json:"full_text,omitempty"`
+	Out      []OutFile `json:"-"`                // the 【图片】/【文件】 lines; raw paths, never stored
+	Unsent   []Unsent  `json:"unsent,omitempty"` // shown as 没有发送
 	// Files lists the first maxListed changes, deletions first; the counts
 	// cover all of them.
 	Files     []fileView  `json:"files,omitempty"`
