@@ -398,3 +398,53 @@ func TestEgressSettings(t *testing.T) {
 		t.Fatalf("view %+v", v)
 	}
 }
+
+// Refused hosts are listed for the console (newest first, counted) until
+// allowed; one click adds the host to the owner's list.
+func TestBlockedHosts(t *testing.T) {
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	s.Blocked("paste.example.org", 3)
+	s.Blocked("github.com", 3) // always allowed: not listed
+	s.Blocked("api.other.io.", 4)
+	s.Blocked("paste.example.org", 5)
+	v := s.View(context.Background())
+	if len(v.EgressBlocked) != 2 || v.EgressBlocked[0].Host != "paste.example.org" || v.EgressBlocked[0].Times != 2 || v.EgressBlocked[0].Task != 5 ||
+		v.EgressBlocked[1].Host != "api.other.io" {
+		t.Fatalf("blocked %+v", v.EgressBlocked)
+	}
+	act(t, s, map[string]string{"op": "allow_host", "host": "paste.example.org"})
+	if _, allow := s.Egress(); strings.Join(allow, " ") != "paste.example.org" {
+		t.Fatalf("allow %q", allow)
+	}
+	if v := s.View(context.Background()); len(v.EgressBlocked) != 1 || v.EgressBlocked[0].Host != "api.other.io" {
+		t.Fatalf("after allowing %+v", v.EgressBlocked)
+	}
+}
+
+// Saving a site checks its login in the background (with the periodic
+// checks on), and the view says so while it runs.
+func TestCheckAfterSave(t *testing.T) {
+	needChrome(t)
+	srv := fakeSite(t)
+	s, _, _ := newService(t)
+	s.cfg.CheckEvery = time.Hour
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	if msg := act(t, s, map[string]string{"op": "save_site", "id": "intra", "url": srv.URL, "env": EnvNonProd}); !strings.Contains(msg, "后台检查") {
+		t.Fatalf("message %q", msg)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		v := s.View(context.Background())
+		if !v.Sites[0].Checking && v.Sites[0].Login != nil {
+			if v.Sites[0].Login.State != "login" {
+				t.Fatalf("login %+v", v.Sites[0].Login)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no check after saving")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

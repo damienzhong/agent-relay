@@ -173,6 +173,7 @@ func (sys *System) wtEgress(ctx context.Context, r scheduler.EgressRun) (netprox
 	allow := append(append(append([]string(nil), egress.Defaults...), extra...), r.Hosts...)
 	p, err := egress.Start(egress.Run{Allow: allow, Upstream: r.Upstream, Logf: sys.logf,
 		Blocked: func(host string) {
+			sys.WT.Blocked(host, r.Task)
 			if err := sys.Store.AppendAudit(context.Background(), task.AuditEvent{Type: "egress_blocked", TaskNumber: r.Task, RunID: r.Run,
 				Target: host, Decision: "denied", DecisionSource: "phone"}); err != nil {
 				sys.logf("egress: audit: %v", err)

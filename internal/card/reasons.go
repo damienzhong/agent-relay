@@ -195,3 +195,54 @@ func ruleWhy(rule string) string {
 	}
 	return policy.RuleTitle(rule) + "，要先问你"
 }
+
+// impactOf is the 影响 row of an approval: the rule's, except for
+// AgentRelay itself, where running one of its programs (its command line,
+// a copy just built) and touching its data or app are told apart.
+func impactOf(rule, summary string) string {
+	if rule != policy.RuleAgentRelay {
+		return ruleImpact(rule)
+	}
+	c, ok := strings.CutPrefix(summary, scheduler.SummaryCommand)
+	if !ok {
+		return ruleImpact(rule)
+	}
+	if strings.Contains(c, "Application Support/AgentRelay") || strings.Contains(c, "AgentRelay.app") ||
+		strings.Contains(c, "LaunchAgents/com.agentrelay") {
+		return "会碰到 AgentRelay 的数据目录或应用本身（设置、记录、规则都在那里）"
+	}
+	return "会运行一个 AgentRelay 程序（它的命令行，或者一份刚编译出来的），命令里没有直接写 AgentRelay 的数据目录和应用；有没有 --data-dir、用的是哪个，看上面的命令"
+}
+
+// splitCommand puts a long command on several lines at its && || ; and |
+// (shown only: the approval's summary stays the command as it is), so the
+// card shows it without scrolling sideways.
+func splitCommand(c string) string {
+	if len([]rune(c)) <= 60 {
+		return c
+	}
+	var b strings.Builder
+	quote := rune(0)
+	rs := []rune(c)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == ' ' && i+3 < len(rs) && (string(rs[i+1:i+3]) == "&&" || string(rs[i+1:i+3]) == "||") && rs[i+3] == ' ':
+			b.WriteString(" " + string(rs[i+1:i+3]) + "\n")
+			i += 3
+			continue
+		case (r == ';' || r == '|') && i+1 < len(rs) && rs[i+1] == ' ' && (i == 0 || rs[i-1] != '|'):
+			b.WriteString(string(r) + "\n")
+			i++
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

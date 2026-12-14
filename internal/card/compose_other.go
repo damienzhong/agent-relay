@@ -21,7 +21,7 @@ func (p pen) approval(v *approvalView) im.Card {
 	// punctuation followed by a letter (「**想做：**删除」 showed the stars).
 	what := []string{d.bold(fmt.Sprintf("#%d 想做", v.Number)) + "：" + d.esc(v.Summary)}
 	if c, ok := strings.CutPrefix(v.Summary, scheduler.SummaryCommand); ok {
-		what = []string{d.bold(fmt.Sprintf("#%d 想运行这条命令", v.Number)) + "：", d.code(strings.ReplaceAll(c, "```", "'''"))}
+		what = []string{d.bold(fmt.Sprintf("#%d 想运行这条命令", v.Number)) + "：", d.code(strings.ReplaceAll(splitCommand(c), "```", "'''"))}
 	}
 	site := false
 	if c, ok := strings.CutPrefix(v.Summary, wt.ConfirmPrefix); ok {
@@ -45,7 +45,7 @@ func (p pen) approval(v *approvalView) im.Card {
 		}
 		what = append(what, d.esc(plan))
 	}
-	what = append(what, "影响　"+d.esc(ruleImpact(v.RuleID)), "原因　"+d.esc(ruleWhy(v.RuleID)))
+	what = append(what, "影响　"+d.esc(impactOf(v.RuleID, v.Summary)), "原因　"+d.esc(ruleWhy(v.RuleID)))
 	at := clockOf(v.DecidedAtMs, p.loc)
 	title := "等你确认"
 	if v.Title != "" {

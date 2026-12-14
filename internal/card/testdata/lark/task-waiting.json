@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**最近步骤**（共 1 步）\n- 整理好了 4 张发票\n<font color='orange'>●</font> **等你确认：**上传到网络服务（curl）（确认卡片另发了一条）"
+        "content": "**最近步骤**（共 1 步）\n- 整理好了 4 张发票\n\n<font color='orange'>●</font> **等你确认**：上传到网络服务（curl）（确认卡片另发了一条）"
       },
       {
         "tag": "column_set",
@@ -68,7 +68,7 @@
       },
       {
         "tag": "markdown",
-        "content": "2分0秒 · 默认模型",
+        "content": "2分0秒",
         "text_size": "notation"
       }
     ]

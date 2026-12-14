@@ -89,9 +89,10 @@ func pointer(v *taskView) string {
 const PointerBody = "结果在下面 ↓"
 
 // quote is the owner's message as a Lark quote under a queued or running
-// card's steps (as the old bridge).
+// card's steps (as the old bridge), when the card's title could not hold
+// all of it.
 func (p pen) quote(v *taskView) string {
-	if p.d.ch != Lark || v.Quote == "" {
+	if p.d.ch != Lark || v.Quote == "" || titleOf(v.Quote) == strings.NewReplacer("\r\n", " ", "\n", " ").Replace(v.Quote) {
 		return ""
 	}
 	ls := strings.Split(v.Quote, "\n")
@@ -130,11 +131,12 @@ func stopButton(taskID int64) im.Button {
 }
 
 // stepLines is the 「最近步骤」 block of a running card (R3.6, kiro-bridge):
-// the count of all steps, then the last ones as plain list items.
+// the count of all steps, then the last ones as plain list items; nothing
+// before the first step.
 func (p pen) stepLines(v *taskView) string {
 	head := p.d.bold("最近步骤") + fmt.Sprintf("（共 %d 步）", max(v.StepCount, len(v.Steps)))
 	if len(v.Steps) == 0 {
-		return p.d.lines(head, "（还没有工具调用）")
+		return ""
 	}
 	ls := []string{head}
 	for _, s := range v.Steps {
@@ -149,11 +151,15 @@ func (p pen) running(v *taskView) im.Card {
 	if v.Waiting != "" {
 		title, status = "等你确认", "ask"
 	}
-	ls := []string{p.context(v), p.stepLines(v)}
+	// The waiting line is a block of its own: right under the step list,
+	// Lark took it for the last item's continuation. The bold ends before
+	// the colon (Lark does not close ** right after punctuation followed by
+	// a letter).
+	waiting := ""
 	if v.Waiting != "" {
-		ls = append(ls, d.color("orange", "●")+" "+d.bold("等你确认：")+d.esc(v.Waiting)+"（确认卡片另发了一条）")
+		waiting = d.color("orange", "●") + " " + d.bold("等你确认") + "：" + d.esc(v.Waiting) + "（确认卡片另发了一条）"
 	}
-	c := im.Card{Title: title, Status: status, Body: blocks(d.lines(ls...), p.quote(v), p.notes(v))}
+	c := im.Card{Title: title, Status: status, Body: blocks(d.lines(p.context(v), p.stepLines(v)), waiting, p.quote(v), p.notes(v))}
 	hint := ""
 	switch {
 	case d.buttons && v.Stop:
@@ -184,10 +190,13 @@ func (p pen) footer(v *taskView) string {
 		parts = append(parts, clock(v.ElapsedMs))
 	}
 	model := v.Model
-	switch model {
-	case "":
+	switch {
+	case model == "" && !v.ended():
+		// Not known yet: the automatic choice runs, or kiro-cli's default
+		// model is being read. Said once the round shows it.
+	case model == "":
 		model = "默认模型"
-	case "auto":
+	case model == "auto":
 		// Kiro's Auto picks the model on its server for each request and
 		// does not say which (session.json: "model selected dynamically").
 		model = "模型 Auto（Kiro 每次自动挑，不告诉具体是哪个）"
@@ -198,7 +207,9 @@ func (p pen) footer(v *taskView) string {
 	if v.Route != "" {
 		model += "（" + p.d.esc(v.Route) + "）"
 	}
-	parts = append(parts, model)
+	if model != "" {
+		parts = append(parts, model)
+	}
 	if v.Executor == string(task.Kiro) {
 		parts = append(parts, fmt.Sprintf("花费 %.2f credits", v.Credits))
 	}

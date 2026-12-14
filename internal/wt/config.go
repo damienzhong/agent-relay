@@ -19,6 +19,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	"agentrelay/internal/egress"
 )
 
 // ConfigFile is the sites and accounts file in the data directory.
@@ -404,3 +407,58 @@ func (s *Service) SkillDir() string { return filepath.Join(s.cfg.SkillsDir, Skil
 
 // ProfileDir is the dedicated Chrome's profile, where the logins are.
 func (s *Service) ProfileDir() string { return s.br.Dir }
+
+// Blocked is a host the outbound limit refused to a phone task.
+type Blocked struct {
+	Host  string `json:"host"`
+	Task  int64  `json:"task"` // the task number of the last refusal
+	At    int64  `json:"at"`   // ms, the last refusal
+	Times int    `json:"times"`
+}
+
+// maxBlocked bounds the hosts the console lists.
+const maxBlocked = 20
+
+// Blocked records that the outbound limit refused host to task (once per
+// run, egress.Run.Blocked), for the console's list: the owner allows it
+// there with one click. Kept in memory; the records page has them all.
+func (s *Service) Blocked(host string, task int64) {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UnixMilli()
+	for i, b := range s.blocked {
+		if b.Host == host {
+			b.Task, b.At, b.Times = task, now, b.Times+1
+			s.blocked = append(append([]Blocked{b}, s.blocked[:i]...), s.blocked[i+1:]...)
+			return
+		}
+	}
+	s.blocked = append([]Blocked{{Host: host, Task: task, At: now, Times: 1}}, s.blocked...)
+	if len(s.blocked) > maxBlocked {
+		s.blocked = s.blocked[:maxBlocked]
+	}
+}
+
+// recentBlocked are the refused hosts not allowed since, newest first.
+func (s *Service) recentBlocked(allow []string) []Blocked {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Blocked{}
+	for _, b := range s.blocked {
+		if !egress.Allows(egress.Defaults, b.Host) && !egress.Allows(allow, b.Host) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// allowHost adds host to the owner's hosts.
+func (s *Service) allowHost(host string) error {
+	c := s.st.get()
+	list := strings.Join(append(append([]string(nil), c.EgressAllow...), host), "\n")
+	return s.saveEgress(!c.EgressOff, list)
+}

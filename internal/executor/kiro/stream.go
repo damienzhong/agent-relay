@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/redact"
 )
 
 // MaxLine is the longest stream-json line parsed. Longer lines (a tool
@@ -44,6 +45,7 @@ type sessionUpdate struct {
 		Status     string `json:"status"`
 		RawInput   struct {
 			Command string `json:"command"`
+			Path    string `json:"path"`
 		} `json:"rawInput"`
 		RawOutput struct {
 			ExitCode *int `json:"exitCode"`
@@ -166,7 +168,7 @@ func (s *stream) parse(b []byte) (abort, string) {
 			if u.ToolKind == "execute" && u.RawInput.Command != "" {
 				s.commands[u.ToolCallID] = u.RawInput.Command
 			}
-			return "", stepText(u.Title)
+			return "", toolStep(u.Title, u.ToolKind, u.RawInput.Command, u.RawInput.Path)
 		case "tool_call_update":
 			if u.RawOutput.ExitCode == nil || (u.Status != "completed" && u.Status != "failed") {
 				return "", ""
@@ -244,6 +246,48 @@ func (s *stream) reply() string {
 		r = s.message.String()
 	}
 	return r
+}
+
+// genericTitles are tool titles that say nothing of the call (kiro-cli
+// 3.10 titles every command 「Run Command」).
+var genericTitles = map[string]bool{"run command": true, "execute bash": true, "shell": true, "read file": true, "read files": true,
+	"write file": true, "edit file": true, "create file": true, "fs_read": true, "fs_write": true, "execute_bash": true}
+
+// stepCommandRunes bounds a command in a step.
+const stepCommandRunes = 60
+
+// toolStep is a tool call as a card step: a title that says what it does
+// as it is; for a generic one the command (运行：…, credentials screened)
+// or the file (读 / 改 and its last two path parts).
+func toolStep(title, kind, command, path string) string {
+	t := stepText(title)
+	if t != "" && !genericTitles[strings.ToLower(t)] {
+		return t
+	}
+	switch {
+	case command != "":
+		c := strings.Join(strings.Fields(redact.Screen(command)), " ")
+		if r := []rune(c); len(r) > stepCommandRunes {
+			c = string(r[:stepCommandRunes-1]) + "…"
+		}
+		return "运行：" + c
+	case path != "":
+		verb := "改 "
+		if kind == "read" || strings.HasPrefix(strings.ToLower(t), "read") {
+			verb = "读 "
+		}
+		return verb + shortPath(path)
+	}
+	return t
+}
+
+// shortPath is the last two parts of path.
+func shortPath(path string) string {
+	parts := strings.Split(strings.TrimRight(path, "/"), "/")
+	if len(parts) > 2 {
+		parts = parts[len(parts)-2:]
+	}
+	return stepText(strings.Join(parts, "/"))
 }
 
 // stepText makes a tool call title one short line.

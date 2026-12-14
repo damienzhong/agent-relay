@@ -121,3 +121,10 @@ func TestEgressBypass(t *testing.T) {
 	}
 	run(t, f, cases)
 }
+
+// The console names the work site write's approval in words.
+func TestWorkSiteWriteTitle(t *testing.T) {
+	if got := RuleTitle("ask.work-site-write"); got != "工作站点的写操作" {
+		t.Fatalf("title %q", got)
+	}
+}

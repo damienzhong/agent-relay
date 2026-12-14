@@ -6,21 +6,25 @@ import (
 	"time"
 )
 
-// The stop button sits right under the card's body, so the body keeps every
-// line it had before: its position on the card stays the same.
-func TestRunningCardKeepsLinesAboveButton(t *testing.T) {
+// A running card before its first step says only what it continues: no
+// empty step list, and no quote of a message the title shows whole; a
+// message longer than the title is quoted. The model is left out until it
+// is known.
+func TestRunningCardBeforeTheFirstStep(t *testing.T) {
 	p := pen{d: larkDialect, loc: time.UTC}
 	v := &taskView{TaskID: 1, Number: 13, Executor: "kiro", State: "running", Stop: true, FollowUp: true,
-		Title: "先2后1", Quote: "先2后1", Model: "claude-opus-5.5", Effort: "medium"}
+		Title: "先2后1", Quote: "先2后1"}
 	c := p.task(v)
-	want := []string{"接着 #13 做", "**最近步骤**（共 0 步）", "（还没有工具调用）", "> 先2后1"}
-	last := -1
-	for _, w := range want {
-		i := strings.Index(c.Body, w)
-		if i <= last {
-			t.Fatalf("body lacks %q after the lines before it:\n%s", w, c.Body)
-		}
-		last = i
+	if c.Body != p.d.grey("接着 #13 做") {
+		t.Fatalf("body:\n%s", c.Body)
+	}
+	if strings.Contains(c.Footer, "默认模型") {
+		t.Fatalf("footer names a model before it is known: %q", c.Footer)
+	}
+	long := "你来分析下最新版的控制台，从用户角度分析下，你觉得怎么样？还有需要优化的地方吗"
+	v = &taskView{TaskID: 1, Number: 13, Executor: "kiro", State: "running", Stop: true, Title: titleOf(long), Quote: long}
+	if c = p.task(v); !strings.Contains(c.Body, "> "+long) {
+		t.Fatalf("a long message is not quoted:\n%s", c.Body)
 	}
 	if len(c.Buttons) != 1 || c.Buttons[0].Text != "中止" {
 		t.Fatalf("buttons = %+v, want one 中止", c.Buttons)
@@ -52,7 +56,7 @@ func TestFooterNamesTheModel(t *testing.T) {
 		"claude-opus-5.5": "claude-opus-5.5",
 		"":                "默认模型",
 	} {
-		f := p.footer(&taskView{Executor: "kiro", Model: model})
+		f := p.footer(&taskView{Executor: "kiro", Model: model, State: "done"})
 		if !strings.Contains(f, want) {
 			t.Errorf("model %q: footer %q", model, f)
 		}

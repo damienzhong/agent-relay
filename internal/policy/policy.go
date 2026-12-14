@@ -199,14 +199,17 @@ var ruleTitles = map[string]string{
 	RuleWorkspaceConfig: "工作区里的执行器配置和 git 配置",
 	RuleDiscard:         "丢弃改动、改写历史、切换分支",
 	RuleWorkSites:       "绕过工作站点",
-	RuleDeploy:          "发布、部署、改服务器或集群",
-	RuleDataWrite:       "写数据",
-	RuleDelete:          "删除分支或工作区以外的数据",
-	RuleDependency:      "新增依赖",
-	RuleOutsideWrite:    "工作区以外的写入",
-	RuleUndecidable:     "无法判定",
-	RulePrivilege:       "提升权限",
-	RuleDefault:         "其余",
+	// task.RuleWorkSiteWrite: a write to a work site the owner is asked
+	// about (internal/wt); the policy does not produce it.
+	"ask.work-site-write": "工作站点的写操作",
+	RuleDeploy:            "发布、部署、改服务器或集群",
+	RuleDataWrite:         "写数据",
+	RuleDelete:            "删除分支或工作区以外的数据",
+	RuleDependency:        "新增依赖",
+	RuleOutsideWrite:      "工作区以外的写入",
+	RuleUndecidable:       "无法判定",
+	RulePrivilege:         "提升权限",
+	RuleDefault:           "其余",
 }
 
 // RuleTitle returns the short Chinese title of a rule ID, or the ID itself

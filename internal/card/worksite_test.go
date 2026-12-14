@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 	"agentrelay/internal/wt"
 )
@@ -28,5 +29,28 @@ func TestWorkSiteApprovalCard(t *testing.T) {
 	nonprod := strings.Replace(sum, "· 生产", "· 非生产", 1)
 	if c := p.approval(&approvalView{Number: 4, State: "pending", Summary: nonprod, RuleID: task.RuleWorkSiteWrite}); strings.Contains(c.Body, "color='red'") {
 		t.Errorf("non-production in red:\n%s", c.Body)
+	}
+}
+
+// A long command is shown a step per line; AgentRelay's program run is
+// told apart from its data.
+func TestApprovalCommandCard(t *testing.T) {
+	cmd := "mkdir -p /tmp/ar-z/home && cd /Users/me/agent-relay && go build -o /tmp/ar-z/agentrelay ./cmd/agentrelay; echo 'a && b' | cat"
+	if got := splitCommand(cmd); got != "mkdir -p /tmp/ar-z/home &&\ncd /Users/me/agent-relay &&\ngo build -o /tmp/ar-z/agentrelay ./cmd/agentrelay;\necho 'a && b' |\ncat" {
+		t.Fatalf("split:\n%s", got)
+	}
+	if splitCommand("git push && ls") != "git push && ls" {
+		t.Fatal("a short command was split")
+	}
+	if s := impactOf("deny.agentrelay", scheduler.SummaryCommand+cmd); !strings.Contains(s, "运行一个 AgentRelay 程序") {
+		t.Fatalf("program: %s", s)
+	}
+	if s := impactOf("deny.agentrelay", scheduler.SummaryCommand+"rm ~/Library/Application Support/AgentRelay/wt.json"); !strings.Contains(s, "数据目录") || strings.Contains(s, "运行一个") {
+		t.Fatalf("data: %s", s)
+	}
+	p := pen{d: larkDialect, loc: time.UTC}
+	c := p.approval(&approvalView{ApprovalID: 1, Number: 2, State: "pending", Summary: scheduler.SummaryCommand + cmd, RuleID: "deny.agentrelay"})
+	if !strings.Contains(c.Body, "/tmp/ar-z/home &&\ncd ") {
+		t.Fatalf("body:\n%s", c.Body)
 	}
 }
