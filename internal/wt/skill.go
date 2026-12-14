@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SkillName is the skill's directory under ~/.kiro/skills.
@@ -144,4 +145,20 @@ description: 需要看或操作主人工作上的站点（日志、数据库查�
 - 截图要发给主人看时，在回复里单独一行写 ` + "`【图片】/截图路径`" + `（路径就是 shot 打印出来的那个）。
 `)
 	return b.String()
+}
+
+// trashSkill moves the skill directory AgentRelay did not write to the
+// Trash (~/.Trash/work-platforms-<time>) and returns where it went.
+func (s *Service) trashSkill() (string, error) {
+	if s.skillState() != "conflict" {
+		return "", ErrInvalid{"那里没有别的 skill，直接打开开关就行"}
+	}
+	dst := filepath.Join(s.cfg.Home, ".Trash", SkillName+"-"+time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Rename(filepath.Join(s.cfg.SkillsDir, SkillName), dst); err != nil {
+		return "", ErrInvalid{"没能挪走原来的 skill：" + err.Error() + "。在 Finder 里把 ~/.kiro/skills/" + SkillName + " 拖到废纸篓，再打开一次"}
+	}
+	return "~/.Trash/" + filepath.Base(dst), nil
 }

@@ -461,7 +461,7 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		if err != nil {
 			return err
 		}
-		if a.Args["op"] == "enable" || strings.HasPrefix(a.Args["op"], "save_") || strings.HasPrefix(a.Args["op"], "delete_") {
+		if op := a.Args["op"]; op == "enable" || op == "replace_skill" || op == "allow_host" || strings.HasPrefix(op, "save_") || strings.HasPrefix(op, "delete_") {
 			if err := s.tasks.AuditSetting(ctx, "wt_"+a.Args["op"], "工作站点", wtShown(a.Args)); err != nil {
 				s.logf("audit setting: %v", err)
 			}

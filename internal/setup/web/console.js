@@ -45,7 +45,8 @@
     try {
       const r = await fetch("/api/console", { credentials: "same-origin" });
       if (r.ok) K.data = await r.json();
-      if (K.data && K.data.wt_note) K.toast = K.data.wt_note;
+      // A saved form's message goes where the list is (savedNote); others up top.
+      if (K.data && K.data.wt_note) { if (K.wtSaved && !K.wtSaved.note) K.wtSaved.note = K.data.wt_note; else K.toast = K.data.wt_note; }
       if (K.tab === "log") await loadAudit(false);
     } catch (e) { /* the state request reports a lost connection */ }
     K.loading = false;
@@ -391,18 +392,20 @@
     const run = w.headed ? `专用 Chrome 开着窗口，等你登录。登录好以后点 <button class="b pri" data-a="kwt:login-done">登录好了</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
     h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span>${fold(`打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。<br>写操作（POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET）要你确认：手机上的任务在聊天里发确认卡片，10 分钟没回算不同意；电脑上用时弹出确认框，2 分钟没点算不同意。上面写的是 AI 真正要发的请求，同意只放行那一个。<br>生产环境的输出里，邮箱和手机号会打码。`)}</div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
     if (!w.chrome) h += `<div class="pend">这台电脑没有装 Google Chrome。工作站点要用 Chrome 保存登录态，请先安装 Chrome。</div>`;
-    if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill，AgentRelay 不会覆盖它。把它挪走后，再打开一次。</div>`;
+    if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill（可能是你以前自己配的 wt），AgentRelay 不会覆盖它。<div class="row"><button class="b" data-a="kwt:replace-skill">把它挪进废纸篓，换成 AgentRelay 的并打开</button></div></div>`;
     h += `<div class="small muted">${run}</div></div>`;
     const ed = K.wtEdit;
     h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用。存了密码的账号，登录失效时会自动重新登录。</div>${fold("密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。Okta、Google、LDAP 和其他表单登录的账号会用这里的用户名和密码自动重新登录：同一个账号同时只登录一次，密码不对不会反复试，免得账号被锁。登录不上（比如要手机验证码）会在聊天里提醒你，这时点站点的「在电脑上登录一次」。AgentRelay 每 4 小时自动检查一遍各站点的登录。")}`;
     const accs = w.accounts || [];
-    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没存密码，不能自动登录", "wa")) : "—"}</td><td>${a.sites} 个</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-account:${esc(a.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
+    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr class="${K.wtSaved && K.wtSaved.type === "account" && K.wtSaved.id === a.id ? "k-new" : ""}"><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没存密码，不能自动登录", "wa")) : "—"}</td><td>${a.sites} 个</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-account:${esc(a.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
+    h += savedNote("account");
     if (ed && ed.type === "account") h += accountForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-account">添加账号</button></div>`;
     h += `</div><h3>站点</h3><div class="card"><div class="small muted">只有登记在这里的站点 AI 才能访问。保存后会在后台检查一次登录。</div>`;
     const sites = w.sites || [];
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
-    h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
+    h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
+    h += savedNote("site");
     if (ed && ed.type === "site") h += siteForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? `<button class="b" data-a="kwt:check-all">全部检查一遍</button>` : ""}</div>`;
     h += `</div>`;
@@ -423,36 +426,60 @@
     const kind = ed.kind || a.kind;
     const opts = (w.login_kinds || []).map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(KINDS[k] || k)}</option>`).join("");
     let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号", a.id, 'placeholder="例如：okta" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
-    if (needsPassword(kind)) h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
+    if (needsPassword(kind)) h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
     else h += `<div class="small muted">${kind === "manual" ? "这种账号不存密码：登录失效时，点站点的「在电脑上登录一次」，在弹出的 Chrome 里自己登录（适合要两步验证的站点）。" : "站点不需要登录。"}</div>`;
-    return h + `<div class="row"><button class="b pri" data-a="kwt:save-account">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
+    return h + `${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-account">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
+  // savedNote says, under the list, what the last saved form saved.
+  function savedNote(type) {
+    const s = K.wtSaved;
+    return s && s.type === type && s.note ? `<div class="good k-saved">✓ ${esc(s.note)}</div>` : "";
+  }
+  // formErr is the reason the last save of this form failed, shown right
+  // above its buttons (the page's own error line is out of sight up top).
+  const formErr = (ed) => (ed.err ? `<div class="err">${esc(ed.err)}</div>` : "");
+  const listText = (x) => (Array.isArray(x) ? x.join(", ") : x || "");
   function siteForm(w, ed) {
-    const s = (w.sites || []).find((x) => x.id === ed.id) || { env: "nonprod" };
+    const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点）", s.id, 'placeholder="例如：logs-qa" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
-      <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", (s.hosts || []).join(", "), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
-      <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc((s.read_post || []).join(", "))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
-      <div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
+      <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
+      <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
+      ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
   function wtClick(val0, act, render) {
     const i = val0.indexOf(":"), op = i < 0 ? val0 : val0.slice(0, i), id = i < 0 ? "" : val0.slice(i + 1);
+    // save sends a form: what was typed stays in the form until it is
+    // saved (an error keeps it, shown right above the form); saved, the
+    // form closes and the page says what was saved where the list is.
+    const save = (ed, draft, args) => {
+      K.wtEdit = Object.assign({}, ed, { draft, kind: draft.kind || ed.kind, err: "" });
+      return act({ action: "wt", args }).then(() => {
+        const e = document.querySelector(".k-main .err");
+        if (e) { K.wtEdit.err = e.textContent; render(); return; }
+        K.wtEdit = null;
+        K.wtSaved = { type: ed.type, id: draft.id };
+        load(render);
+      });
+    };
     const send = (args, busy) => { if (busy) { K.wtBusy = busy; render(); } return act({ action: "wt", args }).finally(() => { K.wtBusy = ""; load(render); }); };
     switch (op) {
-      case "new-account": K.wtEdit = { type: "account" }; return render();
-      case "edit-account": K.wtEdit = { type: "account", id }; return render();
-      case "new-site": K.wtEdit = { type: "site" }; return render();
-      case "edit-site": K.wtEdit = { type: "site", id }; return render();
-      case "cancel": K.wtEdit = null; return render();
+      case "new-account": K.wtEdit = { type: "account" }; K.wtSaved = null; return render();
+      case "edit-account": K.wtEdit = { type: "account", id }; K.wtSaved = null; return render();
+      case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; return render();
+      case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; return render();
+      case "cancel": K.wtEdit = null; K.wtSaved = null; return render();
       case "save-account": {
         const ed = K.wtEdit || {};
-        return send({ op: "save_account", old_id: ed.id || "", id: val("wt-a-id"), name: val("wt-a-name"), kind: val("wt-a-kind"), username: val("wt-a-user"), password: val("wt-a-pass"), login_url: val("wt-a-login") }).then(() => { if (!document.querySelector(".err")) K.wtEdit = null; render(); });
+        const draft = { id: val("wt-a-id"), name: val("wt-a-name"), kind: val("wt-a-kind"), username: val("wt-a-user"), password: val("wt-a-pass"), login_url: val("wt-a-login") };
+        return save(ed, draft, Object.assign({ op: "save_account", old_id: ed.id || "" }, draft));
       }
       case "save-site": {
         const ed = K.wtEdit || {};
-        return send({ op: "save_site", old_id: ed.id || "", id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read") }).then(() => { if (!document.querySelector(".err")) K.wtEdit = null; render(); });
+        const draft = { id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read") };
+        return save(ed, draft, Object.assign({ op: "save_site", old_id: ed.id || "" }, draft, { hosts: draft.hosts, read_post: draft.read_post }));
       }
       case "del-account": if (confirm("删除这个账号？它的密码也会删掉。")) send({ op: "delete_account", id }); return;
       case "del-site": if (confirm("删除这个站点？AI 之后就不能访问它了。")) send({ op: "delete_site", id }); return;
@@ -461,13 +488,14 @@
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
       case "allow-host": return send({ op: "allow_host", host: id });
+      case "replace-skill": if (confirm("把 " + (K.data.wt.skill_path || "这个 skill") + " 所在的文件夹挪进废纸篓，换成 AgentRelay 写的，并打开工作站点？想恢复时从废纸篓拖回来。")) send({ op: "replace_skill" }); return;
       case "save-egress": return send({ op: "save_egress", value: (K.data && K.data.wt && K.data.wt.egress) ? "1" : "0", allow: val("wt-e-allow") });
     }
   }
   // ---- events; act posts /api/action and re-renders, render redraws.
   function click(k, val, act, render) {
     switch (k) {
-      case "ktab": K.tab = val; K.toast = ""; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "ktab": K.tab = val; K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;

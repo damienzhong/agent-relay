@@ -145,6 +145,15 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		if err := s.saveAccount(args); err != nil {
 			return "", err
 		}
+		a, _ := s.st.get().Account(strings.TrimSpace(args["id"]))
+		saved := "已保存账号「" + a.Name + "」（代号 " + a.ID + "）"
+		if needsPassword(a.Kind) {
+			if s.hasPassword(a.ID) {
+				saved += "，密码已存好"
+			} else {
+				saved += "，还没存密码，登录失效时不能自动登录"
+			}
+		}
 		var ids []string
 		for _, st := range s.st.get().Sites {
 			if st.Account == strings.TrimSpace(args["id"]) {
@@ -153,17 +162,19 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		}
 		if len(ids) > 0 {
 			s.checkSoon(ids...)
-			return "账号已保存，正在后台用它检查站点的登录", nil
+			return saved + "。正在后台用它检查站点的登录", nil
 		}
-		return "账号已保存", nil
+		return saved + "。下面添加站点时选它", nil
 	case "delete_account":
 		return "账号已删除", s.deleteAccount(args["id"])
 	case "save_site":
 		if err := s.saveSite(args); err != nil {
 			return "", err
 		}
-		s.checkSoon(strings.TrimSpace(args["id"]))
-		return "站点已保存，正在后台检查它的登录", nil
+		id := strings.TrimSpace(args["id"])
+		st, _ := s.st.get().Site(id)
+		s.checkSoon(id)
+		return "已保存站点「" + st.Name + "」（代号 " + id + "），正在后台检查它的登录", nil
 	case "delete_site":
 		return "站点已删除", s.deleteSite(args["id"])
 	case "check":
@@ -196,6 +207,21 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
+	case "replace_skill":
+		// The owner chose to put AgentRelay's skill in the place of one it
+		// did not write: theirs goes to the Trash, never deleted.
+		where, err := s.trashSkill()
+		if err != nil {
+			return "", err
+		}
+		if err := s.st.update(func(c *Config) error { c.Enabled = true; return nil }); err != nil {
+			return "", err
+		}
+		if err := s.writeSkill(); err != nil {
+			return "", err
+		}
+		s.checkSoon()
+		return "原来的 skill 已挪进废纸篓（" + where + "），工作站点已打开", nil
 	case "allow_host":
 		h := strings.TrimSpace(args["host"])
 		if err := s.allowHost(h); err != nil {
@@ -440,4 +466,17 @@ func (s *Service) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// needsPassword reports whether accounts of kind log in with a password.
+func needsPassword(kind string) bool {
+	return kind == LoginOkta || kind == LoginGoogle || kind == LoginForm
+}
+
+func (s *Service) hasPassword(id string) bool {
+	if s.cfg.Secrets == nil {
+		return false
+	}
+	p, err := s.cfg.Secrets.Get(secretService, id)
+	return err == nil && p != ""
 }
