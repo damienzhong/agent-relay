@@ -28,7 +28,7 @@ type peers struct {
 
 func newPeers(t *testing.T) *peers {
 	rec := &recorder{}
-	s, logs := startServer(t, control.Options{}, rec)
+	s, logs := startServer(t, control.Options{WT: rec.wt}, rec)
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +201,25 @@ while :; do sleep 0.1; done`
 			t.Fatal(err)
 		}
 		p.refused(f, p.outcome(f), "managed")
+	})
+
+	t.Run("executor process runs agentrelay wt", func(t *testing.T) {
+		p.t = t
+		f := p.files()
+		cmd := exec.Command(p.bin)
+		cmd.Env = p.env(f, control.OpWT, `{"cmd":"sites"}`, false)
+		g, err := proc.Start(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := p.outcome(f)
+		g.Wait()
+		p.rec.mu.Lock()
+		got := append([]string(nil), p.rec.wts...)
+		p.rec.mu.Unlock()
+		if !o.Reply.OK || string(o.Reply.WT) != `{"code":0}` || len(got) != 1 || got[0] != `task {"cmd":"sites"}` {
+			t.Fatalf("outcome %+v, wt calls %q", o, got)
+		}
 	})
 
 	t.Run("sandboxed process outside executors", func(t *testing.T) {

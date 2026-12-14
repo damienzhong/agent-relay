@@ -31,7 +31,14 @@ const (
 	OpIDENotify = "ide-notify"
 	OpGUINext   = "gui-next"
 	OpGUIResult = "gui-result"
+	// OpWT is `agentrelay wt`: the work sites (internal/wt). It is the one
+	// op a phone task's process may use; the reply says nothing of the
+	// background beyond the command's result.
+	OpWT = "wt"
 )
+
+// MaxWTWait bounds one wt command (a page load, a login check).
+const MaxWTWait = 3 * time.Minute
 
 // Error codes in Reply.Error.
 const (
@@ -83,6 +90,9 @@ type Request struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Message string          `json:"message,omitempty"`
+
+	// wt: the command (wt.Request).
+	WT json.RawMessage `json:"wt,omitempty"`
 }
 
 // Reply is one reply line.
@@ -104,6 +114,9 @@ type Reply struct {
 
 	// gui-next: nil when no request came within the wait.
 	Request *GUIRequest `json:"request,omitempty"`
+
+	// wt: the command's result (wt.Reply).
+	WT json.RawMessage `json:"wt,omitempty"`
 }
 
 // Status is what `agentrelay status` shows.

@@ -37,6 +37,9 @@ type Options struct {
 	IDENotify func(ctx context.Context, event []byte, truncated bool) error
 	// GUI is the queue of requests for the GUI process.
 	GUI *GUIQueue
+	// WT runs `agentrelay wt`; task says the peer is in a phone task's
+	// process tree (internal/wt tells the two apart for the approval).
+	WT func(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error)
 	// Log receives one redacted line per refused or failed call: the peer
 	// PID and a reason code, never request contents. Nil discards them.
 	Log func(line string)
@@ -212,7 +215,8 @@ func (s *Server) handle(c *net.UnixConn) {
 		s.send(c, refusedReply("no_peer_pid"))
 		return
 	}
-	if reason := checkPeer(pid); reason != "" {
+	reason := checkPeer(pid)
+	if reason != "" && reason != "managed" {
 		s.logf("control: refused peer=%d reason=%s", pid, reason)
 		s.send(c, refusedReply(reason))
 		return
@@ -222,12 +226,40 @@ func (s *Server) handle(c *net.UnixConn) {
 	if err == nil {
 		err = json.Unmarshal(line, &req)
 	}
-	if err != nil {
+	switch {
+	case reason == "managed" && (err != nil || req.Op != OpWT):
+		// A phone task's process may run `agentrelay wt`, nothing else.
+		s.logf("control: refused peer=%d reason=%s", pid, reason)
+		s.send(c, refusedReply(reason))
+		return
+	case err != nil:
 		s.logf("control: peer=%d reason=bad_request", pid)
 		s.send(c, Reply{Error: CodeBadRequest, Message: "请求格式不对"})
 		return
 	}
+	if req.Op == OpWT {
+		s.wt(c, pid, req, reason == "managed")
+		return
+	}
 	s.dispatch(c, pid, req)
+}
+
+// wt runs one `agentrelay wt` command, with time for a page load.
+func (s *Server) wt(c *net.UnixConn, pid int, req Request, task bool) {
+	if s.opts.WT == nil {
+		s.send(c, unavailable())
+		return
+	}
+	_ = c.SetDeadline(time.Now().Add(MaxWTWait + requestTimeout))
+	ctx, cancel := context.WithTimeout(s.ctx, MaxWTWait)
+	defer cancel()
+	out, err := s.opts.WT(ctx, req.WT, task)
+	if err != nil {
+		s.logf("control: peer=%d op=wt reason=failed", pid)
+		s.send(c, failed(err))
+		return
+	}
+	s.send(c, Reply{OK: true, WT: out})
 }
 
 func (s *Server) handlerCtx() (context.Context, context.CancelFunc) {

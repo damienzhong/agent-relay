@@ -1,8 +1,10 @@
 package app
 
 import (
+	"agentrelay/internal/wt"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -80,15 +82,18 @@ type System struct {
 	Store     *task.Store
 	Scheduler *scheduler.Scheduler
 	Notifier  *card.Notifier
-	Setup     *setup.Service
-	Page      *setup.Server
-	Sessions  *idesessions.Service
-	Ops       *ops.Ops
-	Channels  []*Channel
-	Registry  *im.Registry
-	Dev       *devchat.Server // nil without --dev
-	Recovery  scheduler.Recovery
-	Git       string
+	// WT is 工作站点 (internal/wt): the work sites through the dedicated
+	// Chrome, for `agentrelay wt`.
+	WT       *wt.Service
+	Setup    *setup.Service
+	Page     *setup.Server
+	Sessions *idesessions.Service
+	Ops      *ops.Ops
+	Channels []*Channel
+	Registry *im.Registry
+	Dev      *devchat.Server // nil without --dev
+	Recovery scheduler.Recovery
+	Git      string
 
 	deps    Deps
 	logf    func(format string, args ...any)
@@ -153,7 +158,21 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
-	att, err := attachments.New(attachments.Config{Store: store, AppData: appData,
+	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
+		Proxy: netproxy.System, Logf: logf,
+		Audit: func(ctx context.Context, target, decision, from string) {
+			if err := store.AppendAudit(ctx, task.AuditEvent{Type: "wt_access", Target: target, Decision: decision, DecisionSource: from}); err != nil {
+				logf("wt: audit: %v", err)
+			}
+		}})
+	if err != nil {
+		return nil, err
+	}
+	sys.closers = append(sys.closers, sys.WT.Close)
+	if err := sys.WT.RefreshSkill(); err != nil {
+		logf("wt: skill: %v", err)
+	}
+	att, err := attachments.New(attachments.Config{Store: store, AppData: appData, Shots: sys.WT.ShotsDir(),
 		Files: func(ch im.ID) im.Files {
 			if ad, ok := reg.Get(ch); ok {
 				if f, ok := ad.(im.Files); ok {
@@ -334,6 +353,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
+		WT:          sys.WT,
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
 		Logf:        logf})
 	if err != nil {
@@ -449,7 +469,17 @@ func (sys *System) components() Components {
 		Setup:     setupPart{sys},
 		Ops:       sys.Ops,
 		IDENotify: sys.Sessions.IDENotify,
+		WT:        sys.wtCommand,
 	}
+}
+
+// wtCommand runs one `agentrelay wt` command from control.sock.
+func (sys *System) wtCommand(ctx context.Context, raw json.RawMessage, task bool) (json.RawMessage, error) {
+	var req wt.Request
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, errors.New("wt 命令看不懂")
+	}
+	return json.Marshal(sys.WT.Do(ctx, req, task))
 }
 
 // scriptGUI is the setup GUI of an install without AgentRelay.app.

@@ -96,7 +96,11 @@ func (s *Service) Send(ctx context.Context, job SendJob) (SendResult, error) {
 	for _, f := range job.MoreFolders {
 		cands = append(cands, root{dir: f, label: "workspace"})
 	}
-	for _, r := range append(cands, root{dir: job.Inbox, label: "inbox"}) {
+	cands = append(cands, root{dir: job.Inbox, label: "inbox"})
+	if s.cfg.Shots != "" {
+		cands = append(cands, root{dir: s.cfg.Shots, label: "wt"})
+	}
+	for _, r := range cands {
 		if r.dir != "" && filepath.IsAbs(r.dir) && filepath.Clean(r.dir) == r.dir {
 			roots = append(roots, r)
 		}

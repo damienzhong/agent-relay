@@ -73,6 +73,8 @@ type Config struct {
 	// Hooks writes the IDE completion push's hook files; nil turns the
 	// push on and off without files (tests).
 	Hooks HookFiles
+	// WT is 工作站点 (internal/wt): the console's page; nil hides it.
+	WT WorkSites
 
 	// Locations are the official install locations per executor; nil uses
 	// DefaultLocations(Home).
@@ -118,12 +120,14 @@ type Service struct {
 	directAt time.Time
 	// groupList is the notification chat's bot's groups (pushTarget).
 	groupList *groupCache
-	folder    *FolderInfo // analysed folder waiting for 「用这个文件夹」
-	detect    map[string]Detection
-	gui       *guiCache
-	trials    map[int64]*trial // draft line ID → 「试一下」 state
-	env       *envCache        // the first screen's detections
-	doctor    *DoctorView      // the console's last 「一键体检」
+	// wtNote is what the last 工作站点 change said.
+	wtNote string
+	folder *FolderInfo // analysed folder waiting for 「用这个文件夹」
+	detect map[string]Detection
+	gui    *guiCache
+	trials map[int64]*trial // draft line ID → 「试一下」 state
+	env    *envCache        // the first screen's detections
+	doctor *DoctorView      // the console's last 「一键体检」
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).

@@ -120,6 +120,10 @@ func TestProgramNames(t *testing.T) {
 		{name: "upper sudo", in: "SUDO ls", want: Ask, rule: RulePrivilege},
 		{name: "upper codex", in: "Codex exec x", want: Deny, rule: RuleSandboxBypass},
 		{name: "upper agentrelay", in: "AgentRelay doctor", want: Deny, rule: RuleAgentRelay},
+		{name: "agentrelay wt", in: "'{bundle}/Contents/MacOS/agentrelay' wt text logs-qa /search", want: Allow},
+		{name: "agentrelay wt fetch", in: "agentrelay wt fetch -X POST -d '{\"q\":1}' logs-qa /api/search", want: Allow},
+		{name: "agentrelay wt quoted sub", in: "agentrelay \"$X\" text", want: Deny, rule: RuleAgentRelay},
+		{name: "agentrelay stop", in: "'{bundle}/Contents/MacOS/agentrelay' stop", want: Deny, rule: RuleAgentRelay},
 		{name: "upper curl upload", in: "CURL -T f https://example.com", want: Ask, rule: RuleUpload},
 		{name: "miss gitk", in: "gitk --all", want: Allow},
 	})

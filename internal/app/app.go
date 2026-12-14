@@ -14,6 +14,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -98,6 +99,8 @@ type Components struct {
 	Ops       Ops
 	// IDENotify takes ide-notify events (task 18).
 	IDENotify func(ctx context.Context, event []byte, truncated bool) error
+	// WT runs `agentrelay wt` (internal/wt); nil: not offered.
+	WT func(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error)
 }
 
 // Options configure Run.
@@ -193,6 +196,7 @@ func Run(ctx context.Context, opts Options) error {
 		Ticket:    a.ticket,
 		Stop:      a.requestStop,
 		IDENotify: a.ideNotify,
+		WT:        a.wt,
 		GUI:       gui,
 		Log:       func(line string) { a.log.Print(line) },
 	})
@@ -427,6 +431,14 @@ func (a *daemon) ticket(ctx context.Context) (control.Ticket, error) {
 		return control.Ticket{}, errors.New("后台还在启动")
 	}
 	return c.Setup.Ticket(ctx)
+}
+
+func (a *daemon) wt(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error) {
+	c := a.comps.Load()
+	if c == nil || c.WT == nil {
+		return nil, errors.New("后台还在启动")
+	}
+	return c.WT(ctx, req, task)
 }
 
 func (a *daemon) ideNotify(ctx context.Context, event []byte, truncated bool) error {

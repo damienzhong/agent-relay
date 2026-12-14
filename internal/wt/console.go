@@ -1,0 +1,269 @@
+package wt
+
+import (
+	"context"
+	"errors"
+	"strings"
+)
+
+// View is the console's 「工作站点」 page.
+type View struct {
+	Enabled    bool          `json:"enabled"`
+	Chrome     bool          `json:"chrome"` // Google Chrome is installed
+	Running    bool          `json:"running"`
+	Headed     bool          `json:"headed"` // Chrome has a window for a login
+	Accounts   []AccountView `json:"accounts"`
+	Sites      []SiteView    `json:"sites"`
+	LoginKinds []string      `json:"login_kinds"`
+	Skill      string        `json:"skill"` // ours, conflict, none
+	SkillPath  string        `json:"skill_path"`
+}
+
+// AccountView is an account without its password.
+type AccountView struct {
+	Account
+	HasPassword bool `json:"has_password"`
+	Sites       int  `json:"sites"` // how many sites use it
+}
+
+// SiteView is a site with its last login check.
+type SiteView struct {
+	Site
+	// Login is the last login check (the site's own Check is its path).
+	Login *Check `json:"login,omitempty"`
+}
+
+// View builds the page.
+func (s *Service) View(ctx context.Context) View {
+	c := s.st.get()
+	running, headed := s.br.Running()
+	v := View{Enabled: c.Enabled, Chrome: s.cfg.Chrome != "", Running: running, Headed: headed, LoginKinds: LoginKinds,
+		SkillPath: s.skillFile()}
+	v.Skill = s.skillState()
+	used := map[string]int{}
+	for _, st := range c.Sites {
+		used[st.Account]++
+	}
+	for _, a := range c.Accounts {
+		av := AccountView{Account: a, Sites: used[a.ID]}
+		if s.cfg.Secrets != nil {
+			if p, err := s.cfg.Secrets.Get(secretService, a.ID); err == nil && p != "" {
+				av.HasPassword = true
+			}
+		}
+		v.Accounts = append(v.Accounts, av)
+	}
+	checks := s.lastChecks()
+	for _, st := range c.Sites {
+		sv := SiteView{Site: st}
+		if ch, ok := checks[st.ID]; ok {
+			sv.Login = &ch
+		}
+		v.Sites = append(v.Sites, sv)
+	}
+	return v
+}
+
+// Action is a change on the page: args["op"] says which.
+func (s *Service) Action(ctx context.Context, args map[string]string) (string, error) {
+	switch args["op"] {
+	case "enable":
+		on := args["value"] == "1"
+		if err := s.st.update(func(c *Config) error { c.Enabled = on; return nil }); err != nil {
+			return "", err
+		}
+		if on {
+			return "工作站点已打开", s.writeSkill()
+		}
+		s.br.Close()
+		return "工作站点已关闭", s.removeSkill()
+	case "save_account":
+		return "账号已保存", s.saveAccount(args)
+	case "delete_account":
+		return "账号已删除", s.deleteAccount(args["id"])
+	case "save_site":
+		return "站点已保存", s.saveSite(args)
+	case "delete_site":
+		return "站点已删除", s.deleteSite(args["id"])
+	case "check":
+		c := s.st.get()
+		if id := args["id"]; id != "" {
+			site, ok := c.Site(id)
+			if !ok {
+				return "", ErrInvalid{"没有这个站点"}
+			}
+			ch := s.check(ctx, site)
+			return site.Name + "：" + ch.Text, nil
+		}
+		for _, site := range c.Sites {
+			s.check(ctx, site)
+		}
+		return "检查完了", nil
+	case "login":
+		site, ok := s.st.get().Site(args["id"])
+		if !ok {
+			return "", ErrInvalid{"没有这个站点"}
+		}
+		u, err := site.Resolve(site.Check)
+		if err != nil {
+			return "", err
+		}
+		if err := s.br.OpenForLogin(ctx, u.String()); err != nil {
+			return "", ErrInvalid{failure(err).Text}
+		}
+		return "已经在电脑上打开专用 Chrome，登录好以后点「登录好了」", nil
+	case "login_done":
+		s.br.LoginDone()
+		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
+	}
+	return "", ErrInvalid{"不认识的操作"}
+}
+
+func (s *Service) saveAccount(args map[string]string) error {
+	a, err := Account{ID: args["id"], Name: args["name"], Kind: args["kind"], Username: args["username"],
+		LoginURL: args["login_url"]}.Normalize()
+	if err != nil {
+		return err
+	}
+	old := strings.TrimSpace(args["old_id"])
+	err = s.st.update(func(c *Config) error {
+		idx := -1
+		for i, x := range c.Accounts {
+			if x.ID == a.ID && x.ID != old {
+				return ErrInvalid{"已经有代号是「" + a.ID + "」的账号"}
+			}
+			if old != "" && x.ID == old {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			c.Accounts = append(c.Accounts, a)
+		} else {
+			c.Accounts[idx] = a
+			if old != a.ID {
+				for i := range c.Sites {
+					if c.Sites[i].Account == old {
+						c.Sites[i].Account = a.ID
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if s.cfg.Secrets == nil {
+		return nil
+	}
+	if old != "" && old != a.ID {
+		if p, err := s.cfg.Secrets.Get(secretService, old); err == nil && p != "" {
+			if err := s.cfg.Secrets.Set(secretService, a.ID, p); err != nil {
+				return err
+			}
+		}
+		_ = s.cfg.Secrets.Delete(secretService, old)
+	}
+	switch {
+	case a.Kind == LoginManual || a.Kind == LoginNone:
+		_ = s.cfg.Secrets.Delete(secretService, a.ID)
+	case args["password"] != "":
+		if err := s.cfg.Secrets.Set(secretService, a.ID, args["password"]); err != nil {
+			return err
+		}
+	}
+	return s.refreshSkill()
+}
+
+func (s *Service) deleteAccount(id string) error {
+	err := s.st.update(func(c *Config) error {
+		for _, st := range c.Sites {
+			if st.Account == id {
+				return ErrInvalid{"还有站点在用这个账号（" + st.Name + "），先改掉这些站点"}
+			}
+		}
+		out := c.Accounts[:0]
+		for _, a := range c.Accounts {
+			if a.ID != id {
+				out = append(out, a)
+			}
+		}
+		c.Accounts = out
+		return nil
+	})
+	if err == nil && s.cfg.Secrets != nil {
+		_ = s.cfg.Secrets.Delete(secretService, id)
+	}
+	return err
+}
+
+func (s *Service) saveSite(args map[string]string) error {
+	split := func(v string) []string {
+		return strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '，' })
+	}
+	st, err := Site{ID: args["id"], Name: args["name"], URL: args["url"], Env: args["env"], Account: args["account"],
+		Check: args["check"], ReadPOST: split(args["read_post"]), Hosts: split(args["hosts"])}.Normalize()
+	if err != nil {
+		return err
+	}
+	old := strings.TrimSpace(args["old_id"])
+	err = s.st.update(func(c *Config) error {
+		if st.Account != "" {
+			if _, ok := c.Account(st.Account); !ok {
+				return ErrInvalid{"没有这个账号"}
+			}
+		}
+		idx := -1
+		for i, x := range c.Sites {
+			if x.ID == st.ID && x.ID != old {
+				return ErrInvalid{"已经有代号是「" + st.ID + "」的站点"}
+			}
+			if old != "" && x.ID == old {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			c.Sites = append(c.Sites, st)
+		} else {
+			c.Sites[idx] = st
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if old != "" && old != st.ID {
+		s.mu.Lock()
+		delete(s.checks, old)
+		s.mu.Unlock()
+	}
+	return s.refreshSkill()
+}
+
+func (s *Service) deleteSite(id string) error {
+	if err := s.st.update(func(c *Config) error {
+		out := c.Sites[:0]
+		for _, st := range c.Sites {
+			if st.ID != id {
+				out = append(out, st)
+			}
+		}
+		c.Sites = out
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.checks, id)
+	s.mu.Unlock()
+	return s.refreshSkill()
+}
+
+// IsInvalid reports whether err is a reason for the owner (ErrInvalid).
+func IsInvalid(err error) (string, bool) {
+	var e ErrInvalid
+	if errors.As(err, &e) {
+		return e.Text, true
+	}
+	return "", false
+}
