@@ -76,7 +76,8 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, pick scheduler.S
 			return "", err
 		}
 		if number != 0 {
-			return s.once(ctx, dedupKey, fmt.Sprintf("已经接手过「%s」了，就是 #%d。发消息接着做。", item.Title, number))
+			return s.once(ctx, dedupKey, s.withRecap(ctx, exec, item.ID,
+				fmt.Sprintf("已经接手过「%s」了，就是 #%d。", item.Title, number), "发消息接着做。"))
 		}
 	}
 	var res imported
@@ -107,7 +108,7 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, pick scheduler.S
 	case res.reply != "":
 		return res.reply, nil
 	}
-	return fmt.Sprintf("已接手「%s」，#%d。发消息接着做。", res.title, res.out.Number), nil
+	return s.withRecap(ctx, exec, item.ID, fmt.Sprintf("已接手「%s」，#%d。", res.title, res.out.Number), "发消息接着做。"), nil
 }
 
 // FromNotice implements scheduler.Sessions: a reply to an IDE push takes
@@ -170,13 +171,15 @@ func (s *Service) Resume(ctx context.Context, chat scheduler.Chat, session, dedu
 		if ks, err := s.owner.Find(session); err == nil {
 			title = displayTitle(ks.Title, ks.ID)
 		}
-		return s.once(ctx, dedupKey, fmt.Sprintf("已经接手过「%s」了，就是 #%d。发消息接着做。", title, number))
+		return s.once(ctx, dedupKey, s.withRecap(ctx, task.Kiro, session,
+			fmt.Sprintf("已经接手过「%s」了，就是 #%d。", title, number), "发消息接着做。"))
 	}
 	taskID, text, err := s.FromNotice(ctx, chat, session, dedupKey)
 	if err != nil || text == "" || taskID == 0 {
 		return text, err
 	}
-	return text + "发消息接着做。", nil
+	// IDE pushes are Kiro sessions, also on a Codex line.
+	return s.withRecap(ctx, task.Kiro, session, text, "发消息接着做。"), nil
 }
 
 // once answers an event that makes no task, unless it was answered before.

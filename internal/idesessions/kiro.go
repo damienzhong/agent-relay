@@ -203,6 +203,9 @@ func readRegular(path string, limit int64) ([]byte, os.FileInfo, error) {
 type Turn struct {
 	User      string
 	Assistant string
+	// Last is the assistant's last message of the exchange: its answer,
+	// without the notes it wrote on the way.
+	Last string
 }
 
 // entry is one messages.jsonl line, reduced to its role and text.
@@ -407,7 +410,7 @@ func (s KiroSession) LastTurns(n int) ([]Turn, error) {
 		t := &turns[len(turns)-1]
 		if e.role == "user" {
 			t.User = e.text
-		} else if t.Assistant == "" {
+		} else if t.Last = e.text; t.Assistant == "" {
 			t.Assistant = e.text
 		} else {
 			t.Assistant += "\n\n" + e.text

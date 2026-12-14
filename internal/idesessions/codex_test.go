@@ -72,7 +72,7 @@ func TestAppServerRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Turn{{User: "旧问", Assistant: "旧答"}, {User: "新问", Assistant: "新答"}}; !reflect.DeepEqual(turns, want) {
+	if want := []Turn{{User: "旧问", Assistant: "旧答", Last: "旧答"}, {User: "新问", Assistant: "新答", Last: "新答"}}; !reflect.DeepEqual(turns, want) {
 		t.Fatalf("Turns %+v", turns)
 	}
 	// An error answer is reported.

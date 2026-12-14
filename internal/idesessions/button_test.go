@@ -38,7 +38,7 @@ func TestListButtonTakesOverOnce(t *testing.T) {
 		t.Fatalf("/list %+v", l)
 	}
 	ev := f.tap(sessA)
-	if got := f.lastReply(); got != "已接手「修登录页」，#1。发消息接着做。" {
+	if got := f.lastReply(); got != "已接手「修登录页」，#1。\n最后的回复：好\n发消息接着做。" {
 		t.Fatalf("tap reply %q", got)
 	}
 	n := len(f.rec.replies())
@@ -47,7 +47,7 @@ func TestListButtonTakesOverOnce(t *testing.T) {
 		t.Fatalf("redelivered tap answered %q", f.lastReply())
 	}
 	f.tap(sessA)
-	if got := f.lastReply(); got != "已经接手过「修登录页」了，就是 #1。发消息接着做。" {
+	if got := f.lastReply(); got != "已经接手过「修登录页」了，就是 #1。\n最后的回复：好\n发消息接着做。" {
 		t.Fatalf("second tap reply %q", got)
 	}
 	if n := f.count(`SELECT COUNT(*) FROM task`); n != 1 {
@@ -104,7 +104,7 @@ func TestNoticeButtonTakesOverOnce(t *testing.T) {
 		t.Fatalf("%d pushes", len(ns))
 	}
 	ev := f.tapNotice(ns[0].CardID)
-	if got := f.lastReply(); got != "已接手「修登录页」，#1。发消息接着做。" {
+	if got := f.lastReply(); got != "已接手「修登录页」，#1。\n最近一个任务：改按钮\n最后的回复：按钮改好了\n发消息接着做。" {
 		t.Fatalf("tap reply %q", got)
 	}
 	if n := f.count(`SELECT COUNT(*) FROM round`); n != 0 {
@@ -116,7 +116,7 @@ func TestNoticeButtonTakesOverOnce(t *testing.T) {
 		t.Fatalf("redelivered tap answered %q", f.lastReply())
 	}
 	f.tapNotice(ns[0].CardID)
-	if got := f.lastReply(); got != "已经接手过「修登录页」了，就是 #1。发消息接着做。" {
+	if got := f.lastReply(); got != "已经接手过「修登录页」了，就是 #1。\n最近一个任务：改按钮\n最后的回复：按钮改好了\n发消息接着做。" {
 		t.Fatalf("second tap reply %q", got)
 	}
 	other, err := f.store.RegisterCard(f.ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: sessA, Channel: "lark", ChatID: "chat-b"})
