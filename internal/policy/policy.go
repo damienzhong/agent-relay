@@ -463,6 +463,7 @@ func (e *eval) decide(a Action) {
 		e.paths(a.Paths, accDelete)
 	case KindCommand:
 		e.paths(a.Paths, accRead)
+		e.egressBypass(a.Command)
 		e.command(a.Command)
 	case KindPermission:
 		e.permission(a)

@@ -345,6 +345,16 @@ kiro-cli 的沙箱设置是所有任务共用的：从严格模式换到别的�
 - 读专用 Chrome 的资料、AgentRelay 的密钥文件，以及你平时用的浏览器（Chrome、Edge、Brave、Arc、Firefox、Safari）的资料和 Cookie
 - 改站点清单（`wt.json`）、这份 skill、AgentRelay 的程序、数据库和执行器配置
 
+**外发限制（手机任务）**：打开工作站点后默认打开（「工作站点」页的「手机任务只能连名单里的网站」）。手机上派的任务联网都经过 AgentRelay 给这个任务单独起的代理（只听本机），只放行：
+
+- AI 服务（Kiro、Codex）、Lark / 飞书、GitHub、常用的包仓库（npm、PyPI、Go、crates、RubyGems、Maven、Gradle、pub.dev、CocoaPods、Homebrew）——页面上能展开看完整名单
+- 任务所在仓库的 https 远端
+- 你在页面上加的网站（一行一个，`example.com` 或 `*.example.com`，子域名自动包含）
+
+别的网站一律拒绝，AI 拿到的是「AgentRelay 外发限制」的说明，控制台「记录」里记一条（每个任务每个网站记一次）。登记的工作站点也不能直连，要用 `agentrelay wt`。放行的流量照旧走你的系统代理。改名单后，下一轮任务开始生效。电脑上的 Kiro IDE 不受影响。
+
+这一层靠的是代理环境变量：守卫拦下改代理设置的命令（清空或改 `HTTPS_PROXY` 这类变量、curl 的 `--noproxy` / `-x`、git 的 `http.proxy`、Python 的 `trust_env=False` 等），但不读代理变量、自己直接连网络的程序仍然可能绕过去。
+
 另外，手机任务里 AgentRelay 的其他命令仍然拦下，只放行 `agentrelay wt`；手机任务的进程也只能用后台的这一项操作。这些是按命令文字判断的，挡得住常见的绕法，挡不住所有绕法；真正的读写闸门在 `agentrelay wt` 里。
 
 ## 通知

@@ -155,6 +155,11 @@ type Config struct {
 	// WorkSites is 工作站点 for a run's policy when it is on (nil: off);
 	// nil leaves it out.
 	WorkSites func() *policy.WorkSites
+	// Egress starts the outbound limit of a run (internal/egress) when it
+	// is on: settings are the run's proxy through it, stop ends it. on is
+	// false when the limit is off; an error keeps the run from starting.
+	// Nil: no limit.
+	Egress func(ctx context.Context, r EgressRun) (settings netproxy.Settings, stop func(), on bool, err error)
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time

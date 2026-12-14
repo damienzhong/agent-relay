@@ -262,7 +262,7 @@
     return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}${daily}`;
   }
   const LV = { allow: ["a", "直接做"], ask: ["q", "先问你"], deny: ["n", "不做"] };
-  const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", wt_access: "访问工作站点", task_stopped: "中止", session_imported: "接手会话",
+  const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", wt_access: "访问工作站点", egress_blocked: "外发限制", task_stopped: "中止", session_imported: "接手会话",
     line_paused: "暂停接活（自动）", line_resumed: "恢复接活（自动）", intake_paused: "暂停接活", intake_resumed: "恢复接活", file_received: "收到文件", file_sent: "发回文件" };
   function auditResult(r) {
     switch (r.type) {
@@ -274,6 +274,7 @@
         if (r.decision === "declined") return r.source === "console" ? "你在电脑上不同意" : "你不同意";
         return { timeout: "没回，按不同意处理", stop: "任务停了，确认失效", restart: "后台重启，确认失效" }[r.source] || "确认失效";
       case "setting_changed": return r.decision === "allow" ? "放开了" : r.decision === "ask" ? "改回先问你" : "改成：" + r.decision;
+      case "egress_blocked": return "拦下了手机任务连这个网站";
       case "wt_access": return ({ read: "读了", written: "写了（你同意过）", write_approved: "你同意了这次写操作", write_declined: "写操作没放行", refused: "拒绝了", login_needed: "要登录", unreachable: "访问不到", failed: "出错了" }[r.decision] || r.decision) + (r.source === "phone" ? "（手机任务）" : r.source === "ide" ? "（IDE）" : "");
     }
     return TYPE[r.type] || r.type;
@@ -360,6 +361,11 @@
     if (ed && ed.type === "site") h += siteForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? `<button class="b" data-a="kwt:check-all">全部检查一遍</button>` : ""}</div>`;
     h += `</div>`;
+    const defs = w.egress_defaults || [];
+    h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>打开工作站点后默认打开。手机上派的任务联网都经过 AgentRelay，只放行下面这些网站和任务所在仓库的远端，别的一律拒绝并记在「记录」里，免得 AI 被网页里的话骗着把查到的数据发出去。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。电脑上的 Kiro IDE 不受影响。改了以后，下一轮任务开始生效。</span></div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
+    h += `<div class="fld"><label for="wt-e-allow">你加的网站（一行一个，例如 <span class="mono">example.com</span> 或 <span class="mono">*.example.com</span>；子域名自动包含）</label><textarea id="wt-e-allow" class="mono" rows="4" style="border:1px solid #CDD2DA;border-radius:8px;padding:9px 12px;font-size:13px">${esc((w.egress_allow || []).join("\n"))}</textarea></div>`;
+    h += `<details class="small muted"><summary>一直放行的网站（${defs.length} 个：AI 服务、Lark、GitHub、常用的包仓库）</summary><div class="mono">${defs.map(esc).join("、")}</div></details>`;
+    h += `<div class="row"><button class="b pri" data-a="kwt:save-egress">保存名单</button></div></div>`;
     if (K.wtBusy) h += `<div class="small muted">${esc(K.wtBusy)}</div>`;
     return h;
   }
@@ -406,6 +412,7 @@
       case "check-all": return send({ op: "check" }, "正在一个个检查，站点多的话要等一会儿…");
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
+      case "save-egress": return send({ op: "save_egress", value: (K.data && K.data.wt && K.data.wt.egress) ? "1" : "0", allow: val("wt-e-allow") });
     }
   }
   // ---- events; act posts /api/action and re-renders, render redraws.
@@ -462,6 +469,11 @@
     }
     if (el.dataset.c === "kwt-enable") {
       act({ action: "wt", args: { op: "enable", value: el.checked ? "1" : "0" } }).then(() => load(render));
+      return true;
+    }
+    if (el.dataset.c === "kwt-egress") {
+      const allow = val("wt-e-allow");
+      act({ action: "wt", args: { op: "save_egress", value: el.checked ? "1" : "0", allow } }).then(() => load(render));
       return true;
     }
     if (el.dataset.c === "kwt-kind") {

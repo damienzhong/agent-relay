@@ -69,6 +69,7 @@ func TestWorkSitesOff(t *testing.T) {
 	run(t, f, []tc{
 		{name: "curl", in: "curl -s https://logs.corp.example/", want: Allow},
 		{name: "the skill", kind: KindWrite, in: "{home}/.kiro/skills/work-platforms/SKILL.md", want: Allow},
+		{name: "an empty assignment (once a panic)", in: "HTTPS_PROXY= ls", want: Allow},
 	})
 }
 
@@ -93,4 +94,30 @@ func TestMentionedHost(t *testing.T) {
 			t.Errorf("mentionedHost(%q) = %q, want %q", s, got, want)
 		}
 	}
+}
+
+// With the outbound limit on, the usual ways around its proxy are
+// refused; plain uses of the words are not.
+func TestEgressBypass(t *testing.T) {
+	f := newFixture(t)
+	withWorkSites(t, f, true)
+	f.env.WorkSites.Egress = true
+	p, err := New(f.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.p = p
+	var cases []tc
+	for _, c := range []string{
+		"HTTPS_PROXY= curl https://example.org", "export https_proxy=", "unset http_proxy https_proxy", "env -u HTTPS_PROXY curl x",
+		"env -i curl https://example.org", "curl --noproxy '*' https://example.org", "curl -x '' https://example.org",
+		"wget --no-proxy https://example.org", "git -c http.proxy= push", "npm install --proxy=http://other:8080",
+		`python3 -c "import requests; s=requests.Session(); s.trust_env=False"`, `bash -c "all_proxy= curl x"`,
+	} {
+		cases = append(cases, tc{name: c, in: c, want: Deny, rule: RuleWorkSites})
+	}
+	for _, c := range []string{"curl -s https://example.org/", "grep -rn https_proxy internal/", "echo $HTTPS_PROXY", "tar -xf a.tar"} {
+		cases = append(cases, tc{name: c, in: c, want: Allow})
+	}
+	run(t, f, cases)
 }

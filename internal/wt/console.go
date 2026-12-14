@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"agentrelay/internal/egress"
 )
 
 // View is the console's 「工作站点」 page.
@@ -19,6 +21,11 @@ type View struct {
 	LoginKinds []string      `json:"login_kinds"`
 	Skill      string        `json:"skill"` // ours, conflict, none
 	SkillPath  string        `json:"skill_path"`
+	// Egress is the outbound limit of phone tasks: on, the owner's hosts
+	// and the ones always allowed.
+	Egress         bool     `json:"egress"`
+	EgressAllow    []string `json:"egress_allow"`
+	EgressDefaults []string `json:"egress_defaults"`
 }
 
 // AccountView is an account without its password.
@@ -42,6 +49,7 @@ func (s *Service) View(ctx context.Context) View {
 	v := View{Enabled: c.Enabled, Chrome: s.cfg.Chrome != "", Running: running, Headed: headed, LoginKinds: LoginKinds,
 		SkillPath: s.skillFile()}
 	v.Skill = s.skillState()
+	v.Egress, v.EgressAllow, v.EgressDefaults = !c.EgressOff, c.EgressAllow, egress.Defaults
 	used := map[string]int{}
 	for _, st := range c.Sites {
 		used[st.Account]++
@@ -117,6 +125,14 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
+	case "save_egress":
+		if err := s.saveEgress(args["value"] == "1", args["allow"]); err != nil {
+			return "", err
+		}
+		if args["value"] == "1" {
+			return "已保存：手机任务只能连名单里的网站（下一轮开始生效）", nil
+		}
+		return "已关闭外发限制：手机任务可以连任何网站", nil
 	}
 	return "", ErrInvalid{"不认识的操作"}
 }

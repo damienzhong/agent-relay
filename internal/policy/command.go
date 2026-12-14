@@ -194,7 +194,9 @@ func (e *eval) redirTarget(w arg, st *shState, acc access) {
 func (e *eval) call(c *syntax.CallExpr, st *shState, depth int, stdin *string) {
 	env := map[string]string{}
 	for _, a := range c.Assigns {
-		e.substs(a.Value, st, depth)
+		if a.Value != nil { // FOO= cmd has none (a nil *Word is not a nil Node)
+			e.substs(a.Value, st, depth)
+		}
 		if a.Array != nil {
 			e.substs(a.Array, st, depth)
 		}

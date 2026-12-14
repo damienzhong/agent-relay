@@ -1,11 +1,17 @@
 package scheduler
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/executortest"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -111,5 +117,47 @@ func TestWorkSitesUnderFullAccess(t *testing.T) {
 	js := l.judgements()
 	if len(js) != 2 || js[0].Verdict != executor.Decline || js[1].Verdict != executor.Accept {
 		t.Fatalf("judgements %+v", js)
+	}
+}
+
+// The outbound limit: a run with it on gets its proxy (the upstream is
+// what it would have had, the hosts its git remotes') and it stops with
+// the run; one that cannot start keeps the run from starting.
+func TestEgressRun(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.git(f.repo, "remote", "add", "up", "https://Git.Corp.example/team/repo.git")
+	var mu sync.Mutex
+	var got []EgressRun
+	stopped := 0
+	fail := false
+	f.s.cfg.Proxy = func(context.Context) netproxy.Settings { return netproxy.Settings{HTTPS: "127.0.0.1:7890"} }
+	f.s.cfg.Egress = func(_ context.Context, r EgressRun) (netproxy.Settings, func(), bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r)
+		if fail {
+			return netproxy.Settings{}, nil, true, errors.New("no port")
+		}
+		return netproxy.Settings{HTTP: "127.0.0.1:1", HTTPS: "127.0.0.1:1"}, func() { mu.Lock(); stopped++; mu.Unlock() }, true, nil
+	}
+	f.send(f.text(chatA, "查一下"))
+	l := f.started(task.Kiro)
+	f.waitRound(f.lastRound(chatA), task.RoundDone)
+	f.eventually("the proxy stopped", func() bool { mu.Lock(); defer mu.Unlock(); return stopped == 1 })
+	mu.Lock()
+	bad := l.req.Env.Proxy.HTTPS != "127.0.0.1:1" || len(got) != 1 || got[0].Upstream.HTTPS != "127.0.0.1:7890" ||
+		strings.Join(got[0].Hosts, " ") != "git.corp.example" || stopped != 1
+	msg := fmt.Sprintf("proxy %+v, egress %+v, stopped %d", l.req.Env.Proxy, got, stopped)
+	fail = true
+	mu.Unlock()
+	if bad {
+		t.Fatal(msg)
+	}
+	f.send(f.text(chatA, "再查一下"))
+	f.eventually("the run refused to start", func() bool {
+		return f.count(`SELECT COUNT(*) FROM run WHERE state='failed'`) == 1
+	})
+	if n := len(f.exec[task.Kiro].requests()); n != 1 {
+		t.Fatalf("the executor ran %d times", n)
 	}
 }

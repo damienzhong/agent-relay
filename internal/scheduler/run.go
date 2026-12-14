@@ -229,6 +229,12 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		// No --model: the cards name the model kiro-cli runs by default.
 		rs.shownModel = s.defaultModel(context.WithoutCancel(ctx), a, req)
 	}
+	if stop, ok := s.egress(ctx, rs, &req); !ok {
+		s.failPending(db, rs, ErrStartFailed)
+		return
+	} else if stop != nil {
+		defer stop()
+	}
 	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
 	var res executor.Result
 	var runErr error

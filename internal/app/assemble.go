@@ -297,6 +297,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Proxy:      netproxy.System,
 		ProxyState: proxyWatch.State,
 		WorkSites:  func() *policy.WorkSites { return sys.workSitesPolicy(appData, home, bundle) },
+		Egress:     sys.wtEgress,
 		// /status shows the daily status's facts (ops is built after the
 		// scheduler, before anything runs).
 		StatusLines: func(ctx context.Context) string {

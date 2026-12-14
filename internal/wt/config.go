@@ -79,6 +79,46 @@ type Config struct {
 	Enabled  bool      `json:"enabled"`
 	Accounts []Account `json:"accounts"`
 	Sites    []Site    `json:"sites"`
+	// EgressOff turns off the outbound limit of phone tasks
+	// (internal/egress), which is on while 工作站点 is on.
+	EgressOff bool `json:"egress_off,omitempty"`
+	// EgressAllow are the hosts the owner added to egress.Defaults.
+	EgressAllow []string `json:"egress_allow,omitempty"`
+}
+
+var egressRE = regexp.MustCompile(`^(\*\.)?[a-z0-9*]([a-z0-9*-]*[a-z0-9*])?(\.[a-z0-9*]([a-z0-9*-]*[a-z0-9*])?)+$`)
+
+// Egress is the outbound limit of phone tasks: on while 工作站点 is on
+// and the owner did not turn it off; allow the hosts the owner added.
+func (s *Service) Egress() (on bool, allow []string) {
+	c := s.st.get()
+	return c.Enabled && !c.EgressOff, c.EgressAllow
+}
+
+// saveEgress sets the limit and the owner's hosts (one per line, or
+// separated by commas or spaces).
+func (s *Service) saveEgress(on bool, list string) error {
+	var hosts []string
+	seen := map[string]bool{}
+	for _, h := range strings.FieldsFunc(list, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '，' || r == '\t' }) {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if u, err := url.Parse(h); err == nil && u.Host != "" {
+			h = u.Hostname() // an address pasted whole
+		}
+		h = strings.TrimSuffix(h, ".")
+		if h == "" || seen[h] {
+			continue
+		}
+		if !egressRE.MatchString(h) {
+			return ErrInvalid{"「" + h + "」不是一个域名（可以写 example.com，或 *.example.com）"}
+		}
+		seen[h] = true
+		hosts = append(hosts, h)
+	}
+	return s.st.update(func(c *Config) error {
+		c.EgressOff, c.EgressAllow = !on, hosts
+		return nil
+	})
 }
 
 var (

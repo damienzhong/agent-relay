@@ -371,3 +371,30 @@ func TestMask(t *testing.T) {
 		}
 	}
 }
+
+// The outbound limit is on with 工作站点 unless turned off; the owner's
+// hosts are checked and cleaned.
+func TestEgressSettings(t *testing.T) {
+	s, _, _ := newService(t)
+	if on, _ := s.Egress(); on {
+		t.Fatal("on while 工作站点 is off")
+	}
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	if on, _ := s.Egress(); !on {
+		t.Fatal("off by default")
+	}
+	act(t, s, map[string]string{"op": "save_egress", "value": "1", "allow": "Example.com\nhttps://api.foo.io/v1, *.bar.net example.com"})
+	if on, allow := s.Egress(); !on || strings.Join(allow, " ") != "example.com api.foo.io *.bar.net" {
+		t.Fatalf("on %v allow %q", on, allow)
+	}
+	if _, err := s.Action(context.Background(), map[string]string{"op": "save_egress", "value": "1", "allow": "not a host!"}); err == nil {
+		t.Fatal("a bad host saved")
+	}
+	act(t, s, map[string]string{"op": "save_egress", "value": "0", "allow": ""})
+	if on, _ := s.Egress(); on {
+		t.Fatal("still on")
+	}
+	if v := s.View(context.Background()); v.Egress || len(v.EgressDefaults) == 0 {
+		t.Fatalf("view %+v", v)
+	}
+}

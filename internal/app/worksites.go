@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"agentrelay/internal/control"
+	"agentrelay/internal/egress"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/secret"
+	"agentrelay/internal/task"
 	"agentrelay/internal/wt"
 )
 
@@ -143,7 +146,8 @@ func (sys *System) workSitesPolicy(appData, home, bundle string) *policy.WorkSit
 	if hosts == nil {
 		return nil
 	}
-	ws := &policy.WorkSites{Hosts: hosts,
+	on, _ := sys.WT.Egress()
+	ws := &policy.WorkSites{Hosts: hosts, Egress: on,
 		Secrets: []string{sys.WT.ProfileDir(), filepath.Join(appData, secret.FileName)},
 		Guarded: []string{filepath.Join(appData, wt.ConfigFile), sys.WT.SkillDir(), DatabasePath(appData),
 			DatabasePath(appData) + "-wal", DatabasePath(appData) + "-shm", filepath.Join(appData, "kiro-home"),
@@ -155,4 +159,27 @@ func (sys *System) workSitesPolicy(appData, home, bundle string) *policy.WorkSit
 		ws.Guarded = append(ws.Guarded, bundle)
 	}
 	return ws
+}
+
+// wtEgress starts the outbound limit of a phone task's run while it is
+// on (scheduler.Config.Egress): its own proxy, the hosts always allowed,
+// the owner's and the workspace's git remotes; every refused host is
+// recorded once per run (egress_blocked).
+func (sys *System) wtEgress(ctx context.Context, r scheduler.EgressRun) (netproxy.Settings, func(), bool, error) {
+	on, extra := sys.WT.Egress()
+	if !on {
+		return netproxy.Settings{}, nil, false, nil
+	}
+	allow := append(append(append([]string(nil), egress.Defaults...), extra...), r.Hosts...)
+	p, err := egress.Start(egress.Run{Allow: allow, Upstream: r.Upstream, Logf: sys.logf,
+		Blocked: func(host string) {
+			if err := sys.Store.AppendAudit(context.Background(), task.AuditEvent{Type: "egress_blocked", TaskNumber: r.Task, RunID: r.Run,
+				Target: host, Decision: "denied", DecisionSource: "phone"}); err != nil {
+				sys.logf("egress: audit: %v", err)
+			}
+		}})
+	if err != nil {
+		return netproxy.Settings{}, nil, true, err
+	}
+	return p.Settings(), p.Close, true, nil
 }
