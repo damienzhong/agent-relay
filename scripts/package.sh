@@ -18,7 +18,8 @@
 # VERSION=<version> sets the version, as for build-app.sh.
 #
 # Both ZIPs hold one folder, AgentRelay/, with AgentRelay.app, install.sh
-# (scripts/install.sh, the install without administrator) and the notes:
+# (scripts/install.sh, the install without administrator), uninstall.sh
+# (scripts/uninstall.sh) and the notes:
 # 先看我.txt (docs/先看我.txt), 使用说明.md (README.md), 详细说明.md
 # (docs/user-guide.md), 安全团队放行说明.md (docs/EDR-allowlist.md) and the
 # pictures the two guides show, images/ (docs/images). Links between them are
@@ -124,7 +125,8 @@ mkdir -p "$stage"
 ditto "$app" "$stage/AgentRelay.app"
 cp docs/先看我.txt "$stage/先看我.txt"
 cp scripts/install.sh "$stage/install.sh"
-chmod 755 "$stage/install.sh"
+cp scripts/uninstall.sh "$stage/uninstall.sh"
+chmod 755 "$stage/install.sh" "$stage/uninstall.sh"
 sed -e 's#(docs/images/#(images/#g; s#"docs/images/#"images/#g' \
 	-e 's#(docs/user-guide\.md#(详细说明.md#g; s#(docs/EDR-allowlist\.md)#(安全团队放行说明.md)#g' \
 	-e '/(docs\/development\.md)/d' README.md >"$stage/使用说明.md"
@@ -153,7 +155,7 @@ for f in AgentRelay.app/Contents/Info.plist \
 	先看我.txt 使用说明.md 详细说明.md 安全团队放行说明.md images/overview.svg; do
 	[ -f "$unpacked/$f" ] || missing="$missing $f"
 done
-for f in AgentRelay.app/Contents/MacOS/AgentRelayApp AgentRelay.app/Contents/MacOS/agentrelay install.sh; do
+for f in AgentRelay.app/Contents/MacOS/AgentRelayApp AgentRelay.app/Contents/MacOS/agentrelay install.sh uninstall.sh; do
 	[ -f "$unpacked/$f" ] && [ -x "$unpacked/$f" ] || missing="$missing $f"
 done
 for f in $(grep -ohE 'images/[A-Za-z0-9_-]+\.(png|svg)' "$unpacked/使用说明.md" "$unpacked/详细说明.md" | sort -u); do
@@ -177,7 +179,8 @@ mkdir -p "$cli_stage"
 cp "$app/Contents/MacOS/agentrelay" "$cli_stage/agentrelay"
 chmod 755 "$cli_stage/agentrelay"
 cp scripts/install-cli.sh "$cli_stage/install-cli.sh"
-chmod 755 "$cli_stage/install-cli.sh"
+cp scripts/uninstall.sh "$cli_stage/uninstall.sh"
+chmod 755 "$cli_stage/install-cli.sh" "$cli_stage/uninstall.sh"
 cat >"$cli_stage/先看我-脚本模式.txt" <<'NOTE'
 AgentRelay 脚本模式（不用 AgentRelay.app）
 
@@ -189,6 +192,7 @@ AgentRelay 脚本模式（不用 AgentRelay.app）
 2. 后台用 ~/Library/LaunchAgents/com.agentrelay.agent.plist 登录时自动运行。
 3. 不用管理员密码；程序装在 ~/Library/Application Support/AgentRelay/bin。
 4. 诊断：~/Library/Application Support/AgentRelay/bin/agentrelay doctor
+5. 卸载：bash uninstall.sh（挪进废纸篓；加 --keep-data 保留数据目录）
 
 没有 app 的窗口，所以添加工作区时在引导页里直接输入文件夹的完整路径（例如 /Users/你/项目）。
 通知由 macOS 通知中心发出；如果没有弹出来，结果和提醒仍然会发到 Lark。
@@ -198,10 +202,10 @@ ditto -c -k --norsrc --keepParent "$cli_stage" "$cli_zip"
 cli_verify=$work/cli-verify
 mkdir -p "$cli_verify"
 ditto -x -k "$cli_zip" "$cli_verify"
-for f in agentrelay install-cli.sh 先看我-脚本模式.txt; do
+for f in agentrelay install-cli.sh uninstall.sh 先看我-脚本模式.txt; do
 	[ -f "$cli_verify/AgentRelay/$f" ] || { echo "the script-mode package lacks $f" >&2; exit 1; }
 done
-[ -x "$cli_verify/AgentRelay/agentrelay" ] && [ -x "$cli_verify/AgentRelay/install-cli.sh" ] || { echo "script-mode files are not executable" >&2; exit 1; }
+[ -x "$cli_verify/AgentRelay/agentrelay" ] && [ -x "$cli_verify/AgentRelay/install-cli.sh" ] && [ -x "$cli_verify/AgentRelay/uninstall.sh" ] || { echo "script-mode files are not executable" >&2; exit 1; }
 [ -e "$cli_verify/AgentRelay/AgentRelay.app" ] && { echo "the script-mode package holds the app" >&2; exit 1; }
 echo "script-mode package: $cli_zip"
 shasum -a 256 "$cli_zip"
