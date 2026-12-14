@@ -253,7 +253,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Sessions, err = idesessions.New(idesessions.Config{DB: d.DB, Store: store, Notifier: sys.Notifier,
 		Settings: func() idesessions.Settings {
 			st := settings()
-			return idesessions.Settings{NotifyBinding: st.NotifyBinding, IDEPush: st.IDEPush, Shared: !st.Strict || st.FullAccess}
+			return idesessions.Settings{NotifyBinding: st.NotifyBinding, IDEPush: st.IDEPush, Shared: !st.Strict || st.FullAccess,
+				PushTo: st.IDEPushTo, PushGroupChat: st.IDEPushGroup}
 		},
 		Quota:   quota,
 		AppData: appData, KiroSessions: filepath.Join(home, ".kiro", "sessions"), Codex: threads, Logf: logf})

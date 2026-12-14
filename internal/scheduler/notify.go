@@ -306,9 +306,12 @@ type SessionPick struct {
 // ID of the message on CardID (a card of kind ide_notice that carries the
 // session), so a long-press reply on it reaches Sessions.FromNotice.
 type IDENotice struct {
-	Chat       Chat
-	CardID     int64
-	SessionID  string // the IDE session, for diagnostics only
+	Chat      Chat
+	CardID    int64
+	SessionID string // the IDE session, for diagnostics only
+	// Group: the push goes to a group chat (IDE 做完推到群), where the
+	// card has no 在这个会话里继续 (only the owner's private chat takes it).
+	Group      bool
 	Workspace  string // the workspace's name
 	Title      string
 	Conclusion string // the session's last assistant reply

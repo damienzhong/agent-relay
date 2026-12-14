@@ -191,6 +191,7 @@ type noticeView struct {
 	Session   string `json:"session"`
 	Workspace string `json:"workspace,omitempty"`
 	CardID    int64  `json:"card_id,omitempty"` // the push's first card: its 在手机上接着做
+	Group     bool   `json:"group,omitempty"`   // in a group chat: no 在手机上接着做
 	Title     string `json:"title"`
 	Text      string `json:"text"`
 	Page      int    `json:"page"`

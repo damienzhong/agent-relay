@@ -42,7 +42,19 @@ type Settings struct {
 	Shared        bool
 	NotifyBinding int64 // the notification chat's binding; 0: none yet
 	IDEPush       bool  // R9.3, off by default
+	// PushTo is where IDE pushes go: PushDM (also ""), PushGroup or
+	// PushBoth; PushGroupChat is the group's chat (Lark, the notification
+	// chat's bot is in it).
+	PushTo        string
+	PushGroupChat string
 }
+
+// Where IDE pushes go (kiro-bridge's lark-notify.target: dm, group, both).
+const (
+	PushDM    = "dm"
+	PushGroup = "group"
+	PushBoth  = "both"
+)
 
 // Config wires a Service. DB, Store, Notifier, AppData and KiroSessions
 // are required.

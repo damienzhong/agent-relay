@@ -614,6 +614,23 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		if n < 0 {
 			shown = "不限"
 		}
+	case "ide_push_to":
+		if value != PushDM && value != PushGroup && value != PushBoth {
+			return ErrWorkspace{"没有这个选项"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.IDEPushTo = value }); err != nil {
+			return err
+		}
+		target, shown = "电脑上 Kiro IDE 做完时推到哪里", map[string]string{PushDM: "私聊", PushGroup: "群", PushBoth: "私聊和群"}[value]
+	case "ide_push_group":
+		name, err := s.setPushGroup(ctx, strings.TrimSpace(value))
+		if err != nil {
+			return err
+		}
+		target, shown = "电脑上 Kiro IDE 做完时推到的群", name
+		if name == "" {
+			shown = "不推到群"
+		}
 	case "proxy_fallback":
 		model := strings.TrimSpace(value)
 		if model != "" && !modelIDRE.MatchString(model) {

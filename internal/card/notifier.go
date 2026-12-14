@@ -289,6 +289,7 @@ type IDENotice struct {
 	Chat       scheduler.Chat
 	CardID     int64  // the first page's card when the caller registered it; 0: registered here
 	Session    string // the IDE session (card.ide_session_id)
+	Group      bool   // to a group chat: no 在这个会话里继续
 	Workspace  string // the workspace's name, for the footer
 	Title      string // the session's title
 	Conclusion string // the last assistant reply
