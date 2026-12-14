@@ -84,6 +84,9 @@ func (s *Scheduler) policyFor(ctx context.Context, info task.RunInfo, p prepared
 		// Codex always runs in its own.
 		Loose: info.Task.Executor == task.Kiro && s.options().Loose,
 	}
+	if env.Loose {
+		env.LooseAllow = s.options().LooseAllow
+	}
 	for _, f := range info.Workspace.Folders[1:] {
 		env.MoreFolders = append(env.MoreFolders, policy.Folder{Path: f.RealPath, Kind: policyKind(f.Kind), DefaultBranch: f.DefaultBranch})
 	}

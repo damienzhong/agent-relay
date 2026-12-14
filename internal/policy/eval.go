@@ -57,6 +57,9 @@ func (e *eval) hit(l Level, rule, target string) {
 		if rule == RulePushDefault || rule == RulePushTarget || rule == RulePushPlain {
 			e.own = true
 		}
+		if l == Ask && e.p.looseAllowed(rule) {
+			l = Allow
+		}
 	}
 	if l == Ask {
 		e.asks = append(e.asks, AskHit{Rule: rule, Folder: e.p.folderIn(e.cmdCwd)})

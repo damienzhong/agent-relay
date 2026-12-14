@@ -265,6 +265,45 @@ type Env struct {
 	// and skipping it); everything else is Allow (looseLevel). Off is
 	// 严格模式: the rule table as it is, for a run in the sandbox.
 	Loose bool
+	// LooseAllow are the groups of the owner's list the owner turned to
+	// 直接做 under Loose (LooseGroups); passwords and keys, AgentRelay itself
+	// and skipping it cannot be.
+	LooseAllow map[string]bool
+}
+
+// The groups of the owner's list under Env.Loose that the owner may turn
+// to 直接做, and their rules.
+const (
+	GroupPush   = "push"   // pushes and merges
+	GroupDeploy = "deploy" // deploys, servers and clusters, ssh
+	GroupUpload = "upload" // uploads and data writes
+	GroupDelete = "delete" // deleting outside the workspace, branches
+	GroupSudo   = "sudo"   // sudo and the like
+)
+
+// LooseGroups maps each group to its rules.
+var LooseGroups = map[string][]string{
+	GroupPush:   {RulePush, RulePushDefault, RulePushTarget, RulePushPlain},
+	GroupDeploy: {RuleDeploy},
+	GroupUpload: {RuleUpload, RuleDataWrite},
+	GroupDelete: {RuleDelete},
+	GroupSudo:   {RulePrivilege},
+}
+
+// looseAllowed reports whether rule is in a group the owner turned to
+// 直接做.
+func (p *Policy) looseAllowed(rule string) bool {
+	for g, on := range p.env.LooseAllow {
+		if !on {
+			continue
+		}
+		for _, r := range LooseGroups[g] {
+			if r == rule {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // looseLevel is the level of a rule under Env.Loose, for the rules whose

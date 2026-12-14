@@ -32,6 +32,9 @@ type Options struct {
 	// sandbox and only the owner's list is asked about (policy Env.Loose).
 	// Off is 严格模式: the sandbox and the full rule table.
 	Loose bool
+	// LooseAllow are the groups of the owner's list turned to 直接做 under
+	// Loose (policy.LooseGroups).
+	LooseAllow map[string]bool
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):

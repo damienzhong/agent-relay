@@ -73,3 +73,19 @@ func TestSwitchToAProjectNotAddedYet(t *testing.T) {
 	f.idle()
 	checkf(t, len(asked) == 2 && f.lastReply().Kind == ReplyWorkspaceSwitched && !f.lastReply().Changed, "asked %v reply %+v", asked, f.lastReply())
 }
+
+// A group the owner turned to 直接做 under 「和 IDE 一样」 is accepted at
+// once; passwords and keys are still asked about.
+func TestLooseAllowGroup(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{Loose: true, LooseAllow: map[string]bool{"sudo": true}} }
+	k := f.exec[task.Kiro]
+	k.then(ask(command("sudo true"), command("cat ~/.ssh/id_ed25519")))
+	f.send(f.text(chatA, "装一下"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	a := f.pendingApproval(f.taskOf(r).ID)
+	js := l.judgements()
+	checkf(t, len(js) >= 1 && js[0].Verdict == executor.Accept, "sudo %+v", js)
+	checkf(t, a.RoundID == r, "the key read was not asked about: %+v", a)
+}

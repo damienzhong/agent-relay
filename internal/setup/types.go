@@ -207,6 +207,9 @@ type Settings struct {
 	// macOS sandbox and may only change the workspace. Off, it runs like
 	// in the IDE and only the owner's list is asked about.
 	Strict bool `json:"strict,omitempty"`
+	// Allow are the groups of 「和 IDE 一样」's list the owner turned to
+	// 直接做 (policy.LooseGroups: push, deploy, upload, delete, sudo).
+	Allow map[string]bool `json:"allow,omitempty"`
 	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
 	// limit.
 	MaxRuns int `json:"max_runs,omitempty"`

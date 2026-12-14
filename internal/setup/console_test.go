@@ -124,6 +124,16 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 		!strings.Contains(fc.notices[len(fc.notices)-1], "「严格模式（Kiro）」改成了：开") {
 		t.Fatalf("strict on: %q %v", e, fc.notices)
 	}
+	// A group of 「和 IDE 一样」's list turned to 直接做, and back.
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_sudo", "value": "1"}}); e != "" || !f.svc.Settings().Allow["sudo"] {
+		t.Fatalf("allow sudo: %q %v", e, f.svc.Settings().Allow)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_sudo", "value": "0"}}); e != "" || f.svc.Settings().Allow["sudo"] {
+		t.Fatalf("sudo back: %q %v", e, f.svc.Settings().Allow)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_credential", "value": "1"}}); e == "" {
+		t.Fatal("passwords and keys were turned to 直接做")
+	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
 	if v.Global.RoundGrant {
@@ -145,7 +155,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 6 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 8 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)

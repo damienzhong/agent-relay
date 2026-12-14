@@ -277,7 +277,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		TickInterval: a.TickInterval,
 		Options: func() scheduler.Options {
 			st := settings()
-			return scheduler.Options{NoHandoff: st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: st.Parallel(), FullAccess: st.FullAccess, Loose: !st.Strict}
+			return scheduler.Options{NoHandoff: st.NoHandoff, AutoModel: st.AutoModel, MaxRuns: st.Parallel(), FullAccess: st.FullAccess, Loose: !st.Strict, LooseAllow: st.Allow}
 		},
 		Logf: logf})
 	if err != nil {
