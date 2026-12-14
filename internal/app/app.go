@@ -100,7 +100,7 @@ type Components struct {
 	// IDENotify takes ide-notify events (task 18).
 	IDENotify func(ctx context.Context, event []byte, truncated bool) error
 	// WT runs `agentrelay wt` (internal/wt); nil: not offered.
-	WT func(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error)
+	WT func(ctx context.Context, req json.RawMessage, peer control.Peer) (json.RawMessage, error)
 }
 
 // Options configure Run.
@@ -433,12 +433,12 @@ func (a *daemon) ticket(ctx context.Context) (control.Ticket, error) {
 	return c.Setup.Ticket(ctx)
 }
 
-func (a *daemon) wt(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error) {
+func (a *daemon) wt(ctx context.Context, req json.RawMessage, peer control.Peer) (json.RawMessage, error) {
 	c := a.comps.Load()
 	if c == nil || c.WT == nil {
 		return nil, errors.New("后台还在启动")
 	}
-	return c.WT(ctx, req, task)
+	return c.WT(ctx, req, peer)
 }
 
 func (a *daemon) ideNotify(ctx context.Context, event []byte, truncated bool) error {

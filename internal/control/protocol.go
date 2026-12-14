@@ -37,8 +37,9 @@ const (
 	OpWT = "wt"
 )
 
-// MaxWTWait bounds one wt command (a page load, a login check).
-const MaxWTWait = 3 * time.Minute
+// MaxWTWait bounds one wt command: the owner's answer to a write (10
+// minutes on the phone at most) and the reading (3 minutes at most).
+const MaxWTWait = 15 * time.Minute
 
 // Error codes in Reply.Error.
 const (
@@ -223,6 +224,11 @@ const (
 	// ~/Library/LaunchAgents/com.agentrelay.agent.plist. LoginItemParams →
 	// LoginItemResult.
 	GUILoginItem = "login_item"
+	// GUIConfirm: a modal alert asking the owner to allow one action (a
+	// work site write, internal/wt): 不允许 is the default button, and no
+	// click within TimeoutSec closes it as not allowed. ConfirmParams →
+	// ConfirmResult.
+	GUIConfirm = "confirm"
 )
 
 // Error codes the GUI answers with (Request.Error of gui-result).
@@ -277,6 +283,19 @@ type NotifyParams struct {
 
 type NotifyResult struct {
 	Delivered bool `json:"delivered"`
+}
+
+type ConfirmParams struct {
+	Title    string `json:"title"`
+	Message  string `json:"message"`
+	Critical bool   `json:"critical,omitempty"` // a red stop sign (production)
+	// TimeoutSec is how long the alert waits for a click.
+	TimeoutSec int `json:"timeout_sec"`
+}
+
+type ConfirmResult struct {
+	Approved bool `json:"approved"`
+	TimedOut bool `json:"timed_out,omitempty"`
 }
 
 type LoginItemParams struct {

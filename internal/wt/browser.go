@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,8 +38,8 @@ var ErrNoChrome = errors.New("wt: Google Chrome is not installed")
 // Browser is the dedicated Chrome: its own profile (Dir) holds the sites'
 // logins. It starts headless when needed and stops after IdleAfter
 // without use; for the owner's login once on the computer it starts with
-// a window (Headed) until LoginDone or HeadedFor. The DevTools port
-// listens on 127.0.0.1 only.
+// a window (Headed) until LoginDone or HeadedFor. DevTools goes over
+// pipes only AgentRelay holds: no port another process could use.
 type Browser struct {
 	Bin       string
 	Dir       string
@@ -66,9 +65,10 @@ func (b *Browser) logf(format string, args ...any) {
 }
 
 // args are Chrome's flags. The mock keychain keeps the profile's cookies
-// readable in both modes without a keychain prompt.
+// readable in both modes without a keychain prompt; DevTools is on the
+// pipes start gives Chrome, never on a port.
 func (b *Browser) args(headed bool, open string) []string {
-	a := []string{"--user-data-dir=" + b.Dir, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+	a := []string{"--user-data-dir=" + b.Dir, "--remote-debugging-pipe",
 		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
 		"--disable-sync", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
 	if !headed {
@@ -127,7 +127,8 @@ func (b *Browser) arm() {
 	})
 }
 
-// start launches Chrome (mu held).
+// start launches Chrome (mu held). DevTools goes over two pipes (Chrome's
+// fd 3 and 4, --remote-debugging-pipe): nothing listens on a port.
 func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 	if b.Bin == "" {
 		return ErrNoChrome
@@ -135,11 +136,27 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	port := filepath.Join(b.Dir, "DevToolsActivePort")
-	_ = os.Remove(port)
+	_ = os.Remove(filepath.Join(b.Dir, "DevToolsActivePort")) // from versions with a port
+	// Chrome reads commands from inR (its fd 3) and writes to outW (its fd 4).
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		inR.Close()
+		inW.Close()
+		return err
+	}
 	cmd := exec.Command(b.Bin, b.args(headed, open)...)
+	cmd.ExtraFiles = []*os.File{inR, outW}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	inR.Close()
+	outW.Close()
+	if err != nil {
+		inW.Close()
+		outR.Close()
 		return fmt.Errorf("wt: start Chrome: %w", err)
 	}
 	done := make(chan struct{})
@@ -155,52 +172,28 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 		}
 		b.mu.Unlock()
 	}()
-	url, err := waitPort(ctx, port, done)
-	if err != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		return err
-	}
-	conn, err := dialCDP(ctx, url)
-	if err != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		return fmt.Errorf("wt: connect to Chrome: %w", err)
-	}
+	conn := pipeCDP(inW, outR)
 	var v struct {
 		UserAgent string `json:"userAgent"`
 	}
-	if err := conn.call(ctx, "", "Browser.getVersion", nil, &v); err != nil {
+	vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	err = conn.call(vctx, "", "Browser.getVersion", nil, &v)
+	cancel()
+	if err != nil {
 		conn.close()
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		return err
+		select {
+		case <-done:
+			return errors.New("wt: Chrome quit at start (is the profile in use by another Chrome?)")
+		case <-time.After(time.Second):
+		}
+		return fmt.Errorf("wt: Chrome did not answer on DevTools within 20 seconds: %w", err)
 	}
 	b.cmd, b.conn, b.headed, b.done = cmd, conn, headed, done
 	b.ua = strings.Replace(v.UserAgent, "HeadlessChrome", "Chrome", 1)
 	b.last = time.Now()
 	b.arm()
 	return nil
-}
-
-// waitPort reads the DevTools address Chrome writes when it listens.
-func waitPort(ctx context.Context, file string, done <-chan struct{}) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	for {
-		if b, err := os.ReadFile(file); err == nil {
-			lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-			if len(lines) == 2 {
-				if p, err := strconv.Atoi(strings.TrimSpace(lines[0])); err == nil && p > 0 {
-					return fmt.Sprintf("ws://127.0.0.1:%d%s", p, strings.TrimSpace(lines[1])), nil
-				}
-			}
-		}
-		select {
-		case <-done:
-			return "", errors.New("wt: Chrome quit at start (is the profile in use by another Chrome?)")
-		case <-ctx.Done():
-			return "", errors.New("wt: Chrome did not open its DevTools port within 20 seconds")
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 }
 
 // stop ends Chrome (mu held): Browser.close, then a kill after 5 seconds.

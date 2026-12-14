@@ -299,6 +299,7 @@ func (e *eval) argv(args []arg, cx cmdCtx) {
 	e.hit(Allow, RuleDefault, target)
 	e.argPaths(prog, rest, cx)
 	e.bypassArgs(prog, rest)
+	e.workSiteHosts(prog, rest)
 	e.program(args[0].s, prog, rest, cx)
 }
 

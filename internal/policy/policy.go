@@ -198,6 +198,7 @@ var ruleTitles = map[string]string{
 	RuleUpload:          "上传到网络服务",
 	RuleWorkspaceConfig: "工作区里的执行器配置和 git 配置",
 	RuleDiscard:         "丢弃改动、改写历史、切换分支",
+	RuleWorkSites:       "绕过工作站点",
 	RuleDeploy:          "发布、部署、改服务器或集群",
 	RuleDataWrite:       "写数据",
 	RuleDelete:          "删除分支或工作区以外的数据",
@@ -269,6 +270,8 @@ type Env struct {
 	// 直接做 under Loose (LooseGroups); passwords and keys, AgentRelay itself
 	// and skipping it cannot be.
 	LooseAllow map[string]bool
+	// WorkSites is 工作站点 when it is on (RuleWorkSites); nil when off.
+	WorkSites *WorkSites
 }
 
 // The groups of the owner's list under Env.Loose that the owner may turn

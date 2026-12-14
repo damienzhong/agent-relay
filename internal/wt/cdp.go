@@ -1,21 +1,24 @@
 package wt
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
-	"time"
-
-	"github.com/gorilla/websocket"
 )
 
-// cdp is a connection to Chrome's DevTools endpoint (the browser target):
-// commands with their replies, and events by session and method.
+// cdp is a connection to Chrome's DevTools endpoint (the browser target)
+// over --remote-debugging-pipe: Chrome reads commands from its fd 3 and
+// writes replies and events to its fd 4, each message ending in a NUL
+// byte. There is no DevTools port, so no other process on the Mac (a
+// task's script, say) can reach the dedicated Chrome and its cookies.
 type cdp struct {
-	ws     *websocket.Conn
+	w      io.WriteCloser
+	r      io.ReadCloser
 	wmu    sync.Mutex
 	nextID atomic.Int64
 
@@ -38,31 +41,49 @@ type cdpMsg struct {
 	} `json:"error,omitempty"`
 }
 
-func dialCDP(ctx context.Context, url string) (*cdp, error) {
-	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	ws, _, err := d.DialContext(ctx, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	ws.SetReadLimit(64 << 20) // screenshots
-	c := &cdp{ws: ws, pending: map[int64]chan cdpMsg{}, waiters: map[string][]chan json.RawMessage{}, closed: make(chan struct{})}
+// maxMessage bounds one message from Chrome (screenshots are large).
+const maxMessage = 64 << 20
+
+// pipeCDP talks to Chrome over w (its fd 3) and r (its fd 4).
+func pipeCDP(w io.WriteCloser, r io.ReadCloser) *cdp {
+	c := &cdp{w: w, r: r, pending: map[int64]chan cdpMsg{}, waiters: map[string][]chan json.RawMessage{}, closed: make(chan struct{})}
 	go c.read()
-	return c, nil
+	return c
 }
 
 func (c *cdp) read() {
+	br := bufio.NewReaderSize(c.r, 1<<20)
+	fail := func(err error) {
+		c.mu.Lock()
+		c.err = err
+		for id, ch := range c.pending {
+			close(ch)
+			delete(c.pending, id)
+		}
+		c.mu.Unlock()
+		close(c.closed)
+	}
+	var buf []byte
 	for {
-		var m cdpMsg
-		if err := c.ws.ReadJSON(&m); err != nil {
-			c.mu.Lock()
-			c.err = err
-			for id, ch := range c.pending {
-				close(ch)
-				delete(c.pending, id)
+		chunk, err := br.ReadSlice(0)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			buf = append(buf, chunk...)
+			if len(buf) > maxMessage {
+				fail(errors.New("wt: a DevTools message is too large"))
+				return
 			}
-			c.mu.Unlock()
-			close(c.closed)
+			continue
+		}
+		if err != nil {
+			fail(err)
 			return
+		}
+		buf = append(buf, chunk[:len(chunk)-1]...)
+		var m cdpMsg
+		jerr := json.Unmarshal(buf, &m)
+		buf = buf[:0]
+		if jerr != nil {
+			continue
 		}
 		c.mu.Lock()
 		if m.ID != 0 {
@@ -102,9 +123,12 @@ func (c *cdp) call(ctx context.Context, session, method string, params, out any)
 	if session != "" {
 		msg["sessionId"] = session
 	}
-	c.wmu.Lock()
-	err := c.ws.WriteJSON(msg)
-	c.wmu.Unlock()
+	b, err := json.Marshal(msg)
+	if err == nil {
+		c.wmu.Lock()
+		_, err = c.w.Write(append(b, 0))
+		c.wmu.Unlock()
+	}
 	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -156,8 +180,6 @@ func (c *cdp) listen(session, method string) (<-chan json.RawMessage, func()) {
 }
 
 func (c *cdp) close() {
-	c.wmu.Lock()
-	_ = c.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
-	c.wmu.Unlock()
-	_ = c.ws.Close()
+	_ = c.w.Close()
+	_ = c.r.Close()
 }

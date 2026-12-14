@@ -274,7 +274,7 @@
         if (r.decision === "declined") return r.source === "console" ? "你在电脑上不同意" : "你不同意";
         return { timeout: "没回，按不同意处理", stop: "任务停了，确认失效", restart: "后台重启，确认失效" }[r.source] || "确认失效";
       case "setting_changed": return r.decision === "allow" ? "放开了" : r.decision === "ask" ? "改回先问你" : "改成：" + r.decision;
-      case "wt_access": return ({ read: "读了", refused: "拒绝了", login_needed: "要登录", unreachable: "访问不到", failed: "出错了" }[r.decision] || r.decision) + (r.source === "phone" ? "（手机任务）" : r.source === "ide" ? "（IDE）" : "");
+      case "wt_access": return ({ read: "读了", written: "写了（你同意过）", write_approved: "你同意了这次写操作", write_declined: "写操作没放行", refused: "拒绝了", login_needed: "要登录", unreachable: "访问不到", failed: "出错了" }[r.decision] || r.decision) + (r.source === "phone" ? "（手机任务）" : r.source === "ide" ? "（IDE）" : "");
     }
     return TYPE[r.type] || r.type;
   }
@@ -341,14 +341,14 @@
   function wtPage() {
     const w = K.data && K.data.wt;
     if (!w) return `<h1>工作站点</h1><p class="lead">读取中…</p>`;
-    let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、数据库查询、配置中心、任务调度等）。现在只读：AI 不能改这些站点上的东西。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
+    let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、数据库查询、配置中心、任务调度等）。读直接做；写操作（改配置、触发任务、删记录这类）每一个都要你确认：手机上的任务会在聊天里发确认卡片，电脑上用时弹出确认框，上面写的是 AI 真正要发的请求。生产环境的输出里邮箱、手机号会打码。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
     const run = w.headed ? `专用 Chrome 开着窗口，等你登录。登录好以后点 <button class="b pri" data-a="kwt:login-done">登录好了</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
     h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span></div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
     if (!w.chrome) h += `<div class="pend">这台电脑没有装 Google Chrome。工作站点要用 Chrome 保存登录态，请先安装 Chrome。</div>`;
     if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill，AgentRelay 不会覆盖它。把它挪走后，再打开一次。</div>`;
     h += `<div class="small muted">${run}</div></div>`;
     const ed = K.wtEdit;
-    h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用，比如所有走公司 Okta 的站点都选同一个。密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。现在登录失效时要你点站点的「在电脑上登录一次」；以后会用这里的账号密码自动重新登录。</div>`;
+    h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用，比如所有走公司 Okta 的站点都选同一个。密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。登录失效时，Okta、Google、LDAP 和其他表单登录的账号会用这里的用户名和密码自动重新登录（同一个账号同时只登录一次，密码不对不会反复试）；登录不上（比如要手机验证码）会在聊天里提醒你，这时点站点的「在电脑上登录一次」。AgentRelay 每 4 小时自动检查一遍各站点的登录。</div>`;
     const accs = w.accounts || [];
     h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没填", "wa")) : "—"}</td><td>${a.sites} 个</td><td class="row"><button class="b" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b" data-a="kwt:del-account:${esc(a.id)}">删除</button></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
     if (ed && ed.type === "account") h += accountForm(w, ed);
@@ -379,7 +379,7 @@
     return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点）", s.id, 'placeholder="例如：logs-qa" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", (s.hosts || []).join(", "), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
-      <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc((s.read_post || []).join(", "))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE 都算写，现在一律不做。</small></div>
+      <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc((s.read_post || []).join(", "))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
       <div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
@@ -402,7 +402,7 @@
       }
       case "del-account": if (confirm("删除这个账号？它的密码也会删掉。")) send({ op: "delete_account", id }); return;
       case "del-site": if (confirm("删除这个站点？AI 之后就不能访问它了。")) send({ op: "delete_site", id }); return;
-      case "check": return send({ op: "check", id }, "正在打开这个站点看登录还在不在，最多半分钟…");
+      case "check": return send({ op: "check", id }, "正在打开这个站点看登录还在不在，要自动登录时会多等一会儿…");
       case "check-all": return send({ op: "check" }, "正在一个个检查，站点多的话要等一会儿…");
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });

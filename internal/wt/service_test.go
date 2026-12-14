@@ -39,6 +39,10 @@ func fakeSite(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(`<html><body><form><input name="u"><input type="password" name="p"></form></body></html>`))
 	})
+	mux.HandleFunc("/api/people", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"email":"zhang.san@corp.example","phone":"13812345678"},{"phone":"+86 139-0000-1111"}]`))
+	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		if !logged(r) {
 			http.Error(w, "no", http.StatusUnauthorized)
@@ -112,7 +116,7 @@ func act(t *testing.T, s *Service, args map[string]string) string {
 func TestConsoleAccountsSitesAndSkill(t *testing.T) {
 	s, home, _ := newService(t)
 	ctx := context.Background()
-	if r := s.Do(ctx, Request{Cmd: "sites"}, false); r.Code != ExitOff {
+	if r := s.Do(ctx, Request{Cmd: "sites"}, Caller{}); r.Code != ExitOff {
 		t.Fatalf("off: %+v", r)
 	}
 	act(t, s, map[string]string{"op": "save_account", "id": "okta", "name": "公司 Okta", "kind": LoginOkta, "username": "me@corp", "password": "s3cret"})
@@ -145,7 +149,7 @@ func TestConsoleAccountsSitesAndSkill(t *testing.T) {
 	if err != nil || !strings.Contains(string(sk), "`logs-qa`") || !strings.Contains(string(sk), "'/Applications/AgentRelay.app/Contents/MacOS/agentrelay' wt text") {
 		t.Fatalf("skill %v:\n%s", err, sk)
 	}
-	if r := s.Do(ctx, Request{Cmd: "sites"}, false); r.Code != ExitOK || !strings.Contains(r.Text, "logs-qa\t非生产\t日志 QA") {
+	if r := s.Do(ctx, Request{Cmd: "sites"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "logs-qa\t非生产\t日志 QA") {
 		t.Fatalf("sites %+v", r)
 	}
 	act(t, s, map[string]string{"op": "enable", "value": "0"})
@@ -208,10 +212,10 @@ func TestBrowserReadsWithTheLogin(t *testing.T) {
 	settle = 300 * time.Millisecond
 	act(t, s, map[string]string{"op": "save_site", "id": "intra", "name": "内部系统", "url": srv.URL, "env": EnvProd, "read_post": "/api/search"})
 	act(t, s, map[string]string{"op": "enable", "value": "1"})
-	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, true); r.Code != ExitLogin || !strings.Contains(r.Text, "页面要输入密码") {
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, Caller{Phone: true}); r.Code != ExitLogin || !strings.Contains(r.Text, "需要登录") {
 		t.Fatalf("before the login: %+v", r)
 	}
-	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/data"}, true); r.Code != ExitLogin {
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/data"}, Caller{Phone: true}); r.Code != ExitLogin {
 		t.Fatalf("api before the login: %+v", r)
 	}
 	if msg := act(t, s, map[string]string{"op": "check", "id": "intra"}); !strings.Contains(msg, "需要登录") {
@@ -221,31 +225,31 @@ func TestBrowserReadsWithTheLogin(t *testing.T) {
 	if err := s.br.withPage(ctx, func(p *page, _ string) error { return p.navigate(ctx, srv.URL+"/login?ok=1") }); err != nil {
 		t.Fatal(err)
 	}
-	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, true); r.Code != ExitOK || !strings.Contains(r.Text, "今天有 3 条报错") || !strings.Contains(r.Text, "# 内部系统") {
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, Caller{Phone: true}); r.Code != ExitOK || !strings.Contains(r.Text, "今天有 3 条报错") || !strings.Contains(r.Text, "# 内部系统") {
 		t.Fatalf("text: %+v", r)
 	}
-	r := s.Do(ctx, Request{Cmd: "shot", Site: "intra"}, false)
+	r := s.Do(ctx, Request{Cmd: "shot", Site: "intra"}, Caller{})
 	if fi, err := os.Stat(r.File); r.Code != ExitOK || err != nil || fi.Size() < 1000 {
 		t.Fatalf("shot %+v %v", r, err)
 	}
-	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/data?x=1"}, false); r.Code != ExitOK || !strings.Contains(r.Text, `"method":"GET"`) {
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/data?x=1"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"method":"GET"`) {
 		t.Fatalf("fetch: %+v", r)
 	}
-	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/search", Method: "POST", Data: `{"q":"err"}`}, false); r.Code != ExitOK || !strings.Contains(r.Text, `"method":"POST"`) {
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/search", Method: "POST", Data: `{"q":"err"}`}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"method":"POST"`) {
 		t.Fatalf("read-only POST: %+v", r)
 	}
-	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/save", Method: "POST", Data: "x=1"}, false); r.Code != ExitRefused {
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/save", Method: "POST", Data: "x=1"}, Caller{}); r.Code != ExitRefused {
 		t.Fatalf("write: %+v", r)
 	}
 	u, _ := url.Parse(srv.URL)
 	other := strings.Replace(srv.URL, u.Hostname(), "localhost", 1)
-	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra", Path: other + "/"}, false); r.Code != ExitRefused {
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra", Path: other + "/"}, Caller{}); r.Code != ExitRefused {
 		t.Fatalf("another host: %+v", r)
 	}
-	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/x", Headers: []string{"Cookie: a=b"}}, false); r.Code != ExitRefused {
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/x", Headers: []string{"Cookie: a=b"}}, Caller{}); r.Code != ExitRefused {
 		t.Fatalf("own cookie: %+v", r)
 	}
-	if r := s.Do(ctx, Request{Cmd: "status"}, false); r.Code != ExitOK || !strings.Contains(r.Text, "intra\t已登录") {
+	if r := s.Do(ctx, Request{Cmd: "status"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "intra\t已登录") {
 		t.Fatalf("status: %+v", r)
 	}
 	if len(*audits) < 8 || !strings.HasPrefix((*audits)[0], "phone login_needed intra GET /") {
@@ -284,10 +288,86 @@ func TestHeadedLogin(t *testing.T) {
 		t.Fatal("still running after 登录好了")
 	}
 	settle = 300 * time.Millisecond
-	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, false); r.Code != ExitOK || !strings.Contains(r.Text, "今天有 3 条报错") {
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "今天有 3 条报错") {
 		t.Fatalf("after the login: %+v", r)
 	}
 	if _, headed := s.br.Running(); headed {
 		t.Fatal("the next use did not start headless")
+	}
+}
+
+// A write waits for the owner: the confirmation gets the request exactly
+// as it will be sent (from the phone with the task's process, or on this
+// Mac); yes sends it, no refuses with the reason. Production output is
+// masked.
+func TestWritesWaitForTheOwner(t *testing.T) {
+	needChrome(t)
+	srv := fakeSite(t)
+	s, _, audits := newService(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var asked []Write
+	var callers []Caller
+	answer := Verdict{OK: true}
+	s.cfg.Confirm = func(_ context.Context, c Caller, w Write) Verdict {
+		asked, callers = append(asked, w), append(callers, c)
+		return answer
+	}
+	act(t, s, map[string]string{"op": "save_site", "id": "intra", "name": "内部系统", "url": srv.URL, "env": EnvProd})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	if err := s.br.withPage(ctx, func(p *page, _ string) error { return p.navigate(ctx, srv.URL+"/login?ok=1") }); err != nil {
+		t.Fatal(err)
+	}
+	r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/save?x=1", Method: "post", Data: `{"token":"ghp_abcdefghijklmnopqrstuvwxyz0123456789","v":2}`,
+		Headers: []string{"X-Trace: 1"}}, Caller{Phone: true, PID: 42})
+	if r.Code != ExitOK || !strings.Contains(r.Text, `"method":"POST"`) {
+		t.Fatalf("approved write: %+v", r)
+	}
+	if len(asked) != 1 || callers[0] != (Caller{Phone: true, PID: 42}) {
+		t.Fatalf("asked %+v %+v", asked, callers)
+	}
+	sum := asked[0].Summary()
+	for _, want := range []string{ConfirmPrefix + "内部系统（intra）· 生产\nPOST " + srv.URL + "/api/save?x=1", "请求头：X-Trace: 1", `"v":2`} {
+		if !strings.Contains(sum, want) {
+			t.Fatalf("summary lacks %q:\n%s", want, sum)
+		}
+	}
+	if strings.Contains(sum, "ghp_abcdefghij") {
+		t.Fatalf("a token in the summary:\n%s", sum)
+	}
+	answer = Verdict{Why: "主人不同意"}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/jobs/1", Method: "DELETE"}, Caller{}); r.Code != ExitRefused ||
+		!strings.Contains(r.Text, "主人不同意") || !strings.Contains(r.Text, "确认框") {
+		t.Fatalf("declined write: %+v", r)
+	}
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra", Path: "/jobinfo/trigger?id=3"}, Caller{}); r.Code != ExitRefused || len(asked) != 3 {
+		t.Fatalf("a GET that writes: %+v (asked %d)", r, len(asked))
+	}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/people"}, Caller{}); r.Code != ExitOK ||
+		!strings.Contains(r.Text, `"z***@corp.example"`) || !strings.Contains(r.Text, `"138****5678"`) || !strings.Contains(r.Text, `"+86 139****1111"`) {
+		t.Fatalf("production output not masked: %+v", r)
+	}
+	want := []string{"phone write_approved intra POST /api/save?x=1", "phone written intra POST /api/save?x=1", "ide write_declined intra DELETE /api/jobs/1"}
+	got := strings.Join(*audits, "\n")
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Fatalf("audits lack %q:\n%s", w, got)
+		}
+	}
+}
+
+func TestMask(t *testing.T) {
+	for in, want := range map[string]string{
+		"a@b.cn":                       "a***@b.cn",
+		"mail Li.Si+x@mail.corp.co.uk": "mail L***@mail.corp.co.uk",
+		"13800001111,13900002222":      "138****1111,139****2222",
+		"138 0000 1111":                "138****1111",
+		"id 1380000111122":             "id 1380000111122",
+		"12345678901":                  "12345678901",
+		"ts 1734567890123":             "ts 1734567890123",
+	} {
+		if got := Mask(in); got != want {
+			t.Errorf("Mask(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

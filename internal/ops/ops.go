@@ -109,6 +109,9 @@ type Facts struct {
 	IDE *bool
 	// Power is the power source in words (doctor), "" when unknown.
 	Power string
+	// WorkSites is the work sites' logins in words (wt.StatusLine), ""
+	// when 工作站点 is off.
+	WorkSites string
 }
 
 // Ops is safe for concurrent use; Run drives it.
@@ -596,6 +599,9 @@ func (o *Ops) status(ctx context.Context, now time.Time, lines []line) (string, 
 		}
 		if f.Power != "" {
 			b.WriteString("**电源**：" + f.Power + "\n")
+		}
+		if f.WorkSites != "" {
+			b.WriteString("**工作站点**：" + f.WorkSites + "\n")
 		}
 	}
 	if q := o.quotaLine(lines); q != "" {

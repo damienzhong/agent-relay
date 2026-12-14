@@ -56,6 +56,8 @@ type roots struct {
 	inbox    root
 	cache    root
 	temp     root
+	// workSecret and workGuarded are 工作站点's (Env.WorkSites).
+	workSecret, workGuarded []root
 }
 
 var credentialPaths = []struct{ rel, name string }{
@@ -113,6 +115,7 @@ func newRoots(folders []Folder, env Env) roots {
 	r.inbox = newRoot("inbox", env.Inbox)
 	r.cache = newRoot("cache", env.CacheDir)
 	r.temp = newRoot("tmp", env.TempDir)
+	r.workSecret, r.workGuarded = newWorkRoots(env.WorkSites)
 	return r
 }
 

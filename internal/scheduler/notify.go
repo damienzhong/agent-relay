@@ -245,6 +245,9 @@ const (
 	NoticeDailyMissing = "daily_missing"
 	// NoticeStarted is the card of every start (kiro-bridge 已上线).
 	NoticeStarted = "started"
+	// NoticeWorkSiteLogin: a work site's login is gone and did not renew
+	// by itself (internal/wt).
+	NoticeWorkSiteLogin = "wt_login"
 )
 
 // Reply is a text reply in the chat.

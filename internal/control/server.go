@@ -37,9 +37,9 @@ type Options struct {
 	IDENotify func(ctx context.Context, event []byte, truncated bool) error
 	// GUI is the queue of requests for the GUI process.
 	GUI *GUIQueue
-	// WT runs `agentrelay wt`; task says the peer is in a phone task's
-	// process tree (internal/wt tells the two apart for the approval).
-	WT func(ctx context.Context, req json.RawMessage, task bool) (json.RawMessage, error)
+	// WT runs `agentrelay wt` for peer (internal/wt asks about a write in
+	// the task's chat for a phone task, on this Mac otherwise).
+	WT func(ctx context.Context, req json.RawMessage, peer Peer) (json.RawMessage, error)
 	// Log receives one redacted line per refused or failed call: the peer
 	// PID and a reason code, never request contents. Nil discards them.
 	Log func(line string)
@@ -238,14 +238,22 @@ func (s *Server) handle(c *net.UnixConn) {
 		return
 	}
 	if req.Op == OpWT {
-		s.wt(c, pid, req, reason == "managed")
+		s.wt(c, Peer{PID: pid, Task: reason == "managed"}, req)
 		return
 	}
 	s.dispatch(c, pid, req)
 }
 
-// wt runs one `agentrelay wt` command, with time for a page load.
-func (s *Server) wt(c *net.UnixConn, pid int, req Request, task bool) {
+// Peer is the process on the other end of an `agentrelay wt` call: PID
+// (LOCAL_PEERPID) and whether it is in a phone task's process tree.
+type Peer struct {
+	PID  int
+	Task bool
+}
+
+// wt runs one `agentrelay wt` command, with time for the owner's answer
+// to a write and the page loads.
+func (s *Server) wt(c *net.UnixConn, peer Peer, req Request) {
 	if s.opts.WT == nil {
 		s.send(c, unavailable())
 		return
@@ -253,9 +261,9 @@ func (s *Server) wt(c *net.UnixConn, pid int, req Request, task bool) {
 	_ = c.SetDeadline(time.Now().Add(MaxWTWait + requestTimeout))
 	ctx, cancel := context.WithTimeout(s.ctx, MaxWTWait)
 	defer cancel()
-	out, err := s.opts.WT(ctx, req.WT, task)
+	out, err := s.opts.WT(ctx, req.WT, peer)
 	if err != nil {
-		s.logf("control: peer=%d op=wt reason=failed", pid)
+		s.logf("control: peer=%d op=wt reason=failed", peer.PID)
 		s.send(c, failed(err))
 		return
 	}

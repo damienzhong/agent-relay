@@ -49,16 +49,17 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 // noticeTitles are the titles and colors of the status notices (design
 // 「运行状态通知」), by Reply.Word.
 var noticeTitles = map[string][2]string{
-	scheduler.NoticeOnline:       {"恢复在线", replyWarn},
-	scheduler.NoticeMissing:      {"依赖程序不见了", replyError},
-	scheduler.NoticeRestored:     {"依赖已恢复", replyOK},
-	scheduler.NoticeDaily:        {"每日状态", replyInfo},
-	scheduler.NoticeDailyMissing: {"每日状态", replyError},
-	scheduler.NoticeStarted:      {"已上线", replyOK},
-	scheduler.NoticeTest:         {"测试消息", replyOK},
-	scheduler.NoticeSetting:      {"设置改了", replyWarn},
-	scheduler.NoticeProxyDown:    {"代理断了", replyError},
-	scheduler.NoticeProxyBack:    {"代理恢复了", replyOK},
+	scheduler.NoticeOnline:        {"恢复在线", replyWarn},
+	scheduler.NoticeMissing:       {"依赖程序不见了", replyError},
+	scheduler.NoticeRestored:      {"依赖已恢复", replyOK},
+	scheduler.NoticeDaily:         {"每日状态", replyInfo},
+	scheduler.NoticeDailyMissing:  {"每日状态", replyError},
+	scheduler.NoticeStarted:       {"已上线", replyOK},
+	scheduler.NoticeTest:          {"测试消息", replyOK},
+	scheduler.NoticeSetting:       {"设置改了", replyWarn},
+	scheduler.NoticeProxyDown:     {"代理断了", replyError},
+	scheduler.NoticeProxyBack:     {"代理恢复了", replyOK},
+	scheduler.NoticeWorkSiteLogin: {"工作站点要重新登录", replyWarn},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),

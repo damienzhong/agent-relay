@@ -20,7 +20,8 @@ const wtUsage = `用法：
   agentrelay wt fetch [-X 方法] [-d 数据] [-H '名字: 值'] <站点> [路径]
                                               带登录态调接口
   都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
-退出码：0 成功；2 命令写错或站点没登记；3 不允许；4 登录失效；5 专用 Chrome 没能启动；6 访问不到；7 没有打开「工作站点」`
+写操作会先找主人确认（手机任务发确认卡片，电脑上弹确认框），命令等到主人回复
+退出码：0 成功；2 命令写错或站点没登记；3 不允许或主人没同意；4 登录失效；5 专用 Chrome 没能启动；6 访问不到；7 没有打开「工作站点」`
 
 // parseWT reads `agentrelay wt` arguments; the data directory flag may be
 // anywhere.

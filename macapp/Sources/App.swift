@@ -266,6 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             outcome = notify(params)
         case "login_item":
             outcome = loginItem(params)
+        case "confirm":
+            outcome = confirm(params)
         default:
             outcome = .failure(code: "unsupported", message: kind)
         }
@@ -343,6 +345,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             flows.async { self.openSetupPage() }
             return (.failure(code: code, message: message), nil)
         }
+    }
+
+    /// A modal alert asking to allow one action (a work site write). The
+    /// first button, 不允许, is the default (Return); no click within
+    /// timeout_sec closes it as not allowed. Production gets a red stop sign.
+    func confirm(_ p: [String: Any]) -> Outcome {
+        let timeout = max(5, (p["timeout_sec"] as? Double) ?? 120)
+        var approved = false
+        var timedOut = false
+        DispatchQueue.main.sync {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.messageText = p["title"] as? String ?? "AgentRelay"
+            a.informativeText = p["message"] as? String ?? ""
+            if p["critical"] as? Bool ?? false {
+                a.alertStyle = .critical
+                let red = NSImage.SymbolConfiguration(pointSize: 48, weight: .bold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [.white, .systemRed]))
+                if let stop = NSImage(systemSymbolName: "exclamationmark.octagon.fill", accessibilityDescription: "生产")?
+                    .withSymbolConfiguration(red) {
+                    a.icon = stop
+                }
+            } else {
+                a.alertStyle = .warning
+            }
+            a.addButton(withTitle: "不允许").keyEquivalent = "\r"
+            a.addButton(withTitle: "允许").keyEquivalent = ""
+            a.window.level = .floating
+            let timer = Timer(timeInterval: timeout, repeats: false) { _ in
+                timedOut = true
+                NSApp.abortModal()
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            let r = a.runModal()
+            timer.invalidate()
+            approved = r == .alertSecondButtonReturn && !timedOut
+        }
+        return .success(["approved": approved, "timed_out": timedOut])
     }
 
     func requestNotifications() -> Outcome {

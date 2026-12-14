@@ -1,6 +1,7 @@
 // Package wt lets the AI reach the owner's work sites with the owner's
 // login (控制台「工作站点」): the sites the owner registered, through a
-// dedicated Chrome that keeps their logins, read only in this first phase.
+// dedicated Chrome that keeps their logins (and logs in again by itself).
+// Reads go through; a write waits for the owner's yes on the exact request.
 // The AI runs `agentrelay wt …` (from a phone task or the Kiro IDE); the
 // command asks the background over control.sock, so the AI never sees a
 // cookie or a password. Accounts' passwords are in AgentRelay's secret
@@ -11,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -321,3 +323,44 @@ func clone(c Config) Config {
 	_ = json.Unmarshal(b, &out)
 	return out
 }
+
+// Hosts are the registered sites' host names (lower case, no port, the
+// sites' extra hosts included, loopback addresses left out) when 工作站点
+// is on; nil when it is off. The policy refuses network tools that name
+// them (policy.WorkSites).
+func (s *Service) Hosts() []string {
+	c := s.st.get()
+	if !c.Enabled {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(hostport string) {
+		h := strings.ToLower(hostport)
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
+		h = strings.Trim(h, "[]")
+		if h == "" || seen[h] || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+			return
+		}
+		if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+			return
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	for _, st := range c.Sites {
+		add(st.Host())
+		for _, h := range st.Hosts {
+			add(h)
+		}
+	}
+	return out
+}
+
+// SkillDir is the skill's directory (~/.kiro/skills/work-platforms).
+func (s *Service) SkillDir() string { return filepath.Join(s.cfg.SkillsDir, SkillName) }
+
+// ProfileDir is the dedicated Chrome's profile, where the logins are.
+func (s *Service) ProfileDir() string { return s.br.Dir }

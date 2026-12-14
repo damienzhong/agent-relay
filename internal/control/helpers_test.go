@@ -107,11 +107,11 @@ type recorder struct {
 	wts     []string // "task <request>" or "owner <request>"
 }
 
-func (r *recorder) wt(_ context.Context, req json.RawMessage, task bool) (json.RawMessage, error) {
+func (r *recorder) wt(_ context.Context, req json.RawMessage, peer control.Peer) (json.RawMessage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	who := "owner"
-	if task {
+	if peer.Task {
 		who = "task"
 	}
 	r.wts = append(r.wts, who+" "+string(req))

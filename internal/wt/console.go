@@ -3,7 +3,9 @@ package wt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 )
 
 // View is the console's 「工作站点」 page.
@@ -153,6 +155,7 @@ func (s *Service) saveAccount(args map[string]string) error {
 	if err != nil {
 		return err
 	}
+	s.forgetFail(a.ID)
 	if s.cfg.Secrets == nil {
 		return nil
 	}
@@ -266,4 +269,77 @@ func IsInvalid(err error) (string, bool) {
 		return e.Text, true
 	}
 	return "", false
+}
+
+// StatusLine is the sites' logins as the last accesses and checks found
+// them, for /status and the daily status: "" when 工作站点 is off or has
+// no site.
+func (s *Service) StatusLine() string {
+	c := s.st.get()
+	if !c.Enabled || len(c.Sites) == 0 {
+		return ""
+	}
+	checks := s.lastChecks()
+	ok, unknown := 0, 0
+	var login, away, bad []string
+	for _, st := range c.Sites {
+		ch, has := checks[st.ID]
+		switch {
+		case !has:
+			unknown++
+		case ch.State == "ok":
+			ok++
+		case ch.State == "login":
+			login = append(login, st.ID)
+		case ch.State == "unreachable":
+			away = append(away, st.ID)
+		default:
+			bad = append(bad, st.ID)
+		}
+	}
+	parts := []string{fmt.Sprintf("%d 个站点，%d 个已登录", len(c.Sites), ok)}
+	if len(login) > 0 {
+		parts = append(parts, strings.Join(login, "、")+" 要登录")
+	}
+	if len(away) > 0 {
+		parts = append(parts, strings.Join(away, "、")+" 访问不到")
+	}
+	if len(bad) > 0 {
+		parts = append(parts, strings.Join(bad, "、")+" 出错")
+	}
+	if unknown > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个还没检查过", unknown))
+	}
+	return strings.Join(parts, "；")
+}
+
+// Run checks every site's login every CheckEvery while 工作站点 is on
+// (a lost login renews by itself where the account allows it, and the
+// owner hears of the rest), until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	every := s.cfg.CheckEvery
+	if every <= 0 {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		c := s.st.get()
+		if !c.Enabled {
+			continue
+		}
+		for _, site := range c.Sites {
+			cctx, cancel := context.WithTimeout(ctx, ReadWait)
+			s.check(cctx, site)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+		}
+	}
 }

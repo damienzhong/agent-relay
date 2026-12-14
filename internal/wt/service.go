@@ -10,19 +10,21 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"agentrelay/internal/netproxy"
+	"agentrelay/internal/redact"
 )
 
 // Exit codes of `agentrelay wt` (the design's, plus usage and off).
 const (
 	ExitOK          = 0
 	ExitUsage       = 2 // a bad command, or a site that is not registered
-	ExitRefused     = 3 // not allowed: a write (first phase), an address of another host
+	ExitRefused     = 3 // not allowed: a write the owner did not agree to, an address of another host
 	ExitLogin       = 4 // the login does not hold
 	ExitBrowser     = 5 // Chrome could not be started
 	ExitUnreachable = 6 // the site does not answer (VPN, DNS)
@@ -49,6 +51,78 @@ type Reply struct {
 	File string `json:"file,omitempty"`
 }
 
+// Caller is who runs a command: a phone task's process (Phone, PID the
+// process on control.sock) or anything else on this Mac (the Kiro IDE).
+type Caller struct {
+	Phone bool
+	PID   int
+}
+
+func (c Caller) from() string {
+	if c.Phone {
+		return "phone"
+	}
+	return "ide"
+}
+
+// Write is a write request as wt will send it, for the owner's yes: the
+// confirmation shows this, not what the AI says about it.
+type Write struct {
+	Site    Site
+	Method  string
+	URL     string
+	Headers []string
+	Body    string
+}
+
+// ConfirmPrefix starts a write's Summary; the approval card draws what
+// follows (internal/card).
+const ConfirmPrefix = "工作站点写操作："
+
+// maxConfirmBody bounds the request body a confirmation shows.
+const maxConfirmBody = 800
+
+// Summary is the write in words, credentials screened: the site and its
+// environment, the method and full address, the headers the AI added and
+// the body.
+func (w Write) Summary() string {
+	env := "非生产"
+	if w.Site.Env == EnvProd {
+		env = "生产"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s%s（%s）· %s\n%s %s", ConfirmPrefix, w.Site.Name, w.Site.ID, env, w.Method, redact.Screen(w.URL))
+	if len(w.Headers) > 0 {
+		b.WriteString("\n请求头：" + redact.Screen(strings.Join(w.Headers, "；")))
+	}
+	if body := strings.TrimSpace(w.Body); body != "" {
+		body = redact.Screen(body)
+		if r := []rune(body); len(r) > maxConfirmBody {
+			body = string(r[:maxConfirmBody]) + fmt.Sprintf("…（共 %d 字）", len(r))
+		}
+		b.WriteString("\n请求体：" + body)
+	} else {
+		b.WriteString("\n请求体：（没有）")
+	}
+	return b.String()
+}
+
+// Verdict is the owner's answer about a Write; Why says why not.
+type Verdict struct {
+	OK  bool
+	Why string
+}
+
+// How long the owner has to answer a write: on the phone (the approval
+// card) and on this Mac (the dialog). No answer is a no.
+const (
+	PhoneWait = 10 * time.Minute
+	IDEWait   = 2 * time.Minute
+)
+
+// ReadWait bounds the reading part of one command (pages, a login).
+const ReadWait = 3 * time.Minute
+
 // SecretStore keeps the accounts' passwords (AgentRelay's secret file).
 type SecretStore interface {
 	Get(service, account string) (string, error)
@@ -74,7 +148,17 @@ type Options struct {
 	Chrome     string // the Chrome executable; "" finds it
 	// SkillsDir is where the skill goes; "" is ~/.kiro/skills.
 	SkillsDir string
-	Logf      func(format string, args ...any)
+	// Confirm asks the owner about a write: in the task's chat for a
+	// phone task, with a dialog on this Mac otherwise. Nil refuses every
+	// write.
+	Confirm func(ctx context.Context, c Caller, w Write) Verdict
+	// Notify tells the owner in the notification chat that a site's login
+	// is gone (once until it holds again); nil: no notice.
+	Notify func(ctx context.Context, text string)
+	// CheckEvery is how often Run checks every site's login; 0: Run
+	// does nothing.
+	CheckEvery time.Duration
+	Logf       func(format string, args ...any)
 }
 
 // Service is safe for concurrent use.
@@ -83,8 +167,11 @@ type Service struct {
 	st  *store
 	br  *Browser
 
-	mu     sync.Mutex
-	checks map[string]Check
+	mu      sync.Mutex
+	checks  map[string]Check
+	alerted map[string]bool         // sites whose lost login the owner was told of
+	locks   map[string]*sync.Mutex  // accounts' logins (loginLock)
+	fails   map[string]loginFailure // accounts' last failed automatic login
 }
 
 // Check is the last login check of a site.
@@ -112,7 +199,7 @@ func New(cfg Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, st: st, checks: map[string]Check{},
+	s := &Service{cfg: cfg, st: st, checks: map[string]Check{}, alerted: map[string]bool{},
 		br: &Browser{Bin: cfg.Chrome, Dir: filepath.Join(cfg.DataDir, "wt-chrome"), IdleAfter: 10 * time.Minute,
 			HeadedFor: 20 * time.Minute, Logf: cfg.Logf}}
 	return s, nil
@@ -139,28 +226,27 @@ func (s *Service) audit(ctx context.Context, from, target, decision string) {
 	}
 }
 
-// Do runs a command; phone says it came from a phone task.
-func (s *Service) Do(ctx context.Context, req Request, phone bool) Reply {
-	from := "ide"
-	if phone {
-		from = "phone"
-	}
-	c := s.st.get()
-	if !c.Enabled {
+// Do runs a command for c.
+func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
+	from := c.from()
+	conf := s.st.get()
+	if !conf.Enabled {
 		return Reply{Code: ExitOff, Text: "「工作站点」没有打开：请主人在 AgentRelay 控制台的「工作站点」里打开。"}
 	}
 	switch req.Cmd {
 	case "sites":
-		return Reply{Text: sitesText(c)}
+		return Reply{Text: sitesText(conf)}
 	case "status":
-		return s.status(ctx, c, req.Sites, from)
+		rctx, cancel := context.WithTimeout(ctx, ReadWait)
+		defer cancel()
+		return s.status(rctx, conf, req.Sites, from)
 	case "text", "shot", "fetch":
 	default:
 		return Reply{Code: ExitUsage, Text: "不认识的命令：" + req.Cmd}
 	}
-	site, ok := c.Site(req.Site)
+	site, ok := conf.Site(req.Site)
 	if !ok {
-		return Reply{Code: ExitUsage, Text: "没有登记站点「" + req.Site + "」。登记过的站点：\n" + sitesText(c)}
+		return Reply{Code: ExitUsage, Text: "没有登记站点「" + req.Site + "」。登记过的站点：\n" + sitesText(conf)}
 	}
 	u, err := site.Resolve(req.Path)
 	if err != nil {
@@ -175,21 +261,62 @@ func (s *Service) Do(ctx context.Context, req Request, phone bool) Reply {
 		method = "GET"
 	}
 	target := site.ID + " " + method + " " + u.RequestURI()
-	if site.IsWrite(method, u) {
-		s.audit(ctx, from, target, "refused")
-		return Reply{Code: ExitRefused, Text: "这是写操作（" + method + " " + u.Path + "），现在只支持读。要做这一步，请告诉主人具体要发的请求，由主人自己操作。"}
+	write := site.IsWrite(method, u)
+	if write {
+		for _, h := range req.Headers {
+			if k, _, _ := strings.Cut(h, ":"); strings.EqualFold(strings.TrimSpace(k), "Cookie") {
+				return Reply{Code: ExitRefused, Text: "不能自己带 Cookie，登录态由 wt 提供"}
+			}
+		}
+		if r, ok := s.confirm(ctx, c, Write{Site: site, Method: method, URL: u.String(), Headers: req.Headers, Body: req.Data}, target); !ok {
+			return r
+		}
 	}
+	rctx, cancel := context.WithTimeout(ctx, ReadWait)
+	defer cancel()
 	var r Reply
 	switch req.Cmd {
 	case "text":
-		r = s.text(ctx, site, u)
+		r = s.text(rctx, site, u)
 	case "shot":
-		r = s.shot(ctx, site, u, req.Full)
+		r = s.shot(rctx, site, u, req.Full)
 	case "fetch":
-		r = s.fetch(ctx, site, u, method, req)
+		r = s.fetch(rctx, site, u, method, req)
 	}
-	s.audit(ctx, from, target, outcome(r.Code))
+	if site.Env == EnvProd && r.Code == ExitOK && req.Cmd != "shot" {
+		r.Text = Mask(r.Text)
+	}
+	decision := outcome(r.Code)
+	if write && r.Code == ExitOK {
+		decision = "written"
+	}
+	s.audit(ctx, from, target, decision)
 	return r
+}
+
+// confirm asks the owner about w; ok is false with the reply when they
+// did not agree.
+func (s *Service) confirm(ctx context.Context, c Caller, w Write, target string) (Reply, bool) {
+	how := "这台电脑上弹出的确认框"
+	if c.Phone {
+		how = "手机上的确认卡片"
+	}
+	if s.cfg.Confirm == nil {
+		s.audit(ctx, c.from(), target, "refused")
+		return Reply{Code: ExitRefused, Text: "这是写操作（" + w.Method + " " + w.URL + "），这里没法找主人确认，没有发。"}, false
+	}
+	v := s.cfg.Confirm(ctx, c, w)
+	if v.OK {
+		s.audit(ctx, c.from(), target, "write_approved")
+		return Reply{}, true
+	}
+	s.audit(ctx, c.from(), target, "write_declined")
+	why := v.Why
+	if why == "" {
+		why = "主人没有同意"
+	}
+	return Reply{Code: ExitRefused, Text: "写操作没有发出（" + w.Method + " " + w.URL + "）：" + why + "（是用" + how +
+		"问的主人）。不要换个方法再发，停下来告诉主人你想做什么、为什么。"}, false
 }
 
 func outcome(code int) string {
@@ -235,8 +362,10 @@ func failure(err error) Reply {
 	return Reply{Code: ExitBrowser, Text: "出错了：" + err.Error()}
 }
 
-// loginNeeded tells whether the page left the site or asks for a password.
-func loginNeeded(site Site, st pageState) (bool, string) {
+// loginNeeded tells whether the page asked for (asked) ended where a
+// login is wanted: off the site, on a login page of its own (a path like
+// /login the AI did not ask for), or with a password field.
+func loginNeeded(site Site, asked *url.URL, st pageState) (bool, string) {
 	u, err := url.Parse(st.Href)
 	if err != nil {
 		return true, st.Href
@@ -244,78 +373,150 @@ func loginNeeded(site Site, st pageState) (bool, string) {
 	if !site.Owns(u.Host) {
 		return true, "跳到了 " + u.Host
 	}
+	if loginPage(u, asked) {
+		return true, "跳到了登录页 " + u.Path
+	}
 	if st.Password {
 		return true, "页面要输入密码"
 	}
 	return false, ""
 }
 
+var loginPathRE = regexp.MustCompile(`(?i)(^|/)(login|log-in|logon|signin|sign-in|sign_in|sso|cas|oauth2?|saml2?|auth|authorize|authenticate)(/|\.|$)`)
+
+// loginPage reports whether u is a login page asked was not.
+func loginPage(u, asked *url.URL) bool {
+	return loginPathRE.MatchString(u.Path) && (asked == nil || !loginPathRE.MatchString(asked.Path))
+}
+
+// passwordForm reports whether an HTML body has a password field.
+func passwordForm(contentType string, b []byte) bool {
+	if !strings.Contains(strings.ToLower(contentType), "html") {
+		return false
+	}
+	l := bytes.ToLower(b)
+	return bytes.Contains(l, []byte(`type="password"`)) || bytes.Contains(l, []byte(`type='password'`)) || bytes.Contains(l, []byte(`type=password`))
+}
+
 func loginReply(site Site, why string) Reply {
 	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。请主人在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"}
 }
 
-func (s *Service) text(ctx context.Context, site Site, u *url.URL) Reply {
-	var r Reply
-	err := s.br.withPage(ctx, func(p *page, _ string) error {
-		if err := p.navigate(ctx, u.String()); err != nil {
+// record keeps the site's login state as the last access found it, and
+// tells the owner once when it is lost (Options.Notify).
+func (s *Service) record(site Site, state, text string) {
+	s.mu.Lock()
+	s.checks[site.ID] = Check{State: state, Text: text, At: time.Now().UnixMilli()}
+	tell := state == "login" && !s.alerted[site.ID]
+	switch state {
+	case "login":
+		s.alerted[site.ID] = true
+	case "ok":
+		delete(s.alerted, site.ID)
+		delete(s.fails, site.Account)
+	}
+	s.mu.Unlock()
+	if tell && s.cfg.Notify != nil {
+		msg := "工作站点「" + site.Name + "」（" + site.ID + "）的登录失效了：" + text +
+			"。AI 用到它时会拿不到内容。请在电脑上打开 AgentRelay 控制台「工作站点」，点这个站点的「在电脑上登录一次」。"
+		go s.cfg.Notify(context.Background(), msg)
+	}
+}
+
+// visit opens u and runs fn on the page when the login holds. When it
+// does not and the account allows it, Chrome logs in again by itself and
+// opens u once more; otherwise (or when that fails) the reply says the
+// site needs a login, with a screenshot of the login page.
+func (s *Service) visit(ctx context.Context, site Site, u *url.URL, fn func(p *page, st pageState) (Reply, error)) Reply {
+	for attempt := 0; ; attempt++ {
+		var r Reply
+		var need bool
+		var why string
+		err := s.br.withPage(ctx, func(p *page, _ string) error {
+			if err := p.navigate(ctx, u.String()); err != nil {
+				return err
+			}
+			st, err := p.state(ctx)
+			if err != nil {
+				return err
+			}
+			if need, why = loginNeeded(site, u, st); need {
+				if attempt > 0 || !s.canRelogin(site) {
+					if img, err := p.screenshot(ctx, false); err == nil {
+						r.File, _ = s.saveShot(site.ID+"-login", img)
+					}
+				}
+				return nil
+			}
+			r, err = fn(p, st)
 			return err
-		}
-		st, err := p.state(ctx)
+		})
 		if err != nil {
-			return err
+			return failure(err)
 		}
-		if need, why := loginNeeded(site, st); need {
-			r = loginReply(site, why)
-			return nil
+		if !need {
+			s.record(site, "ok", "已登录")
+			return r
 		}
+		if attempt == 0 {
+			if tried, shot, lerr := s.relogin(ctx, site); tried {
+				if lerr != nil {
+					out := reloginReply(site, shot, lerr)
+					s.record(site, "login", "自动重新登录没成功（"+stuckText(lerr)+"）")
+					return out
+				}
+				continue
+			}
+		}
+		out := loginReply(site, why)
+		if r.File != "" {
+			out.File = r.File
+			out.Text += "\n登录页的截图：" + r.File
+		}
+		s.record(site, "login", "需要登录（"+why+"）")
+		return out
+	}
+}
+
+// canRelogin reports whether the site's account logs in by itself.
+func (s *Service) canRelogin(site Site) bool {
+	_, _, ok := s.autoAccount(s.st.get(), site)
+	return ok
+}
+
+func stuckText(err error) string {
+	var stuck ErrLoginStuck
+	if errors.As(err, &stuck) {
+		return stuck.Where
+	}
+	return failure(err).Text
+}
+
+func (s *Service) text(ctx context.Context, site Site, u *url.URL) Reply {
+	return s.visit(ctx, site, u, func(p *page, st pageState) (Reply, error) {
 		text, err := p.text(ctx)
 		if err != nil {
-			return err
+			return Reply{}, err
 		}
-		r = Reply{Text: "# " + st.Title + "\n" + st.Href + "\n\n" + text}
-		return nil
+		return Reply{Text: "# " + st.Title + "\n" + st.Href + "\n\n" + text}, nil
 	})
-	if err != nil {
-		return failure(err)
-	}
-	return r
 }
 
 // shotKeep is how long screenshots are kept.
 const shotKeep = 7 * 24 * time.Hour
 
 func (s *Service) shot(ctx context.Context, site Site, u *url.URL, full bool) Reply {
-	var r Reply
-	err := s.br.withPage(ctx, func(p *page, _ string) error {
-		if err := p.navigate(ctx, u.String()); err != nil {
-			return err
-		}
-		st, err := p.state(ctx)
-		if err != nil {
-			return err
-		}
-		need, why := loginNeeded(site, st)
+	return s.visit(ctx, site, u, func(p *page, _ pageState) (Reply, error) {
 		img, err := p.screenshot(ctx, full)
 		if err != nil {
-			return err
+			return Reply{}, err
 		}
 		file, err := s.saveShot(site.ID, img)
 		if err != nil {
-			return err
+			return Reply{}, err
 		}
-		if need {
-			r = loginReply(site, why)
-			r.File = file
-			r.Text += "\n登录页的截图：" + file
-			return nil
-		}
-		r = Reply{File: file, Text: file}
-		return nil
+		return Reply{File: file, Text: file}, nil
 	})
-	if err != nil {
-		return failure(err)
-	}
-	return r
 }
 
 func (s *Service) saveShot(id string, img []byte) (string, error) {
@@ -337,7 +538,35 @@ func (s *Service) saveShot(id string, img []byte) (string, error) {
 // maxBody bounds a fetched body.
 const maxBody = 2 << 20
 
+// fetch calls the site with the browser's cookies. A login that no
+// longer holds (sent off the site, or 401) is renewed by itself when the
+// account allows it, and the request sent once more: the site did not
+// take the first one.
 func (s *Service) fetch(ctx context.Context, site Site, u *url.URL, method string, req Request) Reply {
+	for attempt := 0; ; attempt++ {
+		r, why := s.fetchOnce(ctx, site, u, method, req)
+		if why == "" {
+			if r.Code == ExitOK {
+				s.record(site, "ok", "已登录")
+			}
+			return r
+		}
+		if attempt == 0 {
+			if tried, shot, lerr := s.relogin(ctx, site); tried {
+				if lerr != nil {
+					s.record(site, "login", "自动重新登录没成功（"+stuckText(lerr)+"）")
+					return reloginReply(site, shot, lerr)
+				}
+				continue
+			}
+		}
+		s.record(site, "login", "需要登录（"+why+"）")
+		return loginReply(site, why)
+	}
+}
+
+// fetchOnce sends the request; why is set when the login does not hold.
+func (s *Service) fetchOnce(ctx context.Context, site Site, u *url.URL, method string, req Request) (Reply, string) {
 	var cookies []*http.Cookie
 	var ua string
 	err := s.br.withPage(ctx, func(p *page, agent string) error {
@@ -347,7 +576,7 @@ func (s *Service) fetch(ctx context.Context, site Site, u *url.URL, method strin
 		return err
 	})
 	if err != nil {
-		return failure(err)
+		return failure(err), ""
 	}
 	var body io.Reader
 	if req.Data != "" {
@@ -355,15 +584,15 @@ func (s *Service) fetch(ctx context.Context, site Site, u *url.URL, method strin
 	}
 	hr, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return Reply{Code: ExitUsage, Text: "请求写得不对：" + err.Error()}
+		return Reply{Code: ExitUsage, Text: "请求写得不对：" + err.Error()}, ""
 	}
 	for _, h := range req.Headers {
 		k, v, ok := strings.Cut(h, ":")
 		if !ok || strings.TrimSpace(k) == "" {
-			return Reply{Code: ExitUsage, Text: "请求头要写成「名字: 值」：" + h}
+			return Reply{Code: ExitUsage, Text: "请求头要写成「名字: 值」：" + h}, ""
 		}
 		if strings.EqualFold(strings.TrimSpace(k), "Cookie") {
-			return Reply{Code: ExitRefused, Text: "不能自己带 Cookie，登录态由 wt 提供"}
+			return Reply{Code: ExitRefused, Text: "不能自己带 Cookie，登录态由 wt 提供"}, ""
 		}
 		hr.Header.Add(strings.TrimSpace(k), strings.TrimSpace(v))
 	}
@@ -394,25 +623,31 @@ func (s *Service) fetch(ctx context.Context, site Site, u *url.URL, method strin
 		}}
 	resp, err := client.Do(hr)
 	if err != nil {
-		return Reply{Code: ExitUnreachable, Text: "访问不到：" + shortErr(err) + "（多半是没连 VPN 或内网 DNS）"}
+		return Reply{Code: ExitUnreachable, Text: "访问不到：" + shortErr(err) + "（多半是没连 VPN 或内网 DNS）"}, ""
 	}
 	defer resp.Body.Close()
 	if left != "" {
-		return loginReply(site, "跳到了 "+left)
+		return Reply{}, "跳到了 " + left
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return loginReply(site, "接口回了 401")
+		return Reply{}, "接口回了 401"
+	}
+	if loginPage(resp.Request.URL, u) {
+		return Reply{}, "跳到了登录页 " + resp.Request.URL.Path
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if !loginPage(u, nil) && passwordForm(resp.Header.Get("Content-Type"), b) {
+		return Reply{}, "回来的是要输入密码的页面"
+	}
 	more := ""
 	if len(b) > maxBody {
 		b, more = b[:maxBody], "\n…（内容太长，后面没有取）"
 	}
 	head := fmt.Sprintf("HTTP %d %s\n", resp.StatusCode, resp.Header.Get("Content-Type"))
 	if !utf8Text(b) {
-		return Reply{Text: head + fmt.Sprintf("（不是文本，%d 字节，没有显示）", len(b))}
+		return Reply{Text: head + fmt.Sprintf("（不是文本，%d 字节，没有显示）", len(b))}, ""
 	}
-	return Reply{Text: head + "\n" + string(b) + more}
+	return Reply{Text: head + "\n" + string(b) + more}, ""
 }
 
 func (s *Service) transport(ctx context.Context) *http.Transport {
@@ -470,32 +705,27 @@ func (s *Service) status(ctx context.Context, c Config, ids []string, from strin
 	return Reply{Code: code, Text: strings.TrimRight(b.String(), "\n")}
 }
 
-// check opens the site's check page and records whether the login holds.
+// check opens the site's check page (logging in again by itself when the
+// account allows it) and records whether the login holds.
 func (s *Service) check(ctx context.Context, site Site) Check {
-	ch := Check{At: time.Now().UnixMilli()}
 	u, err := site.Resolve(site.Check)
 	if err != nil {
-		ch.State, ch.Text = "failed", err.Error()
-	} else if err := s.br.withPage(ctx, func(p *page, _ string) error {
-		if err := p.navigate(ctx, u.String()); err != nil {
-			return err
-		}
-		st, err := p.state(ctx)
-		if err != nil {
-			return err
-		}
-		if need, why := loginNeeded(site, st); need {
-			ch.State, ch.Text = "login", "需要登录（"+why+"）"
-		} else {
-			ch.State, ch.Text = "ok", "已登录"
-		}
-		return nil
-	}); err != nil {
-		r := failure(err)
-		ch.State, ch.Text = "failed", r.Text
-		if r.Code == ExitUnreachable {
-			ch.State = "unreachable"
-		}
+		ch := Check{State: "failed", Text: err.Error(), At: time.Now().UnixMilli()}
+		s.mu.Lock()
+		s.checks[site.ID] = ch
+		s.mu.Unlock()
+		return ch
+	}
+	r := s.visit(ctx, site, u, func(*page, pageState) (Reply, error) { return Reply{}, nil })
+	if r.Code == ExitOK || r.Code == ExitLogin {
+		s.mu.Lock()
+		ch := s.checks[site.ID]
+		s.mu.Unlock()
+		return ch
+	}
+	ch := Check{State: "failed", Text: r.Text, At: time.Now().UnixMilli()}
+	if r.Code == ExitUnreachable {
+		ch.State = "unreachable"
 	}
 	s.mu.Lock()
 	s.checks[site.ID] = ch

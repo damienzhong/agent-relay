@@ -358,21 +358,22 @@ func (e *eval) sqlClient(inline string) handler {
 }
 
 // sqlite3 DB [SQL...]: statements follow the database file.
-func (e *eval) sqlite(prog string, rest []arg, _ cmdCtx) {
+func (e *eval) sqlite(prog string, rest []arg, cx cmdCtx) {
 	p := parseArgs(rest, "-cmd -separator -newline -nullvalue")
 	stmts := p.val("-cmd")
 	if len(p.pos) > 1 {
 		stmts = append(stmts, p.pos[1:]...)
 	}
-	if len(stmts) == 0 {
-		e.hit(Ask, RuleDataWrite, prog)
+	write := len(stmts) == 0
+	for _, s := range stmts {
+		write = write || !s.lit || !readOnlySQL(s.s)
+	}
+	if !write {
 		return
 	}
-	for _, s := range stmts {
-		if !s.lit || !readOnlySQL(s.s) {
-			e.hit(Ask, RuleDataWrite, prog)
-			return
-		}
+	e.hit(Ask, RuleDataWrite, prog)
+	if len(p.pos) > 0 && p.pos[0].lit {
+		e.workSitePath(p.pos[0].s, cx.st.cwd, accWrite, prog) // AgentRelay's own database
 	}
 }
 

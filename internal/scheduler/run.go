@@ -37,6 +37,7 @@ type runState struct {
 	mu      sync.Mutex
 	task    int64 // info.Task.ID once loaded, for taskRuns
 	claimed bool
+	pid     int // the executor process (Started), for ConfirmWorkSite
 	blocked int // Codex judge calls held on an approval
 	lastOut time.Time
 
@@ -254,7 +255,7 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 				return err
 			}
 			rs.mu.Lock()
-			rs.claimed = true
+			rs.claimed, rs.pid = true, pid
 			rs.mu.Unlock()
 			s.runningCard(context.Background(), rs)
 			return nil
