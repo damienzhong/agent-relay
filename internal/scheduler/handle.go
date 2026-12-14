@@ -374,7 +374,11 @@ func (h handler) status(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return h.reply(ctx, Reply{Kind: ReplyStatus, Status: &st})
+	r := Reply{Kind: ReplyStatus, Status: &st}
+	if h.s.cfg.StatusLines != nil {
+		r.Text = h.s.cfg.StatusLines(ctx)
+	}
+	return h.reply(ctx, r)
 }
 
 // intake is /pause and /resume (R10.1). The event is claimed first, so a

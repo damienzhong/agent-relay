@@ -712,3 +712,38 @@ func (o *Ops) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	}
 	return tx.Commit()
 }
+
+// StatusLines are the daily status's facts for /status and the Lark
+// menu's 状态 (the owner asks instead of getting them every day): the
+// proxy, the model, Kiro IDE, the power, the Kiro account's credits, the
+// past 24 hours and the dependencies as the last check found them. Each
+// line has its label in **bold**; "" when they cannot be read.
+func (o *Ops) StatusLines(ctx context.Context) string {
+	lines, err := o.lines(ctx)
+	if err != nil {
+		o.logf("ops: lines: %v", err)
+		return ""
+	}
+	st, err := o.status(ctx, o.now(), lines)
+	if err != nil {
+		o.logf("ops: status: %v", err)
+		return ""
+	}
+	var missing string
+	if err := o.db.QueryRowContext(ctx, `SELECT missing_key FROM ops_state WHERE id=1`).Scan(&missing); err != nil {
+		o.logf("ops: missing key: %v", err)
+		return strings.TrimRight(st, "\n")
+	}
+	if missing == "" {
+		return st + "**依赖**：都在"
+	}
+	var names []string
+	for _, k := range strings.Split(missing, ",") {
+		if n := itemNames[k]; n != "" {
+			names = append(names, n)
+		} else {
+			names = append(names, k)
+		}
+	}
+	return st + "**依赖**：缺 " + strings.Join(names, "、")
+}

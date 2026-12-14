@@ -138,6 +138,11 @@ type Config struct {
 	// and given to its executor process, the automatic model choice and
 	// the handoff. Nil is no proxy.
 	Proxy func(context.Context) netproxy.Settings
+	// StatusLines are the daily status's facts /status adds (the proxy,
+	// the model, Kiro IDE, the power, the credits, the past 24 hours, the
+	// dependencies; ops.Ops.StatusLines), labels in **bold**; nil or ""
+	// leaves them out.
+	StatusLines func(ctx context.Context) string
 	// ProxyState tells whether that proxy is down now (netproxy.Watch);
 	// with Options.ProxyFallback set, Kiro runs then go out without it on
 	// that model. Nil: never down.
