@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
@@ -53,6 +54,8 @@ type Verifier struct {
 	// real ones. Tests use fixtures.
 	NewKiro  func(bin, kiroHome string, srv *guard.Server) KiroRunner
 	NewCodex func(bin, codexHome string) executor.Executor
+	// NewClaude builds the Claude Code executor; nil builds the real one.
+	NewClaude func(bin string) executor.Executor
 	// DeleteThread removes the Codex verification's thread from the shared
 	// ~/.codex; nil uses idesessions.AppServer.Delete. Tests record calls.
 	DeleteThread func(ctx context.Context, bin, codexHome string, env executor.Env, id string) error
@@ -134,8 +137,26 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 			return setup.VerifyResult{}, err
 		}
 		return setup.VerifyResult{Items: codexItems(res, int(calls.Load()))}, nil
+	case setup.Claude:
+		run := v.claude(req.CLIPath)
+		res, err := run.Run(ctx, ereq, cb)
+		// The session stays out of the owner's `claude --resume` list.
+		if derr := claude.DeleteSessions(req.Env.Home, lay.workspace); derr != nil && v.Logf != nil {
+			v.Logf("runcheck: delete the Claude Code verification session: %v", derr)
+		}
+		if err != nil {
+			return setup.VerifyResult{}, err
+		}
+		return setup.VerifyResult{Items: claudeItems(res, int(calls.Load()))}, nil
 	}
 	return setup.VerifyResult{}, fmt.Errorf("runcheck: unknown executor %q", req.Executor)
+}
+
+func (v *Verifier) claude(bin string) executor.Executor {
+	if v.NewClaude != nil {
+		return v.NewClaude(bin)
+	}
+	return &claude.Executor{Bin: bin, Logf: v.Logf}
 }
 
 func (v *Verifier) kiro(bin, home string) KiroRunner {

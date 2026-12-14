@@ -13,7 +13,7 @@ func (s *Service) viewAI(ctx context.Context, f Flow) StepView {
 	v := s.base(stepAI, StageAI)
 	var execs []readiness
 	known := true
-	for _, ex := range []string{Kiro, Codex} {
+	for _, ex := range Executors {
 		r := readiness{Executor: ex, Name: displayName(ex)}
 		if d, ok := s.lastDetection(ex); ok {
 			r.Found = d.Best()
@@ -41,7 +41,7 @@ func (s *Service) viewAI(ctx context.Context, f Flow) StepView {
 func (s *Service) checkAI(ctx context.Context) Result {
 	var ready []string
 	var items []Item
-	for _, ex := range []string{Kiro, Codex} {
+	for _, ex := range Executors {
 		r := s.readyState(ctx, ex)
 		it := Item{ID: ex, Label: displayName(ex), Status: Pass}
 		switch {
@@ -210,8 +210,11 @@ func (s *Service) viewLogin(ctx context.Context, ex string, p *profile) StepView
 	t := loginText[ex]
 	v.Heading, v.How, v.Adv = t.Heading, t.How, t.Adv
 	label := "在浏览器里登录 Kiro"
-	if ex == Codex {
+	switch ex {
+	case Codex:
 		label = "用 ChatGPT 账号登录"
+	case Claude:
+		label = "在浏览器里登录 Claude"
 	}
 	v.Actions = []Action{{ID: "login", Label: label, Kind: "pri"}}
 	data := map[string]any{"executor": ex, "login": s.loginState(ex)}

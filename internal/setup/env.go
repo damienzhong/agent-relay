@@ -123,16 +123,26 @@ func (s *Service) kiroHome() string { return filepath.Join(s.cfg.DataDir, "kiro-
 // codexHome is the shared ~/.codex (design「Codex 执行器」).
 func (s *Service) codexHome() string { return filepath.Join(s.cfg.Home, ".codex") }
 
+// claudeHome is the owner's ~/.claude: Claude Code shares the owner's
+// login and settings directory (its CLAUDE_CONFIG_DIR stays unset).
+func (s *Service) claudeHome() string { return filepath.Join(s.cfg.Home, ".claude") }
+
 func (s *Service) homeDir(exec string) string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return s.kiroHome()
+	case Claude:
+		return s.claudeHome()
 	}
 	return s.codexHome()
 }
 
 func (s *Service) envFor(exec string) []string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return s.cliEnv("KIRO_HOME=" + s.kiroHome())
+	case Claude:
+		return s.cliEnv()
 	}
 	return s.cliEnv("CODEX_HOME=" + s.codexHome())
 }

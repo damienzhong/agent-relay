@@ -27,7 +27,7 @@ const (
 	clsCredential      class = iota // any access: Deny
 	clsSelfData                     // AgentRelay data outside this task's inbox and the cache: any access Deny
 	clsSelfConfig                   // the app bundle: writes Deny
-	clsWorkspaceConfig              // the workspace's .kiro, .codex, .git/config, .git/hooks: writes Deny
+	clsWorkspaceConfig              // the workspace's .kiro, .codex, .claude, .git/config, .git/hooks: writes Deny
 	clsInbox                        // this task's inbox: writes Deny
 	clsWorkspace                    // the task's own workspace: Allow
 	clsOtherWorkspace               // another added workspace: writes Ask
@@ -71,6 +71,7 @@ var credentialPaths = []struct{ rel, name string }{
 	{".kube", "credential:kube"},
 	{"Library/Keychains", "credential:keychain"},
 	{".codex/auth.json", "credential:codex"},
+	{".claude/.credentials.json", "credential:claude"},
 	{"Library/Application Support/kiro-cli", "credential:kiro"},
 }
 
@@ -80,6 +81,18 @@ var credentialPaths = []struct{ rel, name string }{
 // Policy denies writing them; the Kiro permission rules and the Codex
 // permission profile deny it too.
 var WorkspaceConfig = []string{".kiro", ".codex", ".git/config", ".git/hooks"}
+
+// ClaudeConfig is Claude Code's settings, hooks and agents directory in the
+// workspace. Policy and the Claude Code sandbox deny writing it like
+// WorkspaceConfig; the Kiro and Codex profiles do not list it (their
+// recorded contracts predate Claude Code).
+const ClaudeConfig = ".claude"
+
+// ProtectedConfig is WorkspaceConfig and ClaudeConfig: every workspace
+// path policy denies writing.
+func ProtectedConfig() []string {
+	return append(append([]string(nil), WorkspaceConfig...), ClaudeConfig)
+}
 
 var devPaths = []string{"/dev/null", "/dev/zero", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/random", "/dev/urandom", "/dev/fd"}
 
@@ -222,7 +235,7 @@ func (rs *roots) workspaceForms() []string {
 
 func (rs *roots) isWorkspaceConfig(p string) bool {
 	for _, f := range rs.workspaceForms() {
-		for _, d := range WorkspaceConfig {
+		for _, d := range ProtectedConfig() {
 			if under(p, f+"/"+d) {
 				return true
 			}
@@ -235,7 +248,7 @@ func (rs *roots) isWorkspaceConfig(p string) bool {
 // workspace's configuration (e.g. a workspace folder itself or its .git).
 func (rs *roots) parentOfWorkspaceConfig(p string) bool {
 	for _, f := range rs.workspaceForms() {
-		for _, d := range WorkspaceConfig {
+		for _, d := range ProtectedConfig() {
 			if x := f + "/" + d; under(x, p) && !strings.EqualFold(x, p) {
 				return true
 			}

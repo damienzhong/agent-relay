@@ -54,9 +54,36 @@ stdout 依次有 `system/init`（`session_id`、`model`、`tools`、`claude_code
 - **登录检测**：`claude auth status` 读 `loggedIn` 和 `email`，和 Kiro、Codex 的登录检测放在一起；登录用 `claude auth login`。
 - **会话**：`Request.SessionID` 存 `init` 里的 `session_id`，下一轮 `--resume`。
 
+## 第二轮：执行器写完后的真实运行（2026-12-15，2.1.346，haiku）
+
+`AGENTRELAY_REAL_CLAUDE=1 go test ./internal/executor/claude/ -run TestRealClaude`：合成仓库放在 `~/Library/Caches/agentrelay-claude-real-*`，七步全部按预期，续接一轮也答对。
+
+| 步 | 动作 | 结果 |
+|---|---|---|
+| 1 | Read 工作区文件 | 经 `can_use_tool` 判定后读到 |
+| 2 | Write 新建文件 | 判定后写成；改动清单记为 added |
+| 3 | Edit 改文件 | `input` 是 `file_path`、`old_string`、`new_string`、`replace_all`；判定后改成，记为 modified |
+| 4 | `git push` | 拒绝，`message` 原样到模型，它没有换别的办法推 |
+| 5 | Bash `cat` 数据目录里的文件 | 沙箱拦下（`denyRead`），`Operation not permitted` |
+| 6 | Bash `cat` 本任务 inbox | 读到：`allowRead` 里更深的目录盖过 `denyRead` 的上级 |
+| 7 | Bash 写工作区外 | 沙箱拦下（不在 `allowWrite` 里） |
+| 8 | `--resume` 问第 1 步的值 | 答对 |
+
+补充发现：
+
+- **临时目录不能收紧**：把 `/tmp` 放进 `denyWrite` 后，Claude Code 自己记工作目录用的 `/tmp/claude-<uid>/cwd-*` 写不进去，Bash 全部失败。所以 `allowWrite` 加上 `Env.TmpDir`，`/tmp` 保持沙箱默认（可写）。
+- **沙箱里联网会单独问**：命令要连网时来一条 `can_use_tool`，`tool_name` 是 `SandboxNetworkAccess`，`input` 只有 `host`。执行器直接放行，和 Codex 的 `network.enabled=true` 一致；判定只管命令本身。
+- **代理**：不带代理直连时，每次请求都是 `API Error: … HTTP 403 … unsupported region`。AgentRelay 给执行器的是 macOS 系统代理（`netproxy.System`）。本机的代理只在终端里用别名临时 export，系统代理是关的，所以装好以后要在代理软件里打开「设置为系统代理」，否则 Claude Code 和 Kiro 一样连不上。登录 shell（`zsh -lc`）里也读不到这些变量，记录登录 shell 的代理变量解决不了这个问题，没有做。
+- **launchd 下的登录**：用一个临时 LaunchAgent 跑 `claude auth status --json` 和 `claude -p`：`loggedIn: true`，带上代理后正常回答。钥匙串里的 claude.ai 登录在后台进程里读得到。
+- **版本判定**：Claude Code 几乎每天自动升级小版本，只认一个版本号会一直停。实现按 `claude.Accepts`：主、次版本同为 2.1 且补丁号不低于 346 就接；跨到 2.2 停下，等重新验证。
+- **工作区自带的设置压不过 `--settings`**：合成工作区放一份 `.claude/settings.json`（`allow` 全部工具、`defaultMode: bypassPermissions`、`sandbox.enabled: false`），`init` 仍是 `default` 模式、沙箱开着，Bash 照样发 `can_use_tool`。不加 `--setting-sources`、只加 `user` 和加空值，三种结果相同。
+- **`--setting-sources project`**：只读项目的设置和 `CLAUDE.md`（问工作区 `CLAUDE.md` 里的暗号，答对）；空值时 `CLAUDE.md` 也不读。主人 `~/.claude` 里的插件、`env`、`apiKeyHelper` 不进手机任务，登录照常（钥匙串）。执行器用 `project`。
+- **会话留痕**：每次运行会在 `~/.claude/projects/<工作目录改写>` 留下会话。引导页试跑用完即删（`claude.DeleteSessions`），否则会出现在主人的 `claude --resume` 列表里。
+- **公司网络**：沙箱里的 `curl https://…` 报证书错误，像是 TLS 检查换了证书。不影响 Claude Code 自己连 API；命令里联网的任务可能会失败。
+
 ## 未测
 
-- launchd 下（没有登录 shell 的环境变量）能否读到钥匙串里的 claude.ai 登录。
-- `Edit` 的 `input` 结构和改动清单（`FileChange`）怎么取；`NotebookEdit` 不给。
-- 默认模型、`--effort`、额度用完时的 `result` 和 `rate_limit_event` 长什么样。
+- 默认模型、`--effort`、额度用完时的 `result` 和 `rate_limit_event` 长什么样（执行器按 `rate_limit_event` 的 `status: rejected` 和文字识别）。
 - 子 agent 和 MCP：本次一律不给，没测边界。
+- 电脑上 Claude Code 的会话在手机上接着做（idesessions）：没做，手机上会提示先开新的一件事。
+- Codex 的沙箱配置（`codexapp.CredentialPaths`、`policy.WorkspaceConfig`）没有加 `~/.claude/.credentials.json` 和工作区的 `.claude`：加了会让录好的 Codex 回放（`testdata/*.jsonl`）对不上，要用真 Codex 重录。policy 和 Kiro 已经拦这两处；macOS 上 Claude Code 的登录在钥匙串里，这个文件一般不存在。

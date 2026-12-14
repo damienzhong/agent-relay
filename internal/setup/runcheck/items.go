@@ -2,6 +2,7 @@ package runcheck
 
 import (
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/setup"
@@ -10,9 +11,44 @@ import (
 // The items fail in the order the executor checks them, which differs
 // from the order the page lists them.
 var (
-	kiroOrder  = map[string]int{"version": 0, "login": 1, "selfcheck": 2, "engine": 3, "sandbox": 4, "guard": 5}
-	codexOrder = map[string]int{"version": 0, "config": 1, "login": 2, "sandbox": 3, "approval": 4}
+	kiroOrder   = map[string]int{"version": 0, "login": 1, "selfcheck": 2, "engine": 3, "sandbox": 4, "guard": 5}
+	codexOrder  = map[string]int{"version": 0, "config": 1, "login": 2, "sandbox": 3, "approval": 4}
+	claudeOrder = map[string]int{"version": 0, "login": 1, "config": 2, "approval": 3}
 )
+
+var claudeCodes = map[string]string{
+	claude.CodeMissing:      "version",
+	claude.CodeVersion:      "version",
+	claude.CodeNotLoggedIn:  "login",
+	claude.CodeUnauthorized: "login",
+	claude.CodeStart:        "config",
+	claude.CodeConfig:       "config",
+}
+
+// claudeItems turns a Claude Code run into the checks: version, login,
+// the session's init (tools, sandbox, permission mode) and the
+// can_use_tool request of the read-only command.
+func claudeItems(r executor.Result, calls int) []setup.Item {
+	if item, ok := claudeCodes[r.ErrorCode]; ok && (calls == 0 || item == "login") {
+		return items(setup.Claude, claudeOrder, item, r.ErrorCode)
+	}
+	if calls == 0 {
+		code := r.ErrorCode
+		if code == "" {
+			code = "no_approval_request"
+		}
+		return items(setup.Claude, claudeOrder, "approval", code)
+	}
+	out := items(setup.Claude, claudeOrder, "", "")
+	if r.Outcome != executor.Succeeded {
+		code := r.ErrorCode
+		if code == "" {
+			code = "run_failed"
+		}
+		out = append(out, finished(code))
+	}
+	return out
+}
 
 var kiroCodes = map[string]string{
 	kiro.ErrNotInstalled:      "version",

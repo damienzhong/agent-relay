@@ -10,6 +10,7 @@ import (
 
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/im"
@@ -383,7 +384,7 @@ func (s *Scheduler) failPending(ctx context.Context, rs *runState, code string) 
 // workspace instead): Codex thread/resume failed, or kiro-cli could not load
 // the --resume-id session.
 func resumeFailed(code string) bool {
-	return code == codexapp.CodeResume || code == kiro.ErrResumeFailed
+	return code == codexapp.CodeResume || code == claude.CodeResume || code == kiro.ErrResumeFailed
 }
 
 // finish records how the run ended. Under the task lock, so that a stop or

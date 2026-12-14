@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"agentrelay/internal/appmode"
+	"agentrelay/internal/executor/claude"
 )
 
 // Stage IDs, in order. The welcome page is not counted as a stage.
@@ -105,12 +106,16 @@ var loginText = map[string]Step{
 	Codex: {Heading: "用 ChatGPT 账号登录",
 		How: []string{"点「用 ChatGPT 账号登录」", "在打开的页面登录 ChatGPT，点「继续」", "看到「登录成功」后，回到这个页面", "点「我已登录，检查一下」"},
 		Adv: "登录由官方 `codex login` 完成，和这台 Mac 上的 codex 共用 `~/.codex` 的登录。AgentRelay 不需要你的 OpenAI 账号密码。"},
+	Claude: {Heading: "登录你的 Claude 账号",
+		How: []string{"点「在浏览器里登录 Claude」", "在打开的页面登录 Claude（Pro、Max、Team 或 Enterprise 账号），点「授权」", "看到登录成功后，回到这个页面", "点「我已登录，检查一下」"},
+		Adv: "登录由官方 `claude auth login` 完成，和这台 Mac 上的 Claude Code 共用同一份登录（存在登录钥匙串里）。AgentRelay 不需要你的 Claude 账号密码。"},
 }
 
 // habitsText is the R2.7 note on 「选模型」.
 var habitsText = map[string]string{
-	Kiro:  "Kiro 会用上你的 steering 和 skills（每次开工前从 `~/.kiro` 复制一份）。默认的「和 IDE 一样」里，手机任务和 Kiro IDE 共用会话记录，`~/.kiro` 里配置的 MCP 服务器也能用；严格模式下这两样都不共用。",
-	Codex: "Codex 会用上你的 `AGENTS.md`（来自 `~/.codex`）。你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行。首期只用 Codex 的默认模型。",
+	Kiro:   "Kiro 会用上你的 steering 和 skills（每次开工前从 `~/.kiro` 复制一份）。默认的「和 IDE 一样」里，手机任务和 Kiro IDE 共用会话记录，`~/.kiro` 里配置的 MCP 服务器也能用；严格模式下这两样都不共用。",
+	Codex:  "Codex 会用上你的 `AGENTS.md`（来自 `~/.codex`）。你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行。首期只用 Codex 的默认模型。",
+	Claude: "Claude Code 会用上项目里的 `CLAUDE.md`。你在 `~/.claude` 里的设置、钩子、插件和 MCP 服务器在手机任务里都不用：AI 只有读文件、改文件和跑命令这几样工具，命令在 Claude Code 的沙箱里跑。",
 }
 
 // reasons tells the owner what a failure code means and how to fix it.
@@ -150,6 +155,7 @@ var reasons = map[string]Fix{
 	"unauthorized":           {Title: "登录已过期", Text: "回到「登录」重新登录。", Jump: stepLogin},
 	"kiro_missing":           {Title: "找不到 Kiro", Text: "回到「安装」重新检测。", Jump: stepInstall},
 	"codex_missing":          {Title: "找不到 Codex", Text: "回到「安装」重新检测。", Jump: stepInstall},
+	"claude_missing":         {Title: "找不到 Claude Code", Text: "回到「安装」重新检测。", Jump: stepInstall},
 	"guard_selfcheck_failed": {Title: "安全检查没通过", Text: "AI 的动作没法先经过 AgentRelay，所以不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 	"engine_unverified":      {Title: "Kiro 没有用新版引擎", Text: "这个版本的 Kiro 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 	"sandbox_inactive":       {Title: "安全限制没生效", Text: "Kiro 的沙箱没有开启，所以不会接任务。点「复制诊断信息」发给帮你安装的人。"},
@@ -173,7 +179,10 @@ func withFixes(r Result, exec string) Result {
 		if it.Status != Fail || it.Fix != nil {
 			continue
 		}
-		f, ok := reasons[it.Code]
+		f, ok := claudeReasons[it.Code]
+		if exec != Claude || !ok {
+			f, ok = reasons[it.Code]
+		}
 		if !ok {
 			f = Fix{Title: "没通过", Text: "再检查一次；还是不行，点「复制诊断信息」发给帮你安装的人。"}
 		}
@@ -183,6 +192,16 @@ func withFixes(r Result, exec string) Result {
 		it.Fix = &f
 	}
 	return out
+}
+
+// claudeReasons are the reasons whose words differ for Claude Code.
+var claudeReasons = map[string]Fix{
+	"version_unverified":  {Title: "这个版本的 Claude Code 还没经过验证", Text: "AgentRelay 需要 " + claude.MinVersion + " 或同一系列更新的版本。Claude Code 会自己升级；跨了大版本的话，等 AgentRelay 更新后再用。"},
+	"config_mismatch":     {Title: "Claude Code 的配置没核对上", Text: "启动后的工具、沙箱或确认方式和 AgentRelay 要求的不一样，所以不会接任务。点「复制诊断信息」发给帮你安装的人。"},
+	"claude_start":        {Title: "Claude Code 没能启动", Text: "再试一次；还是不行，点「复制诊断信息」。"},
+	"claude_exited":       {Title: "Claude Code 中途退出了", Text: "再试一次；还是不行，点「复制诊断信息」。"},
+	"no_approval_request": {Title: "AI 的动作没有先经过 AgentRelay", Text: "Claude Code 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
+	"turn_failed":         {Title: "试跑没有完成", Text: "可能是网络连不上 Claude（公司网络或代理）。检查网络后再试；还是不行，点「复制诊断信息」。"},
 }
 
 // pauseText is the reason of a paused line in everyday words.

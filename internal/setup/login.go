@@ -14,7 +14,8 @@ import (
 // browser.
 const loginTimeout = 15 * time.Minute
 
-// loginProc is the official `kiro-cli login` or `codex login` running in a
+// loginProc is the official `kiro-cli login`, `codex login` or `claude auth
+// login` running in a
 // pseudo-terminal (design 第 3 步; task-1-v4 P2: kiro-cli asks nothing in
 // the terminal and opens the browser itself). Its output is kept only for
 // the running state and never logged: it may contain a login URL.
@@ -73,7 +74,11 @@ func (s *Service) StartLogin(ex, real string) error {
 	if err != nil {
 		return err
 	}
-	cmd := newLoginCmd(real, s.cfg.Home, s.envFor(ex), term)
+	args := []string{"login"}
+	if ex == Claude {
+		args = []string{"auth", "login"}
+	}
+	cmd := newLoginCmd(real, args, s.cfg.Home, s.envFor(ex), term)
 	if err := cmd.Start(); err != nil {
 		control.Close()
 		term.Close()
@@ -141,8 +146,8 @@ func (s *Service) StartLogin(ex, real string) error {
 	return nil
 }
 
-func newLoginCmd(real, dir string, env []string, term *os.File) *exec.Cmd {
-	cmd := exec.Command(real, "login")
+func newLoginCmd(real string, args []string, dir string, env []string, term *os.File) *exec.Cmd {
+	cmd := exec.Command(real, args...)
 	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = term, term, term
 	// A new session with the terminal as its controlling terminal (fd 0

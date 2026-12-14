@@ -130,7 +130,7 @@ func (s *Service) choose(ctx context.Context, step, value string) error {
 		}
 		return s.setFlow(func(f *Flow) { f.Channel = value })
 	case stepAI:
-		if value != Kiro && value != Codex {
+		if !validExecutor(value) {
 			return ErrWorkspace{"没有这个 AI 助手"}
 		}
 		if err := s.setFlow(func(f *Flow) { f.Executor = value }); err != nil {
@@ -322,7 +322,7 @@ func (s *Service) flowAction(ctx context.Context, a ActionRequest) error {
 		return s.setFlow(func(f *Flow) { *f = Flow{Adding: true, Channel: ch} })
 	case "setup_executor":
 		ex := a.Args["executor"]
-		if ex != Kiro && ex != Codex {
+		if !validExecutor(ex) {
 			return ErrWorkspace{"没有这个 AI 助手"}
 		}
 		return s.setFlow(func(f *Flow) { *f = Flow{ExecutorOnly: true, Executor: ex} })

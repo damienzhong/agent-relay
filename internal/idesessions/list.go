@@ -56,6 +56,8 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.Sess
 			s.logf("idesessions: codex thread/list: %v", err)
 			return note("现在列不出 Codex 会话，稍后再试一次。")
 		}
+	case task.Claude:
+		return note("Claude Code 在电脑上的会话暂时不能在手机上接着做；直接发消息开一件新的事。")
 	default:
 		return note(textNoLine)
 	}

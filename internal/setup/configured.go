@@ -233,7 +233,7 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 			c.Channels = append(c.Channels, ChannelOpt{ID: id, Name: channelName(id)})
 		}
 	}
-	for _, ex := range []string{Kiro, Codex} {
+	for _, ex := range Executors {
 		r := readiness{Executor: ex, Name: displayName(ex)}
 		if d, ok := s.lastDetection(ex); ok {
 			r.Found = d.Best()

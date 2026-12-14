@@ -267,6 +267,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		if err := execs.Register(codexEx); err != nil {
 			return nil, err
 		}
+		if err := execs.Register(&profileClaude{db: d.DB, logf: logf}); err != nil {
+			return nil, err
+		}
 	}
 
 	// The Kiro account's credits, for the console, the daily status and

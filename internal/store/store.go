@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/url"
 	"sort"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -87,8 +88,30 @@ func applyMigration(ctx context.Context, db *sql.DB, version int, body string) e
 	if current >= version {
 		return nil
 	}
+	// A migration that edits table definitions in place (writable_schema)
+	// must bump schema_version, so every connection reads the new
+	// definitions, and leave a database that passes the integrity check.
+	editsSchema := strings.Contains(body, "writable_schema")
+	var schemaVersion int
+	if editsSchema {
+		if err := tx.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&schemaVersion); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, body); err != nil {
 		return err
+	}
+	if editsSchema {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA schema_version = %d", schemaVersion+1)); err != nil {
+			return err
+		}
+		var ok string
+		if err := tx.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&ok); err != nil {
+			return err
+		}
+		if ok != "ok" {
+			return fmt.Errorf("integrity check after the schema edit: %s", ok)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
 		return err

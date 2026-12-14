@@ -229,7 +229,7 @@
       const keys = (f.executor === "kiro" && mode === "ide") ? ["push", "delete_merged"] : null;
       const rows = d.perms.filter((p) => (p.key === "dependency" || f.kind === "git") && (!keys || keys.includes(p.key)));
       if (rows.length) {
-        h += `<div class="k-tabs">${fs.map((x) => `<button class="${x.root_id === K.folder ? "on" : ""}" data-a="kfold:${x.root_id}">${esc(x.workspace)}${both ? `<small>${x.executor === "kiro" ? "Kiro" : "Codex"}</small>` : ""}</button>`).join("")}</div>`;
+        h += `<div class="k-tabs">${fs.map((x) => `<button class="${x.root_id === K.folder ? "on" : ""}" data-a="kfold:${x.root_id}">${esc(x.workspace)}${both ? `<small>${({ kiro: "Kiro", codex: "Codex", claude: "Claude Code" })[x.executor] || x.executor}</small>` : ""}</button>`).join("")}</div>`;
         h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 可以改成直接做</span><span class="small muted">只对「${esc(f.workspace)}」生效 · <span class="mono">${esc(f.path)}</span></span></div>`;
         for (const p of rows) {
           const on = !!f.allowed[p.key];
@@ -253,7 +253,7 @@
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
     h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + modelChoice(c);
-    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
+    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code");
     return h + more() + C.moreCard(c);
   }
   // modelChoice is how Kiro's model is picked: by the task (the default,

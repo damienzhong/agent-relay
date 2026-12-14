@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/task"
@@ -91,6 +92,9 @@ func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir
 	case task.Codex:
 		_, version, err = codexapp.Resolve(real)
 		verified = codexapp.Verified(version)
+	case task.Claude:
+		_, version, err = claude.Resolve(real, p.env())
+		verified = claude.Accepts(version)
 	default:
 		return ""
 	}

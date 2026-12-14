@@ -211,7 +211,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	if err != nil {
 		return v, err
 	}
-	for _, exec := range []string{Kiro, Codex} {
+	for _, exec := range Executors {
 		ws, err := s.Workspaces(ctx, exec)
 		if err != nil {
 			return v, err
@@ -516,7 +516,7 @@ func decidedText(d task.Decided) string {
 // in the notification chat (R6.5: someone else changing it would show).
 func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed bool) error {
 	var folder, name string
-	for _, exec := range []string{Kiro, Codex} {
+	for _, exec := range Executors {
 		ws, err := s.Workspaces(ctx, exec)
 		if err != nil {
 			return err
@@ -536,7 +536,7 @@ func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed
 		return ErrWorkspace{"没有这个文件夹"}
 	}
 	if (key == task.PermPush || key == task.PermDeleteMerged || key == task.PermDiscard) && allowed {
-		for _, exec := range []string{Kiro, Codex} {
+		for _, exec := range Executors {
 			ws, _ := s.Workspaces(ctx, exec)
 			for _, w := range ws {
 				for _, f := range w.Folders {
