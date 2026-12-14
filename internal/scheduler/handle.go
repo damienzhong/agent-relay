@@ -32,6 +32,9 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	h := handler{s: s, chat: chat, ev: ev}
 	switch a.Kind {
 	case router.Message:
+		if done, err := h.looseDecide(ctx, a); done || err != nil {
+			return err
+		}
 		return h.message(ctx, a, false)
 	case router.NewTask:
 		return h.message(ctx, a, true)
@@ -48,6 +51,11 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	case router.Help:
 		return h.help(ctx)
 	case router.Usage:
+		if a.Word == "同意" || a.Word == "不同意" { // alone: the current task's confirmation, when it waits for one
+			if done, err := h.looseDecide(ctx, router.Action{Kind: router.Message, Text: a.Word}); done || err != nil {
+				return err
+			}
+		}
 		return h.replyOnce(ctx, Reply{Kind: ReplyUsage, Word: a.Word})
 	case router.Decide:
 		return h.decide(ctx, a)

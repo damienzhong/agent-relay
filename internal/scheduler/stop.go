@@ -63,6 +63,54 @@ func (h handler) decide(ctx context.Context, a router.Action) error {
 	return nil
 }
 
+// looseDecide reads a message to a task that waits for a confirmation
+// as kiro-bridge did (router.LooseDecision): 合并、确认、可以、好的… approve
+// it, 不要、取消、先不… decline it. The task is the one the message names
+// (#n or a quoted card), else the chat's current task. A message that is
+// more than the decision word goes to the task afterwards as a follow-up,
+// so what else it says is not lost. done is false when the message is not
+// a decision, or its task waits for none: it is then an ordinary message.
+func (h handler) looseDecide(ctx context.Context, a router.Action) (done bool, err error) {
+	if len(h.ev.Attachments) > 0 {
+		return false, nil
+	}
+	approve, ok := router.LooseDecision(a.Text)
+	if !ok {
+		return false, nil
+	}
+	taskID := a.TaskID
+	if a.Number != 0 {
+		t, err := h.s.store.TaskByNumber(ctx, h.chat.BindingID, a.Number)
+		if err != nil {
+			return false, nil // the message path tells the owner
+		}
+		taskID = t.ID
+	}
+	if taskID == 0 {
+		c, err := h.s.store.Chat(ctx, h.chat.BindingID)
+		if err != nil {
+			return false, err
+		}
+		taskID = c.CurrentTaskID
+	}
+	if taskID == 0 {
+		return false, nil
+	}
+	id, err := h.s.store.PendingApprovalOf(ctx, taskID)
+	if err != nil || id == 0 {
+		return false, err
+	}
+	if err := h.decide(ctx, router.Action{Kind: router.Decide, ApprovalID: id, Approve: approve, Source: router.SourceReply}); err != nil {
+		return true, err
+	}
+	if router.PureDecision(a.Text) {
+		return true, nil
+	}
+	rest := h
+	rest.ev.DedupKey = h.ev.DedupKey + "#message" // the decision claimed the event's own key
+	return true, rest.message(ctx, router.Action{Kind: router.Message, TaskID: taskID, Text: a.Text}, false)
+}
+
 // stop is the owner's 停止 (R5.7): the task of a stop button or a quoted
 // card, "#n", or the chat's current task (when it has nothing to stop, the
 // chat's latest task that has). Other chats' tasks are not found.

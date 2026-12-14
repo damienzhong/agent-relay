@@ -41,7 +41,7 @@ func (p pen) approval(v *approvalView) im.Card {
 			grant = "同意只放行这一步，之后需要确认的动作还会再问你。"
 		}
 		c := im.Card{Title: title, Status: "ask",
-			Body:   blocks(d.lines(what...), grant),
+			Body:   blocks(d.lines(what...), grant, looseWords),
 			Footer: "不着急，等你回复；1 小时后还没回，会再提醒你一次"}
 		id := itoa(v.ApprovalID)
 		if d.buttons {
