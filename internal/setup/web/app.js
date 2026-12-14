@@ -37,7 +37,7 @@
     apply(await r.json(), false);
   }
   const act = (body) => send("/api/action", body);
-  Z.init({ st, act, send, render: () => render() });
+  Z.init({ st, act, send, render: () => render(), reload: () => refresh(false) });
 
   function apply(v, jump) {
     const entering = v.mode === "configured" && (!st.view || st.view.mode !== "configured");
@@ -206,7 +206,7 @@
     const lines = [`AgentRelay 诊断 · ${new Date().toISOString()}`, `mode=${v.mode} flow=${JSON.stringify(v.flow || {})}`];
     for (const s of v.stages ? all() : []) {
       const r = s.result;
-      lines.push(`${s.key}: ${s.skipped ? "skipped" : s.done ? "done" : "open"}${r ? " [" + (r.items || []).map((i) => `${i.id}=${i.status}${i.code ? "(" + i.code + ")" : ""}`).join(" ") + "]" : ""}`);
+      lines.push(`${s.key}: ${s.skipped ? "skipped" : s.done ? "done" : "open"}${r ? " [" + (r.items || []).map((i) => `${i.id}=${i.status}${i.code ? "(" + i.code + ")" : ""}${i.detail && i.status === "fail" ? " {" + i.detail + "}" : ""}`).join(" ") + "]" : ""}`);
     }
     for (const l of (v.configured && v.configured.lines) || []) lines.push(`line ${l.channel}/${l.executor}: ${l.state}${l.reason ? "(" + l.reason + ")" : ""}`);
     return lines.join("\n");

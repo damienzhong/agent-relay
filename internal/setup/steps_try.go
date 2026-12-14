@@ -97,6 +97,9 @@ func (s *Service) viewContact(ctx context.Context, v StepView, f Flow, fc FirstC
 		cv.Phase = "got"
 		r.Items = chain(label, 1, Waiting, "")
 	}
+	if c != nil && c.Fail != nil && cv.Phase != "bound" {
+		r.Items = []Item{{ID: label[0][0], Label: label[0][1], Status: Pass}, *c.Fail}
+	}
 	v.Widget, v.Data, v.Result = "try", cv, &r
 	v.Check = ""
 	return finish(v)

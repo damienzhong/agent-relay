@@ -47,14 +47,33 @@ type contact struct {
 	at      time.Time
 	cardID  int64
 	sent    bool
-	sendErr bool
+	sendErr error // the card did not go out
 	phone   bool  // the owner tapped 「是我，开始干活」
 	desktop bool  // the setup page stored the binding (Bound)
 	binding int64 // the binding, once stored
-	updated bool  // the card was updated in place
-	updErr  bool
+	// The card's updates in place: want is the state it should show
+	// (card.VerifyUpdated or VerifyDone), shown the state an update put on
+	// the platform, pending the updates still waiting for the platform,
+	// lastErr the last one that failed. updErr is set once none is pending
+	// and the card does not show want: the page offers 「重试」.
+	want    string
+	shown   string
+	pending int
+	lastErr error
+	updErr  error
 	done    bool // the card shows 「✓ 是我」
 	replay  bool // handed to the scheduler
+}
+
+// stateRank orders the card's states.
+func stateRank(state string) int {
+	switch state {
+	case card.VerifyUpdated:
+		return 1
+	case card.VerifyDone:
+		return 2
+	}
+	return 0
 }
 
 var contactLabels = [][2]string{{"message", "收到你的消息"}, {"card_sent", "回了一张卡片"}, {"button", "在 Lark 上点了「是我」"},
@@ -221,16 +240,24 @@ func (p *Provider) sendContact(c *contact) {
 	d, err := p.cards.Verify(ctx, card.VerifyCard{Chat: chat, VerifyID: c.id, State: card.VerifyReceived, At: c.at, Contact: true})
 	p.mu.Lock()
 	if err != nil {
-		c.sendErr = true
+		c.sendErr = err
 		p.mu.Unlock()
 		p.logf("lark setup: the first message's card was not sent: %v", err)
 		return
 	}
-	c.cardID, c.sent = d.CardID, true
-	finish := c.phone && (c.desktop || p.autoLocked(c)) && !c.done
+	c.cardID, c.sent, c.sendErr = d.CardID, true, nil
+	// A card sent again (「重试」) after the owner tapped on the old one
+	// shows what the old one should have.
+	state := ""
+	if c.phone && !c.done {
+		state = card.VerifyUpdated
+		if c.desktop || p.autoLocked(c) {
+			state = card.VerifyDone
+		}
+	}
 	p.mu.Unlock()
-	if finish {
-		p.contactCard(ctx, c, card.VerifyDone)
+	if state != "" {
+		p.contactCard(ctx, c, state)
 	}
 }
 
@@ -239,26 +266,76 @@ func (p *Provider) autoLocked(c *contact) bool {
 	return p.st.mode() == ModeScan && p.st.Scanner != "" && c.sender == p.st.Scanner && c.app == p.st.AppID
 }
 
-// contactCard updates the card in place.
+// contactCard updates the card in place and waits until the platform has
+// it or ctx ends (the card renderer retries meanwhile).
 func (p *Provider) contactCard(ctx context.Context, c *contact, state string) {
 	p.mu.Lock()
 	id, chat := c.cardID, p.chatOf(c)
-	p.mu.Unlock()
 	if id == 0 {
+		p.mu.Unlock()
 		return
 	}
+	c.pending++
+	if stateRank(state) > stateRank(c.want) {
+		c.want = state
+	}
+	c.updErr, c.lastErr = nil, nil
+	p.mu.Unlock()
 	_, err := p.cards.Verify(ctx, card.VerifyCard{Chat: chat, CardID: id, VerifyID: c.id, State: state, At: c.at, Contact: true})
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err != nil {
-		c.updErr = true
+	c.pending--
+	switch {
+	case err != nil:
 		p.logf("lark setup: the first message's card was not updated: %v", err)
-		return
+		if stateRank(state) > stateRank(c.shown) {
+			c.lastErr = err
+		}
+	case stateRank(state) > stateRank(c.shown):
+		c.shown = state
 	}
-	c.updated, c.updErr = true, false
-	if state == card.VerifyDone {
+	if state == card.VerifyDone && err == nil {
 		c.done = true
 	}
+	if c.pending == 0 && stateRank(c.shown) < stateRank(c.want) {
+		c.updErr = c.lastErr
+		if c.updErr == nil {
+			c.updErr = context.DeadlineExceeded
+		}
+	}
+}
+
+// retryContact is 「重试」 for a first message: its card is sent again, or
+// updated again to the state it should show; a card recalled or deleted
+// in Lark is sent anew. It reports whether there was something to retry.
+// The caller holds p.mu.
+func (p *Provider) retryContact(c *contact) bool {
+	switch {
+	case c.sendErr != nil || (c.updErr != nil && gone(c.updErr)):
+		c.sendErr, c.updErr, c.lastErr, c.sent, c.cardID, c.shown, c.done = nil, nil, nil, false, 0, "", false
+		go p.sendContact(c)
+	case c.updErr != nil:
+		state := c.want
+		c.updErr = nil
+		c.pending++ // until contactCard counts itself: the page shows it waiting, not failed
+		go func() {
+			ctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
+			defer cancel()
+			p.contactCard(ctx, c, state)
+			p.mu.Lock()
+			c.pending--
+			if c.pending == 0 && stateRank(c.shown) < stateRank(c.want) && c.updErr == nil {
+				c.updErr = c.lastErr
+				if c.updErr == nil {
+					c.updErr = context.DeadlineExceeded
+				}
+			}
+			p.mu.Unlock()
+		}()
+	default:
+		return false
+	}
+	return true
 }
 
 func (p *Provider) contactButton(ctx context.Context, in lark.Inbound) bool {
@@ -286,9 +363,22 @@ func (p *Provider) contactButton(ctx context.Context, in lark.Inbound) bool {
 	}
 	p.mu.Unlock()
 	if first {
-		wctx, cancel := context.WithTimeout(ctx, buttonWait)
-		p.contactCard(wctx, c, state)
-		cancel()
+		// The callback is answered with the card as it will be (Latest);
+		// the update is waited for here only briefly, and goes on after
+		// the answer: a slow network is not a failed update.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			uctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
+			defer cancel()
+			p.contactCard(uctx, c, state)
+		}()
+		t := time.NewTimer(buttonWait)
+		select {
+		case <-done:
+		case <-t.C:
+		}
+		t.Stop()
 	}
 	return true
 }
@@ -322,7 +412,17 @@ func (p *Provider) contactCandidate(c *contact) *setup.Candidate {
 		Details: fmt.Sprintf("App ID：%s\n租户：%s\nopen_id：%s\n私聊 ID：%s", c.app, c.tenant, c.sender, c.chat),
 		Binding: setup.BindingRecord{Platform: lark.Platform, AppID: c.app, KeychainRef: lark.SecretRef(c.app), TenantID: c.tenant,
 			OwnerUserID: c.sender, OwnerChatID: c.chat},
-		Text: c.text, At: c.at.UnixMilli(), Phone: c.phone, Auto: p.autoLocked(c)}
+		Text: c.text, At: c.at.UnixMilli(), Phone: c.phone, Auto: p.autoLocked(c), Fail: contactFail(c)}
+}
+
+// contactFail is the failed link of a first message before its binding:
+// its card did not go out.
+func contactFail(c *contact) *setup.Item {
+	if c.sendErr == nil {
+		return nil
+	}
+	return &setup.Item{ID: "card_sent", Label: contactLabels[1][1], Status: setup.Fail, Code: CodeCardSend,
+		Detail: detail(c.sendErr), Fix: cardTrouble(c.sendErr, true)}
 }
 
 // boundContact is Bound for a first message: the card turns 「✓ 是我」 once
@@ -380,18 +480,17 @@ func (p *Provider) rejectContact() bool {
 // contactResult is the verification of a first message.
 func contactResult(c *contact) setup.Result {
 	switch {
-	case c.sendErr:
+	case c.sendErr != nil:
 		r := chainResult(contactLabels, 1, setup.Fail, CodeCardSend)
-		r.Items[1].Fix = &setup.Fix{Title: "卡片没发出去",
-			Text: "检查应用开了 im:message:send_as_bot 权限、版本已发布，然后在 Lark 里再发一句话。"}
+		r.Items[1].Fix, r.Items[1].Detail = cardTrouble(c.sendErr, true), detail(c.sendErr)
 		return r
 	case !c.sent:
 		return chainResult(contactLabels, 1, setup.Waiting, "")
 	case !c.phone:
 		return chainResult(contactLabels, 2, setup.Waiting, "")
-	case c.updErr && !c.updated:
+	case c.updErr != nil:
 		r := chainResult(contactLabels, 3, setup.Fail, CodeCardUpdate)
-		r.Items[3].Fix = &setup.Fix{Title: "卡片没能原地更新", Text: "AgentRelay 会接着重试；还是不行，复制诊断信息发给帮你安装的人。"}
+		r.Items[3].Fix, r.Items[3].Detail = cardTrouble(c.updErr, false), detail(c.updErr)
 		return r
 	case !c.done:
 		return chainResult(contactLabels, 3, setup.Waiting, "")

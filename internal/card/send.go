@@ -215,7 +215,7 @@ func (n *Notifier) delivered(ctx context.Context, s *slot, r result, now time.Ti
 			}
 		}
 	}
-	s.uncertain, s.failures, s.retryAt, s.failSince = false, 0, time.Time{}, time.Time{}
+	s.uncertain, s.failures, s.retryAt, s.failSince, s.lastErr = false, 0, time.Time{}, time.Time{}, nil
 	if r.rev > s.sent {
 		s.sent = r.rev
 	}
@@ -248,6 +248,7 @@ func (n *Notifier) failed(ctx context.Context, s *slot, r result, now time.Time)
 	var perm permanentError
 	var old tooOldError
 	var wait retryAfterError
+	s.lastErr = r.err
 	switch {
 	case r.op == opReconcile:
 		// The card is not there (or the platform did not answer): send it

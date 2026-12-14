@@ -115,6 +115,9 @@ type Candidate struct {
 	At    int64  `json:"at,omitempty"`
 	Phone bool   `json:"phone,omitempty"`
 	Auto  bool   `json:"auto,omitempty"`
+	// Fail is the failed link of the first message before its binding
+	// (the card did not go out), with its fix; nil while all is well.
+	Fail *Item `json:"fail,omitempty"`
 }
 
 // FirstContact is a channel whose binding and verification happen on the
@@ -131,6 +134,14 @@ type FirstContact interface {
 	// Activated: bindingID's line is now in effect; the first message goes
 	// to the scheduler.
 	Activated(ctx context.Context, bindingID int64)
+}
+
+// VerifyRetrier is a channel whose verification (the third screen, 「试一
+// 下」) can redo the link that failed: send or update the card again, the
+// page's 「重试」. bindingID 0 is the first message (FirstContact) before
+// its binding is stored.
+type VerifyRetrier interface {
+	RetryVerify(ctx context.Context, bindingID int64) error
 }
 
 // BindingRecord is a verified binding (the binding table).

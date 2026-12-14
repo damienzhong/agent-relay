@@ -12,6 +12,17 @@ type contactChan struct {
 	*fakeChannel
 	msg, tapped, auto bool
 	activated         []int64
+	fail              *Item   // the candidate's failed link
+	updateFail        bool    // the bound verification's card update failed
+	retried           []int64 // RetryVerify calls
+}
+
+func (c *contactChan) RetryVerify(_ context.Context, id int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.retried = append(c.retried, id)
+	c.fail, c.updateFail = nil, false
+	return nil
 }
 
 var _ FirstContact = (*contactChan)(nil)
@@ -36,7 +47,7 @@ func (c *contactChan) Candidate(context.Context) (*Candidate, error) {
 	if !c.msg || len(c.bound) > 0 {
 		return nil, nil
 	}
-	return &Candidate{Summary: "收到一句话：「看看这个项目」（09:01）", Text: "看看这个项目", Phone: c.tapped, Auto: c.auto,
+	return &Candidate{Summary: "收到一句话：「看看这个项目」（09:01）", Text: "看看这个项目", Phone: c.tapped, Auto: c.auto, Fail: c.fail,
 		Binding: BindingRecord{Platform: "synthetic", AppID: "app_synthetic", KeychainRef: "agentrelay.lark/app_synthetic",
 			TenantID: "tenant_synthetic", OwnerUserID: "owner_abc123", OwnerChatID: "chat_synthetic"}}, nil
 }
@@ -59,6 +70,11 @@ func (c *contactChan) StartVerify(context.Context, int64) (Challenge, error) {
 func (c *contactChan) VerifyStatus(context.Context, int64) (Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.updateFail {
+		r := Result{Items: chain(verifySteps, 2, Fail, "card_update_failed")}
+		r.Items[2].Fix = &Fix{Title: "卡片没能原地更新", Text: "点「重试」", Action: "retry", Button: "重试"}
+		return r, nil
+	}
 	if c.tapped {
 		return Result{Items: chain(verifySteps, len(verifySteps), Pass, "")}, nil
 	}
@@ -225,5 +241,56 @@ func TestThirdScreenScannerNeedsOnlyThePhone(t *testing.T) {
 	f.do(ActionRequest{Action: "act", Step: stepTest, Value: "no"}) // nothing to refuse any more
 	if n := f.count(`SELECT COUNT(*) FROM binding`); n != 1 {
 		t.Fatal("the binding went")
+	}
+}
+
+// 「重试」 on the third screen: a failed first message before its binding
+// shows on the page with its fix and 「重试」 reaches the channel with no
+// binding; a failed card update after the binding is retried for the
+// draft's binding and checked again.
+func TestThirdScreenRetry(t *testing.T) {
+	f, cc := newContactFixture(t)
+	f.login(Kiro, true)
+	f.confirmEnv("lark", Kiro, f.plainFolder("work"))
+	if err := f.svc.Credentials(context.Background(), "lark/cred", map[string]string{"app_id": "app_synthetic", "app_secret": "sk-synthetic-SECRET-9f3a"}); err != nil {
+		t.Fatal(err)
+	}
+	f.settled()
+	cc.set(func(c *contactChan) {
+		c.msg = true
+		c.fail = &Item{ID: "card_sent", Label: "回了一张卡片", Status: Fail, Code: "card_send_failed", Fix: &Fix{Title: "卡片没发出去", Action: "retry", Button: "重试"}}
+	})
+	s := findStep(f.settled(), stepTest)
+	if fl := s.Result.Failure(); fl == nil || fl.ID != "card_sent" || fl.Fix == nil || fl.Fix.Action != "retry" {
+		t.Fatalf("the candidate's failure on the page: %+v", s.Result)
+	}
+	f.do(ActionRequest{Action: "act", Step: stepTest, Value: "retry"})
+	if s := findStep(f.settled(), stepTest); s.Result.Failure() != nil {
+		t.Fatalf("after 「重试」: %+v", s.Result)
+	}
+	cc.set(func(c *contactChan) { c.tapped, c.updateFail = true, true })
+	f.do(ActionRequest{Action: "act", Step: stepTest, Value: "yes"})
+	var fl *Item
+	for i := 0; i < 20 && fl == nil; i++ {
+		f.clock.Advance(4e9)
+		if s := findStep(f.settled(), stepTest); s.Result != nil {
+			fl = s.Result.Failure()
+		}
+	}
+	if fl == nil || fl.Code != "card_update_failed" {
+		t.Fatalf("the update's failure: %+v", findStep(f.settled(), stepTest).Result)
+	}
+	f.do(ActionRequest{Action: "act", Step: stepTest, Value: "retry"})
+	v := f.settled()
+	for i := 0; i < 20 && v.Resume != stepDone; i++ {
+		f.clock.Advance(4e9)
+		v = f.settled()
+	}
+	cc.mu.Lock()
+	retried := append([]int64(nil), cc.retried...)
+	cc.mu.Unlock()
+	lines, _ := f.svc.Lines(context.Background())
+	if v.Resume != stepDone || len(retried) != 2 || retried[0] != 0 || len(lines) != 1 || retried[1] != lines[0].BindingID {
+		t.Fatalf("resume %s, retried %v, lines %+v", v.Resume, retried, lines)
 	}
 }

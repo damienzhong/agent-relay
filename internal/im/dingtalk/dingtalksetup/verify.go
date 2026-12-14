@@ -2,6 +2,8 @@ package dingtalksetup
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"agentrelay/internal/card"
@@ -79,6 +81,7 @@ type trial struct {
 	button    bool // its callback arrived
 	done      bool // the card says 已验通
 	failCode  string
+	failErr   error // why, for the page
 	seen      map[string]bool
 }
 
@@ -204,25 +207,32 @@ func (p *Provider) verifyDone(ctx context.Context, t *trial) {
 	p.mu.Unlock()
 }
 
-// runTrial sends the verification card and updates it once, then shows
-// 已验通 when the button's callback came meanwhile.
+// runTrial sends the verification card (unless it went out before a
+// 「重试」) and updates it once, then shows 已验通 when the button's callback
+// came meanwhile.
 func (p *Provider) runTrial(t *trial) {
 	ctx, cancel := context.WithTimeout(p.ctx, verifyTimeout)
 	defer cancel()
-	d, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), VerifyID: t.token, State: card.VerifyReceived, At: t.at})
 	p.mu.Lock()
-	if err != nil {
-		t.failCode = CodeCardSend
-		p.mu.Unlock()
-		p.logf("dingtalk setup: verification card not sent: %v", err)
-		return
-	}
-	t.cardID, t.sent = d.CardID, true
+	id, sent := t.cardID, t.sent
 	p.mu.Unlock()
-	_, err = p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: d.CardID, VerifyID: t.token, State: card.VerifyUpdated, At: t.at})
+	if !sent {
+		d, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), VerifyID: t.token, State: card.VerifyReceived, At: t.at})
+		p.mu.Lock()
+		if err != nil {
+			t.failCode, t.failErr = CodeCardSend, err
+			p.mu.Unlock()
+			p.logf("dingtalk setup: verification card not sent: %v", err)
+			return
+		}
+		t.cardID, t.sent = d.CardID, true
+		id = d.CardID
+		p.mu.Unlock()
+	}
+	_, err := p.cards.Verify(ctx, card.VerifyCard{Chat: t.chat(), CardID: id, VerifyID: t.token, State: card.VerifyUpdated, At: t.at})
 	p.mu.Lock()
 	if err != nil {
-		t.failCode = CodeCardUpdate
+		t.failCode, t.failErr = CodeCardUpdate, err
 		p.mu.Unlock()
 		p.logf("dingtalk setup: verification card not updated: %v", err)
 		return
@@ -264,13 +274,17 @@ func trialResult(t *trial) setup.Result {
 	case t.failCode == CodeCardSend:
 		r := chainResult(verifyLabels, 1, setup.Fail, CodeCardSend)
 		r.Items[1].Fix = &setup.Fix{Title: "验通卡片没发出去",
-			Text: "多半是还没开通机器人发消息的权限，或者权限还在审批。回到「开通权限」这一步，开通后点「换一条」重新验证。", Jump: key(stepPermset)}
+			Text: "多半是还没开通机器人发消息的权限，或者权限还在审批。回到「开通权限」这一步，开通后点「重试」。" + why(t.failErr),
+			Jump: key(stepPermset), Action: "retry", Button: "重试"}
+		r.Items[1].Detail = detail(t.failErr)
 		return r
 	case !t.sent:
 		return chainResult(verifyLabels, 1, setup.Waiting, "")
 	case t.failCode == CodeCardUpdate:
 		r := chainResult(verifyLabels, 2, setup.Fail, CodeCardUpdate)
-		r.Items[2].Fix = &setup.Fix{Title: "卡片没能原地更新", Text: "AgentRelay 会接着重试；还是不行，点「换一条」重新验证，或复制诊断信息。"}
+		r.Items[2].Fix = &setup.Fix{Title: "卡片没能原地更新",
+			Text: why(t.failErr) + "点「重试」再试一次；还是不行，点「复制诊断信息」发给帮你安装的人。", Action: "retry", Button: "重试"}
+		r.Items[2].Detail = detail(t.failErr)
 		return r
 	case !t.updated:
 		return chainResult(verifyLabels, 2, setup.Waiting, "")
@@ -280,4 +294,44 @@ func trialResult(t *trial) setup.Result {
 		return r
 	}
 	return chainResult(verifyLabels, len(verifyLabels), setup.Pass, "")
+}
+
+// RetryVerify is 「重试」 on the third screen: the verification card is
+// sent or updated again.
+func (p *Provider) RetryVerify(_ context.Context, bindingID int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t := p.trials[bindingID]
+	if t == nil || t.failCode == "" || t.at.IsZero() {
+		return nil
+	}
+	if t.failCode == CodeCardSend {
+		t.sent, t.cardID = false, 0
+	}
+	t.failCode, t.failErr = "", nil
+	go p.runTrial(t)
+	return nil
+}
+
+// why is a card failure's reason in everyday words, "" when there is
+// nothing more to say than the title.
+func why(err error) string {
+	var de *dingtalk.Error
+	switch {
+	case errors.As(err, &de) && de.Err != nil:
+		return "这台 Mac 连不上钉钉，检查网络、代理或 VPN。"
+	case errors.As(err, &de) && de.Code != "":
+		return fmt.Sprintf("钉钉拒绝了（错误码 %s）。", de.Code)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "试了两分钟都没成功，多半是这台 Mac 连钉钉太慢或连不上。"
+	}
+	return ""
+}
+
+// detail is err for 「复制诊断信息」.
+func detail(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

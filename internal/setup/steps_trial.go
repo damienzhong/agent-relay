@@ -161,6 +161,30 @@ func (s *Service) restartTrial(ctx context.Context) {
 	s.mu.Unlock()
 }
 
+// retryTrial is 「重试」 on a failed verification link: the channel sends or
+// updates the card again and the check starts over; a channel that cannot
+// gets a new challenge (「换一条」).
+func (s *Service) retryTrial(ctx context.Context) error {
+	ch := s.flow().Channel
+	rt, ok := s.chans[ch].(VerifyRetrier)
+	if !ok {
+		s.restartTrial(ctx)
+		return s.forget(stepTest)
+	}
+	var id int64
+	if d, _ := s.channelDraft(ctx, ch); d != nil {
+		id = d.BindingID
+	}
+	if err := rt.RetryVerify(ctx, id); err != nil {
+		return err
+	}
+	if id == 0 {
+		return nil // the first message before its binding: the view asks the channel each time
+	}
+	_ = s.forget(stepTest)
+	return s.Check(stepTest)
+}
+
 // kiroConfigCode is the Kiro executor's error code for hook or MCP files in
 // the folder not let run (internal/executor/kiro ErrConfigInWorkspace).
 const kiroConfigCode = "kiro_config_in_workspace"
