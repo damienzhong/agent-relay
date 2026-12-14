@@ -178,7 +178,10 @@ func (s scope) prompt() string {
 
 // agentJSON is the dedicated agent configuration of the task. With full
 // access (the owner's 完全权限) it has no permission rules.
-func (s scope) agentJSON(full bool) ([]byte, error) {
+//
+// servers are the owner's MCP servers a run sharing the owner's ~/.kiro
+// gets (includeMcpJson and an "@server" tool each).
+func (s scope) agentJSON(full bool, servers []string) ([]byte, error) {
 	rules, err := s.rules()
 	if err != nil {
 		return nil, err
@@ -199,6 +202,12 @@ func (s scope) agentJSON(full bool) ([]byte, error) {
 		}},
 	}
 	a.Permissions.Rules = rules
+	if len(servers) > 0 {
+		a.IncludeMCPJSON = true
+		for _, n := range servers {
+			a.Tools = append(a.Tools, "@"+n)
+		}
+	}
 	return marshal(a)
 }
 

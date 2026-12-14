@@ -92,6 +92,10 @@ type Executor struct {
 	// Guard is the guard.sock service. Its Executable, the app's
 	// agentrelay at its actual location, is the hook command.
 	Guard *guard.Server
+	// IDEHome is the KIRO_HOME of the runs without the sandbox (「和 IDE
+	// 一样」, 完全权限): its sessions are the owner's ~/.kiro ones and its
+	// mcp.json the owner's (shared.go). Empty runs them in KiroHome too.
+	IDEHome string
 	// SteeringDir and SkillsDir are synced into KiroHome every round.
 	// Empty means ~/.kiro/steering and ~/.kiro/skills of Request.Env.Home.
 	SteeringDir, SkillsDir string

@@ -127,6 +127,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
 | `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「电脑上 Kiro IDE 做完时推到手机」时，写入前在控制台「通知」里列出并确认；关闭时删除 |
 | `~/Library/Application Support/kiro-cli/data.sqlite3` | 只在开启「复用 Kiro IDE 登录」时，写入前先备份 |
+| `~/.kiro/sessions`、`~/.kiro/session-leases`、`~/.kiro/session-index`、`~/.kiro/session-relationships` | 只在 Kiro 的「和 IDE 一样」和完全权限下：手机任务的会话记录写在这里，和 Kiro IDE 共用（应用数据目录的 `kiro-home-ide/` 里这四个目录是指向它们的符号链接，`settings/mcp.json` 指向 `~/.kiro/settings/mcp.json`）。接着一个 IDE 开着的会话时，按 Kiro 的锁文件约定删掉 IDE 的租约文件 `<会话>.lease`，做完把 `session.json` 里的模型改回原来的 |
 | `~/Library/LaunchAgents/com.agentrelay.agent.plist` | 后台服务的定义文件（第 3 节），只由 GUI 进程写；卸载时删除 |
 | 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
 | AgentRelay.app 自身的扩展属性 | 移动应用后去掉 `com.apple.quarantine`（第 4 节） |
@@ -135,7 +136,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 
 **Kiro 的三档权限（控制台「权限」）。**
 
-- **和 IDE 一样（默认）。** AgentRelay 给 Kiro 写的 `kiro-home/settings/sandbox.json` 是 `{"enabled": false}`，任务的 agent 配置不带路径规则：`kiro-cli` 和 AI 运行的命令不在沙箱里，和使用者在电脑上用 Kiro IDE 一样，能读写使用者能访问的位置。钩子 `agentrelay guard` 逐个判定每个动作：推送和合并、部署和连服务器、上传和写数据库、删除工作区以外的文件或分支、读写凭据位置（`~/.ssh`、`~/.aws`、钥匙串等）、`sudo`、改 AgentRelay 自己或在任务里再开执行器，先在手机上问使用者，同意后才执行；其余直接执行。判定看命令文本，AI 写进脚本再运行的操作不经过它。
+- **和 IDE 一样（默认）。** `kiro-cli` 用应用数据目录的 `kiro-home-ide/` 当 `KIRO_HOME`（会话记录和 MCP 配置指向使用者的 `~/.kiro`，见上表），AgentRelay 给它写的 `settings/sandbox.json` 是 `{"enabled": false}`，任务的 agent 配置不带路径规则：`kiro-cli` 和 AI 运行的命令不在沙箱里，和使用者在电脑上用 Kiro IDE 一样，能读写使用者能访问的位置。钩子 `agentrelay guard` 逐个判定每个动作：推送和合并、部署和连服务器、上传和写数据库、删除工作区以外的文件或分支、读写凭据位置（`~/.ssh`、`~/.aws`、钥匙串等）、`sudo`、改 AgentRelay 自己或在任务里再开执行器，先在手机上问使用者，同意后才执行；其余直接执行。判定看命令文本，AI 写进脚本再运行的操作不经过它。
 - **严格模式。** `sandbox.json` 开启沙箱，agent 配置带路径规则：AI 只能写工作区、git 提交需要的那部分 `.git`、临时目录和 `cache/`；读不到 `~/.ssh`、`~/.aws`、钥匙串、执行器的认证文件和 AgentRelay 自己的数据；工作区里的 Kiro 钩子和 MCP 配置要使用者先放行。
 - **完全权限。** 和「和 IDE 一样」相同地关掉沙箱，而且所有动作直接执行，推送由 AI 自己用使用者的 git 凭据执行。
 

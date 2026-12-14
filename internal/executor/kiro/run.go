@@ -57,7 +57,22 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		rep.Result = executor.Result{Outcome: executor.Cancelled}
 		return rep, nil
 	}
-	env := req.KiroEnv(e.KiroHome, e.Guard.Path())
+	// Without the sandbox (「和 IDE 一样」 or 完全权限) the folder's hooks and
+	// MCP servers run as they do in the owner's IDE; only 严格模式, whose
+	// sandbox they would step out of, needs each let run. Such a run also
+	// shares the owner's sessions and MCP servers (IDEHome, shared.go).
+	open := req.FullAccess || req.Loose
+	home, owner := e.KiroHome, filepath.Join(req.Env.Home, ".kiro")
+	if open && e.IDEHome != "" {
+		home = e.IDEHome
+		if err := prepareShared(home, owner); err != nil {
+			return rep, err
+		}
+		carrySession(home, e.KiroHome, realOr(req.Workspace), req.SessionID)
+	} else if e.IDEHome != "" {
+		carrySession(home, e.IDEHome, realOr(req.Workspace), req.SessionID)
+	}
+	env := req.KiroEnv(home, e.Guard.Path())
 	real, version, err := Resolve(ctx, e.Bin, env)
 	switch {
 	case ctx.Err() != nil:
@@ -79,10 +94,6 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
 		return rep, nil
 	}
-	// Without the sandbox (「和 IDE 一样」 or 完全权限) the folder's hooks and
-	// MCP servers run as they do in the owner's IDE; only 严格模式, whose
-	// sandbox they would step out of, needs each let run.
-	open := req.FullAccess || req.Loose
 	trusted := req.TrustedConfig
 	if open {
 		trusted = nil
@@ -95,7 +106,11 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	if err != nil {
 		return rep, err
 	}
-	agent, err := sc.agentJSON(open)
+	var servers []string
+	if open && home != e.KiroHome {
+		servers = mcpServers(filepath.Join(owner, "settings", "mcp.json"), filepath.Join(req.Workspace, ".kiro", "settings", "mcp.json"))
+	}
+	agent, err := sc.agentJSON(open, servers)
 	if err != nil {
 		if err.Error() == ErrPathUnsupported {
 			rep.Result, rep.Check = fail(ErrPathUnsupported, ""), "paths"
@@ -103,18 +118,18 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		}
 		return rep, err
 	}
-	agentFile, err := writeFile(AgentFile(e.KiroHome, req.Task), agent)
+	agentFile, err := writeFile(AgentFile(home, req.Task), agent)
 	if err != nil {
 		return rep, err
 	}
-	sandboxFile, err := writeFile(SandboxFile(e.KiroHome), sandboxSettings(open))
+	sandboxFile, err := writeFile(SandboxFile(home), sandboxSettings(open))
 	if err != nil {
 		return rep, err
 	}
-	if _, err := writeFile(CLIFile(e.KiroHome), cliJSON); err != nil {
+	if _, err := writeFile(CLIFile(home), cliJSON); err != nil {
 		return rep, err
 	}
-	if rep.SyncNote, err = e.syncContext(req.Env.Home); err != nil {
+	if rep.SyncNote, err = e.syncContext(req.Env.Home, home); err != nil {
 		return rep, err
 	}
 	hookCmd, err := hookCommandOf(agent)
@@ -134,10 +149,43 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 			return rep, nil
 		}
 	}
+	if home != e.KiroHome && req.SessionID != "" {
+		// An IDE session continued in place: free it from the IDE first,
+		// and give it its model back afterwards.
+		dir := sessionDir(home, req.SessionID)
+		said := false
+		code := takeover(ctx, home, req.SessionID, func() {
+			said = true
+			if cb.Step != nil {
+				cb.Step(executor.Step{Text: "正在从 Kiro IDE 接过这个会话（约半分钟），接过来后在原会话里接着做"})
+			}
+		})
+		if ctx.Err() != nil {
+			return cancelled()
+		}
+		if code != "" {
+			rep.Result, rep.Check = fail(code, ""), "takeover"
+			return rep, nil
+		}
+		if said {
+			dir = sessionDir(home, req.SessionID)
+		}
+		if m, ok := readModel(dir); ok {
+			defer restoreModel(dir, m)
+		}
+	}
 	return e.launch(ctx, req, cb, real, env, rep)
 }
 
-func (e *Executor) syncContext(home string) (string, error) {
+// realOr is the real path of p, p itself when it cannot be resolved.
+func realOr(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+func (e *Executor) syncContext(home, kiroHome string) (string, error) {
 	steering, skills := e.SteeringDir, e.SkillsDir
 	if steering == "" {
 		steering = filepath.Join(home, ".kiro", "steering")
@@ -148,8 +196,8 @@ func (e *Executor) syncContext(home string) (string, error) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	return syncContext([]syncPair{
-		{name: "steering", src: steering, dst: filepath.Join(e.KiroHome, "steering")},
-		{name: "skills", src: skills, dst: filepath.Join(e.KiroHome, "skills")},
+		{name: "steering", src: steering, dst: filepath.Join(kiroHome, "steering")},
+		{name: "skills", src: skills, dst: filepath.Join(kiroHome, "skills")},
 	})
 }
 
@@ -336,6 +384,8 @@ func errorCode(e *runError) string {
 		return ErrLoginExpired
 	case e.ErrorType == "InvalidModelError":
 		return ErrInvalidModel
+	case e.ErrorType == "SessionHeldElsewhereError":
+		return ErrSessionInIDE
 	case e.ErrorType == "ServerConnectionResetError":
 		return ErrConnectionReset
 	case strings.Contains(strings.ToLower(e.Message), "limit for overages"):

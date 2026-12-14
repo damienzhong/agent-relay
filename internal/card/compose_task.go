@@ -377,6 +377,9 @@ func (p pen) notDone(v *taskView) im.Card {
 		head = d.lines("已中止。", p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	case v.Reason == task.ReasonInvalidConfig:
 		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), "可以长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
+	case v.ErrorCode == kiro.ErrSessionInIDE:
+		// Not started: the session is the IDE's right now; nothing to keep.
+		head = d.lines(notDoneReason(v.Reason, v.ErrorCode))
 	case v.ErrorCode == kiro.ErrConfigInWorkspace:
 		// Refused before the AI started: nothing to keep, the owner lets
 		// the commands run on the computer and sends it again.

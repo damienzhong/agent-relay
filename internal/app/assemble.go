@@ -219,7 +219,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 		}
 	} else {
-		kiroEx = &profileKiro{db: d.DB, home: filepath.Join(appData, "kiro-home"), guard: d.Guard, logf: logf,
+		kiroEx = &profileKiro{db: d.DB, home: filepath.Join(appData, "kiro-home"), ideHome: filepath.Join(appData, "kiro-home-ide"), guard: d.Guard, logf: logf,
 			authSync: func(ctx context.Context) error {
 				if !settings().KiroIDELogin {
 					return nil
@@ -253,7 +253,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Sessions, err = idesessions.New(idesessions.Config{DB: d.DB, Store: store, Notifier: sys.Notifier,
 		Settings: func() idesessions.Settings {
 			st := settings()
-			return idesessions.Settings{NotifyBinding: st.NotifyBinding, IDEPush: st.IDEPush}
+			return idesessions.Settings{NotifyBinding: st.NotifyBinding, IDEPush: st.IDEPush, Shared: !st.Strict || st.FullAccess}
 		},
 		Quota:   quota,
 		AppData: appData, KiroSessions: filepath.Join(home, ".kiro", "sessions"), Codex: threads, Logf: logf})
@@ -264,7 +264,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	bundle, _ := AppBundle(d.Executable)
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
-		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
+		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy: netproxy.System,
 		Quota: quota,
 		AddWorkspace: func(ctx context.Context, exec task.Executor, query string) (int64, error) {

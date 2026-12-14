@@ -328,3 +328,22 @@ func TestCodexUseWhileIntakePausedForksNothing(t *testing.T) {
 		t.Fatalf("reply %q, forks %v", got, f.codex.forks)
 	}
 }
+
+// With the owner's sessions shared (「和 IDE 一样」), /use continues the IDE
+// session itself: nothing is copied, the task resumes the original's ID.
+func TestUseSharedContinuesInPlace(t *testing.T) {
+	f := newFixture(t, task.Kiro)
+	s := f.settings.Load().(Settings)
+	s.Shared = true
+	f.settings.Store(s)
+	f.session(sessA, "修登录页", []string{f.notes}, f.clock.Now().Add(-time.Hour), say("user", "改按钮"), say("assistant", "改好了"))
+	f.send("/list")
+	f.send("/use 1")
+	tk, err := f.store.Task(f.ctx, 1)
+	if err != nil || tk.SessionID != sessA {
+		t.Fatalf("task %+v %v", tk, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.app, "kiro-home", "sessions", HashDir(f.notes), sessA)); err == nil {
+		t.Fatal("the session was copied")
+	}
+}
