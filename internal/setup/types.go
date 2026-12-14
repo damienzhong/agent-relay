@@ -214,6 +214,16 @@ type Settings struct {
 	// MaxRuns is how many tasks run at once: 0 is DefaultMaxRuns, -1 no
 	// limit.
 	MaxRuns int `json:"max_runs,omitempty"`
+	// ProxyFallback is the Kiro model tasks run on, without the proxy,
+	// while the proxy is down (kiro-bridge's FALLBACK_MODEL); "" is 不换:
+	// the tasks wait for the proxy as before.
+	ProxyFallback string `json:"proxy_fallback,omitempty"`
+	// IDEPushTo is where IDE pushes go (PushDM, PushGroup, PushBoth; ""
+	// is the private chat), IDEPushGroup the Lark group's chat and
+	// IDEPushGroupName its name as it was when chosen.
+	IDEPushTo        string `json:"ide_push_to,omitempty"`
+	IDEPushGroup     string `json:"ide_push_group,omitempty"`
+	IDEPushGroupName string `json:"ide_push_group_name,omitempty"`
 }
 
 // DefaultMaxRuns is kiro-bridge's BRIDGE_PARALLEL default; MaxRunsChoices

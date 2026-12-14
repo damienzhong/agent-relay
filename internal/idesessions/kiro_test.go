@@ -85,12 +85,12 @@ func TestLastReplyAndTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Turn{{User: "问一", Assistant: "答一（上）\n\n答一（下）"}, {User: "问二", Assistant: "答二"}, {User: "问三"}}
+	want := []Turn{{User: "问一", Assistant: "答一（上）\n\n答一（下）", Last: "答一（下）"}, {User: "问二", Assistant: "答二", Last: "答二"}, {User: "问三"}}
 	if !reflect.DeepEqual(turns, want) {
 		t.Fatalf("LastTurns %+v", turns)
 	}
 	all, _ := s.LastTurns(10)
-	if len(all) != 4 || all[0] != (Turn{Assistant: "开场白"}) {
+	if len(all) != 4 || all[0] != (Turn{Assistant: "开场白", Last: "开场白"}) {
 		t.Fatalf("all turns %+v", all)
 	}
 }

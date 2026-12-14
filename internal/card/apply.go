@@ -2,6 +2,7 @@ package card
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"strings"
 
@@ -55,7 +56,7 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 	case scheduler.Reply:
 		n.applyReply(in)
 	case scheduler.IDENotice: // from internal/idesessions, which registered the first card
-		if _, err := n.applyNotice(ctx, IDENotice{Chat: in.Chat, CardID: in.CardID, Session: in.SessionID, Workspace: in.Workspace, Model: in.Model,
+		if _, err := n.applyNotice(ctx, IDENotice{Chat: in.Chat, CardID: in.CardID, Session: in.SessionID, Group: in.Group, Workspace: in.Workspace, Model: in.Model,
 			Title: in.Title, Conclusion: in.Conclusion, Host: in.Host, ContextPct: in.ContextPct, ContextKnown: in.ContextKnown,
 			Quota: in.Quota, At: in.At}); err != nil {
 			n.logf("card: IDE push of %s: %v", in.SessionID, err)
@@ -171,9 +172,9 @@ func (n *Notifier) applyResult(ctx context.Context, s *slot, v *taskView, in sch
 	cp := *v
 	cp.ResultCard = 0
 	if old := rs.env.Task; old != nil { // what the result card did with the reply stays
-		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent = old.First, old.Paged, old.Pages, old.PageCards, old.Cut, old.Unsent
+		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent, cp.FullText = old.First, old.Paged, old.Pages, old.PageCards, old.Cut, old.Unsent, old.FullText
 	} else {
-		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent = "", false, 0, nil, 0, nil
+		cp.First, cp.Paged, cp.Pages, cp.PageCards, cp.Cut, cp.Unsent, cp.FullText = "", false, 0, nil, 0, nil, ""
 	}
 	rs.env.Task = &cp
 	if paged && !cp.Paged {
@@ -210,7 +211,7 @@ func (n *Notifier) resultLost(ctx context.Context, taskSlot int64, in scheduler.
 	}
 	v := s.env.Task
 	v.ResultCard, v.ResultLost = 0, true
-	v.First, v.Paged, v.Pages, v.PageCards, v.Cut = "", false, 0, nil, 0
+	v.First, v.Paged, v.Pages, v.PageCards, v.Cut, v.FullText = "", false, 0, nil, 0, ""
 	if in.State == scheduler.CardDone || in.State == scheduler.CardNotDone {
 		n.pageReply(ctx, s, v, in)
 	}
@@ -251,6 +252,15 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 	if len(pages) == 0 {
 		return
 	}
+	var full im.Files
+	if len(pages)+cut > fullTextPages {
+		if f, ok := n.cfg.Outbound(s.channel).(im.Files); ok {
+			full = f
+			cut += len(pages) - fullTextPages
+			pages = pages[:fullTextPages]
+			v.FullText = fullTextName(in.Number)
+		}
+	}
 	for i := range pages {
 		pages[i] = n.screen(pages[i])
 	}
@@ -274,7 +284,39 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 		n.want(ctx, ps, false, false)
 		v.PageCards = append(v.PageCards, id)
 		after, afterRev = id, 1
+		if full != nil && k == len(pages)-1 {
+			n.sendFullText(ps, s.id, full, in.Chat.ChatID, v.FullText, body)
+		}
 	}
+}
+
+// fullTextPages is how many pages of a long reply are sent as cards when
+// the whole reply can go out as a file (kiro-bridge: 超过 3 张时，前 3 张
+// 照发，再附完整 .md); without files up to maxPages are.
+const fullTextPages = 3
+
+func fullTextName(number int64) string { return fmt.Sprintf("任务%d-完整回复.md", number) }
+
+// sendFullText sends the whole reply (screened) as a Markdown file once
+// the last page card after is delivered or given up, so it comes after
+// the pages. When it cannot be sent the task card taskSlot says so.
+func (n *Notifier) sendFullText(after *slot, taskSlot int64, files im.Files, chatID, name, body string) {
+	n.onResult(after, func(bool, string) {
+		_, err := files.SendFile(context.Background(), im.FileMessage{ChatID: chatID, Kind: im.AttachmentFile, Name: name, Data: []byte(body + "\n")})
+		if err == nil {
+			return
+		}
+		n.logf("card %d: send the whole reply: %v", taskSlot, err)
+		n.push(item{fn: func(ctx context.Context) {
+			cs := n.known(ctx, taskSlot)
+			if cs == nil || cs.env.Task == nil {
+				return
+			}
+			cs.env.Task.FullText = ""
+			cs.env.Task.Unsent = append(cs.env.Task.Unsent, Unsent{Name: name, Reason: "发送失败"})
+			n.want(ctx, cs, false, false)
+		}})
+	})
 }
 
 // stateOf is the state word and the color of a round's card, for the
@@ -457,7 +499,7 @@ func (n *Notifier) applyNotice(ctx context.Context, in IDENotice) (int64, error)
 			}
 			ps.env.After, ps.env.AfterRev = prev, 1
 		}
-		ps.env.Notice = &noticeView{Session: in.Session, Workspace: oneLine(n.screen(in.Workspace), 40), CardID: firstID, Title: title, Model: oneLine(n.screen(in.Model), 60),
+		ps.env.Notice = &noticeView{Session: in.Session, Group: in.Group, Workspace: oneLine(n.screen(in.Workspace), 40), CardID: firstID, Title: title, Model: oneLine(n.screen(in.Model), 60),
 			Text: n.screen(text), Page: k + 1, Pages: len(pages),
 			Host: oneLine(n.screen(in.Host), 40), Quota: oneLine(n.screen(in.Quota), 40), AtMs: ms(in.At)}
 		if in.ContextKnown {

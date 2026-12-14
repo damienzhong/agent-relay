@@ -65,6 +65,8 @@ const (
 	// task 29: 在手机上接着做 on an IDE push (its card ID); 接着这件事 is
 	// task_id with action continue.
 	KeyNotice = "notice_id"
+	// KeyProxyModel is the stand-in model of a 代理断了 notice's button.
+	KeyProxyModel = "proxy_model"
 )
 
 // MaxSessionID bounds a session_id value; Kiro session and Codex thread
@@ -411,6 +413,10 @@ func Value(cb im.Callback) (map[string]string, error) {
 		if positiveID(cb.ID) && cb.Option == "" {
 			return map[string]string{KeyWorkspace: cb.ID}, nil
 		}
+	case im.CallbackProxyModel:
+		if cb.Option == "" && len(cb.ID) <= 128 {
+			return map[string]string{KeyProxyModel: cb.ID}, nil
+		}
 	}
 	return nil, bad
 }
@@ -471,6 +477,8 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 		cb = im.Callback{Object: im.CallbackSession, ID: s[KeySession]}
 	case has(KeyWorkspace):
 		cb = im.Callback{Object: im.CallbackWorkspace, ID: s[KeyWorkspace]}
+	case has(KeyProxyModel):
+		cb = im.Callback{Object: im.CallbackProxyModel, ID: s[KeyProxyModel]}
 	default:
 		return im.Callback{}, ErrValue
 	}

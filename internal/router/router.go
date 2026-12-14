@@ -36,6 +36,7 @@ const (
 	Usage           Kind = "usage"            // a command word that locates no task or card: reply its usage
 	IDEReply        Kind = "ide_reply"        // a reply to an IDE completion push (task 18)
 	Continue        Kind = "continue"         // 接着这件事 on a result message (task 29)
+	ProxyModel      Kind = "proxy_model"      // 临时用 <模型> / 不换 (代理断了): Text is the model, "" for 不换
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
@@ -136,6 +137,15 @@ func callback(cb im.Callback) Action {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: UseNotice, Card: id, Source: SourceButton}
+	case im.CallbackProxyModel: // 临时用 <模型> / 不换 on the 代理断了 notice
+		if cb.ID == "" || cb.Option != "" {
+			return Action{Kind: Ignore}
+		}
+		model := cb.ID
+		if model == "-" {
+			model = ""
+		}
+		return Action{Kind: ProxyModel, Text: model, Source: SourceButton}
 	}
 	if !ok {
 		return Action{Kind: Ignore}
@@ -170,6 +180,9 @@ func message(ev im.Event, q *Quote) Action {
 	}
 	if !files {
 		if a, ok := word(text, q); ok {
+			return a
+		}
+		if a, ok := proxyModel(text); ok {
 			return a
 		}
 	}

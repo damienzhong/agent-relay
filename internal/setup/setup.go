@@ -112,12 +112,18 @@ type Service struct {
 	running map[string]bool // step keys whose check is running
 	logins  map[string]*loginProc
 	models  map[string][]Model // executor profile ID key → cached model list
-	folder  *FolderInfo        // analysed folder waiting for 「用这个文件夹」
-	detect  map[string]Detection
-	gui     *guiCache
-	trials  map[int64]*trial // draft line ID → 「试一下」 state
-	env     *envCache        // the first screen's detections
-	doctor  *DoctorView      // the console's last 「一键体检」
+	// direct are the Kiro models without a proxy (DirectModels), read at
+	// directAt.
+	direct   []string
+	directAt time.Time
+	// groupList is the notification chat's bot's groups (pushTarget).
+	groupList *groupCache
+	folder    *FolderInfo // analysed folder waiting for 「用这个文件夹」
+	detect    map[string]Detection
+	gui       *guiCache
+	trials    map[int64]*trial // draft line ID → 「试一下」 state
+	env       *envCache        // the first screen's detections
+	doctor    *DoctorView      // the console's last 「一键体检」
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).
@@ -218,6 +224,7 @@ func (s *Service) SetConsole(b ConsoleBackend) {
 	s.cfg.Console = b
 	s.mu.Unlock()
 	s.ApplyConsoleSettings()
+	s.associatePushGroup(context.Background())
 }
 
 func (s *Service) nowMs() int64 { return s.now().UnixMilli() }

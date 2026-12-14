@@ -64,6 +64,14 @@ type SessionPrompts interface {
 	Prompt(ctx context.Context, info task.RunInfo, workspace, prompt string) (string, []string)
 }
 
+// SessionTitles is implemented by a Sessions that can tell the title of
+// the session a run resumes (Kiro's session.json title, as the IDE shows
+// it), "" when unknown. The automatic model choice gives it to the
+// classifier, as kiro-bridge did.
+type SessionTitles interface {
+	SessionTitle(ctx context.Context, exec task.Executor, session string) string
+}
+
 // TaskCleaner is implemented by a Sessions that keeps something per task
 // (task 18: the Codex fork of an imported thread). The daily cleanup calls
 // TaskCleaned for every task without a new round for IdlePeriod; it must
@@ -130,6 +138,13 @@ type Config struct {
 	// and given to its executor process, the automatic model choice and
 	// the handoff. Nil is no proxy.
 	Proxy func(context.Context) netproxy.Settings
+	// ProxyState tells whether that proxy is down now (netproxy.Watch);
+	// with Options.ProxyFallback set, Kiro runs then go out without it on
+	// that model. Nil: never down.
+	ProxyState func(context.Context) netproxy.State
+	// SetProxyFallback saves the owner's stand-in model chosen in chat
+	// ("" 不换); nil answers that it cannot be changed here.
+	SetProxyFallback func(ctx context.Context, model string) error
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time

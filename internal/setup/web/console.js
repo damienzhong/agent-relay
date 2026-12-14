@@ -232,7 +232,16 @@
     const g = (K.data && K.data.global) || {};
     const auto = !!g.auto_model;
     const sw = `<div class="k-sw-row"><div class="grow"><b>按任务自动选模型和思考深度（推荐）</b><span>每一轮开始前先让 Haiku 花约 10 秒、一点 credits 看一眼任务：简单的查询、看状态、列清单用 Haiku · low；一般的改代码、修小 bug、写脚本用 Sonnet · medium；设计方案、跨模块改动、排查疑难、发布部署、碰生产数据用 Opus · high，特别难的用 xhigh。拿不准时往高一档选，判断不出来用 Opus · high；同一件事只升不降。消息开头写 /opus、/sonnet、/haiku 指定档位，写「强度 xhigh」指定思考深度。卡片最下面写这一轮用了哪个。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="auto_model" ${auto ? "checked" : ""}></div>`;
-    return `<div class="card"><div class="ct"><span>Kiro 用哪个模型</span></div>${sw}</div>` + (auto ? "" : C.modelCard(c));
+    return `<div class="card"><div class="ct"><span>Kiro 用哪个模型</span></div>${sw}</div>` + (auto ? "" : C.modelCard(c)) + fallbackCard(c, g);
+  }
+  // fallbackCard is 「代理断了时」: the model Kiro tasks run on without the
+  // proxy until it works again (kiro-bridge's grok); not Claude, not auto.
+  function fallbackCard(c, g) {
+    const cur = g.proxy_fallback || "";
+    const ids = (c.kiro.models || []).map((m) => m.id).filter((id) => id && id !== "auto" && !/^claude/i.test(id));
+    if (cur && !ids.includes(cur)) ids.unshift(cur);
+    const opts = `<option value="" ${cur ? "" : "selected"}>不换（任务等代理恢复）</option>` + ids.map((id) => `<option value="${esc(id)}" ${id === cur ? "selected" : ""}>临时用 ${esc(id)}</option>`).join("");
+    return `<div class="card"><div class="k-sw-row"><div class="grow"><b>代理断了时</b><span>不走代理时 Kiro 用不了 Claude 模型。选一个模型后，代理连不上时手机上的 Kiro 任务临时用它，不走代理、不带思考深度；代理恢复后自动用回原来的模型。代理断开 10 分钟会在聊天里提醒你，也能在提醒里选。</span></div><select data-c="kset" data-key="proxy_fallback">${opts}</select></div></div>`;
   }
   // more is 「更多设置」 of the AI assistants.
   function more() {

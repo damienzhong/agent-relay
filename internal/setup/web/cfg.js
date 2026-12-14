@@ -106,11 +106,33 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     let ide;
     if (c.features.ide_push || !hooks.length) {
       const pending = hooks.filter((f) => f.state === "new");
-      ide = feat("ide_push", "电脑上 Kiro IDE 做完时推到手机", ideDesc) + (c.features.ide_push && pending.length ? `<div class="small">这些文件夹还没有推送用的文件，确认后写入：</div>${hookList(pending)}${btn("确认写入", confirm, "")}` : "");
+      ide = feat("ide_push", "电脑上 Kiro IDE 做完时推到手机", ideDesc) + (c.features.ide_push && pending.length ? `<div class="small">这些文件夹还没有推送用的文件，确认后写入：</div>${hookList(pending)}${btn("确认写入", confirm, "")}` : "") + pushTarget(c.push_target);
     } else {
       ide = `<div><b>电脑上 Kiro IDE 做完时推到手机</b><br><span class="small muted">${esc(ideDesc)}</span><div class="small">开启时会写这些文件：</div>${hookList(hooks)}${btn("确认写入并开启", confirm, "pri")}</div>`;
     }
     return `<div class="card">${ide}${feat("daily_status", "每日小结", "每天到了下面设的时间后发一次：过去 24 小时做了几件事、用了多少 credits、Kiro 额度还剩多少、各项是否正常。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊底部显示「列表」「状态」「新任务」，点一下等于发对应的说法。需要你在 Lark 开发者后台配一次。")}<div class="switch"><span><b>出问题时提醒</b><br><span class="small muted">登录过期、程序不见了、连不上、恢复在线时都会提醒你。这一项一直开着。</span></span></div></div>`;
+  }
+  // pushTarget is 「推到哪里」 of the IDE push: the private chat, a Lark
+  // group AgentRelay's bot is in, or both (like the old bridge).
+  function pushTarget(t) {
+    if (!t) return "";
+    if (t.problem === "not_lark") return `<div class="small muted">推到群只支持 Lark：通知私聊是 Lark 时才能选群。</div>`;
+    const to = t.to || "dm";
+    const toSel = `<select data-c="kset" data-key="ide_push_to">${[["dm", "推到私聊"], ["group", "推到群"], ["both", "私聊和群都推"]].map(([v, n]) => `<option value="${v}" ${v === to ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+    let group = "";
+    if (to !== "dm") {
+      if (t.problem === "no_scope") {
+        group = `<div class="small">要列出机器人所在的群，Lark 应用还差一项权限 <code>${esc(t.scope)}</code>（获取群组信息）：在 Lark 开发者后台给这个应用开通，再发布一个新版本，然后刷新这一页。</div>`;
+      } else if (t.problem === "failed") {
+        group = `<div class="small">现在读不到机器人所在的群，过一会儿刷新这一页再试。</div>`;
+      } else {
+        const gs = t.groups || [];
+        const opts = `<option value="" ${t.group ? "" : "selected"}>选一个群</option>` + gs.map((g) => `<option value="${esc(g.chat_id)}" ${g.chat_id === t.group ? "selected" : ""}>${esc(g.name || g.chat_id)}</option>`).join("") +
+          (t.group && !gs.some((g) => g.chat_id === t.group) ? `<option value="${esc(t.group)}" selected>${esc(t.group_name || t.group)}（机器人已不在群里）</option>` : "");
+        group = `<div class="k-sw-row"><div class="grow"><b>推到哪个群</b><span>${gs.length ? "列的是 AgentRelay 的机器人已经在里面的群。" : "机器人还不在任何群里：先在 Lark 里把 AgentRelay 的机器人拉进群，再刷新这一页。"}群里的卡片只能看；想接着做，在私聊里点那张卡片的「在这个会话里继续」${to === "group" ? "（只推到群时，私聊里没有这张卡片，可以发 /list 再 /use）" : ""}。没选群时照常推到私聊。</span></div><select data-c="kset" data-key="ide_push_group">${opts}</select></div>`;
+      }
+    }
+    return `<div class="k-sw-row"><div class="grow"><b>推到哪里</b><span>和以前的桥接一样，可以推到私聊、群，或者两边都推。</span></div>${toSel}</div>${group}`;
   }
   function moreCard(c) {
     return `<div class="card"><div class="ct"><span>继续配置</span></div><div class="row">${(c.add_channels || []).map((ch) => btn("再连一个" + ch.name, { action: "flow", value: "add_channel", args: { channel: ch.id } })).join("")}${btn("重新检测这台 Mac 上的 AI 助手", { action: "line", args: { op: "detect" } }, "link")}</div></div>`;

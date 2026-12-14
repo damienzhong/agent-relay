@@ -20,6 +20,7 @@ import (
 
 	"agentrelay/internal/im"
 	"agentrelay/internal/kirousage"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
@@ -82,6 +83,15 @@ type Config struct {
 	// HeartbeatEvery and CheckEvery are the periods of Run; 0 is the
 	// default.
 	HeartbeatEvery, CheckEvery time.Duration
+	// ProxyState tells whether the proxy Kiro goes through is down
+	// (netproxy.Watch); nil leaves the proxy alone. ProxyFallback is the
+	// owner's stand-in model ("" 不换), FallbackModels the models that work
+	// without the proxy, and ProxyAlertAfter how long it must be down
+	// before the owner hears of it (0: DefaultProxyAlertAfter).
+	ProxyState      func(ctx context.Context) netproxy.State
+	ProxyFallback   func() string
+	FallbackModels  func(ctx context.Context) []string
+	ProxyAlertAfter time.Duration
 	// Logf gets diagnostics.
 	Logf func(format string, args ...any)
 }
@@ -110,6 +120,10 @@ type Ops struct {
 	loc     *time.Location
 	mu      sync.Mutex
 	started bool // the first heartbeat of this start is done
+	// The proxy: down since, its address, and whether 代理断了 went out.
+	proxyDownSince time.Time
+	proxyVia       string
+	proxyAlerted   bool
 }
 
 // New checks cfg and returns an Ops.
@@ -134,6 +148,9 @@ func New(cfg Config) (*Ops, error) {
 	}
 	if cfg.CheckEvery <= 0 {
 		cfg.CheckEvery = DefaultCheck
+	}
+	if cfg.ProxyAlertAfter <= 0 {
+		cfg.ProxyAlertAfter = DefaultProxyAlertAfter
 	}
 	return &Ops{cfg: cfg, db: cfg.DB, store: cfg.Store, now: cfg.Now, loc: cfg.Location}, nil
 }
@@ -196,12 +213,21 @@ func (o *Ops) Beat(ctx context.Context) error {
 		o.send(ctx, scheduler.NoticeStarted, o.withStatus(ctx, now, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。"))
 	}
 	if !last.Valid {
+		o.proxyBeat(ctx, now)
 		return nil // the first start ever
 	}
 	gap := now.Sub(time.UnixMilli(last.Int64))
 	if gap <= offlineAfter {
+		o.proxyBeat(ctx, now)
 		return nil
 	}
+	// Back from sleep or a stop: the proxy's time starts over (kiro-bridge
+	// does not tell of the proxy while offline).
+	o.mu.Lock()
+	if !o.proxyAlerted {
+		o.proxyDownSince = time.Time{}
+	}
+	o.mu.Unlock()
 	requeued := 0
 	if first {
 		requeued = o.cfg.Requeued

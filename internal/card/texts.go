@@ -53,6 +53,7 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 	}
 	lines = append(lines,
 		"· 装软件、上传到网上、改文件夹以外的东西、丢掉没提交的改动，会先问你",
+		"· 有事等你确认时，回「可以」「好的」就是同意，回「不要」「先不」就是不同意",
 		"· 发「停止」：停下最近一件",
 		"· 长按卡片回复：接着改",
 	)
@@ -105,14 +106,19 @@ func workspaceList(list []task.WorkspaceInfo, current int64) string {
 	return b.String()
 }
 
-// usage answers a command word that locates nothing (R5.1).
+// looseWords is the line of an approval card that names the replies
+// read as a decision when the task waits for it (router.LooseDecision).
+const looseWords = "直接回复「可以」「好的」「合并」「确认」也算同意，回复「不要」「取消」「先不」算不同意；话里还有别的要求，确认完会接着交给 AI。"
+
+// usage answers a command word that locates nothing (R5.1): 同意 alone
+// when the chat's current task waits for no confirmation.
 func usage(ch im.ID, word string) string {
 	switch word {
 	case "同意", "不同意":
 		if ch == Lark {
-			return "「" + word + "」要点确认卡片上的按钮，或者长按确认卡片回复，也可以发「" + word + " #编号」。"
+			return "当前这件事没有在等你确认。要确认别的事，点那张确认卡片上的按钮，或者长按它回复「" + word + "」，也可以发「" + word + " #编号」。"
 		}
-		return "「" + word + "」要长按确认卡片回复，或者发「" + word + " #编号」。"
+		return "当前这件事没有在等你确认。要确认别的事，长按那张确认卡片回复「" + word + "」，或者发「" + word + " #编号」。"
 	case "#":
 		return "要接着某件事做，发「#编号 内容」，例如「#12 再加一段下周计划」。"
 	case "/use":
@@ -327,6 +333,14 @@ func replyText(r scheduler.Reply) string {
 		return r.Text
 	case scheduler.ReplyNotice:
 		return r.Text
+	case scheduler.ReplyProxyModel:
+		switch {
+		case r.Reason == "bad":
+			return "「" + r.Word + "」不能在代理断了时临时用：不走代理时 Kiro 用不了 Claude 模型，也不能用 auto。可以选 grok、kimi、deepseek 这类模型。"
+		case r.Word == "":
+			return "好的，代理断了时不换模型，手机上的 Kiro 任务照常等代理恢复。"
+		}
+		return "好的，代理断了时，手机上的 Kiro 任务临时用 " + r.Word + "，不走代理。代理恢复后自动用回原来的模型。"
 	case scheduler.ReplyContinue:
 		return fmt.Sprintf("好，下一条消息接着 #%d 做。", n)
 	case scheduler.ReplyFilesNotReceived:

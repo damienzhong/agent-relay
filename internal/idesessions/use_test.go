@@ -30,7 +30,7 @@ func TestUseThenTwoRoundsLeavesOriginalUntouched(t *testing.T) {
 		t.Fatalf("/list reply:\n%s", got)
 	}
 	f.send("/use 1")
-	if got := f.lastReply(); got != "已接手「修登录页」，#1。发消息接着做。" {
+	if got := f.lastReply(); got != "已接手「修登录页」，#1。\n最近一个任务：把登录页的按钮改成蓝色\n最后的回复：改好了\n发消息接着做。" {
 		t.Fatalf("/use reply %q", got)
 	}
 	tk, err := f.store.Task(f.ctx, 1)
@@ -186,7 +186,7 @@ func TestSecondImportStartsOverWithLastTurns(t *testing.T) {
 	f.send("/list")
 	f.send("/use 1")
 	f.send("/use 1")
-	if got := f.lastReply(); got != "已接手「修登录页」，#2。发消息接着做。" {
+	if got := f.lastReply(); got != "已接手「修登录页」，#2。\n最近一个任务：第四问\n最后的回复：第四答\n发消息接着做。" {
 		t.Fatalf("second /use reply %q", got)
 	}
 	if got := f.str(`SELECT method || ' ' || COALESCE(copied_session_id, '-') FROM session_import WHERE task_id=2`); got != "summary -" {

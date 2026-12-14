@@ -110,6 +110,9 @@ type Server struct {
 	Bots   map[string]string          // App ID → bot name
 	NoBot  map[string]bool            // App ID → no bot ability
 	Scopes map[string]map[string]bool // App ID → scope → granted
+	// Groups are the group chats each app's bot is in (im/v1/chats); an
+	// app missing from it lacks the scope to list them.
+	Groups map[string][]map[string]string
 	reg    wsReg
 	ws     map[string]*wsConn // App ID → connected client
 	up     *sync.Cond
@@ -266,6 +269,17 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			list = append(list, map[string]any{"scope_name": name, "grant_status": g, "scope_type": "tenant"})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "", "data": map[string]any{"scopes": list}})
+	case r.Method == http.MethodGet && p == "/open-apis/im/v1/chats":
+		s.mu.Lock()
+		gs, ok := s.Groups[app]
+		s.mu.Unlock()
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"code": 99991672, "msg": "Access denied. One of the following scopes is required: [im:chat:readonly]"})
+			return
+		}
+		items := []map[string]string{}
+		items = append(items, gs...)
+		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "msg": "ok", "data": map[string]any{"items": items, "has_more": false}})
 	case r.Method == http.MethodGet && strings.Contains(p, "/resources/"):
 		s.resource(w, r)
 	case r.Method == http.MethodPost && (p == "/open-apis/im/v1/images" || p == "/open-apis/im/v1/files"):

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -91,4 +92,38 @@ func TestModelRouteWithoutClaude(t *testing.T) {
 	f.waitRound(r, task.RoundDone)
 	checkf(t, l.req.Model == "" && l.req.Effort == "high" && strings.HasPrefix(k.asks[0], "|low|"), "request %+v asks %v", l.req, k.asks)
 	checkf(t, f.str(`SELECT route_tier FROM run WHERE round_id=?`, r) == "opus", "tier")
+}
+
+// titledSessions tells the title of the sessions the runs resume.
+type titledSessions struct {
+	cleanedSessions
+	titles map[string]string
+}
+
+func (s *titledSessions) SessionTitle(_ context.Context, exec task.Executor, id string) string {
+	if exec != task.Kiro {
+		return ""
+	}
+	return s.titles[id]
+}
+
+// A round that resumes a session tells the classifier the session's title
+// (kiro-bridge: 会话标题); a new task has no session and no title.
+func TestModelRouteTellsSessionTitle(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{AutoModel: true} }
+	f.s.cfg.Sessions = &titledSessions{titles: map[string]string{"kiro-session-1": "重构支付模块"}}
+	k := f.exec[task.Kiro]
+	k.models = []string{"claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5"}
+	k.answers = []string{`{"tier":"sonnet","effort":"medium","reason":"改代码"}`, `{"tier":"opus","effort":"high","reason":"重构"}`}
+	f.send(f.text(chatA, "看下状态"))
+	f.started(task.Kiro)
+	r1 := f.lastRound(chatA)
+	f.waitRound(r1, task.RoundDone)
+	checkf(t, len(k.asks) == 1 && !strings.Contains(k.asks[0], "会话标题") && !strings.Contains(k.asks[0], "接着已有会话"), "new task asks %v", k.asks)
+	r2 := f.followUp(f.taskOf(r1), "继续", false)
+	l2 := f.started(task.Kiro)
+	f.waitRound(r2, task.RoundDone)
+	checkf(t, l2.req.SessionID == "kiro-session-1", "resumed %q", l2.req.SessionID)
+	checkf(t, len(k.asks) == 2 && strings.Contains(k.asks[1], "会话标题：「重构支付模块」"), "follow-up asks %v", k.asks)
 }

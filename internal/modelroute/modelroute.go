@@ -60,9 +60,18 @@ const (
 )
 
 // Prompt is the classifier's prompt (kiro-bridge's, without model names).
-func Prompt(task string, followUp bool, files bool) string {
+// title is the title of the session the message continues, "" when it is
+// not known (kiro-bridge: 会话标题, up to 60 characters).
+func Prompt(task string, followUp bool, files bool, title string) string {
 	var ctx []string
-	if followUp {
+	title = strings.Join(strings.Fields(title), " ")
+	if r := []rune(title); len(r) > 60 {
+		title = string(r[:60])
+	}
+	switch {
+	case title != "":
+		ctx = append(ctx, "这条消息是接着已有会话发的，会话标题：「"+title+"」。")
+	case followUp:
 		ctx = append(ctx, "这条消息是接着已有会话发的。")
 	}
 	if files {

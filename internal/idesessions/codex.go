@@ -171,7 +171,10 @@ func (a *AppServer) Turns(ctx context.Context, id string, n int) ([]Turn, error)
 			case "userMessage":
 				t.User = joinText(t.User, contentText(item.Content))
 			case "agentMessage":
-				t.Assistant = joinText(t.Assistant, strings.TrimSpace(item.Text))
+				if text := strings.TrimSpace(item.Text); text != "" {
+					t.Assistant = joinText(t.Assistant, text)
+					t.Last = text
+				}
 			}
 		}
 		if t.User != "" || t.Assistant != "" {

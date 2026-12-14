@@ -218,6 +218,9 @@ const (
 	// ReplyApprovalReminder: Number's approval has waited an hour (Text:
 	// what the AI wants to do); ReplyTo is the approval card.
 	ReplyApprovalReminder ReplyKind = "approval_reminder"
+	// ReplyProxyModel: the stand-in model for while the proxy is down is
+	// now Word ("" 不换); Reason "bad" when Word cannot stand in.
+	ReplyProxyModel ReplyKind = "proxy_model"
 	// ReplyNotice is a message of internal/ops in the notification chat
 	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
@@ -227,12 +230,16 @@ const (
 
 // The kinds of ReplyNotice (Reply.Word), for the card's title and color.
 const (
-	NoticeOnline   = "online"    // 恢复在线 (R10.2)
-	NoticeMissing  = "deps_gone" // a dependency is missing (R10.3)
-	NoticeRestored = "deps_back" // the dependencies are back (R10.3)
-	NoticeDaily    = "daily"     // the daily status (R10.4)
-	NoticeTest     = "test"      // 发一条测试消息 in the console
-	NoticeSetting  = "setting"   // a permission or setting changed in the console
+	NoticeOnline = "online" // 恢复在线 (R10.2)
+	// 代理断了 / 代理恢复了 (kiro-bridge): Choices are the stand-in models
+	// the 代理断了 notice offers as buttons.
+	NoticeProxyDown = "proxy_down"
+	NoticeProxyBack = "proxy_back"
+	NoticeMissing   = "deps_gone" // a dependency is missing (R10.3)
+	NoticeRestored  = "deps_back" // the dependencies are back (R10.3)
+	NoticeDaily     = "daily"     // the daily status (R10.4)
+	NoticeTest      = "test"      // 发一条测试消息 in the console
+	NoticeSetting   = "setting"   // a permission or setting changed in the console
 	// NoticeDailyMissing is the daily status when a dependency is missing:
 	// red (kiro-bridge).
 	NoticeDailyMissing = "daily_missing"
@@ -262,6 +269,9 @@ type Reply struct {
 	Text            string
 	Files           []attachments.Refusal
 	Sessions        *SessionList
+	// Choices are a notice's model buttons (NoticeProxyDown); Word of a
+	// ReplyProxyModel or the notice's Reason is the model chosen now.
+	Choices []string
 }
 
 // SessionList is the answer to /list (R9.1). Text is the whole list as a
@@ -296,9 +306,12 @@ type SessionPick struct {
 // ID of the message on CardID (a card of kind ide_notice that carries the
 // session), so a long-press reply on it reaches Sessions.FromNotice.
 type IDENotice struct {
-	Chat       Chat
-	CardID     int64
-	SessionID  string // the IDE session, for diagnostics only
+	Chat      Chat
+	CardID    int64
+	SessionID string // the IDE session, for diagnostics only
+	// Group: the push goes to a group chat (IDE 做完推到群), where the
+	// card has no 在这个会话里继续 (only the owner's private chat takes it).
+	Group      bool
 	Workspace  string // the workspace's name
 	Title      string
 	Conclusion string // the session's last assistant reply

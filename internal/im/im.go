@@ -65,6 +65,9 @@ const (
 	// 在手机上接着做 on an IDE completion push (task 29): ID is the push's
 	// card.
 	CallbackNotice = "notice"
+	// 临时用 <模型> / 不换 on the 代理断了 notice: ID is the model, "-" for
+	// 不换.
+	CallbackProxyModel = "proxy_model"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"

@@ -159,3 +159,43 @@ func TestReplyToPushImportsTheSession(t *testing.T) {
 		t.Fatal("message text in the audit")
 	}
 }
+
+// IDE 做完推到群 (kiro-bridge's lark-notify.target): to the group only, to
+// both (the private chat's card is the one replies come from), or, with
+// no group chosen, to the private chat.
+func TestPushToGroup(t *testing.T) {
+	for _, c := range []struct {
+		to, group string
+		want      []string // chat:group
+	}{
+		{PushGroup, "oc_group", []string{"oc_group:true"}},
+		{PushBoth, "oc_group", []string{"chat-a:false", "oc_group:true"}},
+		{PushGroup, "", []string{"chat-a:false"}},
+		{"", "oc_group", []string{"chat-a:false"}},
+	} {
+		f := newFixture(t, task.Kiro)
+		f.settings.Store(Settings{NotifyBinding: 1, IDEPush: true, PushTo: c.to, PushGroupChat: c.group})
+		f.session(sessA, "修登录页", []string{f.notes}, f.clock.Now(), say("user", "改按钮"), say("assistant", "按钮改好了"))
+		if err := f.svc.IDENotify(f.ctx, hookEvent(sessA, f.notes), false); err != nil {
+			t.Fatal(err)
+		}
+		f.waitPushes()
+		var got []string
+		for _, n := range f.rec.notices() {
+			got = append(got, fmt.Sprintf("%s:%v", n.Chat.ChatID, n.Group))
+			if n.Conclusion != "按钮改好了" || n.CardID == 0 {
+				t.Fatalf("%s/%s: push %+v", c.to, c.group, n)
+			}
+		}
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Fatalf("%s/%s: pushes %v, want %v", c.to, c.group, got, c.want)
+		}
+		want := "chat-a"
+		if c.want[0] == "oc_group:true" {
+			want = "oc_group"
+		}
+		if chat := f.str(`SELECT c.chat_id FROM ide_notice n JOIN card c ON c.id = n.card_id`); chat != want {
+			t.Fatalf("%s/%s: the notice's card is in %q", c.to, c.group, chat)
+		}
+	}
+}

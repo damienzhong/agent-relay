@@ -43,9 +43,17 @@ func TestRaiseAndTierOf(t *testing.T) {
 }
 
 func TestPrompt(t *testing.T) {
-	p := Prompt(strings.Repeat("鳌", 4000), true, true)
+	p := Prompt(strings.Repeat("鳌", 4000), true, true, "")
 	if !strings.Contains(p, "接着已有会话") || !strings.Contains(p, "附带了图片") || strings.Count(p, "鳌") != 3000 {
 		t.Fatal("prompt")
+	}
+	p = Prompt("继续", true, false, "  修复登录页\n按钮  "+strings.Repeat("长", 80))
+	if !strings.Contains(p, "这条消息是接着已有会话发的，会话标题：「修复登录页 按钮 "+strings.Repeat("长", 51)+"」。") ||
+		strings.Contains(p, "附带了图片") {
+		t.Fatalf("prompt with a title:\n%s", p)
+	}
+	if p := Prompt("查一下", false, false, ""); strings.Contains(p, "接着已有会话") {
+		t.Fatal("a new task is not a follow-up")
 	}
 }
 

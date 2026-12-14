@@ -91,19 +91,40 @@ func (s *Service) Push(ctx context.Context, event []byte) error {
 	if err != nil || !first {
 		return err
 	}
-	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: ks.ID,
-		Channel: c.Channel, ChatID: c.ChatID})
-	if err != nil {
-		return err
+	// Where it goes (kiro-bridge's lark-notify.target): the private chat,
+	// a Lark group the bot is in, or both. A group set but not usable
+	// falls back to the private chat, so the push is never lost.
+	toGroup := (set.PushTo == PushGroup || set.PushTo == PushBoth) && set.PushGroupChat != "" && c.Channel == "lark"
+	toDM := !toGroup || set.PushTo == PushBoth
+	notice := scheduler.IDENotice{SessionID: ks.ID, Workspace: w.Name, Title: displayTitle(ks.Title, ks.ID), Conclusion: reply,
+		Model: ks.Model, Host: machine.ComputerName(), ContextPct: pct, ContextKnown: known, Quota: quota, At: s.now()}
+	var dmCard int64
+	for _, group := range []bool{false, true} {
+		if group && !toGroup || !group && !toDM {
+			continue
+		}
+		chatID := c.ChatID
+		if group {
+			chatID = set.PushGroupChat
+		}
+		card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardIDENotice, IDESession: ks.ID,
+			Channel: c.Channel, ChatID: chatID})
+		if err != nil {
+			return err
+		}
+		if !group || dmCard == 0 { // the notice's card is the private chat's when there is one: replies come from there
+			if _, err := s.db.ExecContext(ctx, `UPDATE ide_notice SET card_id=?, sent_at=? WHERE id=?`, card, s.now().UnixMilli(), id); err != nil {
+				return err
+			}
+		}
+		if !group {
+			dmCard = card
+		}
+		n := notice
+		n.Chat = scheduler.Chat{BindingID: set.NotifyBinding, Channel: im.ID(c.Channel), ChatID: chatID}
+		n.CardID, n.Group = card, group
+		s.cfg.Notifier.Notify(ctx, n)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE ide_notice SET card_id=?, sent_at=? WHERE id=?`, card, s.now().UnixMilli(), id); err != nil {
-		return err
-	}
-	s.cfg.Notifier.Notify(ctx, scheduler.IDENotice{
-		Chat:   scheduler.Chat{BindingID: set.NotifyBinding, Channel: im.ID(c.Channel), ChatID: c.ChatID},
-		CardID: card, SessionID: ks.ID, Workspace: w.Name, Title: displayTitle(ks.Title, ks.ID), Conclusion: reply,
-		Model: ks.Model, Host: machine.ComputerName(), ContextPct: pct, ContextKnown: known, Quota: quota, At: s.now(),
-	})
 	return nil
 }
 
