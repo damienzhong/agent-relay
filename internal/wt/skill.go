@@ -63,15 +63,25 @@ func (s *Service) writeSkill() error {
 
 // removeSkill removes the skill when it is AgentRelay's.
 func (s *Service) removeSkill() error {
-	if s.skillState() != "ours" {
-		return nil
+	_, err := RemoveSkill(s.cfg.SkillsDir)
+	return err
+}
+
+// RemoveSkill removes the skill from skillsDir (~/.kiro/skills) when
+// AgentRelay wrote it (the uninstall's cleanup too); one of that name the
+// owner wrote stays. removed says whether there was ours.
+func RemoveSkill(skillsDir string) (removed bool, err error) {
+	dir := filepath.Join(skillsDir, SkillName)
+	file := filepath.Join(dir, "SKILL.md")
+	b, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(b), skillMark) {
+		return false, nil
 	}
-	dir := filepath.Join(s.cfg.SkillsDir, SkillName)
-	if err := os.Remove(s.skillFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
 	}
 	_ = os.Remove(dir) // only when empty
-	return nil
+	return true, nil
 }
 
 func shellWord(s string) string {

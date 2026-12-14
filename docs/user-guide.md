@@ -416,16 +416,27 @@ AgentRelay 每次启动 AI 助手时，都读一次 macOS 的系统代理（Clas
 
 ## 卸载
 
-1. 开启过「电脑上 Kiro IDE 做完时推到手机」的，先在控制台「通知」里关掉它，AgentRelay 会删掉它写进文件夹的钩子文件。
-2. 停掉后台：`/Applications/AgentRelay.app/Contents/MacOS/agentrelay stop`。
-3. 卸下后台服务、删掉它的定义文件。在「终端」里运行：
-   ```
-   launchctl bootout gui/$(id -u)/com.agentrelay.agent; rm ~/Library/LaunchAgents/com.agentrelay.agent.plist
-   ```
-   「系统设置 → 通用 → 登录项」的「允许在后台」里随之不再有 AgentRelay。
-4. 把 `/Applications/AgentRelay.app`（或 `~/Applications/AgentRelay.app`）拖到废纸篓。应用的窗口进程在后台停掉 2 分钟内会自己退出。
-5. 删除数据目录 `~/Library/Application Support/AgentRelay`：在 Finder 里按 ⇧⌘G，输入 `~/Library/Application Support/`，把 `AgentRelay` 文件夹拖到废纸篓。里面有数据库和审计记录、应用密钥（`secrets.json`）、日志、Kiro 专用配置（`kiro-home`）、复用 Kiro IDE 登录时的备份和收到的附件。
-6. 以前的版本可能在钥匙串里留下读不出来的条目：打开「钥匙串访问」，搜索 `agentrelay`，删除服务名以 `agentrelay.` 开头的条目（`agentrelay.lark`、`agentrelay.dingtalk`）。
+用安装包里的卸载脚本：打开「终端」，输入 `bash `（后面有个空格），把解压出来的文件夹里的 `uninstall.sh` 拖进终端窗口，按回车。
+
+```
+bash uninstall.sh               先列出要做的事，问一次再动手
+bash uninstall.sh --yes         不再问
+bash uninstall.sh --keep-data   保留数据目录，以后重装接着用
+```
+
+它会依次：
+
+1. 停掉后台（正在运行的任务先停下，已经做的改动留在文件夹里），卸下后台服务（`com.agentrelay.agent`），退出 AgentRelay 的窗口进程和工作站点的专用 Chrome。
+2. 删掉 AgentRelay 写在别处的东西：各文件夹里「电脑上 Kiro IDE 做完时推到手机」的钩子文件（`.kiro/hooks/agentrelay-ide-done.json`，连同 `.git/info/exclude` 里加的那一行），和工作站点的 skill（`~/.kiro/skills/work-platforms`）。你改过的、不是 AgentRelay 写的不动。这一步也可以单独运行：`agentrelay stop` 之后 `agentrelay cleanup`。
+3. 把这些挪进废纸篓里的「AgentRelay-卸载-日期时间」文件夹（不直接删，想恢复时拖回来）：
+   - `/Applications/AgentRelay.app`、`~/Applications/AgentRelay.app`，以及后台启动定义指向的那一份（例如还放在「下载」里运行的）
+   - 后台的启动定义 `~/Library/LaunchAgents/com.agentrelay.agent.plist`（「系统设置 → 通用 → 登录项」里随之不再有 AgentRelay）
+   - 数据目录 `~/Library/Application Support/AgentRelay`（加 `--keep-data` 时保留）：数据库和审计记录、应用密钥（`secrets.json`）、工作站点的账号密码和专用 Chrome 的登录态、日志、Kiro 专用配置、收到的附件；脚本模式装的程序也在这里
+   - 缓存 `~/Library/Caches/AgentRelay`（工作站点的截图）
+   - 应用的偏好设置（先导出一份备份到同一个文件夹）
+4. 最后检查有没有残留的进程，以及以前的版本留在钥匙串里的条目（`agentrelay.lark`、`agentrelay.dingtalk`）；有的话告诉你怎么处理。
+
+确定不要了，再清空废纸篓。
 
 卸载不会动这些东西，需要时自己处理：
 

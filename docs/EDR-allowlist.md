@@ -30,6 +30,7 @@ xcrun stapler validate /Applications/AgentRelay.app
 ## 2. 安装路径
 
 - 固定安装路径：`/Applications/AgentRelay.app`。使用者没有管理员权限时为 `~/Applications/AgentRelay.app`（`/Users/<用户>/Applications/AgentRelay.app`）。安装和升级都不需要管理员权限：压缩包里的 `install.sh` 以当前用户身份运行，只做这些事：用旧应用的 `agentrelay stop` 停后台、`ditto` 复制应用、`xattr -dr com.apple.quarantine` 去掉这份应用的隔离标记、`codesign --verify` 校验、`open` 打开应用；检查环境时只读（`launchctl print`、`launchctl print-disabled`、`profiles show -type configuration`、`xcode-select -p`），不运行 `/usr/bin/git`。
+- 卸载：压缩包里的 `uninstall.sh` 也以当前用户身份运行，只做这些事：`agentrelay stop` 停后台、`agentrelay cleanup` 删掉它写进使用者文件夹的 IDE 钩子文件和 `~/.kiro/skills/work-platforms`、`launchctl bootout gui/<uid>/com.agentrelay.agent` 卸下后台服务、`osascript` 让应用退出、`pkill` 结束 AgentRelay 自己的进程和工作站点的专用 Chrome、`mv` 把应用、启动定义、数据目录和缓存挪进废纸篓、`defaults export/delete com.agentrelay.AgentRelay`；检查残留时只读（`launchctl print`、`pgrep`、`security find-generic-password -s agentrelay.lark` 只查有没有、不读内容）。
 - 首次从「下载」里直接双击时，macOS 会让应用从临时的隔离位置运行（App Translocation，路径形如 `/private/var/folders/…/AppTranslocation/<随机>/d/AgentRelay.app`）。这时应用要求先移到上面的固定路径，移过去之前不配置、不接任务。
 - 应用内的路径都取应用的实际位置：Kiro 钩子命令、登录项、IDE 完成推送的钩子文件都指向 `<安装路径>/Contents/MacOS/agentrelay`。
 
