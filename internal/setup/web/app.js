@@ -49,8 +49,8 @@
     clearTimeout(st.timer);
     if (v.busy) st.timer = setTimeout(() => refresh(false), 1000);
     else if (v.waiting) st.timer = setTimeout(() => refresh(false), Z.fast(v) ? 2000 : 5000);
-    else if (v.mode === "configured" && ["home", "tasks"].includes(K.K.tab)) st.timer = setTimeout(() => refresh(false), 5000);
-    if (v.mode === "configured" && (entering || ["home", "tasks"].includes(K.K.tab))) K.load(render);
+    else if (v.mode === "configured" && K.live()) st.timer = setTimeout(() => refresh(false), 5000);
+    if (v.mode === "configured" && (entering || K.live())) K.load(render);
   }
 
   const all = () => (st.view.stages || []).flatMap((g) => g.steps);

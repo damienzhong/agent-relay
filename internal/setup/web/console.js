@@ -50,6 +50,9 @@
     } catch (e) { /* the state request reports a lost connection */ }
     K.loading = false;
     render();
+    // 工作站点 while a background check runs: read again until it is done.
+    clearTimeout(K.wtTimer);
+    if (K.tab === "wt" && live()) K.wtTimer = setTimeout(() => { if (K.tab === "wt") load(render); }, 3000);
   }
   async function loadAudit(more) {
     const rows = more && K.audit ? K.audit.rows : [];
@@ -86,9 +89,19 @@
   }
 
   // ---- shared blocks
+  // SITE_WRITE starts the summary of a work site write (wt.ConfirmPrefix):
+  // its first line is the site and environment, then the request.
+  const SITE_WRITE = "工作站点写操作：";
+  function approvalWhat(p) {
+    const s = p.summary || "";
+    if (!s.startsWith(SITE_WRITE)) return `<div class="k-what mono">${esc(p.workspace)} · ${esc(s)}</div>`;
+    const [site, ...req] = s.slice(SITE_WRITE.length).split("\n");
+    const prod = /· 生产$/.test(site);
+    return `<div class="k-what"><div class="${prod ? "k-prod" : ""}">站点：${prod ? "<b>" : ""}${esc(site)}${prod ? "</b>" : ""}</div><pre class="mono k-req">${esc(req.join("\n"))}</pre><div class="small muted">这是 AgentRelay 按 AI 真正要发的请求列出来的。同意只放行这一个请求；10 分钟没回按不同意。</div></div>`;
+  }
   function approvalCard(p) {
     return `<div class="k-appr"><div class="k-ah">${pill("等你确认", "wa")}<b>${title(p)}</b><span class="small muted">${waited(p.since)}，等你回复</span></div>
-      <p>AI 想做：${esc(p.rule_title)}${p.proxied ? "（同意后由 AgentRelay 代为执行）" : ""}</p><div class="k-what mono">${esc(p.workspace)} · ${esc(p.summary)}</div>
+      <p>AI 想做：${esc(p.rule_title)}${p.proxied ? "（同意后由 AgentRelay 代为执行）" : ""}</p>${approvalWhat(p)}
       <div class="row"><button class="b pri" data-a="kappr:${p.approval_id}:approved">同意</button><button class="b" data-a="kappr:${p.approval_id}:declined">不同意</button><span class="small muted">在这里点和在聊天工具里点一样，只认第一次。</span></div></div>`;
   }
   function runningCard(r) {
@@ -138,6 +151,8 @@
       cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(e.name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "已登录" + (e.found && e.found.version ? " · " + esc(e.found.version) : "") : paused ? "需要处理" : "没登录"}</span></div>`);
     }
     cells.push(`<div class="${c.intake === "open" ? "" : "wa"}"><b>接活</b><span class="${c.intake === "open" ? "okc" : "wac"}">● ${c.intake === "open" ? "开着" : "暂停中"}</span></div>`);
+    const ws = wtHealth();
+    if (ws) cells.push(ws);
     // The model services and the power (checked in the background, a minute old at most).
     for (const f of (K.data && K.data.health) || []) {
       const model = f.name.startsWith("模型服务"), cls = f.level === "fail" ? "bad" : f.level === "warn" ? "wa" : "";
@@ -155,6 +170,20 @@
       cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span>${why}</div>`);
     }
     return cells.join("");
+  }
+  // wtHealth is the 工作站点 cell: how many sites hold their login; yellow
+  // when one needs a login or cannot be reached, with a link to the page.
+  function wtHealth() {
+    const w = K.data && K.data.wt;
+    if (!w || !w.enabled || !(w.sites || []).length) return "";
+    const ss = w.sites, ok = ss.filter((s) => s.login && s.login.state === "ok").length;
+    const bad = ss.filter((s) => s.login && s.login.state !== "ok");
+    const unknown = ss.length - ok - bad.length;
+    let text = `${ok}/${ss.length} 个已登录`;
+    if (bad.length) text = bad.length === 1 ? `${bad[0].name} 要处理` : `${bad.length} 个站点要处理`;
+    else if (unknown) text += `，${unknown} 个在检查`;
+    const why = bad.length ? `<small class="k-why">${esc(bad.map((s) => s.name + "：" + (s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了")).join("；"))}</small><a href="#" class="link k-re" data-a="ktab:wt">去处理</a>` : "";
+    return `<div class="${bad.length ? "wa" : ""}"><b>工作站点</b><span class="${bad.length ? "wac" : "okc"}">● ${esc(text)}</span>${why}</div>`;
   }
   function tasks() {
     const d = K.data;
@@ -339,31 +368,50 @@
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
   const KINDS = { okta: "Okta", google: "Google", form: "LDAP / 登录表单", manual: "在电脑上手动登录（不存密码）", none: "不用登录" };
   const needsPassword = (k) => k === "okta" || k === "google" || k === "form";
+  // more is a folded block of the longer explanation under a short one.
+  const fold = (text) => `<details class="small muted k-more"><summary>详细说明</summary>${text}</details>`;
+  // loginCell is a site's login: its state, when it was seen, and the two
+  // things to do about it.
+  function loginCell(s) {
+    let st;
+    if (s.checking) st = `${pill("正在检查", "ac")}<div class="small muted">要自动登录时会多等一会儿</div>`;
+    else if (!s.login) st = `${pill("还没检查")}`;
+    else {
+      const ok = s.login.state === "ok";
+      const word = ok ? "已登录" : s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了";
+      st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${ok ? "" : esc(s.login.text) + " · "}${when(s.login.at)}</div>`;
+    }
+    const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking ? "disabled" : ""}>检查</button>${s.account ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : ""}</div>`;
+    return st + acts;
+  }
   function wtPage() {
     const w = K.data && K.data.wt;
     if (!w) return `<h1>工作站点</h1><p class="lead">读取中…</p>`;
-    let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、数据库查询、配置中心、任务调度等）。读直接做；写操作（改配置、触发任务、删记录这类）每一个都要你确认：手机上的任务会在聊天里发确认卡片，电脑上用时弹出确认框，上面写的是 AI 真正要发的请求。生产环境的输出里邮箱、手机号会打码。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
+    let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、查库、配置中心、任务调度等）。读直接做，写操作每一个都要你确认。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
     const run = w.headed ? `专用 Chrome 开着窗口，等你登录。登录好以后点 <button class="b pri" data-a="kwt:login-done">登录好了</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
-    h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span></div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
+    h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span>${fold(`打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。<br>写操作（POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET）要你确认：手机上的任务在聊天里发确认卡片，10 分钟没回算不同意；电脑上用时弹出确认框，2 分钟没点算不同意。上面写的是 AI 真正要发的请求，同意只放行那一个。<br>生产环境的输出里，邮箱和手机号会打码。`)}</div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
     if (!w.chrome) h += `<div class="pend">这台电脑没有装 Google Chrome。工作站点要用 Chrome 保存登录态，请先安装 Chrome。</div>`;
     if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill，AgentRelay 不会覆盖它。把它挪走后，再打开一次。</div>`;
     h += `<div class="small muted">${run}</div></div>`;
     const ed = K.wtEdit;
-    h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用，比如所有走公司 Okta 的站点都选同一个。密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。登录失效时，Okta、Google、LDAP 和其他表单登录的账号会用这里的用户名和密码自动重新登录（同一个账号同时只登录一次，密码不对不会反复试）；登录不上（比如要手机验证码）会在聊天里提醒你，这时点站点的「在电脑上登录一次」。AgentRelay 每 4 小时自动检查一遍各站点的登录。</div>`;
+    h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用。存了密码的账号，登录失效时会自动重新登录。</div>${fold("密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。Okta、Google、LDAP 和其他表单登录的账号会用这里的用户名和密码自动重新登录：同一个账号同时只登录一次，密码不对不会反复试，免得账号被锁。登录不上（比如要手机验证码）会在聊天里提醒你，这时点站点的「在电脑上登录一次」。AgentRelay 每 4 小时自动检查一遍各站点的登录。")}`;
     const accs = w.accounts || [];
-    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没填", "wa")) : "—"}</td><td>${a.sites} 个</td><td class="row"><button class="b" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b" data-a="kwt:del-account:${esc(a.id)}">删除</button></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
+    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没存密码，不能自动登录", "wa")) : "—"}</td><td>${a.sites} 个</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-account:${esc(a.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
     if (ed && ed.type === "account") h += accountForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-account">添加账号</button></div>`;
-    h += `</div><h3>站点</h3><div class="card"><div class="small muted">只有登记在这里的站点 AI 才能访问，没登记的地址一律不访问。生产环境的站点会标红。</div>`;
+    h += `</div><h3>站点</h3><div class="card"><div class="small muted">只有登记在这里的站点 AI 才能访问。保存后会在后台检查一次登录。</div>`;
     const sites = w.sites || [];
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
-    h += sites.length ? `<table class="k-t"><tr><th>站点</th><th>环境</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted mono">${esc(s.id)}</div></td><td>${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}</td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${s.login ? (s.login.state === "ok" ? pill("已登录", "ok") : pill(s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了", "wa")) + `<div class="small muted">${esc(s.login.text)} · ${when(s.login.at)}</div>` : `<span class="small muted">还没检查</span>`}</td><td class="row"><button class="b" data-a="kwt:check:${esc(s.id)}">检查登录</button><button class="b" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button><button class="b" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b" data-a="kwt:del-site:${esc(s.id)}">删除</button></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
+    h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
     if (ed && ed.type === "site") h += siteForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? `<button class="b" data-a="kwt:check-all">全部检查一遍</button>` : ""}</div>`;
     h += `</div>`;
-    const defs = w.egress_defaults || [];
-    h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>打开工作站点后默认打开。手机上派的任务联网都经过 AgentRelay，只放行下面这些网站和任务所在仓库的远端，别的一律拒绝并记在「记录」里，免得 AI 被网页里的话骗着把查到的数据发出去。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。电脑上的 Kiro IDE 不受影响。改了以后，下一轮任务开始生效。</span></div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
-    h += `<div class="fld"><label for="wt-e-allow">你加的网站（一行一个，例如 <span class="mono">example.com</span> 或 <span class="mono">*.example.com</span>；子域名自动包含）</label><textarea id="wt-e-allow" class="mono" rows="4" style="border:1px solid #CDD2DA;border-radius:8px;padding:9px 12px;font-size:13px">${esc((w.egress_allow || []).join("\n"))}</textarea></div>`;
+    const defs = w.egress_defaults || [], blocked = w.egress_blocked || [];
+    h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>免得 AI 被网页里的话骗着把查到的数据发出去。别的网站一律拒绝，记在「记录」里。电脑上的 Kiro IDE 不受影响。</span>${fold("手机上派的任务联网都经过 AgentRelay，只放行一直放行的网站（AI 服务、Lark、GitHub、常用的包仓库）、任务所在仓库的远端和你在下面加的网站。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。改了以后，下一轮任务开始生效。")}</div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
+    if (blocked.length) {
+      h += `<div class="k-blocked"><b class="small">最近被拦下的</b>${blocked.map((x) => `<div class="k-sw-row"><div class="grow"><b class="mono">${esc(x.host)}</b><span>#${x.task} · ${when(x.at)}${x.times > 1 ? ` · 拦了 ${x.times} 次` : ""}</span></div><button class="b" data-a="kwt:allow-host:${esc(x.host)}">放行</button></div>`).join("")}<div class="small muted">放行前想一下这个网站是不是任务真的需要的；后台重启后这里清空，完整的在「记录」里。</div></div>`;
+    }
+    h += `<div class="fld"><label for="wt-e-allow">你加的网站（一行一个，例如 <span class="mono">example.com</span> 或 <span class="mono">*.example.com</span>；子域名自动包含）</label><textarea id="wt-e-allow" class="mono k-ta" rows="3">${esc((w.egress_allow || []).join("\n"))}</textarea></div>`;
     h += `<details class="small muted"><summary>一直放行的网站（${defs.length} 个：AI 服务、Lark、GitHub、常用的包仓库）</summary><div class="mono">${defs.map(esc).join("、")}</div></details>`;
     h += `<div class="row"><button class="b pri" data-a="kwt:save-egress">保存名单</button></div></div>`;
     if (K.wtBusy) h += `<div class="small muted">${esc(K.wtBusy)}</div>`;
@@ -412,13 +460,14 @@
       case "check-all": return send({ op: "check" }, "正在一个个检查，站点多的话要等一会儿…");
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
+      case "allow-host": return send({ op: "allow_host", host: id });
       case "save-egress": return send({ op: "save_egress", value: (K.data && K.data.wt && K.data.wt.egress) ? "1" : "0", allow: val("wt-e-allow") });
     }
   }
   // ---- events; act posts /api/action and re-renders, render redraws.
   function click(k, val, act, render) {
     switch (k) {
-      case "ktab": K.tab = val; K.toast = ""; if (val === "log") { K.audit = null; loadAudit(false).then(render); } render(); return true;
+      case "ktab": K.tab = val; K.toast = ""; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
@@ -496,5 +545,13 @@
     return false;
   }
 
-  window.ARK = { K, page, load, click, change };
+  // live says whether the open tab shows something that changes by itself:
+  // 概览 and 任务 always, 工作站点 while a site is being checked and no form
+  // is open (a redraw would drop what is typed).
+  function live() {
+    if (["home", "tasks"].includes(K.tab)) return true;
+    const w = K.data && K.data.wt;
+    return K.tab === "wt" && !K.wtEdit && !!w && (w.sites || []).some((s) => s.checking);
+  }
+  window.ARK = { K, page, load, click, change, live };
 })();

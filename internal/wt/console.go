@@ -26,6 +26,9 @@ type View struct {
 	Egress         bool     `json:"egress"`
 	EgressAllow    []string `json:"egress_allow"`
 	EgressDefaults []string `json:"egress_defaults"`
+	// EgressBlocked are the hosts phone tasks were refused lately and that
+	// are still not allowed.
+	EgressBlocked []Blocked `json:"egress_blocked"`
 }
 
 // AccountView is an account without its password.
@@ -40,6 +43,8 @@ type SiteView struct {
 	Site
 	// Login is the last login check (the site's own Check is its path).
 	Login *Check `json:"login,omitempty"`
+	// Checking: a background check runs now.
+	Checking bool `json:"checking,omitempty"`
 }
 
 // View builds the page.
@@ -50,6 +55,7 @@ func (s *Service) View(ctx context.Context) View {
 		SkillPath: s.skillFile()}
 	v.Skill = s.skillState()
 	v.Egress, v.EgressAllow, v.EgressDefaults = !c.EgressOff, c.EgressAllow, egress.Defaults
+	v.EgressBlocked = s.recentBlocked(c.EgressAllow)
 	used := map[string]int{}
 	for _, st := range c.Sites {
 		used[st.Account]++
@@ -64,14 +70,58 @@ func (s *Service) View(ctx context.Context) View {
 		v.Accounts = append(v.Accounts, av)
 	}
 	checks := s.lastChecks()
+	s.mu.Lock()
+	checking := map[string]bool{}
+	for k, v := range s.checking {
+		checking[k] = v
+	}
+	s.mu.Unlock()
 	for _, st := range c.Sites {
-		sv := SiteView{Site: st}
+		sv := SiteView{Site: st, Checking: checking[st.ID]}
 		if ch, ok := checks[st.ID]; ok {
 			sv.Login = &ch
 		}
 		v.Sites = append(v.Sites, sv)
 	}
 	return v
+}
+
+// checkSoon checks the sites in the background (a site just saved, every
+// site when 工作站点 is turned on), one check per site at a time; only
+// when the periodic checks are on (CheckEvery), so the tests stay
+// without a browser of their own.
+func (s *Service) checkSoon(ids ...string) {
+	if s.cfg.CheckEvery <= 0 {
+		return
+	}
+	c := s.st.get()
+	if !c.Enabled {
+		return
+	}
+	var sites []Site
+	s.mu.Lock()
+	for _, st := range c.Sites {
+		if (len(ids) == 0 || contains(ids, st.ID)) && !s.checking[st.ID] {
+			s.checking[st.ID] = true
+			sites = append(sites, st)
+		}
+	}
+	s.mu.Unlock()
+	if len(sites) == 0 {
+		return
+	}
+	go func() {
+		for _, st := range sites {
+			if s.bg.Err() == nil {
+				ctx, cancel := context.WithTimeout(s.bg, ReadWait)
+				s.check(ctx, st)
+				cancel()
+			}
+			s.mu.Lock()
+			delete(s.checking, st.ID)
+			s.mu.Unlock()
+		}
+	}()
 }
 
 // Action is a change on the page: args["op"] says which.
@@ -83,16 +133,37 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 			return "", err
 		}
 		if on {
-			return "工作站点已打开", s.writeSkill()
+			if err := s.writeSkill(); err != nil {
+				return "", err
+			}
+			s.checkSoon()
+			return "工作站点已打开，正在后台检查各站点的登录", nil
 		}
 		s.br.Close()
 		return "工作站点已关闭", s.removeSkill()
 	case "save_account":
-		return "账号已保存", s.saveAccount(args)
+		if err := s.saveAccount(args); err != nil {
+			return "", err
+		}
+		var ids []string
+		for _, st := range s.st.get().Sites {
+			if st.Account == strings.TrimSpace(args["id"]) {
+				ids = append(ids, st.ID)
+			}
+		}
+		if len(ids) > 0 {
+			s.checkSoon(ids...)
+			return "账号已保存，正在后台用它检查站点的登录", nil
+		}
+		return "账号已保存", nil
 	case "delete_account":
 		return "账号已删除", s.deleteAccount(args["id"])
 	case "save_site":
-		return "站点已保存", s.saveSite(args)
+		if err := s.saveSite(args); err != nil {
+			return "", err
+		}
+		s.checkSoon(strings.TrimSpace(args["id"]))
+		return "站点已保存，正在后台检查它的登录", nil
 	case "delete_site":
 		return "站点已删除", s.deleteSite(args["id"])
 	case "check":
@@ -125,6 +196,12 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
+	case "allow_host":
+		h := strings.TrimSpace(args["host"])
+		if err := s.allowHost(h); err != nil {
+			return "", err
+		}
+		return "已放行 " + h + "：手机任务下一轮开始能连它", nil
 	case "save_egress":
 		if err := s.saveEgress(args["value"] == "1", args["allow"]); err != nil {
 			return "", err
@@ -329,21 +406,26 @@ func (s *Service) StatusLine() string {
 	return strings.Join(parts, "；")
 }
 
-// Run checks every site's login every CheckEvery while 工作站点 is on
-// (a lost login renews by itself where the account allows it, and the
-// owner hears of the rest), until ctx ends.
+// startCheck is how long after the start Run checks every site once: the
+// console shows each site's login without the owner pressing 检查.
+const startCheck = 30 * time.Second
+
+// Run checks every site's login shortly after the start and then every
+// CheckEvery while 工作站点 is on (a lost login renews by itself where the
+// account allows it, and the owner hears of the rest), until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	every := s.cfg.CheckEvery
 	if every <= 0 {
 		return
 	}
-	t := time.NewTicker(every)
+	t := time.NewTimer(startCheck)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			t.Reset(every)
 		}
 		c := s.st.get()
 		if !c.Enabled {
