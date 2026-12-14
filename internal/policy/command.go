@@ -194,7 +194,9 @@ func (e *eval) redirTarget(w arg, st *shState, acc access) {
 func (e *eval) call(c *syntax.CallExpr, st *shState, depth int, stdin *string) {
 	env := map[string]string{}
 	for _, a := range c.Assigns {
-		e.substs(a.Value, st, depth)
+		if a.Value != nil { // FOO= cmd has none (a nil *Word is not a nil Node)
+			e.substs(a.Value, st, depth)
+		}
 		if a.Array != nil {
 			e.substs(a.Array, st, depth)
 		}
@@ -299,6 +301,7 @@ func (e *eval) argv(args []arg, cx cmdCtx) {
 	e.hit(Allow, RuleDefault, target)
 	e.argPaths(prog, rest, cx)
 	e.bypassArgs(prog, rest)
+	e.workSiteHosts(prog, rest)
 	e.program(args[0].s, prog, rest, cx)
 }
 

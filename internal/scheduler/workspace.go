@@ -84,6 +84,9 @@ func (s *Scheduler) policyFor(ctx context.Context, info task.RunInfo, p prepared
 		// Codex always runs in its own.
 		Loose: info.Task.Executor == task.Kiro && s.options().Loose,
 	}
+	if s.cfg.WorkSites != nil {
+		env.WorkSites = s.cfg.WorkSites()
+	}
 	if env.Loose {
 		env.LooseAllow = s.options().LooseAllow
 	}

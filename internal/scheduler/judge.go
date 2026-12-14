@@ -128,10 +128,11 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 		}
 		d = rs.policy.OnBranch(d, branch)
 	}
-	if rs.full {
+	if rs.full && !(d.Level == policy.Deny && d.Rule == policy.RuleWorkSites) {
 		// 完全权限: the owner chose to run the AI like on their own
 		// terminal. Everything is accepted (pushes are the AI's own); the
 		// level the rules would have given is kept in the audit record.
+		// Going around 工作站点 is refused all the same.
 		s.auditJudged(db, rs, d, JudgedFullAccess, sourceFullAccess)
 		return executor.Judgement{Verdict: executor.Accept}
 	}
@@ -198,7 +199,7 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 			s.plans[r.ApprovalID] = plan
 			s.mu.Unlock()
 		}
-		s.approvalCreated(db, rs, r, d, summary)
+		s.approvalCreated(db, rs, r, d, summary, summary)
 		if !codex {
 			return executor.Judgement{Verdict: executor.Decline, Paused: true, Message: guard.AskMessage(summary)}
 		}
@@ -287,8 +288,9 @@ func (s *Scheduler) signal(approvalID int64) {
 }
 
 // approvalCreated registers and announces a new approval request: the
-// approval card (a new message) and 等你确认 on the task card.
-func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Requested, d policy.Decision, summary string) {
+// approval card (a new message) and 等你确认 on the task card, which says
+// waiting.
+func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Requested, d policy.Decision, summary, waiting string) {
 	defer s.lockApprovals(rs.info.RoundID)()
 	t := rs.info.Task
 	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardApproval, TaskID: t.ID, ApprovalID: r.ApprovalID,
@@ -313,7 +315,7 @@ func (s *Scheduler) approvalCreated(ctx context.Context, rs *runState, r task.Re
 	s.notify(ctx, ApprovalCard{Chat: rs.chat, CardID: card, ApprovalID: r.ApprovalID, TaskID: t.ID, Number: t.Number,
 		State: "pending", Summary: summary, RuleID: d.Rule, Push: push,
 		ReplyTo: s.round(rs.info.RoundID).replyTo, RoundID: rs.info.RoundID, NoRoundGrant: s.noRoundGrant.Load()})
-	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = summary })
+	s.editRound(rs.info.RoundID, func(m *roundMem) { m.waiting = waiting })
 	s.runningCard(ctx, rs)
 }
 

@@ -25,6 +25,8 @@ import (
 	"agentrelay/internal/executor"
 	"agentrelay/internal/im"
 	"agentrelay/internal/netproxy"
+	"agentrelay/internal/policy"
+	"agentrelay/internal/proc"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/task"
 )
@@ -150,6 +152,14 @@ type Config struct {
 	// SetProxyFallback saves the owner's stand-in model chosen in chat
 	// ("" 不换); nil answers that it cannot be changed here.
 	SetProxyFallback func(ctx context.Context, model string) error
+	// WorkSites is 工作站点 for a run's policy when it is on (nil: off);
+	// nil leaves it out.
+	WorkSites func() *policy.WorkSites
+	// Egress starts the outbound limit of a run (internal/egress) when it
+	// is on: settings are the run's proxy through it, stop ends it. on is
+	// false when the limit is off; an error keeps the run from starting.
+	// Nil: no limit.
+	Egress func(ctx context.Context, r EgressRun) (settings netproxy.Settings, stop func(), on bool, err error)
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time
@@ -179,6 +189,9 @@ type Scheduler struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	poll   time.Duration // how often a waiting Codex judge rereads its approval
+	// rootOf finds the executor process a process belongs to
+	// (proc.RootOf; tests replace it).
+	rootOf func(pid int) (int, bool, error)
 
 	mu          sync.Mutex
 	closed      bool
@@ -221,7 +234,7 @@ func New(cfg Config) (*Scheduler, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Scheduler{
-		cfg: cfg, store: cfg.Store, now: cfg.Now, ctx: ctx, cancel: cancel, poll: 2 * time.Second,
+		cfg: cfg, store: cfg.Store, now: cfg.Now, ctx: ctx, cancel: cancel, poll: 2 * time.Second, rootOf: proc.RootOf,
 		runs: map[int64]*runState{}, rounds: map[int64]*roundMem{}, waiters: map[int64]chan struct{}{},
 		tasks: map[int64]*sync.Mutex{}, inboxes: map[int64]*sync.Mutex{}, plans: map[int64]proxyPlan{},
 		undelivered: map[int64][]string{},

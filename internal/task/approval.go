@@ -23,6 +23,11 @@ const (
 	ViaOwnerRule = "owner_rule" // a push the owner allowed for the folder (source button, approved at once)
 )
 
+// RuleWorkSiteWrite is the rule of an approval for a write to a work site
+// (internal/wt, 工作站点): the AI's command waits for it, and approving it
+// lets only that request through, so it never becomes the round grant.
+const RuleWorkSiteWrite = "ask.work-site-write"
+
 // Decision is the final state of an approval.
 type Decision string
 
@@ -36,9 +41,12 @@ const (
 type Source string
 
 const (
-	SourceButton  Source = "button"
-	SourceReply   Source = "reply"
-	SourceTimeout Source = "timeout" // approvals from before they stopped expiring
+	SourceButton Source = "button"
+	SourceReply  Source = "reply"
+	// SourceTimeout: no answer in time, counted as declined: approvals from
+	// before they stopped expiring, and a work site write (RuleWorkSiteWrite)
+	// the owner did not answer within its wait.
+	SourceTimeout Source = "timeout"
 	SourceStop    Source = "stop"
 	SourceRestart Source = "restart"
 )
@@ -195,6 +203,7 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decided, error) {
 	case in.Via != "":
 		return Decided{}, fmt.Errorf("task: invalid decision via %q", in.Via)
 	case (in.Source == SourceButton || in.Source == SourceReply) && (in.Decision == Approved || in.Decision == Declined):
+	case in.Source == SourceTimeout && in.Decision == Declined:
 	default:
 		return Decided{}, fmt.Errorf("task: invalid decision %q from %q", in.Decision, in.Source)
 	}
@@ -273,7 +282,7 @@ func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src
 	if src == SourceStop || src == SourceRestart {
 		return true, 0, nil
 	}
-	if d == Approved {
+	if d == Approved && rule != RuleWorkSiteWrite {
 		// The round grant: the rest of this round's "ask first" actions go
 		// through. A later approval of the same round (the owner turned the
 		// round grant off) becomes the grant, so PushProxy accepts it.

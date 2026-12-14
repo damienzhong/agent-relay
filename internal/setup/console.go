@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/wt"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -57,7 +58,11 @@ type ConsoleView struct {
 	// Health is the overview's model services and power (nil while the
 	// first check runs); Doctor the last 「一键体检」.
 	Health []doctor.Finding `json:"health"`
-	Doctor *DoctorView      `json:"doctor,omitempty"`
+	// WT is the 「工作站点」 page; nil when the background has none.
+	WT *wt.View `json:"wt,omitempty"`
+	// WTNote is what the last 工作站点 change said (shown once).
+	WTNote string      `json:"wt_note,omitempty"`
+	Doctor *DoctorView `json:"doctor,omitempty"`
 	// Quota is the Kiro account's credits, nil when not asked (no Kiro
 	// line); Error set when it could not be read.
 	Quota *QuotaView `json:"quota,omitempty"`
@@ -244,6 +249,13 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback}
 	v.Perms = permInfos
+	if s.cfg.WT != nil {
+		w := s.cfg.WT.View(ctx)
+		v.WT = &w
+		s.mu.Lock()
+		v.WTNote, s.wtNote = s.wtNote, ""
+		s.mu.Unlock()
+	}
 	return v, nil
 }
 
@@ -438,6 +450,26 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		return s.setPerm(ctx, n, a.Args["key"], a.Args["allowed"] == "1")
 	case "console_setting":
 		return s.consoleSetting(ctx, a.Args["key"], a.Args["value"])
+	case "wt":
+		if s.cfg.WT == nil {
+			return ErrWorkspace{"这个版本没有「工作站点」"}
+		}
+		msg, err := s.cfg.WT.Action(ctx, a.Args)
+		if text, ok := wt.IsInvalid(err); ok {
+			return ErrWorkspace{text}
+		}
+		if err != nil {
+			return err
+		}
+		if a.Args["op"] == "enable" || strings.HasPrefix(a.Args["op"], "save_") || strings.HasPrefix(a.Args["op"], "delete_") {
+			if err := s.tasks.AuditSetting(ctx, "wt_"+a.Args["op"], "工作站点", wtShown(a.Args)); err != nil {
+				s.logf("audit setting: %v", err)
+			}
+		}
+		s.mu.Lock()
+		s.wtNote = msg
+		s.mu.Unlock()
+		return nil
 	case "doctor":
 		s.mu.Lock()
 		b := s.cfg.Console
@@ -668,4 +700,22 @@ func (s *Service) ApplyConsoleSettings() {
 	if s.cfg.Console != nil {
 		s.cfg.Console.SetRoundGrant(!st.NoRoundGrant)
 	}
+}
+
+// wtShown is a 工作站点 change in the audit record: what changed, no
+// password.
+func wtShown(args map[string]string) string {
+	switch args["op"] {
+	case "enable":
+		return map[bool]string{true: "打开", false: "关闭"}[args["value"] == "1"]
+	case "save_account":
+		return "保存账号 " + args["id"]
+	case "delete_account":
+		return "删除账号 " + args["id"]
+	case "save_site":
+		return "保存站点 " + args["id"]
+	case "delete_site":
+		return "删除站点 " + args["id"]
+	}
+	return args["op"]
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/card"
+	"agentrelay/internal/control"
 	"agentrelay/internal/doctor"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/idesessions"
@@ -23,6 +25,7 @@ import (
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/ops"
+	"agentrelay/internal/policy"
 	"agentrelay/internal/pushproxy"
 	"agentrelay/internal/redact"
 	"agentrelay/internal/scheduler"
@@ -30,6 +33,7 @@ import (
 	"agentrelay/internal/setup"
 	"agentrelay/internal/setup/runcheck"
 	"agentrelay/internal/task"
+	"agentrelay/internal/wt"
 )
 
 // SecretStore is the secret store the channels and the setup page use:
@@ -80,15 +84,18 @@ type System struct {
 	Store     *task.Store
 	Scheduler *scheduler.Scheduler
 	Notifier  *card.Notifier
-	Setup     *setup.Service
-	Page      *setup.Server
-	Sessions  *idesessions.Service
-	Ops       *ops.Ops
-	Channels  []*Channel
-	Registry  *im.Registry
-	Dev       *devchat.Server // nil without --dev
-	Recovery  scheduler.Recovery
-	Git       string
+	// WT is 工作站点 (internal/wt): the work sites through the dedicated
+	// Chrome, for `agentrelay wt`.
+	WT       *wt.Service
+	Setup    *setup.Service
+	Page     *setup.Server
+	Sessions *idesessions.Service
+	Ops      *ops.Ops
+	Channels []*Channel
+	Registry *im.Registry
+	Dev      *devchat.Server // nil without --dev
+	Recovery scheduler.Recovery
+	Git      string
 
 	deps    Deps
 	logf    func(format string, args ...any)
@@ -153,7 +160,25 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
-	att, err := attachments.New(attachments.Config{Store: store, AppData: appData,
+	ask := &wtAsk{sys: sys, logf: logf}
+	if _, inBundle := AppBundle(d.Executable); inBundle && !a.Dev {
+		ask.queue = d.GUI
+	}
+	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
+		Proxy: netproxy.System, Logf: logf, Confirm: ask.confirm, Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
+		Audit: func(ctx context.Context, target, decision, from string) {
+			if err := store.AppendAudit(ctx, task.AuditEvent{Type: "wt_access", Target: target, Decision: decision, DecisionSource: from}); err != nil {
+				logf("wt: audit: %v", err)
+			}
+		}})
+	if err != nil {
+		return nil, err
+	}
+	sys.closers = append(sys.closers, sys.WT.Close)
+	if err := sys.WT.RefreshSkill(); err != nil {
+		logf("wt: skill: %v", err)
+	}
+	att, err := attachments.New(attachments.Config{Store: store, AppData: appData, Shots: sys.WT.ShotsDir(),
 		Files: func(ch im.ID) im.Files {
 			if ad, ok := reg.Get(ch); ok {
 				if f, ok := ad.(im.Files); ok {
@@ -271,6 +296,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy:      netproxy.System,
 		ProxyState: proxyWatch.State,
+		WorkSites:  func() *policy.WorkSites { return sys.workSitesPolicy(appData, home, bundle) },
+		Egress:     sys.wtEgress,
 		// /status shows the daily status's facts (ops is built after the
 		// scheduler, before anything runs).
 		StatusLines: func(ctx context.Context) string {
@@ -334,6 +361,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
+		WT:          sys.WT,
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
 		Logf:        logf})
 	if err != nil {
@@ -364,8 +392,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			st := settings()
 			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily()}
 		},
-		Usage:         usage.Get,
-		Facts:         func(ctx context.Context) ops.Facts { return statusFacts(ctx, d.DB, settings()) },
+		Usage: usage.Get,
+		Facts: func(ctx context.Context) ops.Facts {
+			f := statusFacts(ctx, d.DB, settings())
+			f.WorkSites = sys.WT.StatusLine()
+			return f
+		},
 		Probe:         ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
 		ProxyState:    proxyWatch.State,
 		ProxyFallback: func() string { return settings().ProxyFallback },
@@ -449,7 +481,17 @@ func (sys *System) components() Components {
 		Setup:     setupPart{sys},
 		Ops:       sys.Ops,
 		IDENotify: sys.Sessions.IDENotify,
+		WT:        sys.wtCommand,
 	}
+}
+
+// wtCommand runs one `agentrelay wt` command from control.sock.
+func (sys *System) wtCommand(ctx context.Context, raw json.RawMessage, peer control.Peer) (json.RawMessage, error) {
+	var req wt.Request
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, errors.New("wt 命令看不懂")
+	}
+	return json.Marshal(sys.WT.Do(ctx, req, wt.Caller{Phone: peer.Task, PID: peer.PID}))
 }
 
 // scriptGUI is the setup GUI of an install without AgentRelay.app.

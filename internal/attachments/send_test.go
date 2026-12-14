@@ -195,3 +195,19 @@ func TestReadCheckedRefusesSwaps(t *testing.T) {
 		t.Errorf("a directory swapped for a link: %q", reason)
 	}
 }
+
+// Screenshots of `agentrelay wt shot` go back like the workspace's files;
+// without the shots directory they are outside every root.
+func TestSendFromWTShots(t *testing.T) {
+	e := newTenv(t)
+	shots := filepath.Join(e.root, "shots")
+	img := e.write(filepath.Join(shots, "logs-qa-1.jpg"), "\xff\xd8\xff jpeg")
+	job := SendJob{Channel: "lark", TaskID: testTask, RoundID: testRound, Workspace: e.ws, Inbox: e.inbox, Reply: "看图\n【图片】" + img}
+	if res, _ := e.svc.Send(e.ctx, job); len(res.Sent) != 0 || len(res.NotSent) != 1 {
+		t.Fatalf("without the shots root: %+v", res)
+	}
+	e.svc.cfg.Shots = shots
+	if res, err := e.svc.Send(e.ctx, job); err != nil || len(res.Sent) != 1 || res.Sent[0].Name != "logs-qa-1.jpg" {
+		t.Fatalf("with the shots root: %+v %v", res, err)
+	}
+}

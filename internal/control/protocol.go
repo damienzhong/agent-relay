@@ -31,7 +31,15 @@ const (
 	OpIDENotify = "ide-notify"
 	OpGUINext   = "gui-next"
 	OpGUIResult = "gui-result"
+	// OpWT is `agentrelay wt`: the work sites (internal/wt). It is the one
+	// op a phone task's process may use; the reply says nothing of the
+	// background beyond the command's result.
+	OpWT = "wt"
 )
+
+// MaxWTWait bounds one wt command: the owner's answer to a write (10
+// minutes on the phone at most) and the reading (3 minutes at most).
+const MaxWTWait = 15 * time.Minute
 
 // Error codes in Reply.Error.
 const (
@@ -83,6 +91,9 @@ type Request struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Message string          `json:"message,omitempty"`
+
+	// wt: the command (wt.Request).
+	WT json.RawMessage `json:"wt,omitempty"`
 }
 
 // Reply is one reply line.
@@ -104,6 +115,9 @@ type Reply struct {
 
 	// gui-next: nil when no request came within the wait.
 	Request *GUIRequest `json:"request,omitempty"`
+
+	// wt: the command's result (wt.Reply).
+	WT json.RawMessage `json:"wt,omitempty"`
 }
 
 // Status is what `agentrelay status` shows.
@@ -210,6 +224,11 @@ const (
 	// ~/Library/LaunchAgents/com.agentrelay.agent.plist. LoginItemParams →
 	// LoginItemResult.
 	GUILoginItem = "login_item"
+	// GUIConfirm: a modal alert asking the owner to allow one action (a
+	// work site write, internal/wt): 不允许 is the default button, and no
+	// click within TimeoutSec closes it as not allowed. ConfirmParams →
+	// ConfirmResult.
+	GUIConfirm = "confirm"
 )
 
 // Error codes the GUI answers with (Request.Error of gui-result).
@@ -264,6 +283,19 @@ type NotifyParams struct {
 
 type NotifyResult struct {
 	Delivered bool `json:"delivered"`
+}
+
+type ConfirmParams struct {
+	Title    string `json:"title"`
+	Message  string `json:"message"`
+	Critical bool   `json:"critical,omitempty"` // a red stop sign (production)
+	// TimeoutSec is how long the alert waits for a click.
+	TimeoutSec int `json:"timeout_sec"`
+}
+
+type ConfirmResult struct {
+	Approved bool `json:"approved"`
+	TimedOut bool `json:"timed_out,omitempty"`
 }
 
 type LoginItemParams struct {

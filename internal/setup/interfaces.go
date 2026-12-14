@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/wt"
 	"context"
 	"errors"
 	"os"
@@ -85,6 +86,12 @@ type Notification struct {
 
 // SecretStore is the secret file (internal/secret.File). Setup only
 // writes; channels read.
+// WorkSites is 工作站点 (*wt.Service): the console's page and its changes.
+type WorkSites interface {
+	View(ctx context.Context) wt.View
+	Action(ctx context.Context, args map[string]string) (string, error)
+}
+
 type SecretStore interface {
 	Set(service, account, value string) error
 }

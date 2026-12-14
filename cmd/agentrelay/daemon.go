@@ -86,6 +86,7 @@ var background = map[string]func(c *cli, args []string) int{
 	"status":     (*cli).cmdStatus,
 	"doctor":     (*cli).cmdDoctor,
 	"ide-notify": (*cli).cmdIDENotify,
+	"wt":         (*cli).cmdWT,
 }
 
 func (c *cli) run(name string, args []string) int { return background[name](c, args) }

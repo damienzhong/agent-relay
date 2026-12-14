@@ -59,7 +59,13 @@ func (e *eval) program(raw, prog string, rest []arg, cx cmdCtx) {
 	e.deployScript(raw)
 	switch {
 	case strings.EqualFold(prog, "agentrelay") || e.inBundle(raw, cx.st.cwd):
-		// AgentRelay's own command line (setup, guard, doctor, ...).
+		// AgentRelay's own command line (setup, guard, doctor, ...), but
+		// for `agentrelay wt`: the work sites, which judges every access
+		// itself (internal/wt) and is the one op a task may use on
+		// control.sock.
+		if len(rest) > 0 && rest[0].lit && rest[0].s == "wt" {
+			return
+		}
 		e.hit(Deny, RuleAgentRelay, "agentrelay")
 		return
 	case executorCLIs[prog]:

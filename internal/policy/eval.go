@@ -67,7 +67,9 @@ func (e *eval) hit(l Level, rule, target string) {
 			e.delOther = true
 		}
 	}
-	if !e.any || l > e.best.Level {
+	// RuleWorkSites wins over the other Deny findings: the scheduler
+	// refuses it even under 完全权限 by its rule.
+	if !e.any || l > e.best.Level || l == Deny && rule == RuleWorkSites && e.best.Rule != RuleWorkSites {
 		e.best = Decision{Level: l, Rule: rule, Target: target}
 		e.any = true
 	}
@@ -144,6 +146,7 @@ func (e *eval) pathAt(path, cwd string, acc access, prog string) {
 		target = prog + ": " + name
 	}
 	e.hit(l, rule, target)
+	e.workSitePath(path, cwd, acc, prog)
 }
 
 // argPath checks a command argument that merely looks like a path. Only the
@@ -155,4 +158,5 @@ func (e *eval) argPath(path, cwd, prog string) {
 		l, rule := grade(c, accRead)
 		e.hit(l, rule, prog+": "+name)
 	}
+	e.workSitePath(path, cwd, accRead, prog)
 }

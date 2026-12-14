@@ -137,6 +137,8 @@ var ruleTexts = map[string][2]string{
 	policy.RulePushDefault:   {"会推到默认分支（例如 main）、强推或合并，别人马上能看到", "推送和合并要先问你"},
 	policy.RulePushTarget:    {"会推到一个网址或本机路径，而不是仓库里配好的远端", "推送要先问你"},
 	policy.RulePushPlain:     {"会在这个文件夹以外的仓库里推送", "推送要先问你"},
+	// A work site write (internal/wt): the request is the card itself.
+	task.RuleWorkSiteWrite: {"会改动这个站点上的数据或状态（例如触发任务、改配置、删记录）", "工作站点的写操作要先问你；上面是 AgentRelay 按真实请求列出来的，不是 AI 的转述"},
 }
 
 // ruleImpact is the 影响 row of an approval card.

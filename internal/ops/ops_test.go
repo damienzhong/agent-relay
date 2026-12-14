@@ -513,9 +513,9 @@ func TestStatusFacts(t *testing.T) {
 		t.Fatalf("status:\n%s\nwant\n%s (%v)", st, want, err)
 	}
 	off := false
-	facts = Facts{AutoModel: true, IDE: &off}
+	facts = Facts{AutoModel: true, IDE: &off, WorkSites: "3 个站点，2 个已登录；jobs 要登录"}
 	st, _ = o.status(f.ctx, f.clock.Now(), lines)
-	for _, w := range []string{"**代理**：没开", "**模型**：自动选", "**Kiro IDE**：没开"} {
+	for _, w := range []string{"**代理**：没开", "**模型**：自动选", "**Kiro IDE**：没开", "**工作站点**：3 个站点，2 个已登录；jobs 要登录\n"} {
 		if !strings.Contains(st, w) {
 			t.Errorf("status lacks %q:\n%s", w, st)
 		}

@@ -78,22 +78,43 @@ func Managed(pid int) (bool, error) {
 }
 
 func managedIn(tab map[int]procInfo, trees []treeSnap, pid int) bool {
+	_, ok := rootIn(tab, trees, pid)
+	return ok
+}
+
+// RootOf returns the root of the managed process tree pid belongs to (the
+// PID given to Start or Track, as Managed decides it); ok is false when
+// pid is in none.
+func RootOf(pid int) (root int, ok bool, err error) {
+	trees := liveTrees()
+	if len(trees) == 0 {
+		return 0, false, nil
+	}
+	tab, err := table()
+	if err != nil {
+		return 0, false, err
+	}
+	root, ok = rootIn(tab, trees, pid)
+	return root, ok, nil
+}
+
+func rootIn(tab map[int]procInfo, trees []treeSnap, pid int) (int, bool) {
 	for p, hops := pid, 0; hops <= len(tab); hops++ {
 		info, ok := tab[p]
 		if !ok {
-			return false
+			return 0, false
 		}
 		for _, t := range trees {
 			if t.owns(tab, p, info) {
-				return true
+				return t.root, true
 			}
 		}
 		if info.ppid <= 0 || info.ppid == p {
-			return false
+			return 0, false
 		}
 		p = info.ppid
 	}
-	return false
+	return 0, false
 }
 
 // owns reports whether the process pid (described by info) is t's root,

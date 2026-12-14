@@ -149,6 +149,9 @@ type Config struct {
 	// screening would hide (the rules of the reply body, internal/redact,
 	// task 12). Nil: text files are not sent (ReasonNoScreen).
 	Screen func(text string) bool
+	// Shots is where `agentrelay wt shot` puts screenshots (internal/wt):
+	// the AI may send them back like the workspace's files. "" none.
+	Shots string
 	// Logf gets codes and IDs, never names, paths or content.
 	Logf func(format string, args ...any)
 }

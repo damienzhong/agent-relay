@@ -170,3 +170,63 @@ func TestSessionHeldElsewhereIsSessionInIDE(t *testing.T) {
 		t.Fatalf("code %q", got)
 	}
 }
+
+// 「和 IDE 一样」 uses the owner's steering and skills themselves: KIRO_HOME's
+// steering and skills link them (a skill that is itself a link is reached
+// through it, and there is no size limit), and an earlier sync's copy is
+// replaced. 严格模式 keeps its own copy, without the linked skill.
+func TestLooseSharesSteeringAndSkills(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	ide := filepath.Join(e.appData, "kiro-home-ide")
+	e.exe.IDEHome = ide
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(e.steering, "reply-language.md"), "一律用中文回复")
+	write(filepath.Join(e.skills, "own", "SKILL.md"), "own skill")
+	other := filepath.Join(e.home, "elsewhere", "lark-doc")
+	write(filepath.Join(other, "SKILL.md"), "linked skill")
+	if err := os.Symlink(other, filepath.Join(e.skills, "lark-doc")); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(ide, "steering", "stale.md"), "an earlier sync's copy")
+	e.req.Loose = true
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	b0, _ := os.ReadFile(filepath.Join(e.kiroHome, "fake.json"))
+	if err := os.WriteFile(filepath.Join(ide, "fake.json"), b0, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep := e.run()
+	if rep.Result.Outcome != executor.Succeeded || rep.SyncNote != "" {
+		t.Fatalf("result %+v note %q", rep.Result, rep.SyncNote)
+	}
+	for name, src := range map[string]string{"steering": e.steering, "skills": e.skills} {
+		if got, err := os.Readlink(filepath.Join(ide, name)); err != nil || got != src {
+			t.Errorf("%s -> %q %v", name, got, err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(ide, "skills", "lark-doc", "SKILL.md")); err != nil || string(b) != "linked skill" {
+		t.Errorf("linked skill: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.steering, "stale.md")); err == nil {
+		t.Error("the old copy went into the owner's steering")
+	}
+	// 严格模式: its own copy, regular files only.
+	e.req.Loose = false
+	e.script(fakeScript{Stream: "stream-success.jsonl"})
+	if r := e.run().Result; r.Outcome != executor.Succeeded {
+		t.Fatalf("strict result %+v", r)
+	}
+	if fi, err := os.Lstat(filepath.Join(e.kiroHome, "steering")); err != nil || !fi.IsDir() {
+		t.Fatalf("strict steering %v %v", fi, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.kiroHome, "skills", "lark-doc")); err == nil {
+		t.Error("strict mode followed the linked skill")
+	}
+}

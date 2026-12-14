@@ -116,6 +116,10 @@ while :; do sleep 0.1; done
 		if err != nil || got != c.want {
 			t.Errorf("Managed(%s %d) = %v, %v; want %v", c.name, c.pid, got, err, c.want)
 		}
+		root, ok, err := RootOf(c.pid)
+		if err != nil || ok != c.want || (ok && root != g.Pid()) {
+			t.Errorf("RootOf(%s %d) = %d, %v, %v; want the executor %d: %v", c.name, c.pid, root, ok, err, g.Pid(), c.want)
+		}
 	}
 
 	if exit := g.Stop(Grace); !exit.Clean() {

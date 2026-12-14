@@ -37,6 +37,7 @@ type runState struct {
 	mu      sync.Mutex
 	task    int64 // info.Task.ID once loaded, for taskRuns
 	claimed bool
+	pid     int // the executor process (Started), for ConfirmWorkSite
 	blocked int // Codex judge calls held on an approval
 	lastOut time.Time
 
@@ -228,6 +229,12 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		// No --model: the cards name the model kiro-cli runs by default.
 		rs.shownModel = s.defaultModel(context.WithoutCancel(ctx), a, req)
 	}
+	if stop, ok := s.egress(ctx, rs, &req); !ok {
+		s.failPending(db, rs, ErrStartFailed)
+		return
+	} else if stop != nil {
+		defer stop()
+	}
 	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
 	var res executor.Result
 	var runErr error
@@ -254,7 +261,7 @@ func (s *Scheduler) callbacks(rs *runState) executor.Callbacks {
 				return err
 			}
 			rs.mu.Lock()
-			rs.claimed = true
+			rs.claimed, rs.pid = true, pid
 			rs.mu.Unlock()
 			s.runningCard(context.Background(), rs)
 			return nil

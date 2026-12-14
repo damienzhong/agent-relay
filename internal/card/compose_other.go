@@ -8,6 +8,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
+	"agentrelay/internal/wt"
 )
 
 // approval draws an approval card (R5.5): what the AI wants to do, its
@@ -21,6 +22,21 @@ func (p pen) approval(v *approvalView) im.Card {
 	what := []string{d.bold(fmt.Sprintf("#%d 想做", v.Number)) + "：" + d.esc(v.Summary)}
 	if c, ok := strings.CutPrefix(v.Summary, scheduler.SummaryCommand); ok {
 		what = []string{d.bold(fmt.Sprintf("#%d 想运行这条命令", v.Number)) + "：", d.code(strings.ReplaceAll(c, "```", "'''"))}
+	}
+	site := false
+	if c, ok := strings.CutPrefix(v.Summary, wt.ConfirmPrefix); ok {
+		// A work site write (internal/wt): the site and its environment,
+		// production in red, then the request exactly as it will be sent.
+		site = true
+		first, req, _ := strings.Cut(c, "\n")
+		where := d.esc(first)
+		if strings.HasSuffix(first, "· 生产") {
+			where = d.color("red", d.bold(d.esc(first)))
+		}
+		what = []string{d.bold(fmt.Sprintf("#%d 想在工作站点上做写操作", v.Number)) + "：", "站点　" + where}
+		if req != "" {
+			what = append(what, d.code(strings.ReplaceAll(req, "```", "'''")))
+		}
 	}
 	if x := v.Push; x != nil {
 		plan := "实际要做：把分支 " + x.Branch + " 推到 " + x.Remote + " 的同名分支（不强推）"
@@ -40,9 +56,16 @@ func (p pen) approval(v *approvalView) im.Card {
 		if v.NoRoundGrant {
 			grant = "同意只放行这一步，之后需要确认的动作还会再问你。"
 		}
+		footer := "不着急，等你回复；1 小时后还没回，会再提醒你一次"
+		loose := looseWords
+		if site {
+			grant = "同意只放行上面这一个请求，AI 再发别的写请求还会再问你。看清站点和环境再点。"
+			footer = fmt.Sprintf("AI 在等你回复；%d 分钟内没回，按不同意处理", int(wt.PhoneWait.Minutes()))
+			loose = "直接回复「可以」「确认」也算同意，回复「不要」「取消」算不同意。"
+		}
 		c := im.Card{Title: title, Status: "ask",
-			Body:   blocks(d.lines(what...), grant, looseWords),
-			Footer: "不着急，等你回复；1 小时后还没回，会再提醒你一次"}
+			Body:   blocks(d.lines(what...), grant, loose),
+			Footer: footer}
 		id := itoa(v.ApprovalID)
 		if d.buttons {
 			c.Buttons = []im.Button{

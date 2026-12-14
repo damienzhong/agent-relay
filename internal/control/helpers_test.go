@@ -49,8 +49,11 @@ func clientMain() int {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	reply, err := control.Call(context.Background(), os.Getenv("SOCK"),
-		control.Request{Op: os.Getenv("OP"), Event: []byte(os.Getenv("EVENT"))})
+	req := control.Request{Op: os.Getenv("OP"), Event: []byte(os.Getenv("EVENT"))}
+	if req.Op == control.OpWT {
+		req.Event, req.WT = nil, json.RawMessage(os.Getenv("EVENT"))
+	}
+	reply, err := control.Call(context.Background(), os.Getenv("SOCK"), req)
 	out := outcome{Reply: reply}
 	if err != nil {
 		out.Err = err.Error()
@@ -101,6 +104,18 @@ type recorder struct {
 	events  [][]byte
 	stops   int
 	tickets int
+	wts     []string // "task <request>" or "owner <request>"
+}
+
+func (r *recorder) wt(_ context.Context, req json.RawMessage, peer control.Peer) (json.RawMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	who := "owner"
+	if peer.Task {
+		who = "task"
+	}
+	r.wts = append(r.wts, who+" "+string(req))
+	return json.RawMessage(`{"code":0}`), nil
 }
 
 func (r *recorder) notify(_ context.Context, event []byte, _ bool) error {

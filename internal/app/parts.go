@@ -18,6 +18,9 @@ import (
 type schedulerPart struct{ sys *System }
 
 func (p schedulerPart) Run(ctx context.Context) error {
+	if p.sys.WT != nil {
+		go p.sys.WT.Run(ctx) // the work sites' periodic login check
+	}
 	err := p.sys.Scheduler.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil

@@ -37,6 +37,9 @@ type Options struct {
 	IDENotify func(ctx context.Context, event []byte, truncated bool) error
 	// GUI is the queue of requests for the GUI process.
 	GUI *GUIQueue
+	// WT runs `agentrelay wt` for peer (internal/wt asks about a write in
+	// the task's chat for a phone task, on this Mac otherwise).
+	WT func(ctx context.Context, req json.RawMessage, peer Peer) (json.RawMessage, error)
 	// Log receives one redacted line per refused or failed call: the peer
 	// PID and a reason code, never request contents. Nil discards them.
 	Log func(line string)
@@ -212,7 +215,8 @@ func (s *Server) handle(c *net.UnixConn) {
 		s.send(c, refusedReply("no_peer_pid"))
 		return
 	}
-	if reason := checkPeer(pid); reason != "" {
+	reason := checkPeer(pid)
+	if reason != "" && reason != "managed" {
 		s.logf("control: refused peer=%d reason=%s", pid, reason)
 		s.send(c, refusedReply(reason))
 		return
@@ -222,12 +226,48 @@ func (s *Server) handle(c *net.UnixConn) {
 	if err == nil {
 		err = json.Unmarshal(line, &req)
 	}
-	if err != nil {
+	switch {
+	case reason == "managed" && (err != nil || req.Op != OpWT):
+		// A phone task's process may run `agentrelay wt`, nothing else.
+		s.logf("control: refused peer=%d reason=%s", pid, reason)
+		s.send(c, refusedReply(reason))
+		return
+	case err != nil:
 		s.logf("control: peer=%d reason=bad_request", pid)
 		s.send(c, Reply{Error: CodeBadRequest, Message: "请求格式不对"})
 		return
 	}
+	if req.Op == OpWT {
+		s.wt(c, Peer{PID: pid, Task: reason == "managed"}, req)
+		return
+	}
 	s.dispatch(c, pid, req)
+}
+
+// Peer is the process on the other end of an `agentrelay wt` call: PID
+// (LOCAL_PEERPID) and whether it is in a phone task's process tree.
+type Peer struct {
+	PID  int
+	Task bool
+}
+
+// wt runs one `agentrelay wt` command, with time for the owner's answer
+// to a write and the page loads.
+func (s *Server) wt(c *net.UnixConn, peer Peer, req Request) {
+	if s.opts.WT == nil {
+		s.send(c, unavailable())
+		return
+	}
+	_ = c.SetDeadline(time.Now().Add(MaxWTWait + requestTimeout))
+	ctx, cancel := context.WithTimeout(s.ctx, MaxWTWait)
+	defer cancel()
+	out, err := s.opts.WT(ctx, req.WT, peer)
+	if err != nil {
+		s.logf("control: peer=%d op=wt reason=failed", peer.PID)
+		s.send(c, failed(err))
+		return
+	}
+	s.send(c, Reply{OK: true, WT: out})
 }
 
 func (s *Server) handlerCtx() (context.Context, context.CancelFunc) {
