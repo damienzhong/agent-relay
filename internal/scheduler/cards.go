@@ -55,6 +55,9 @@ func (s *Scheduler) runningCard(ctx context.Context, rs *runState) {
 		if rs.model != "" || rs.effort != "" || rs.routeReason != "" {
 			m.model, m.effort, m.route = rs.model, rs.effort, rs.routeReason
 		}
+		if m.model == "" {
+			m.model = rs.shownModel
+		}
 	})
 	var spent time.Duration
 	if r, err := s.store.Round(ctx, info.RoundID); err == nil {

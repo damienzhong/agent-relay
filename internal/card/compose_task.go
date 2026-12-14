@@ -184,8 +184,13 @@ func (p pen) footer(v *taskView) string {
 		parts = append(parts, clock(v.ElapsedMs))
 	}
 	model := v.Model
-	if model == "" {
+	switch model {
+	case "":
 		model = "默认模型"
+	case "auto":
+		// Kiro's Auto picks the model on its server for each request and
+		// does not say which (session.json: "model selected dynamically").
+		model = "模型 Auto（Kiro 每次自动挑，不告诉具体是哪个）"
 	}
 	if v.Effort != "" {
 		model += " · 强度 " + v.Effort

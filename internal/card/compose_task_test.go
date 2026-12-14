@@ -42,3 +42,19 @@ func TestQueuedCardKeepsLinesAboveButton(t *testing.T) {
 		}
 	}
 }
+
+// The footer names the model: Kiro's Auto says it picks one per request
+// and does not say which; a model id is shown as it is.
+func TestFooterNamesTheModel(t *testing.T) {
+	p := pen{d: larkDialect, loc: time.UTC}
+	for model, want := range map[string]string{
+		"auto":            "模型 Auto（Kiro 每次自动挑，不告诉具体是哪个）",
+		"claude-opus-5.5": "claude-opus-5.5",
+		"":                "默认模型",
+	} {
+		f := p.footer(&taskView{Executor: "kiro", Model: model})
+		if !strings.Contains(f, want) {
+			t.Errorf("model %q: footer %q", model, f)
+		}
+	}
+}

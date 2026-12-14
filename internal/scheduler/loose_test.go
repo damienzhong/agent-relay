@@ -111,3 +111,20 @@ func TestDescribeAction(t *testing.T) {
 		t.Errorf("fallback: %q", got)
 	}
 }
+
+// A Kiro round without --model names the account's default model on its
+// cards (「默认模型」 told the owner nothing); the run itself keeps no model.
+func TestCardsNameTheDefaultModel(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	k := f.exec[task.Kiro]
+	k.mu.Lock()
+	k.defModel = "auto"
+	k.mu.Unlock()
+	k.then(reply("好了", 5, "", 0.1))
+	f.send(f.text(chatA, "看看"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	f.waitRound(r, task.RoundDone)
+	checkf(t, l.req.Model == "", "request model %q", l.req.Model)
+	checkf(t, f.endCard(r).Model == "auto", "card %+v", f.endCard(r))
+}
