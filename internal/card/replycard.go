@@ -43,6 +43,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyFilesNotSent:      {"附件没发出去", replyError},
 	scheduler.ReplyWorkspaceMoved:    {"换了文件夹", replyWarn},
 	scheduler.ReplyContinue:          {"接着这件事", replyOK},
+	scheduler.ReplyProxyModel:        {"代理断了时用的模型", replyOK},
 }
 
 // noticeTitles are the titles and colors of the status notices (design
@@ -56,6 +57,8 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeStarted:      {"已上线", replyOK},
 	scheduler.NoticeTest:         {"测试消息", replyOK},
 	scheduler.NoticeSetting:      {"设置改了", replyWarn},
+	scheduler.NoticeProxyDown:    {"代理断了", replyError},
+	scheduler.NoticeProxyBack:    {"代理恢复了", replyOK},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -113,7 +116,11 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		if !ok {
 			t = [2]string{"AgentRelay", replyInfo}
 		}
-		return im.Card{Title: t[0], Status: t[1], Body: noticeBody(replyText(r), e)}, true
+		c := im.Card{Title: t[0], Status: t[1], Body: noticeBody(replyText(r), e)}
+		if r.Word == scheduler.NoticeProxyDown {
+			c.Buttons = fallbackButtons(r.Choices, r.Reason)
+		}
+		return c, true
 	}
 	if t, ok := replyTitles[r.Kind]; ok {
 		return textCard(t[0], t[1], replyText(r), e), true
@@ -259,4 +266,33 @@ func workspaceRows(list []task.WorkspaceInfo, current int64, e func(string) stri
 		rows = append(rows, r)
 	}
 	return rows
+}
+
+// fallbackButtons are the 代理断了 notice's buttons: 临时用 each stand-in
+// model (the one in use, current, first and marked), then 不换.
+func fallbackButtons(models []string, current string) []im.Button {
+	if len(models) == 0 {
+		return nil
+	}
+	ordered := make([]string, 0, len(models))
+	if current != "" {
+		ordered = append(ordered, current)
+	}
+	for _, m := range models {
+		if m != current {
+			ordered = append(ordered, m)
+		}
+	}
+	if len(ordered) > 5 {
+		ordered = ordered[:5]
+	}
+	var bs []im.Button
+	for _, m := range ordered {
+		text := "临时用 " + m
+		if m == current {
+			text = "正在用 " + m
+		}
+		bs = append(bs, im.Button{Text: text, Primary: m == current, Callback: im.Callback{Object: im.CallbackProxyModel, ID: m}})
+	}
+	return append(bs, im.Button{Text: "不换", Callback: im.Callback{Object: im.CallbackProxyModel, ID: "-"}})
 }

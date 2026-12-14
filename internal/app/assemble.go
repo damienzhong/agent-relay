@@ -262,10 +262,21 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 	sys.closers = append(sys.closers, sys.Sessions.Close)
 	bundle, _ := AppBundle(d.Executable)
+	// The proxy Kiro reaches its model service through: down, Kiro runs on
+	// the owner's stand-in model without it, and the owner hears of it.
+	proxyWatch := &netproxy.Watch{Host: doctor.ModelHosts["kiro"].Host, CacheFor: 20 * time.Second}
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
-		Proxy: netproxy.System,
+		Proxy:      netproxy.System,
+		ProxyState: proxyWatch.State,
+		SetProxyFallback: func(ctx context.Context, model string) error {
+			s := svcRef.Load()
+			if s == nil {
+				return errors.New("app: setup service not ready")
+			}
+			return s.SetProxyFallback(ctx, model)
+		},
 		Quota: quota,
 		AddWorkspace: func(ctx context.Context, exec task.Executor, query string) (int64, error) {
 			s := svcRef.Load()
@@ -277,7 +288,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		TickInterval: a.TickInterval,
 		Options: func() scheduler.Options {
 			st := settings()
-			return scheduler.Options{NoHandoff: st.NoHandoff, AutoModel: !st.NoAutoModel, MaxRuns: st.Parallel(), FullAccess: st.FullAccess, Loose: !st.Strict, LooseAllow: st.Allow}
+			return scheduler.Options{NoHandoff: st.NoHandoff, AutoModel: !st.NoAutoModel, MaxRuns: st.Parallel(), FullAccess: st.FullAccess, Loose: !st.Strict, LooseAllow: st.Allow,
+				ProxyFallback: st.ProxyFallback}
 		},
 		Logf: logf})
 	if err != nil {
@@ -343,9 +355,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			st := settings()
 			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily()}
 		},
-		Usage:    usage.Get,
-		Facts:    func(ctx context.Context) ops.Facts { return statusFacts(ctx, d.DB, settings()) },
-		Probe:    ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
+		Usage:         usage.Get,
+		Facts:         func(ctx context.Context) ops.Facts { return statusFacts(ctx, d.DB, settings()) },
+		Probe:         ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
+		ProxyState:    proxyWatch.State,
+		ProxyFallback: func() string { return settings().ProxyFallback },
+		FallbackModels: func(ctx context.Context) []string {
+			if s := svcRef.Load(); s != nil {
+				return s.DirectModels(ctx)
+			}
+			return nil
+		},
 		Requeued: sys.Recovery.Requeued, Logf: logf})
 	if err != nil {
 		return nil, err

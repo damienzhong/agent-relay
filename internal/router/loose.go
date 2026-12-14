@@ -52,3 +52,19 @@ func PureDecision(text string) bool {
 	}, normalize(text))
 	return pureWords[t]
 }
+
+// proxyModelRE is 「临时用 <模型>」: one model ID after it, nothing else.
+var proxyModelRE = regexp.MustCompile(`^临时用\s*([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$`)
+
+// proxyModel parses the text answers to the 代理断了 notice: 「临时用
+// grok-4.7」 picks the stand-in model, 「不临时换」 none.
+func proxyModel(text string) (Action, bool) {
+	t := trimEnd(strings.TrimSpace(text))
+	if normalize(t) == "不临时换" {
+		return Action{Kind: ProxyModel, Source: SourceReply}, true
+	}
+	if m := proxyModelRE.FindStringSubmatch(t); m != nil {
+		return Action{Kind: ProxyModel, Text: m[1], Source: SourceReply}, true
+	}
+	return Action{}, false
+}

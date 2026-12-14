@@ -138,6 +138,13 @@ type Config struct {
 	// and given to its executor process, the automatic model choice and
 	// the handoff. Nil is no proxy.
 	Proxy func(context.Context) netproxy.Settings
+	// ProxyState tells whether that proxy is down now (netproxy.Watch);
+	// with Options.ProxyFallback set, Kiro runs then go out without it on
+	// that model. Nil: never down.
+	ProxyState func(context.Context) netproxy.State
+	// SetProxyFallback saves the owner's stand-in model chosen in chat
+	// ("" 不换); nil answers that it cannot be changed here.
+	SetProxyFallback func(ctx context.Context, model string) error
 
 	// Now is the Store's clock; nil is time.Now.
 	Now func() time.Time

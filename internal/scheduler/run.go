@@ -221,7 +221,9 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	rs.full = req.FullAccess
 	s.editRound(info.RoundID, func(m *roundMem) { m.full = req.FullAccess })
 	rs.model, rs.effort = req.Model, req.Effort
-	s.route(ctx, rs, ex, &req)
+	if !s.fallback(ctx, rs, &req) {
+		s.route(ctx, rs, ex, &req)
+	}
 	if a, ok := ex.(Asker); ok && req.Model == "" && info.Task.Executor == task.Kiro {
 		// No --model: the cards name the model kiro-cli runs by default.
 		rs.shownModel = s.defaultModel(context.WithoutCancel(ctx), a, req)

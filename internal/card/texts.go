@@ -333,6 +333,14 @@ func replyText(r scheduler.Reply) string {
 		return r.Text
 	case scheduler.ReplyNotice:
 		return r.Text
+	case scheduler.ReplyProxyModel:
+		switch {
+		case r.Reason == "bad":
+			return "「" + r.Word + "」不能在代理断了时临时用：不走代理时 Kiro 用不了 Claude 模型，也不能用 auto。可以选 grok、kimi、deepseek 这类模型。"
+		case r.Word == "":
+			return "好的，代理断了时不换模型，手机上的 Kiro 任务照常等代理恢复。"
+		}
+		return "好的，代理断了时，手机上的 Kiro 任务临时用 " + r.Word + "，不走代理。代理恢复后自动用回原来的模型。"
 	case scheduler.ReplyContinue:
 		return fmt.Sprintf("好，下一条消息接着 #%d 做。", n)
 	case scheduler.ReplyFilesNotReceived:

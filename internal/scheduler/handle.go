@@ -69,6 +69,8 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.sessions(ctx, a)
 	case router.Continue:
 		return h.continueTask(ctx, a.TaskID)
+	case router.ProxyModel:
+		return h.setFallback(ctx, a.Text)
 	}
 	return nil // Ignore, Verify (the verification flow of tasks 16, 17)
 }

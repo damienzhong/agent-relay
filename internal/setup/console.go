@@ -142,6 +142,8 @@ type GlobalPerms struct {
 	IDELogin   bool  `json:"ide_login"`
 	IDEPresent bool  `json:"ide_present"`
 	MaxRunsOf  []int `json:"max_runs_choices"`
+	// ProxyFallback is 「代理断了时临时用哪个模型」 ("" 不换).
+	ProxyFallback string `json:"proxy_fallback"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -240,7 +242,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
-		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
+		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback}
 	v.Perms = permInfos
 	return v, nil
 }
@@ -612,6 +614,15 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		if n < 0 {
 			shown = "不限"
 		}
+	case "proxy_fallback":
+		model := strings.TrimSpace(value)
+		if model != "" && !modelIDRE.MatchString(model) {
+			return ErrWorkspace{"没有这个模型"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.ProxyFallback = model }); err != nil {
+			return err
+		}
+		target, shown = "代理断了时临时用的模型", fallbackShown(model)
 	case "daily_hour":
 		h, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(DailyHours, h) {

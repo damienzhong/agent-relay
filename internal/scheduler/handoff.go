@@ -36,6 +36,9 @@ type Options struct {
 	// LooseAllow are the groups of the owner's list turned to 直接做 under
 	// Loose (policy.LooseGroups).
 	LooseAllow map[string]bool
+	// ProxyFallback is the Kiro model runs use, without the proxy, while
+	// the proxy is down; "" waits for the proxy (setup.Settings).
+	ProxyFallback string
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):
