@@ -440,19 +440,41 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 		return
 	}
 	switch f.RoundState {
-	case task.RoundWaitingApproval:
+	case task.RoundWaitingApproval, task.RoundRunning:
+		if r := strings.TrimSpace(res.Reply); r != "" {
+			s.editRound(info.RoundID, func(m *roundMem) { m.earlier = append(m.earlier, r) })
+		}
+		if f.RoundState == task.RoundRunning {
+			s.startRun(f.ContinueRunID) // Kiro: decided before this run ended
+		}
 		return // Kiro asked; the decision starts the continuation
-	case task.RoundRunning:
-		s.startRun(f.ContinueRunID) // Kiro: decided before this run ended
-		return
 	}
 	reason := string(res.NeedsOwner)
 	if f.RoundState != task.RoundNeedsOwner {
 		reason = f.RoundReason
 	}
-	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{reply: res.Reply, test: res.Test, errorCode: in.ErrorCode,
+	reply := withEarlier(s.editRound(info.RoundID, func(*roundMem) {}).earlier, res.Reply)
+	s.roundEnded(ctx, info.Task.ID, f.RoundID, endDetails{reply: reply, test: res.Test, errorCode: in.ErrorCode,
 		reason: reason})
 	s.startRun(f.Next.RunID)
+}
+
+// afterApproval heads the reply of the run that went on after the owner's
+// decision, when the result card also shows what came before it.
+const afterApproval = "**你确认之后：**"
+
+// withEarlier is a round's reply for its result card: the replies of the
+// runs that ended waiting for the owner, then the last run's under
+// afterApproval (the last one alone when there were none).
+func withEarlier(earlier []string, last string) string {
+	if len(earlier) == 0 {
+		return last
+	}
+	parts := append([]string(nil), earlier...)
+	if l := strings.TrimSpace(last); l != "" {
+		parts = append(parts, afterApproval+"\n\n"+l)
+	}
+	return strings.Join(parts, "\n\n---\n\n")
 }
 
 // notStarted records a run whose executor answered with a Result without

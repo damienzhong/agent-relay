@@ -223,7 +223,7 @@ func TestCredentialsMatchPolicy(t *testing.T) {
 }
 
 func TestContinuePrompts(t *testing.T) {
-	if got := ApprovedPrompt("推送 ar/1/x"); got != "主人已同意：推送 ar/1/x。这一轮里其他需要确认的操作也已放行，继续完成任务。" {
+	if got := ApprovedPrompt("推送 ar/1/x"); got != "主人已同意：推送 ar/1/x。这一轮里其他需要确认的操作也已放行，继续完成任务。"+stillNeeded {
 		t.Fatal(got)
 	}
 	if got := ApprovedProxyPrompt("推送 ar/1/x", "已推送到 origin"); got != "主人已同意：推送 ar/1/x。AgentRelay 已代为执行，结果：已推送到 origin。不要自己再执行这一步，继续完成任务。" {

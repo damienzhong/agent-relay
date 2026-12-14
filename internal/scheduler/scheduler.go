@@ -414,6 +414,11 @@ type roundMem struct {
 	waiting string
 	notes   []string
 	reply   string // the latest run's reply: the default PR body of a Kiro push
+	// earlier are the replies of the round's Kiro runs that ended waiting
+	// for the owner: kiro-cli goes on after the hook holds an action and
+	// often finishes the task without it, so its answer is there, not in
+	// the continuation's reply.
+	earlier []string
 }
 
 func (s *Scheduler) round(id int64) *roundMem {
