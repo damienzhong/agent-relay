@@ -64,6 +64,14 @@ type SessionPrompts interface {
 	Prompt(ctx context.Context, info task.RunInfo, workspace, prompt string) (string, []string)
 }
 
+// SessionTitles is implemented by a Sessions that can tell the title of
+// the session a run resumes (Kiro's session.json title, as the IDE shows
+// it), "" when unknown. The automatic model choice gives it to the
+// classifier, as kiro-bridge did.
+type SessionTitles interface {
+	SessionTitle(ctx context.Context, exec task.Executor, session string) string
+}
+
 // TaskCleaner is implemented by a Sessions that keeps something per task
 // (task 18: the Codex fork of an imported thread). The daily cleanup calls
 // TaskCleaned for every task without a new round for IdlePeriod; it must

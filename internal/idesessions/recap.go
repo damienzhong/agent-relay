@@ -128,3 +128,18 @@ func (s *Service) withRecap(ctx context.Context, exec task.Executor, id, head, t
 	}
 	return head + "\n" + r + "\n" + tail
 }
+
+// SessionTitle implements scheduler.SessionTitles: the title of Kiro
+// session id, from the owner's sessions (shared with the IDE) or
+// AgentRelay's own KIRO_HOME. Codex threads have none here.
+func (s *Service) SessionTitle(_ context.Context, exec task.Executor, id string) string {
+	if exec != task.Kiro {
+		return ""
+	}
+	for _, st := range []KiroStore{s.owner, s.own} {
+		if ks, err := st.Find(id); err == nil {
+			return strings.TrimSpace(ks.Title)
+		}
+	}
+	return ""
+}

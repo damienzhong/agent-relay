@@ -84,7 +84,11 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 	case s.options().AutoModel && canAsk:
 		var models []string
 		models = s.models(db, a, *req)
-		ans, err := a.Ask(ctx, *req, modelroute.Prompt(rs.msg, info.RoundKind == "follow_up", info.Attachments != ""),
+		title := ""
+		if st, ok := s.cfg.Sessions.(SessionTitles); ok && req.SessionID != "" {
+			title = st.SessionTitle(db, info.Task.Executor, req.SessionID)
+		}
+		ans, err := a.Ask(ctx, *req, modelroute.Prompt(rs.msg, info.RoundKind == "follow_up" || title != "", info.Attachments != "", title),
 			modelroute.Model(models, modelroute.Haiku), "low")
 		rs.routeCredits = ans.Credits
 		if err == nil {
