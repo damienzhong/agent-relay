@@ -74,7 +74,11 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		if r.Status == nil {
 			break
 		}
-		return statusCard(r.Status, r.Chat.Channel, e), true
+		c := statusCard(r.Status, r.Chat.Channel, e)
+		if t := strings.TrimSpace(r.Text); t != "" {
+			c.Body += "\n" + noticeBody(t, e)
+		}
+		return c, true
 	case scheduler.ReplySessions:
 		if r.Sessions != nil && len(r.Sessions.Items) > 0 {
 			return sessionsCard(r.Sessions, e, screen), true

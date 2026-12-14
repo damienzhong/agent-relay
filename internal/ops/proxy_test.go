@@ -81,3 +81,21 @@ func TestProxyNotices(t *testing.T) {
 		t.Fatalf("off notice %+v", n)
 	}
 }
+
+// /status's facts: the daily status's lines and the dependencies the last
+// check found, without sending anything.
+func TestStatusLines(t *testing.T) {
+	f := newFixture(t)
+	o := f.ops(0)
+	got := o.StatusLines(f.ctx)
+	if !strings.Contains(got, "**过去 24 小时**：派活 0 次，做完 0 次") || !strings.HasSuffix(got, "**依赖**：都在") {
+		t.Fatalf("lines:\n%s", got)
+	}
+	f.sql(`UPDATE ops_state SET missing_key='git,kiro' WHERE id=1`)
+	if got := o.StatusLines(f.ctx); !strings.HasSuffix(got, "**依赖**：缺 git、kiro-cli") {
+		t.Fatalf("missing:\n%s", got)
+	}
+	if n := len(f.rec.texts()); n != 0 {
+		t.Fatalf("%d notices sent", n)
+	}
+}

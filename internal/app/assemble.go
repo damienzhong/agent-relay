@@ -271,6 +271,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy:      netproxy.System,
 		ProxyState: proxyWatch.State,
+		// /status shows the daily status's facts (ops is built after the
+		// scheduler, before anything runs).
+		StatusLines: func(ctx context.Context) string {
+			if sys.Ops == nil {
+				return ""
+			}
+			return sys.Ops.StatusLines(ctx)
+		},
 		SetProxyFallback: func(ctx context.Context, model string) error {
 			s := svcRef.Load()
 			if s == nil {

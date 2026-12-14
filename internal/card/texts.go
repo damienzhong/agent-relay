@@ -258,7 +258,11 @@ func replyText(r scheduler.Reply) string {
 		}
 		return "没找到叫「" + r.Text + "」的文件夹，或者有重名。请用编号：" + workspaceList(r.Workspaces, r.Current)
 	case scheduler.ReplyStatus:
-		return status(r.Status, ch)
+		s := status(r.Status, ch)
+		if t := strings.TrimSpace(strings.ReplaceAll(r.Text, "**", "")); t != "" {
+			s += "\n" + t
+		}
+		return s
 	case scheduler.ReplyIntakePaused:
 		return "已暂停接单，发 /resume 恢复"
 	case scheduler.ReplyPaused:
