@@ -25,6 +25,7 @@ const modelsTTL = time.Hour
 type modelCache struct {
 	mu  sync.Mutex
 	ids []string
+	def string // the account's default model (--list-models default_model)
 	at  time.Time
 }
 
@@ -33,18 +34,28 @@ func (s *Scheduler) models(ctx context.Context, a Asker, req executor.Request) [
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.at.IsZero() || time.Since(c.at) >= modelsTTL {
-		ids, _, err := a.ListModels(ctx, req)
+		ids, def, err := a.ListModels(ctx, req)
 		if err != nil {
 			s.logf("scheduler: model list: %v", err)
 			if c.ids == nil {
 				return nil // asked again next round
 			}
 		} else {
-			c.ids = ids
+			c.ids, c.def = ids, def
 		}
 		c.at = time.Now()
 	}
 	return c.ids
+}
+
+// defaultModel is the model kiro-cli runs when no --model is given, for
+// the cards (「默认模型」 told the owner nothing); "" when it cannot be told.
+func (s *Scheduler) defaultModel(ctx context.Context, a Asker, req executor.Request) string {
+	s.models(ctx, a, req)
+	c := &s.modelList
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.def
 }
 
 // route picks the model of a Kiro run (R11): a continuation or a replay
@@ -81,20 +92,26 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		}
 		if err != nil {
 			s.logf("scheduler: model choice of #%d: %v", info.Task.Number, err)
-			rs.routeReason = modelroute.FailedReason
-			return
+			r = modelroute.Route{Tier: modelroute.Opus, Effort: "high", Reason: modelroute.FailedReason}
 		}
 	default:
+		if rs.dir.effort != "" {
+			req.Effort = rs.dir.effort
+			rs.effort = req.Effort
+		}
 		return
 	}
 	if prev, err := s.store.TaskTier(db, info.Task.ID); err == nil {
 		before := modelroute.ParseTier(prev)
 		r = modelroute.Raise(r, before, "")
-		if rs.dir.tier == "" { // an automatic choice: fixed words, not the classifier's
+		if rs.dir.tier == "" && r.Reason != modelroute.FailedReason { // an automatic choice: fixed words, not the classifier's
 			r.Reason = modelroute.Note(before, r.Tier)
 		}
-	} else if rs.dir.tier == "" {
+	} else if rs.dir.tier == "" && r.Reason != modelroute.FailedReason {
 		r.Reason = modelroute.Note(modelroute.None, r.Tier)
+	}
+	if rs.dir.effort != "" { // 「强度 xhigh」 in the message
+		r.Effort = rs.dir.effort
 	}
 	if canAsk {
 		if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {

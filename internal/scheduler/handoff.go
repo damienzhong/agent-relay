@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ type Options struct {
 	// sandbox and only the owner's list is asked about (policy Env.Loose).
 	// Off is 严格模式: the sandbox and the full rule table.
 	Loose bool
+	// LooseAllow are the groups of the owner's list turned to 直接做 under
+	// Loose (policy.LooseGroups).
+	LooseAllow map[string]bool
 }
 
 // DefaultHandoffAt is the handoff threshold (verification/probes.md P54):
@@ -58,12 +62,29 @@ func (o Options) handoffAt() float64 {
 // the round: /keep stays in the session (R12.2); /opus, /sonnet, /haiku
 // name the model (R11.2).
 type directives struct {
-	keep bool
-	tier string // "opus", "sonnet", "haiku" or ""
+	keep   bool
+	tier   string // "opus", "sonnet", "haiku" or ""
+	effort string // 「强度 xhigh」「effort high」 anywhere in the message (kiro-bridge), or ""
 }
+
+// effortRE is 「强度 xhigh」 or 「effort high」: the thinking effort the owner
+// names (kiro-bridge's override).
+var effortRE = regexp.MustCompile(`(?i)(?:强度|思考深度|effort)\s*[:：=]?\s*(low|medium|high|xhigh)\b`)
 
 // parseDirectives takes the directives off the start of msg.
 func parseDirectives(msg string) (directives, string) {
+	d, out := parseWords(msg)
+	if m := effortRE.FindStringSubmatchIndex(out); m != nil {
+		d.effort = strings.ToLower(out[m[2]:m[3]])
+		if strings.TrimSpace(out[:m[0]]) == "" { // at the start: an instruction, taken off
+			out = strings.TrimLeft(out[m[1]:], " ，,。\t\n")
+		}
+	}
+	return d, out
+}
+
+// parseWords takes /keep, /opus, /sonnet, /haiku off the start of msg.
+func parseWords(msg string) (directives, string) {
 	var d directives
 	rest := strings.TrimLeft(msg, " \t\n")
 	for {

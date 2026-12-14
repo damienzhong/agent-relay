@@ -133,8 +133,10 @@ type GlobalPerms struct {
 	Handoff    bool  `json:"handoff"`
 	AutoModel  bool  `json:"auto_model"`
 	FullAccess bool  `json:"full_access"`
-	Strict     bool  `json:"strict"`   // 严格模式 (Kiro); off is 「和 IDE 一样」
-	MaxRuns    int   `json:"max_runs"` // -1: no limit
+	Strict     bool  `json:"strict"` // 严格模式 (Kiro); off is 「和 IDE 一样」
+	// Allow are the groups of 「和 IDE 一样」's list turned to 直接做.
+	Allow   map[string]bool `json:"allow"`
+	MaxRuns int             `json:"max_runs"` // -1: no limit
 	// IDELogin is 「复用 Kiro IDE 登录」; IDEPresent whether this Mac has
 	// a Kiro IDE login to reuse.
 	IDELogin   bool  `json:"ide_login"`
@@ -237,10 +239,25 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, FullAccess: st.FullAccess, Strict: st.Strict, MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
 	return v, nil
+}
+
+// allowTitles name the groups of 「和 IDE 一样」's list the owner may turn
+// to 直接做 (policy.LooseGroups).
+var allowTitles = map[string]string{
+	"push": "推送和合并", "deploy": "部署、改服务器或集群、连服务器", "upload": "上传文件到网上、写数据库",
+	"delete": "删除这个文件夹以外的文件、删除分支", "sudo": "用管理员权限（sudo）",
+}
+
+func allowShown(st Settings) map[string]bool {
+	out := map[string]bool{}
+	for g := range allowTitles {
+		out[g] = st.Allow[g]
+	}
+	return out
 }
 
 func maxRunsShown(st Settings) int {
@@ -540,6 +557,21 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "完全权限（Kiro）", map[bool]string{true: "开", false: "关"}[on]
+	case "allow_push", "allow_deploy", "allow_upload", "allow_delete", "allow_sudo":
+		g, on := strings.TrimPrefix(key, "allow_"), value == "1"
+		if err := s.state.update(func(p *persisted) {
+			if p.Settings.Allow == nil {
+				p.Settings.Allow = map[string]bool{}
+			}
+			if on {
+				p.Settings.Allow[g] = true
+			} else {
+				delete(p.Settings.Allow, g)
+			}
+		}); err != nil {
+			return err
+		}
+		target, shown = allowTitles[g]+"（和 IDE 一样）", map[bool]string{true: "直接做", false: "先问你"}[on]
 	case "strict":
 		on := value == "1"
 		if err := s.state.update(func(p *persisted) { p.Settings.Strict = on }); err != nil {
@@ -548,7 +580,7 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		target, shown = "严格模式（Kiro）", map[bool]string{true: "开", false: "关"}[on]
 	case "auto_model":
 		on := value == "1"
-		if err := s.state.update(func(p *persisted) { p.Settings.AutoModel = on }); err != nil {
+		if err := s.state.update(func(p *persisted) { p.Settings.NoAutoModel = !on }); err != nil {
 			return err
 		}
 		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]

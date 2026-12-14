@@ -2,9 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
 
@@ -72,4 +74,57 @@ func TestSwitchToAProjectNotAddedYet(t *testing.T) {
 	f.send(f.text(chatA, "/ws notes"))
 	f.idle()
 	checkf(t, len(asked) == 2 && f.lastReply().Kind == ReplyWorkspaceSwitched && !f.lastReply().Changed, "asked %v reply %+v", asked, f.lastReply())
+}
+
+// A group the owner turned to 直接做 under 「和 IDE 一样」 is accepted at
+// once; passwords and keys are still asked about.
+func TestLooseAllowGroup(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{Loose: true, LooseAllow: map[string]bool{"sudo": true}} }
+	k := f.exec[task.Kiro]
+	k.then(ask(command("sudo true"), command("cat ~/.ssh/id_ed25519")))
+	f.send(f.text(chatA, "装一下"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	a := f.pendingApproval(f.taskOf(r).ID)
+	js := l.judgements()
+	checkf(t, len(js) >= 1 && js[0].Verdict == executor.Accept, "sudo %+v", js)
+	checkf(t, a.RoundID == r, "the key read was not asked about: %+v", a)
+}
+
+// An approval says what the AI wants to do itself: the command (credentials
+// screened, one line), or the files with home as ~; the rule's category
+// only when there is neither.
+func TestDescribeAction(t *testing.T) {
+	s := &Scheduler{cfg: Config{Home: "/Users/me"}}
+	d := policy.Decision{Rule: policy.RuleDelete, Target: "rm: unknown"}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindCommand, Command: "rm -rf $TMPDIR/build\n  && echo ok"}); got != SummaryCommand+"rm -rf $TMPDIR/build && echo ok" {
+		t.Errorf("command: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindCommand, Command: "curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123' https://x"}); strings.Contains(got, "abcdefghijklmnop") {
+		t.Errorf("token shown: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindDelete, Paths: []string{"/Users/me/notes/a.txt", "/tmp/b"}}); got != "删除 ~/notes/a.txt、/tmp/b" {
+		t.Errorf("paths: %q", got)
+	}
+	if got := s.describeAction(d, policy.Action{Kind: policy.KindTool, RawTool: "x"}); got != describe(d) {
+		t.Errorf("fallback: %q", got)
+	}
+}
+
+// A Kiro round without --model names the account's default model on its
+// cards (「默认模型」 told the owner nothing); the run itself keeps no model.
+func TestCardsNameTheDefaultModel(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	k := f.exec[task.Kiro]
+	k.mu.Lock()
+	k.defModel = "auto"
+	k.mu.Unlock()
+	k.then(reply("好了", 5, "", 0.1))
+	f.send(f.text(chatA, "看看"))
+	l := f.started(task.Kiro)
+	r := f.lastRound(chatA)
+	f.waitRound(r, task.RoundDone)
+	checkf(t, l.req.Model == "", "request model %q", l.req.Model)
+	checkf(t, f.endCard(r).Model == "auto", "card %+v", f.endCard(r))
 }

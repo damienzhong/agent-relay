@@ -323,6 +323,12 @@ func (c *cli) cmdIDENotify(args []string) int {
 	if !ok {
 		return 0
 	}
+	if c.getenv("AGENTRELAY_TASK") != "" {
+		// A phone task's own kiro-cli fired the workspace hook: its card
+		// already says it is done, and with the owner's sessions shared the
+		// background would push it as an IDE session.
+		return 0
+	}
 	data, _ := io.ReadAll(io.LimitReader(c.stdin, control.MaxEvent+1))
 	truncated := len(data) > control.MaxEvent
 	if truncated {

@@ -1,0 +1,28 @@
+{
+  "config": {
+    "autoLayout": true,
+    "enableForward": true
+  },
+  "header": {
+    "title": {
+      "type": "text",
+      "text": "🟠 等你确认"
+    }
+  },
+  "contents": [
+    {
+      "type": "markdown",
+      "text": "**#16 想运行这条命令**：  \n`rm -rf ~/Library/Developer/Xcode/DerivedData/Runner-abc`  \n影响　会删掉分支或这个文件夹以外的数据  \n原因　删分支和文件夹以外的东西要先问你\n\n同意后，这一轮里其他需要确认的动作也会直接做。\n\n长按这张卡片回复「同意」或「不同意」（或发「同意 #16」「不同意 #16」）",
+      "id": "markdown_1"
+    },
+    {
+      "type": "divider",
+      "id": "divider_1"
+    },
+    {
+      "type": "markdown",
+      "text": "不着急，等你回复；1 小时后还没回，会再提醒你一次",
+      "id": "markdown_2"
+    }
+  ]
+}

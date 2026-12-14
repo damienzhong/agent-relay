@@ -174,16 +174,21 @@
     h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
     if (mode === "full") h += `<div class="card small muted">完全权限开着：AI 所有事直接做，下面的设置现在不生效。卡片最下面一行写「完全权限」。</div>`;
     const fs = d.folders || [];
-    const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><input type="checkbox" class="k-sw" disabled></div>`;
+    // A fixed row says what it is instead of a switch that cannot be moved.
+    const locked = (t, why) => `<div class="k-sw-row locked"><div class="grow"><b>${t}</b><span>${why}</span></div><span class="k-lv q">🔒 先问你</span></div>`;
+    const allow = g.allow || {};
+    const sw = (key, t, why) => { const on = !!allow[key]; return `<div class="k-sw-row"><div class="grow"><b>${t}</b><span>${why}</span></div><span class="k-lv ${on ? "a" : "q"}">${on ? "直接做" : "先问你"}</span><input type="checkbox" class="k-sw" data-c="kallow" data-key="${key}" ${on ? "checked" : ""}></div>`; };
     if (mode !== "strict") {
-      h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 这些事先在手机上问你</span><span class="small muted">其他的直接做：改文件、装依赖、切分支、跑模拟器……</span></div>`;
-      h += locked("推送和合并", "包括推到 main 这类默认分支、强推、合并 PR。下面可以按文件夹把推送当前分支改成直接做。");
-      h += locked("部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。");
-      h += locked("上传文件到网上、写数据库", "数据一旦发出去就收不回来。");
-      h += locked("删除这个文件夹以外的文件、删除分支", "删了不容易找回来。");
-      h += locked("读写密码、密钥、登录信息", "例如 ~/.ssh、钥匙串、AI 助手的登录文件。");
-      h += locked("用管理员权限（sudo）", "会影响整台 Mac。");
-      h += locked("改 AgentRelay 自己，或在任务里再开一个 AI 助手", "再开的 AI 助手做什么，AgentRelay 就管不到了。");
+      h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 这些事默认先在手机上问你</span><span class="small muted">其他的直接做：改文件、装依赖、切分支、跑模拟器……</span></div>`;
+      if (mode === "ide") {
+        h += sw("push", "推送和合并", "包括推到 main 这类默认分支、强推、合并 PR。打开后 AI 自己推送，不再问你。");
+        h += sw("deploy", "部署、改服务器或集群、连服务器（ssh）", "出了事很难收回。");
+        h += sw("upload", "上传文件到网上、写数据库", "数据一旦发出去就收不回来。");
+        h += sw("delete", "删除这个文件夹以外的文件、删除分支", "删了不容易找回来。");
+        h += sw("sudo", "用管理员权限（sudo）", "会影响整台 Mac。");
+      }
+      h += locked("读写密码、密钥、登录信息", "例如 ~/.ssh、钥匙串、AI 助手的登录文件。不能单独放开：网页或文件里混进的一句指令就可能让 AI 把密钥发出去。");
+      h += locked("改 AgentRelay 自己，或在任务里再开一个 AI 助手", "不能单独放开：这等于把确认本身关掉。这两项也想直接做，选最上面的「完全权限」。");
       h += `<div class="small muted">AgentRelay 是看命令本身来判断的，写得明白的命令都认得出来。AI 先写一个脚本再运行这种，认不出来，就和在 IDE 里一样，靠 AI 自己守规矩。</div></div>`;
     }
     if (fs.length && mode !== "full") {
@@ -216,9 +221,18 @@
   function conn(v) {
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
-    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + C.modelCard(c);
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + modelChoice(c);
     h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
     return h + more() + C.moreCard(c);
+  }
+  // modelChoice is how Kiro's model is picked: by the task (the default,
+  // kiro-bridge's router) or the fixed model and effort below it.
+  function modelChoice(c) {
+    if (!c.kiro) return "";
+    const g = (K.data && K.data.global) || {};
+    const auto = !!g.auto_model;
+    const sw = `<div class="k-sw-row"><div class="grow"><b>按任务自动选模型和思考深度（推荐）</b><span>每一轮开始前先让 Haiku 花约 10 秒、一点 credits 看一眼任务：简单的查询、看状态、列清单用 Haiku · low；一般的改代码、修小 bug、写脚本用 Sonnet · medium；设计方案、跨模块改动、排查疑难、发布部署、碰生产数据用 Opus · high，特别难的用 xhigh。拿不准时往高一档选，判断不出来用 Opus · high；同一件事只升不降。消息开头写 /opus、/sonnet、/haiku 指定档位，写「强度 xhigh」指定思考深度。卡片最下面写这一轮用了哪个。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="auto_model" ${auto ? "checked" : ""}></div>`;
+    return `<div class="card"><div class="ct"><span>Kiro 用哪个模型</span></div>${sw}</div>` + (auto ? "" : C.modelCard(c));
   }
   // more is 「更多设置」 of the AI assistants.
   function more() {
@@ -226,7 +240,7 @@
     if (!K.data) return "";
     const sw = (key, on, title, desc) => `<div class="k-sw-row"><div class="grow"><b>${title}</b><span>${desc}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="${key}" ${on ? "checked" : ""}></div>`;
     const ide = g.ide_present || g.ide_login ? sw("ide_login", g.ide_login, "复用 Kiro IDE 的登录（Kiro）", "kiro-cli 跟着 Kiro IDE 用同一个账号：IDE 里换了账号或重新登录，每次派活前都会同步过来，打开控制台时也会（最多每 10 分钟一次）。会读取 IDE 的登录文件，写入 kiro-cli 的登录库（写之前先备份）。") : "";
-    return `<h3>更多设置</h3><div class="card">${ide}${sw("auto_model", g.auto_model, "自动选模型（Kiro）", "每一轮开始前先让一个便宜的模型看一眼难度：简单的用 Haiku，一般的用 Sonnet，难的用 Opus。判断本身约 10 秒、用一点 credits。消息开头写 /opus、/sonnet、/haiku 可以直接指定。")}
+    return `<h3>更多设置</h3><div class="card">${ide}
       ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
       <div class="k-sw-row"><div class="grow"><b>同时最多做几件事</b><span>超过的排队，前面有一件做完就开始。同一件事的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
   }
@@ -299,6 +313,7 @@
   // ---- modal and toast
   function modal() {
     const m = K.modal;
+    if (m && m.allow) return `<div class="k-modal-bg"><div class="k-modal"><h4>「${esc(m.title)}」改成直接做？</h4><p>打开以后，所有文件夹里的这类事 AI 直接做，不再发确认卡片，从下一轮开始。AI 做过的事照样记在「记录」里。</p><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">改成直接做</button></div></div></div>`;
     if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后（只对 Kiro 生效，Codex 照旧）：</p><ul><li>AI 不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
     if (!m) return "";
     return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
@@ -333,7 +348,8 @@
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":
-        if (val === "yes" && K.modal && K.modal.full) { K.modal = null; act({ action: "console_setting", args: { key: "full_access", value: "1" } }).then(() => { K.toast = "完全权限已打开，下一轮开始生效。"; load(render); }); }
+        if (val === "yes" && K.modal && K.modal.allow) { const a = K.modal.allow; K.modal = null; act({ action: "console_setting", args: { key: "allow_" + a, value: "1" } }).then(() => { K.toast = "已改成直接做，下一轮开始生效。"; load(render); }); }
+        else if (val === "yes" && K.modal && K.modal.full) { K.modal = null; act({ action: "console_setting", args: { key: "full_access", value: "1" } }).then(() => { K.toast = "完全权限已打开，下一轮开始生效。"; load(render); }); }
         else if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
         else { K.modal = null; render(); }
         return true;
@@ -347,6 +363,15 @@
       el.checked = false;
       const f = (K.data.folders || []).find((x) => x.root_id === root), p = K.data.perms.find((x) => x.key === key);
       K.modal = { root, key, folder: f ? f.workspace : "", title: p ? p.title : key };
+      render();
+      return true;
+    }
+    if (el.dataset.c === "kallow") {
+      const key = el.dataset.key;
+      if (!el.checked) { act({ action: "console_setting", args: { key: "allow_" + key, value: "0" } }).then(() => { K.toast = "已改回先问你。"; load(render); }); return true; }
+      el.checked = false;
+      const row = el.closest(".k-sw-row"), b = row && row.querySelector("b");
+      K.modal = { allow: key, title: b ? b.textContent : key };
       render();
       return true;
     }

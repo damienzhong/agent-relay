@@ -1,0 +1,101 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "summary": {
+      "content": "等你确认"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "等你确认"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "**#16 想运行这条命令**：\n```\nrm -rf ~/Library/Developer/Xcode/DerivedData/Runner-abc\n```\n影响　会删掉分支或这个文件夹以外的数据\n原因　删分支和文件夹以外的东西要先问你\n\n同意后，这一轮里其他需要确认的动作也会直接做。"
+      },
+      {
+        "tag": "column_set",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "同意"
+                },
+                "type": "primary_filled",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "approval_id": "8",
+                      "decision": "approve"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "auto",
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "不同意"
+                },
+                "type": "danger",
+                "size": "small",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "approval_id": "8",
+                      "decision": "decline"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "vertical_align": "center",
+            "elements": [
+              {
+                "tag": "markdown",
+                "content": " "
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "markdown",
+        "content": "不着急，等你回复；1 小时后还没回，会再提醒你一次",
+        "text_size": "notation"
+      }
+    ]
+  }
+}

@@ -189,11 +189,12 @@ func (l *live) judgements() []executor.Judgement {
 // fakeExec is an executor whose runs play the queued plays in order (the
 // default play succeeds at once) and are announced on starts.
 type fakeExec struct {
-	id     executor.ID
-	starts chan *live
-	mu     sync.Mutex
-	queue  []play
-	reqs   []executor.Request
+	defModel string // ListModels's default model
+	id       executor.ID
+	starts   chan *live
+	mu       sync.Mutex
+	queue    []play
+	reqs     []executor.Request
 	// refuse are results returned before a process starts, in order, as
 	// the executors' checks before the start do.
 	refuse []executor.Result
@@ -219,7 +220,7 @@ func (f *fakeExec) Ask(_ context.Context, _ executor.Request, prompt, model, eff
 func (f *fakeExec) ListModels(context.Context, executor.Request) ([]string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.models, "", nil
+	return f.models, f.defModel, nil
 }
 
 func newFakeExec(id executor.ID) *fakeExec {

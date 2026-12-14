@@ -126,6 +126,13 @@ var snapCases = []snapCase{
 			ExpiresAt: f.clock.Now().Add(30 * time.Minute)})
 		return lastCard(f, b)
 	}},
+	{"approval-command", func(f *fixture, b int64) im.Card {
+		taskID, _, _ := f.newTask(b, 16, 1, "kiro")
+		id := f.card(b, task.CardApproval, taskID)
+		f.notify(scheduler.ApprovalCard{Chat: chatFor(b), CardID: id, ApprovalID: 8, TaskID: taskID, Number: 16, State: "pending",
+			Summary: scheduler.SummaryCommand + "rm -rf ~/Library/Developer/Xcode/DerivedData/Runner-abc", RuleID: "ask.delete"})
+		return lastCard(f, b)
+	}},
 	{"approval-approved", func(f *fixture, b int64) im.Card {
 		taskID, _, _ := f.newTask(b, 15, 1, "codex")
 		id := f.card(b, task.CardApproval, taskID)

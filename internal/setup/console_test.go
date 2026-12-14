@@ -124,6 +124,16 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 		!strings.Contains(fc.notices[len(fc.notices)-1], "「严格模式（Kiro）」改成了：开") {
 		t.Fatalf("strict on: %q %v", e, fc.notices)
 	}
+	// A group of 「和 IDE 一样」's list turned to 直接做, and back.
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_sudo", "value": "1"}}); e != "" || !f.svc.Settings().Allow["sudo"] {
+		t.Fatalf("allow sudo: %q %v", e, f.svc.Settings().Allow)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_sudo", "value": "0"}}); e != "" || f.svc.Settings().Allow["sudo"] {
+		t.Fatalf("sudo back: %q %v", e, f.svc.Settings().Allow)
+	}
+	if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": "allow_credential", "value": "1"}}); e == "" {
+		t.Fatal("passwords and keys were turned to 直接做")
+	}
 	resp, b = p.do(http.MethodGet, "/api/console", nil)
 	_ = json.Unmarshal(b, &v)
 	if v.Global.RoundGrant {
@@ -145,7 +155,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	p = newPage(t, f)
 	p.open()
 	resp, b = p.do(http.MethodGet, "/api/console/audit?filter=settings", nil)
-	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 6 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &av) != nil || len(av.Rows) != 8 {
 		t.Fatalf("audit: %d %s", resp.StatusCode, b)
 	}
 	resp, b = p.do(http.MethodGet, "/api/console/audit.csv?filter=settings", nil)
@@ -293,7 +303,7 @@ func TestConsoleQuota(t *testing.T) {
 }
 
 // 「更多设置」: the handoff (on by default), the automatic model choice
-// (off by default), how many at once (3 by default, or no limit) and the
+// (on by default, like kiro-bridge), how many at once (3 by default, or no limit) and the
 // daily status's hour are saved and shown.
 func TestConsoleMoreSettings(t *testing.T) {
 	f := newFixture(t)
@@ -301,16 +311,16 @@ func TestConsoleMoreSettings(t *testing.T) {
 	p.open()
 	f.svc.SetConsole(&fakeConsole{})
 	v, _ := f.svc.Console(context.Background())
-	if g := v.Global; !g.Handoff || g.AutoModel || g.MaxRuns != 3 || g.DailyHour != 9 {
+	if g := v.Global; !g.Handoff || !g.AutoModel || g.MaxRuns != 3 || g.DailyHour != 9 {
 		t.Fatalf("defaults %+v", g)
 	}
-	for k, val := range map[string]string{"handoff": "0", "auto_model": "1", "max_runs": "-1", "daily_hour": "20"} {
+	for k, val := range map[string]string{"handoff": "0", "auto_model": "0", "max_runs": "-1", "daily_hour": "20"} {
 		if e := p.action(ActionRequest{Action: "console_setting", Args: map[string]string{"key": k, "value": val}}); e != "" {
 			t.Fatalf("%s: %s", k, e)
 		}
 	}
 	st := f.svc.Settings()
-	if !st.NoHandoff || !st.AutoModel || st.Parallel() != 0 || st.Daily() != 20 {
+	if !st.NoHandoff || !st.NoAutoModel || st.Parallel() != 0 || st.Daily() != 20 {
 		t.Fatalf("saved %+v", st)
 	}
 	if v, _ := f.svc.Console(context.Background()); v.Global.MaxRuns != -1 {

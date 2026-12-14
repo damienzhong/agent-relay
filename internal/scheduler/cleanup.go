@@ -50,6 +50,9 @@ func (s *Scheduler) cleanTask(ctx context.Context, taskID int64, now time.Time) 
 	if s.cfg.KiroHome != "" {
 		paths = append(paths, kiro.AgentFile(s.cfg.KiroHome, it.Number))
 	}
+	if s.cfg.KiroIDEHome != "" {
+		paths = append(paths, kiro.AgentFile(s.cfg.KiroIDEHome, it.Number))
+	}
 	for _, p := range paths {
 		if err := os.RemoveAll(p); err != nil {
 			s.logf("scheduler: cleanup of #%d: %v", it.Number, err)

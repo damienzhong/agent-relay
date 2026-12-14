@@ -23,12 +23,16 @@ const outputEvery = time.Second
 
 // runState is a run being executed.
 type runState struct {
-	id     int64
-	cancel context.CancelFunc
-	info   task.RunInfo
-	chat   Chat
-	work   prepared
-	policy *policy.Policy
+	// shownModel is the default model a run without --model runs, for the
+	// cards only (run.model stays empty: a continuation keeps kiro-cli's
+	// default).
+	shownModel string
+	id         int64
+	cancel     context.CancelFunc
+	info       task.RunInfo
+	chat       Chat
+	work       prepared
+	policy     *policy.Policy
 
 	mu      sync.Mutex
 	task    int64 // info.Task.ID once loaded, for taskRuns
@@ -218,6 +222,10 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	s.editRound(info.RoundID, func(m *roundMem) { m.full = req.FullAccess })
 	rs.model, rs.effort = req.Model, req.Effort
 	s.route(ctx, rs, ex, &req)
+	if a, ok := ex.(Asker); ok && req.Model == "" && info.Task.Executor == task.Kiro {
+		// No --model: the cards name the model kiro-cli runs by default.
+		rs.shownModel = s.defaultModel(context.WithoutCancel(ctx), a, req)
+	}
 	ended, extra := s.handoff(ctx, rs, ex, &req, rs.dir)
 	var res executor.Result
 	var runErr error

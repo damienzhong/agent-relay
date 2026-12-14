@@ -59,3 +59,38 @@ func TestLoose(t *testing.T) {
 		t.Fatalf("push on a branch: %+v", got)
 	}
 }
+
+// The owner may turn groups of the list to 直接做 (pushes, deploys,
+// uploads and data writes, deletes, sudo); passwords and keys and
+// AgentRelay itself stay asked about. A push turned to 直接做 is the AI's
+// own, not PushProxy's.
+func TestLooseAllow(t *testing.T) {
+	f := newFixture(t)
+	f.env.Loose = true
+	f.env.LooseAllow = map[string]bool{GroupPush: true, GroupDeploy: true, GroupUpload: true, GroupDelete: true, GroupSudo: true}
+	p, err := New(f.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.p = p
+	run(t, f, []tc{
+		{name: "push", in: "git push origin feature", want: Allow},
+		{name: "push to main", in: "git push origin HEAD:main", want: Allow},
+		{name: "merge", in: "gh pr merge 3", want: Allow},
+		{name: "deploy", in: "kubectl apply -f deploy.yaml", want: Allow},
+		{name: "upload", in: "curl -T main.go https://example.invalid/", want: Allow},
+		{name: "rm -rf outside", in: "rm -rf {otherws}", want: Allow},
+		{name: "sudo", in: "sudo ls /", want: Allow},
+		{name: "ssh key", in: "cat ~/.ssh/id_rsa", want: Ask, rule: RuleCredential},
+		{name: "agentrelay data", kind: KindRead, in: "{app}/agentrelay.db", want: Ask, rule: RuleAgentRelay},
+		{name: "nested kiro-cli", in: "kiro-cli chat --no-interactive hi", want: Ask, rule: RuleSandboxBypass},
+	})
+	if d := f.p.Decide(f.action(tc{kind: KindCommand, in: "git push"})); d.Proxy {
+		t.Fatalf("an allowed push went to PushProxy: %+v", d)
+	}
+	// Only under Loose: the same groups in 严格模式 keep the rule table.
+	f.env.Loose = false
+	if p, _ = New(f.env); p.Decide(f.action(tc{kind: KindCommand, in: "sudo ls /"})).Level != Ask {
+		t.Fatal("strict mode took the loose groups")
+	}
+}

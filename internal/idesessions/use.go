@@ -214,7 +214,15 @@ func (s *Service) importKiro(ctx context.Context, bindingID int64, ks KiroSessio
 		return imported{}, err
 	}
 	var staged, copied string
-	if !paused && exec == task.Kiro {
+	inPlace := !paused && exec == task.Kiro && s.cfg.Settings != nil && s.cfg.Settings().Shared &&
+		filepath.Base(filepath.Dir(ks.Dir)) == HashDir(w.RealPath)
+	if inPlace {
+		// The runs share the owner's sessions: kiro-cli continues the IDE's
+		// own session (the executor frees it from the IDE first), and the
+		// IDE shows what the phone did.
+		copied = ks.ID
+	}
+	if !paused && exec == task.Kiro && !inPlace {
 		s.importMu.Lock()
 		defer s.importMu.Unlock()
 		switch {

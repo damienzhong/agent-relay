@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentrelay/internal/im"
+	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 )
 
@@ -15,7 +16,12 @@ import (
 // actions run; later who decided when.
 func (p pen) approval(v *approvalView) im.Card {
 	d := p.d
-	what := []string{d.bold(fmt.Sprintf("#%d 想做：", v.Number)) + d.esc(v.Summary)}
+	// The bold ends before the colon: Lark does not close ** right after
+	// punctuation followed by a letter (「**想做：**删除」 showed the stars).
+	what := []string{d.bold(fmt.Sprintf("#%d 想做", v.Number)) + "：" + d.esc(v.Summary)}
+	if c, ok := strings.CutPrefix(v.Summary, scheduler.SummaryCommand); ok {
+		what = []string{d.bold(fmt.Sprintf("#%d 想运行这条命令", v.Number)) + "：", d.code(strings.ReplaceAll(c, "```", "'''"))}
+	}
 	if x := v.Push; x != nil {
 		plan := "实际要做：把分支 " + x.Branch + " 推到 " + x.Remote + " 的同名分支（不强推）"
 		if x.PR {

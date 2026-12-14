@@ -107,13 +107,16 @@ type Config struct {
 	AppData string
 	// KiroHome is the dedicated KIRO_HOME; the daily cleanup removes the
 	// agent configuration of idle tasks there. Empty skips that.
-	KiroHome  string
-	AppBundle string // the app's actual location, for Policy; may be empty
-	Home      string // the owner's home directory
-	User      string
-	TmpDir    string // the real path of the owner's $TMPDIR
-	Lang      string
-	Git       string // git for AgentRelay's own calls; empty is "git"
+	KiroHome string
+	// KiroIDEHome is the KIRO_HOME of the runs that share the owner's
+	// sessions (kiro.Executor.IDEHome); its agent files are cleaned too.
+	KiroIDEHome string
+	AppBundle   string // the app's actual location, for Policy; may be empty
+	Home        string // the owner's home directory
+	User        string
+	TmpDir      string // the real path of the owner's $TMPDIR
+	Lang        string
+	Git         string // git for AgentRelay's own calls; empty is "git"
 	// AddWorkspace is 「/ws 项目名」 for a project that is not a workspace
 	// yet: it finds the folder by name or path and adds it as a workspace
 	// of exec, returning its ID; an error of type interface{ Owner()

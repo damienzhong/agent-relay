@@ -47,6 +47,7 @@ func cliOf(ctx context.Context, db *sql.DB, runID int64) (cli, home string, err 
 type profileKiro struct {
 	db       *sql.DB
 	home     string // the dedicated KIRO_HOME
+	ideHome  string // the KIRO_HOME that shares the owner's sessions and MCP servers (kiro.Executor.IDEHome)
 	guard    *guard.Server
 	authSync func(context.Context) error
 	logf     func(format string, args ...any)
@@ -96,7 +97,7 @@ func (p *profileKiro) executor(ctx context.Context, req executor.Request) (*kiro
 	}
 	e := p.byBin[bin]
 	if e == nil {
-		e = &kiro.Executor{Bin: bin, KiroHome: p.home, Guard: p.guard, AuthSync: p.authSync}
+		e = &kiro.Executor{Bin: bin, KiroHome: p.home, IDEHome: p.ideHome, Guard: p.guard, AuthSync: p.authSync}
 		p.byBin[bin] = e
 	}
 	p.mu.Unlock()

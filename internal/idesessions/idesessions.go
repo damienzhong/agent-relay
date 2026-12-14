@@ -36,6 +36,10 @@ import (
 
 // Settings are the setup page settings the push needs.
 type Settings struct {
+	// Shared: Kiro runs share the owner's ~/.kiro sessions (「和 IDE 一样」
+	// and 完全权限): a taken-over IDE session is continued in place, not
+	// copied.
+	Shared        bool
 	NotifyBinding int64 // the notification chat's binding; 0: none yet
 	IDEPush       bool  // R9.3, off by default
 }
