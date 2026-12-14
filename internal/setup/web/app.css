@@ -236,3 +236,4 @@ a{color:var(--ac)}
 .k-sites td{vertical-align:top}.k-sites td:first-child{min-width:150px}
 .k-blocked{border:1px solid var(--wal);background:#FFFBF2;border-radius:8px;padding:8px 12px;margin:10px 0}
 .k-ta{width:100%;box-sizing:border-box;border:1px solid #CDD2DA;border-radius:8px;padding:9px 12px;font-size:13px}
+.k-saved{margin:8px 0}.k-t tr.k-new td{background:var(--okl)}
