@@ -239,7 +239,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: st.AutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present()}
 	v.Perms = permInfos
 	return v, nil
@@ -580,7 +580,7 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		target, shown = "严格模式（Kiro）", map[bool]string{true: "开", false: "关"}[on]
 	case "auto_model":
 		on := value == "1"
-		if err := s.state.update(func(p *persisted) { p.Settings.AutoModel = on }); err != nil {
+		if err := s.state.update(func(p *persisted) { p.Settings.NoAutoModel = !on }); err != nil {
 			return err
 		}
 		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]

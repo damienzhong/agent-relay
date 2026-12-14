@@ -51,10 +51,11 @@ type Route struct {
 	Credits float64
 }
 
-// FailedReason is shown when the choice did not answer (the round runs
-// the default model); OwnerReason when the owner named the tier.
+// FailedReason is shown when the choice did not answer: the round runs
+// the strongest tier with high effort, like kiro-bridge (拿不准时往高一档选);
+// OwnerReason when the owner named the tier.
 const (
-	FailedReason = "没判断出来，用默认"
+	FailedReason = "没判断出来，用最强档"
 	OwnerReason  = "你指定的"
 )
 

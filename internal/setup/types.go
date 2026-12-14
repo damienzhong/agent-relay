@@ -196,10 +196,11 @@ type Settings struct {
 	// out; 0 is 9.
 	DailyHour int `json:"daily_hour,omitempty"`
 	// NoHandoff turns off 「上下文太长时自动换新会话」 (Kiro, R12.1), on
-	// by default; AutoModel turns on 「自动选模型」 (Kiro, R11.1), off by
-	// default.
+	// by default.
 	NoHandoff bool `json:"no_handoff,omitempty"`
-	AutoModel bool `json:"auto_model,omitempty"`
+	// NoAutoModel turns 「按任务自动选模型」 off (Kiro, R11.1): on by default,
+	// like kiro-bridge's router. The earlier auto_model key is ignored.
+	NoAutoModel bool `json:"no_auto_model,omitempty"`
 	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
 	// nothing asked, every action done like on the owner's own terminal.
 	FullAccess bool `json:"full_access,omitempty"`

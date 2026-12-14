@@ -92,20 +92,26 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		}
 		if err != nil {
 			s.logf("scheduler: model choice of #%d: %v", info.Task.Number, err)
-			rs.routeReason = modelroute.FailedReason
-			return
+			r = modelroute.Route{Tier: modelroute.Opus, Effort: "high", Reason: modelroute.FailedReason}
 		}
 	default:
+		if rs.dir.effort != "" {
+			req.Effort = rs.dir.effort
+			rs.effort = req.Effort
+		}
 		return
 	}
 	if prev, err := s.store.TaskTier(db, info.Task.ID); err == nil {
 		before := modelroute.ParseTier(prev)
 		r = modelroute.Raise(r, before, "")
-		if rs.dir.tier == "" { // an automatic choice: fixed words, not the classifier's
+		if rs.dir.tier == "" && r.Reason != modelroute.FailedReason { // an automatic choice: fixed words, not the classifier's
 			r.Reason = modelroute.Note(before, r.Tier)
 		}
-	} else if rs.dir.tier == "" {
+	} else if rs.dir.tier == "" && r.Reason != modelroute.FailedReason {
 		r.Reason = modelroute.Note(modelroute.None, r.Tier)
+	}
+	if rs.dir.effort != "" { // 「强度 xhigh」 in the message
+		r.Effort = rs.dir.effort
 	}
 	if canAsk {
 		if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {

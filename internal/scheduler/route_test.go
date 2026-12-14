@@ -60,13 +60,21 @@ func TestModelRoute(t *testing.T) {
 	checkf(t, l4.req.Model == "claude-opus-5.5" && l4.req.Prompt == "重新设计缓存" && len(k.asks) == asks, "owner %+v", l4.req)
 	checkf(t, f.endCard(r4).Route == "你指定的", "route %q", f.endCard(r4).Route)
 
-	// A new task whose choice fails: the default model, the reason says so.
+	// A new task whose choice fails: the strongest tier with high effort,
+	// like kiro-bridge; the reason says so.
 	k.answers = nil
 	f.send(f.text(chatA, "/new 另一件事"))
 	l5 := f.started(task.Kiro)
 	r5 := f.lastRound(chatA)
 	f.waitRound(r5, task.RoundDone)
-	checkf(t, l5.req.Model == "" && f.endCard(r5).Route == "没判断出来，用默认", "failed choice %+v %q", l5.req, f.endCard(r5).Route)
+	checkf(t, l5.req.Model == "claude-opus-5.5" && l5.req.Effort == "high" && f.endCard(r5).Route == "没判断出来，用最强档", "failed choice %+v %q", l5.req, f.endCard(r5).Route)
+	// 「强度 xhigh」 at the start names the effort and is taken off the
+	// message; the tier is still chosen.
+	k.answers = []string{`{"tier":"sonnet","effort":"medium","reason":"改代码"}`}
+	f.send(f.text(chatA, "/new 强度 xhigh 修一下登录"))
+	l6 := f.started(task.Kiro)
+	f.waitRound(f.lastRound(chatA), task.RoundDone)
+	checkf(t, l6.req.Model == "claude-sonnet-5.5" && l6.req.Effort == "xhigh" && l6.req.Prompt == "修一下登录", "effort %+v", l6.req)
 }
 
 // An account without Claude models: the tier runs the default model with
