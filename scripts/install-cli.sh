@@ -184,7 +184,7 @@ if [ "$choice" = fresh ]; then
 		echo "  以前的配置挪到了 ${backup}（想找回时，把新的配置目录挪走，再把它改回原名 AgentRelay）"
 	else
 		echo "  $backup" >&2
-		echo "没有安装：以前的配置没能挪开，什么都没换。" >&2
+		echo "没有安装：以前的配置没能挪开，什么都没换。确认后台已经停了（$bin status 显示后台没有运行），再运行一次。" >&2
 		exit 1
 	fi
 	mkdir -p "$bin_dir"

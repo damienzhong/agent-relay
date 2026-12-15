@@ -199,7 +199,7 @@ enum Install {
             let r = app.runAgentrelay(["install-reset"])
             guard r.status == 0 else {
                 restore()
-                throw InstallError.failed("以前的配置没能挪开，什么都没换：\(r.text)")
+                throw InstallError.failed("以前的配置没能挪开，什么都没换。再双击一次试试；还不行，在终端里运行安装包里的 bash install.sh --fresh。\n\n详细说明：\(r.text)")
             }
             say("以前的配置挪到了 \(r.text)")
         }
@@ -212,7 +212,7 @@ enum Install {
                 aside = a
             } catch {
                 restore()
-                throw InstallError.failed("没能换掉 \(target.path)：\(error.localizedDescription)")
+                throw InstallError.failed("没能换掉 \(target.path)，旧的还在原处。退出所有 AgentRelay 后再双击一次；还不行，在终端里运行安装包里的 bash install.sh。\n\n详细说明：\(error.localizedDescription)")
             }
         }
         do {
@@ -221,7 +221,7 @@ enum Install {
         } catch {
             if let a = aside { try? fm.moveItem(at: a, to: target) }
             restore()
-            throw InstallError.failed("没能把新的 AgentRelay 放进 \(target.deletingLastPathComponent().path)：\(error.localizedDescription)")
+            throw InstallError.failed("没能把新的 AgentRelay 放进 \(target.deletingLastPathComponent().path)，旧的已经放回原处。在终端里运行安装包里的 bash install.sh 安装。\n\n详细说明：\(error.localizedDescription)")
         }
         if let a = aside {
             if (try? fm.trashItem(at: a, resultingItemURL: nil)) == nil { try? fm.removeItem(at: a) }

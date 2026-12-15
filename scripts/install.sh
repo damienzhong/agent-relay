@@ -247,7 +247,7 @@ if [ "$choice" = fresh ]; then
 	else
 		rm -rf "$tmp"
 		echo "  $backup" >&2
-		echo "没有安装：以前的配置没能挪开，什么都没换。" >&2
+		echo "没有安装：以前的配置没能挪开，什么都没换。确认 AgentRelay 都退出了（agentrelay status 显示后台没有运行），再运行一次。" >&2
 		exit 1
 	fi
 fi
