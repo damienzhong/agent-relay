@@ -252,3 +252,5 @@ button.is-done:after,a.is-done:after{content:" ✓"}
 .k-act-i:hover{text-decoration:underline}
 .k-act-i.wa{color:var(--wa);font-weight:600}
 .k-act-i .spin{width:10px;height:10px}
+
+.k-gl{margin:8px 0 0}.k-gl dt{font-weight:600;margin-top:8px}.k-gl dd{margin:2px 0 0}

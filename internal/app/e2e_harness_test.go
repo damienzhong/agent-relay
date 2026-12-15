@@ -137,6 +137,11 @@ func prepareBackend(t *testing.T, style im.ID, ex executor.ID) *backend {
 	if n := len(app.ControlSocket(b.dir)); n > 103 {
 		t.Fatalf("control.sock path is %d bytes; use a shorter test name", n)
 	}
+	// An install from before new installs turned the round grant off: the
+	// flows below (ask_grant) run with it on.
+	if err := os.WriteFile(filepath.Join(b.dir, "setup-state.json"), []byte(`{"settings":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

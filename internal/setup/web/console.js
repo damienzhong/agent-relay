@@ -233,6 +233,7 @@
     let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。只对 Kiro 生效，Codex 一直在自己的沙箱里。</p>`;
     const opt = (id, title, text) => `<button class="k-mode ${mode === id ? "on" : ""}" data-a="kmode:${id}"><b>${title}</b><span>${text}</span></button>`;
     h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
+    if (g.managed && mode !== "strict") h += `<div class="pend"><b>这台电脑由公司管理，建议用严格模式。</b> 公司电脑上一般有工作数据和公司的安全软件；严格模式下 AI 的命令在沙箱里运行、只能改选的文件夹，要紧的事都先问你。<div class="row"><button class="b pri" data-a="kmode:strict">换成严格模式</button><span class="small muted">不换也照常能用；随时可以在这里换回来。</span></div></div>`;
     if (mode === "full") h += `<div class="card small muted">完全权限开着：AI 所有事直接做，下面的设置现在不生效。卡片最下面一行写「完全权限」。</div>`;
     const fs = d.folders || [];
     // A fixed row says what it is instead of a switch that cannot be moved.
@@ -385,7 +386,7 @@
   function help() {
     const d = K.data || {};
     const ver = d.version ? `<div class="card k-ver"><b>AgentRelay 版本 ${esc(d.version)}</b><div class="small muted mono">${esc(d.program || "")}</div><div class="small muted">新版本的安装包由帮你安装的人发给你：解压后运行里面的 install.sh，或者双击新的 AgentRelay.app，选「升级，保留配置」，不用先卸载。</div></div>` : "";
-    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>${ver}
+    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>${ver}${glossary()}
       <div class="card"><div class="k-sw-row"><div class="grow"><b>一键体检</b><span>检查后台、聊天工具、AI 助手的登录和模型服务、文件夹、登录项、电源。只读，不改任何设置。</span></div><button class="b pri" data-a="kdoctor" ${K.doctoring ? "disabled" : ""}>${K.data && K.data.doctor ? "再查一次" : "开始体检"}</button></div>${doctorHTML()}</div><div class="card">
       <div class="k-sw-row"><div class="grow"><b>导出诊断包</b><span>出问题时把这个文件发给帮你安装的人：版本、线路和 AI 助手的状态、体检结果、工作站点的登录状态和后台日志的最后一段。已经去掉密钥、密码、账号名和消息内容。</span></div><a class="b pri" href="/api/console/diagnostics.zip" download>导出</a></div>
       <div class="k-sw-row"><div class="grow"><b>复制诊断信息</b><span>只是一小段文字，适合直接贴进聊天；已经去掉密钥和消息内容。</span></div><button class="b" data-a="diag">复制</button></div>
@@ -442,11 +443,38 @@
     const todoSlot = document.querySelector(".k-todo-slot");
     if (todoSlot) todoSlot.innerHTML = todo(K.view);
   }
+  // errBox is an error: its first sentence (what happened, what to do),
+  // and what comes after it (addresses, the original error) folded.
+  function errBox(text) {
+    const t = String(text || "");
+    const tech = /[A-Za-z0-9_\-\/.:]{12,}|exit status|error/i;
+    const main = [], more = [];
+    for (const part of t.split(/(?<=。)/)) {
+      if (!tech.test(part)) { main.push(part); continue; }
+      const i = part.search(/[：:]/);
+      if (i > 2) { main.push(part.slice(0, i) + "。"); more.push(part.slice(i + 1).trim()); } else more.push(part.trim());
+    }
+    if (!more.length || !main.join("").trim()) return `<div class="err">${esc(t)}</div>`;
+    return `<div class="err">${esc(main.join(""))}${fold(esc(more.join(" ")))}</div>`;
+  }
+  // GLOSSARY is what the words of the console mean, in a sentence each.
+  const GLOSSARY = [
+    ["任务（#编号）", "你在聊天里派的一件活。直接发消息接着当前任务做，发 /new 开新任务，长按某张卡片回复接着那个任务做。"],
+    ["会话", "AI 记得前面聊过什么的那段对话，和 Kiro IDE 里的会话是同一个东西。一个任务用一个会话；/list 列出最近的会话，/use 接着用。"],
+    ["工作区", "AI 默认开工的文件夹（Kiro 可以是几个文件夹）。在聊天里发 /ws 换。"],
+    ["线路", "一个聊天工具配一个 AI 助手，比如「Lark → Kiro」。线路暂停时手机上派的活先排着。"],
+    ["先问你 / 直接做 / 不做", "AI 每做一个动作前 AgentRelay 先判一次：要紧的先在手机上问你，平常的直接做，危险的不做。在「权限」里看和改。"],
+    ["和 IDE 一样 / 严格模式 / 完全权限", "AI 的三种干活方式：和你在电脑上用 Kiro IDE 一样；在沙箱里、问得更多；什么都直接做。"],
+    ["工作站点", "公司内部的网站（日志、配置中心、发布系统）。登记过的站点 AI 用你在专用 Chrome 里的登录去看，写操作先问你。"],
+  ];
+  function glossary() {
+    return `<div class="card"><b>这些说法是什么意思</b><dl class="k-gl">${GLOSSARY.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="small muted">${esc(v)}</dd>`).join("")}</dl></div>`;
+  }
   function page(v, error) {
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     const body = { home, tasks, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
-    return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? `<div class="err">${esc(error)}</div>` : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
+    return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
   }
 
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
