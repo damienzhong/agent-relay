@@ -382,14 +382,14 @@
   // things to do about it.
   function loginCell(s) {
     let st;
-    if (s.checking) st = `${pill("正在检查", "ac")}<div class="small muted">要自动登录时会多等一会儿</div>`;
+    if (s.checking || K.wtChecking === s.id) st = `${pill("正在检查", "ac")}<div class="small muted">要自动登录时会多等一会儿</div>`;
     else if (!s.login) st = `${pill("还没检查")}`;
     else {
       const ok = s.login.state === "ok";
       const word = ok ? "已登录" : s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了";
       st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${ok ? "" : esc(s.login.text) + " · "}${when(s.login.at)}</div>`;
     }
-    const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking ? "disabled" : ""}>检查</button>${s.account ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : ""}</div>`;
+    const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : ""}</div>`;
     return st + acts;
   }
   function wtPage() {
@@ -413,8 +413,9 @@
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
     h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
     h += savedNote("site");
+    if (K.wtBusy) h += `<div class="small muted k-saved">${esc(K.wtBusy)}</div>`;
     if (ed && ed.type === "site") h += siteForm(w, ed);
-    else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? `<button class="b" data-a="kwt:check-all">全部检查一遍</button>` : ""}</div>`;
+    else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? (sites.some((s) => s.checking) || K.wtChecking ? `<button class="b" disabled>正在检查…</button>` : `<button class="b" data-a="kwt:check-all">全部检查一遍</button>`) : ""}</div>`;
     h += `</div>`;
     const defs = w.egress_defaults || [], blocked = w.egress_blocked || [];
     h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>免得 AI 被网页里的话骗着把查到的数据发出去。别的网站一律拒绝，记在「记录」里。电脑上的 Kiro IDE 不受影响。</span>${fold("手机上派的任务联网都经过 AgentRelay，只放行一直放行的网站（AI 服务、Lark、GitHub、常用的包仓库）、任务所在仓库的远端和你在下面加的网站。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。改了以后，下一轮任务开始生效。")}</div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
@@ -424,7 +425,6 @@
     h += `<div class="fld"><label for="wt-e-allow">你加的网站（一行一个，例如 <span class="mono">example.com</span> 或 <span class="mono">*.example.com</span>；子域名自动包含）</label><textarea id="wt-e-allow" class="mono k-ta" rows="3">${esc((w.egress_allow || []).join("\n"))}</textarea></div>`;
     h += `<details class="small muted"><summary>一直放行的网站（${defs.length} 个：AI 服务、Lark、GitHub、常用的包仓库）</summary><div class="mono">${defs.map(esc).join("、")}</div></details>`;
     h += `<div class="row"><button class="b pri" data-a="kwt:save-egress">保存名单</button></div></div>`;
-    if (K.wtBusy) h += `<div class="small muted">${esc(K.wtBusy)}</div>`;
     return h;
   }
   const fld = (id, label, val, extra) => `<div class="fld"><label for="${id}">${label}</label><input id="${id}" value="${esc(val || "")}" ${extra || ""}></div>`;
@@ -440,7 +440,7 @@
   // savedNote says, under the list, what the last saved form saved.
   function savedNote(type) {
     const s = K.wtSaved;
-    return s && s.type === type && s.note ? `<div class="good k-saved">✓ ${esc(s.note)}</div>` : "";
+    return s && s.type === type && s.note ? (s.check ? `<div class="small k-saved">${esc(s.note)}</div>` : `<div class="good k-saved">✓ ${esc(s.note)}</div>`) : "";
   }
   // formErr is the reason the last save of this form failed, shown right
   // above its buttons (the page's own error line is out of sight up top).
@@ -490,8 +490,8 @@
       }
       case "del-account": if (confirm("删除这个账号？它的密码也会删掉。")) send({ op: "delete_account", id }); return;
       case "del-site": if (confirm("删除这个站点？AI 之后就不能访问它了。")) send({ op: "delete_site", id }); return;
-      case "check": return send({ op: "check", id }, "正在打开这个站点看登录还在不在，要自动登录时会多等一会儿…");
-      case "check-all": return send({ op: "check" }, "正在一个个检查，站点多的话要等一会儿…");
+      case "check": K.wtSaved = { type: "site", id, check: true }; K.wtChecking = id; return send({ op: "check", id }, "正在打开这个站点看登录还在不在，要自动登录时会多等一会儿…").finally(() => { K.wtChecking = ""; render(); });
+      case "check-all": K.wtSaved = { type: "site", id: "", check: true }; return send({ op: "check" });
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
       case "allow-host": return send({ op: "allow_host", host: id });

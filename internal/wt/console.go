@@ -92,13 +92,17 @@ func (s *Service) View(ctx context.Context) View {
 // when the periodic checks are on (CheckEvery), so the tests stay
 // without a browser of their own.
 func (s *Service) checkSoon(ids ...string) {
-	if s.cfg.CheckEvery <= 0 {
+	if s.cfg.CheckEvery <= 0 || !s.st.get().Enabled {
 		return
 	}
+	s.checkNow(ids...)
+}
+
+// checkNow starts background checks of the sites (all when ids is empty)
+// that are not being checked already, and says how many it started. The
+// console shows each one as 「正在检查」 until it is done.
+func (s *Service) checkNow(ids ...string) int {
 	c := s.st.get()
-	if !c.Enabled {
-		return
-	}
 	var sites []Site
 	s.mu.Lock()
 	for _, st := range c.Sites {
@@ -109,7 +113,7 @@ func (s *Service) checkSoon(ids ...string) {
 	}
 	s.mu.Unlock()
 	if len(sites) == 0 {
-		return
+		return 0
 	}
 	go func() {
 		for _, st := range sites {
@@ -123,6 +127,7 @@ func (s *Service) checkSoon(ids ...string) {
 			s.mu.Unlock()
 		}
 	}()
+	return len(sites)
 }
 
 // Action is a change on the page: args["op"] says which.
@@ -188,10 +193,12 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 			ch := s.check(ctx, site)
 			return site.Name + "：" + ch.Text, nil
 		}
-		for _, site := range c.Sites {
-			s.check(ctx, site)
+		// Every site, in the background: one by one they can take
+		// minutes, and the page follows each row's state meanwhile.
+		if s.checkNow() == 0 {
+			return "已经在检查了，结果会出现在各站点的「登录」一栏", nil
 		}
-		return "检查完了", nil
+		return "正在后台一个个检查，结果会出现在各站点的「登录」一栏", nil
 	case "login":
 		site, ok := s.st.get().Site(args["id"])
 		if !ok {
