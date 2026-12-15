@@ -88,7 +88,7 @@ func main() {
 	case "guard":
 		// Kiro's PreToolUse hook; kiro-cli takes exit code 2 as a block.
 		os.Exit(guard.Main(os.Stdin, os.Stderr, os.Getenv))
-	case "serve", "setup", "start", "stop", "status", "doctor", "ide-notify", "wt", "cleanup":
+	case "serve", "setup", "start", "stop", "status", "doctor", "ide-notify", "wt", "cleanup", "install-survey", "install-reset":
 		if os.Args[1] == "serve" {
 			// Before any goroutine or file: everything the background
 			// creates is the current user's alone.
@@ -129,6 +129,9 @@ func usage() {
   agentrelay wt …             用主人的登录态访问「工作站点」里登记的站点（写操作先问主人），见 agentrelay wt --help
   agentrelay cleanup          卸载前清理：删掉写进各文件夹的 IDE 钩子文件和工作站点的 skill（要先 stop）；
                               完整卸载用安装包里的 uninstall.sh
+  agentrelay install-survey [--json] [--exclude <应用>]
+                              安装前看看：这台 Mac 上已装的 AgentRelay 和现有的配置（只读，不改任何东西）
+  agentrelay install-reset    全新安装用：把现有配置挪到旁边的「AgentRelay-旧配置-日期时间」（要先 stop）
   agentrelay dingtalk-setup   录入钉钉应用凭据（存进数据目录的密钥文件）和工作区目录
   agentrelay dingtalk-secret  重新录入已绑定钉钉应用的 Client Secret（存进密钥文件）
                               这两个命令和 run 也接受 --data-dir <目录>

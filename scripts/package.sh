@@ -192,7 +192,8 @@ AgentRelay 脚本模式（不用 AgentRelay.app）
 2. 后台用 ~/Library/LaunchAgents/com.agentrelay.agent.plist 登录时自动运行。
 3. 不用管理员密码；程序装在 ~/Library/Application Support/AgentRelay/bin。
 4. 诊断：~/Library/Application Support/AgentRelay/bin/agentrelay doctor
-5. 卸载：bash uninstall.sh（挪进废纸篓；加 --keep-data 保留数据目录）
+5. 升级：不用先卸载，解压新版再运行一次 bash install-cli.sh；它会问保留配置还是全新安装（旧配置挪到旁边，不删）
+6. 卸载：bash uninstall.sh（先问配置要不要保留；挪进废纸篓，不直接删）
 
 没有 app 的窗口，所以添加工作区时在引导页里直接输入文件夹的完整路径（例如 /Users/你/项目）。
 通知由 macOS 通知中心发出；如果没有弹出来，结果和提醒仍然会发到 Lark。

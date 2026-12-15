@@ -50,7 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         if !requestsOnly {
-            flows.async { self.openSetupPage() }
+            flows.async {
+                // A new version opened outside 「应用程序」 on a Mac with an
+                // earlier one: ask first, then install (Install.swift).
+                if Install.offer(self) { return }
+                self.openSetupPage()
+            }
         }
         polls.async { self.pollLoop() }
     }
