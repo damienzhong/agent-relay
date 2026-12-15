@@ -368,9 +368,47 @@
     return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
   }
 
+  // ---- 正在做: what the background is doing now, under the header on
+  // every tab; each part opens the tab that shows it. Gone when idle.
+  function activity() {
+    const d = K.data, out = [];
+    if (!d) return out;
+    const c = d.counts || {}, w = d.wt || {};
+    const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
+    if (run.length === 1) out.push(["tasks", `#${run[0].number} ${run[0].title}`, true]);
+    else if (run.length) out.push(["tasks", `${run.length} 件任务在做`, true]);
+    if (c.queued) out.push(["tasks", `${c.queued} 件排队`]);
+    if (c.pending) out.push(["tasks", `${c.pending} 件等你确认`, false, "wa"]);
+    const checking = (w.sites || []).filter((x) => x.checking).length;
+    if (checking) out.push(["wt", `正在检查 ${checking} 个站点`, true]);
+    if (w.headed) out.push(["wt", "专用 Chrome 开着窗口等你登录", false, "wa"]);
+    else if (w.running) out.push(["wt", "专用 Chrome 在后台开着"]);
+    if (K.rechecking) out.push(["home", "正在重新检查连接", true]);
+    return out;
+  }
+  function activityBar() {
+    const a = activity();
+    if (!a.length) return "";
+    return `<div class="k-act"><b>正在做</b>${a.map(([tab, text, spin, kind]) => `<a href="#" class="k-act-i ${kind || ""}" data-a="ktab:${tab}">${spin ? '<span class="spin"></span>' : ""}${esc(text)}</a>`).join("")}</div>`;
+  }
+  // pulse reads the data on tabs that do not refresh themselves and
+  // redraws only the bar, so typing on the page is never disturbed.
+  async function pulse() {
+    if (K.loading || live() || document.hidden || !K.data) return;
+    try {
+      const r = await fetch("/api/console", { credentials: "same-origin" });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.wt_note) K.toast = d.wt_note; // shown at the next drawing
+      K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt });
+    } catch (e) { return; }
+    const slot = document.querySelector(".k-act-slot");
+    if (slot) slot.innerHTML = activityBar();
+  }
   function page(v, error) {
+    if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     const body = { home, tasks, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
-    return `<div class="k-wrap">${header(v)}<div class="k-body">${nav()}<main class="k-main">${error ? `<div class="err">${esc(error)}</div>` : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
+    return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? `<div class="err">${esc(error)}</div>` : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
   }
 
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
