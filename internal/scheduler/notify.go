@@ -284,6 +284,9 @@ type SessionList struct {
 	Executor string // the display name: Kiro, Codex
 	Items    []SessionItem
 	Text     string
+	// Note says where the list comes from (Kiro IDE's open sessions, or
+	// the newest when it has none open); "" says nothing.
+	Note string
 }
 
 // SessionItem is one entry of /list.

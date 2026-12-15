@@ -243,6 +243,9 @@ func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Ca
 	}
 	c := im.Card{Title: "会话列表", Status: replyInfo,
 		Footer: "也可以发 /use 编号；原来的会话记录不会被改动"}
+	if l.Note != "" {
+		c.Footer = e(l.Note) + "。" + c.Footer
+	}
 	if one {
 		c.Subtitle = screen(l.Items[0].Workspace) // plain text: shown as it is
 	}
