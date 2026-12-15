@@ -133,23 +133,46 @@ func TestTakeover(t *testing.T) {
 	}
 }
 
-// kiro-cli writes its model into the session it continues; the IDE's is
-// put back afterwards, so the IDE goes on with the model chosen there.
-func TestRestoreModel(t *testing.T) {
+// kiro-cli writes its own settings into the session it continues (its
+// agent, the phone's model and effort, switches it adds); the IDE's are
+// put back afterwards, so the IDE goes on as it was set there. What the
+// run changed otherwise (the title, the status) stays. A session made on
+// the phone only gets the IDE's agent mode; one the IDE runs again is
+// left alone.
+func TestRestoreSettings(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.json")
-	writeJSON(t, path, map[string]any{"id": "s", "modelId": "claude-opus-5.5", "contextSnapshotModelDisplay": map[string]any{"modelId": "claude-opus-5.5"}, "title": "t"})
-	m, ok := readModel(dir)
-	if !ok || m.ID != "claude-opus-5.5" {
-		t.Fatalf("read %+v %v", m, ok)
+	read := func() map[string]any {
+		var got map[string]any
+		b, _ := os.ReadFile(path)
+		_ = json.Unmarshal(b, &got)
+		return got
 	}
-	writeJSON(t, path, map[string]any{"id": "s", "modelId": "auto", "status": "idle", "title": "t"})
-	restoreModel(dir, m)
-	var got map[string]any
-	b, _ := os.ReadFile(path)
-	_ = json.Unmarshal(b, &got)
-	if got["modelId"] != "claude-opus-5.5" || got["title"] != "t" || got["contextSnapshotModelDisplay"] == nil {
+	writeJSON(t, path, map[string]any{"id": "s", "modelId": "claude-opus-5.5", "contextSnapshotModelDisplay": map[string]any{"modelId": "claude-opus-5.5"},
+		"agentMode": "vibe", "effortLevel": "high", "modelNamedBy": map[string]any{"modelId": "claude-opus-5.5", "by": "client"}, "title": "t"})
+	st, ok := readSettings(dir)
+	if !ok || string(st["modelId"]) != `"claude-opus-5.5"` {
+		t.Fatalf("read %v %v", st, ok)
+	}
+	writeJSON(t, path, map[string]any{"id": "s", "modelId": "claude-haiku-5.5", "agentMode": "agentrelay-2", "effortLevel": "low",
+		"modelNamedBy": map[string]any{"modelId": "claude-haiku-5.5", "by": "client"}, "autoMoveToBackground": true, "status": "idle", "title": "t2"})
+	restoreSettings(dir, st)
+	got := read()
+	if got["modelId"] != "claude-opus-5.5" || got["agentMode"] != "vibe" || got["effortLevel"] != "high" || got["contextSnapshotModelDisplay"] == nil ||
+		got["modelNamedBy"].(map[string]any)["modelId"] != "claude-opus-5.5" || got["autoMoveToBackground"] != nil || got["title"] != "t2" || got["status"] != "idle" {
 		t.Fatalf("restored %v", got)
+	}
+	// Made on the phone: only the agent mode.
+	writeJSON(t, path, map[string]any{"id": "s", "modelId": "claude-sonnet-5.5", "agentMode": "agentrelay-1", "effortLevel": "medium", "status": "idle"})
+	restoreSettings(dir, nil)
+	if got := read(); got["agentMode"] != "vibe" || got["modelId"] != "claude-sonnet-5.5" || got["effortLevel"] != "medium" {
+		t.Fatalf("a phone session %v", got)
+	}
+	// The IDE runs it again: left as it is.
+	writeJSON(t, path, map[string]any{"id": "s", "agentMode": "agentrelay-1", "effortLevel": "low", "status": "in_progress"})
+	restoreSettings(dir, st)
+	if got := read(); got["agentMode"] != "agentrelay-1" || got["effortLevel"] != "low" {
+		t.Fatalf("a running session was changed %v", got)
 	}
 }
 

@@ -15,7 +15,7 @@ func TestReadSessionTakesTheModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := readSession(dir)
-	if err != nil || s.Model != "claude-opus-5.5" || s.Title != "修登录页" {
+	if err != nil || s.Model != "claude-opus-5.5" || s.Effort != "high" || s.Title != "修登录页" {
 		t.Fatalf("readSession = %+v, %v", s, err)
 	}
 	bare := t.TempDir()

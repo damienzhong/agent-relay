@@ -102,10 +102,11 @@ type Service struct {
 }
 
 var (
-	_ scheduler.Sessions       = (*Service)(nil)
-	_ scheduler.SessionPrompts = (*Service)(nil)
-	_ scheduler.TaskCleaner    = (*Service)(nil)
-	_ scheduler.SessionTitles  = (*Service)(nil)
+	_ scheduler.Sessions        = (*Service)(nil)
+	_ scheduler.SessionPrompts  = (*Service)(nil)
+	_ scheduler.TaskCleaner     = (*Service)(nil)
+	_ scheduler.SessionTitles   = (*Service)(nil)
+	_ scheduler.SessionSettings = (*Service)(nil)
 )
 
 // New checks cfg and returns a Service.

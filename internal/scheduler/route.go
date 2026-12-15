@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,9 +61,11 @@ func (s *Scheduler) defaultModel(ctx context.Context, a Asker, req executor.Requ
 
 // route picks the model of a Kiro run (R11): a continuation or a replay
 // runs as the round's last run did; /opus, /sonnet, /haiku name the tier;
-// with 自动选模型 on, a tool-less turn picks it; a task's tier only goes
-// up; a tier the account lacks runs the default model with the chosen
-// effort. Without any of these the executor's setting stays.
+// a task that took over an IDE session runs with the session's model and
+// effort, as the IDE would; with 自动选模型 on, a tool-less turn picks it;
+// a task's tier only goes up; a tier the account lacks runs the default
+// model with the chosen effort. Without any of these the executor's
+// setting stays.
 func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executor, req *executor.Request) {
 	info := rs.info
 	if info.Task.Executor != task.Kiro {
@@ -74,6 +77,9 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 			req.Model, req.Effort = r.Model, r.Effort
 			rs.model, rs.effort, rs.routeReason, rs.routeTier = r.Model, r.Effort, r.Reason, r.Tier
 		}
+		return
+	}
+	if rs.dir.tier == "" && s.ideSettings(db, rs, ex, req) {
 		return
 	}
 	var r modelroute.Route
@@ -126,4 +132,38 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		req.Effort = r.Effort
 	}
 	rs.model, rs.effort, rs.routeReason, rs.routeTier = req.Model, req.Effort, r.Reason, r.Tier.String()
+}
+
+// IDEReason is the route reason of a run that took an IDE session's model
+// and effort.
+const IDEReason = "跟 IDE 里这个会话一样"
+
+// ideSettings runs a task that took over an IDE session with the session's
+// model and effort (「强度 …」 in the message still sets the effort). It
+// reports whether it did: not for another task, or when the session's
+// model is not known or not one the account has.
+func (s *Scheduler) ideSettings(ctx context.Context, rs *runState, ex executor.Executor, req *executor.Request) bool {
+	info := rs.info
+	st, ok := s.cfg.Sessions.(SessionSettings)
+	if !ok || info.Task.Source != "session_import" || req.SessionID == "" {
+		return false
+	}
+	model, effort := st.SessionSettings(ctx, info.Task.Executor, req.SessionID)
+	if model == "" {
+		return false
+	}
+	if a, canAsk := ex.(Asker); canAsk {
+		if models := s.models(ctx, a, *req); len(models) > 0 && !slices.Contains(models, model) {
+			return false
+		}
+	}
+	req.Model = model
+	if effort != "" {
+		req.Effort = effort
+	}
+	if rs.dir.effort != "" {
+		req.Effort = rs.dir.effort
+	}
+	rs.model, rs.effort, rs.routeReason, rs.routeTier = req.Model, req.Effort, IDEReason, modelroute.TierOf(model).String()
+	return true
 }

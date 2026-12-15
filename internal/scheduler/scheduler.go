@@ -74,6 +74,14 @@ type SessionTitles interface {
 	SessionTitle(ctx context.Context, exec task.Executor, session string) string
 }
 
+// SessionSettings is implemented by a Sessions that can tell the model
+// and effort a session runs with in the IDE (Kiro's session.json modelId
+// and effortLevel), "" each when unknown. A task that took over an IDE
+// session (/use, 在手机上接着做) goes on with them, as the IDE would.
+type SessionSettings interface {
+	SessionSettings(ctx context.Context, exec task.Executor, session string) (model, effort string)
+}
+
 // TaskCleaner is implemented by a Sessions that keeps something per task
 // (task 18: the Codex fork of an imported thread). The daily cleanup calls
 // TaskCleaned for every task without a new round for IdlePeriod; it must

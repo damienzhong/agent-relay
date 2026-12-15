@@ -101,12 +101,13 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     const feat = (key, label, desc) => `<label class="switch"><input type="checkbox" data-c="req" data-req="${req({ action: "settings" })}" data-arg="${key}" data-on="1" data-off="0" ${c.features[key] ? "checked" : ""}> <span><b>${esc(label)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
     const ideDesc = "你离开电脑时，电脑上 Kiro IDE 里的会话做完一轮就推到手机，可以长按卡片在这个会话里继续。只支持 Kiro IDE。";
     const hooks = c.hooks || [];
-    const hookList = (fs) => `<ul class="small">${fs.map((f) => `<li>${esc(f.workspace)}：<code>${esc(f.file)}</code>${f.exclude ? `；<code>${esc(f.exclude)}</code> 里加一行，不进提交` : ""}${f.state === "conflict" ? "（已经有同名的文件，不会动它，这个文件夹收不到推送）" : f.state === "ours" ? "（已写入）" : ""}</li>`).join("")}</ul>`;
+    const hookList = (fs) => `<ul class="small">${fs.map((f) => `<li>${esc(f.workspace)}：<code>${esc(f.file)}</code>${f.exclude ? `；<code>${esc(f.exclude)}</code> 里加一行，不进提交` : ""}${f.state === "conflict" ? "（已经有同名的文件，不会动它，所以收不到推送；把它改名或删掉后刷新这一页）" : f.state === "ours" ? "（已写入）" : ""}</li>`).join("")}</ul>`;
     const confirm = { action: "settings", args: { ide_push: "1", confirm_hooks: "1" } };
     let ide;
     if (c.features.ide_push || !hooks.length) {
-      const pending = hooks.filter((f) => f.state === "new");
-      ide = feat("ide_push", "电脑上 Kiro IDE 做完时推到手机", ideDesc) + (c.features.ide_push && pending.length ? `<div class="small">这些文件夹还没有推送用的文件，确认后写入：</div>${hookList(pending)}${btn("确认写入", confirm, "")}` : "") + pushTarget(c.push_target);
+      // On, but the file is not written: the push does not come yet.
+      const pending = hooks.filter((f) => f.state !== "ours"), canWrite = pending.some((f) => f.state === "new");
+      ide = feat("ide_push", "电脑上 Kiro IDE 做完时推到手机", ideDesc) + (c.features.ide_push && pending.length ? `<div class="small"><b>还没生效</b>：推送要用的文件还没写${canWrite ? "，确认后写入" : ""}：</div>${hookList(pending)}${canWrite ? btn("确认写入", confirm, "") : ""}` : "") + pushTarget(c.push_target);
     } else {
       ide = `<div><b>电脑上 Kiro IDE 做完时推到手机</b><br><span class="small muted">${esc(ideDesc)}</span><div class="small">开启时会写这些文件：</div>${hookList(hooks)}${btn("确认写入并开启", confirm, "pri")}</div>`;
     }

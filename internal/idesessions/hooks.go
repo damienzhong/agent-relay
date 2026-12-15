@@ -13,12 +13,16 @@ import (
 	"strings"
 )
 
-// The IDE push hook (design「IDE 完成推送」). P38 is not tested yet (does
-// Kiro IDE load ~/.kiro/hooks/?), so the hook takes design's fallback: one
-// file in every folder of every Kiro workspace (only Kiro IDE runs it),
-// written only after the setup page has
-// listed the files and the owner agreed. Git repositories exclude it
-// locally; the Kiro executor's workspace check skips it (kiro.IDEHookFile).
+// The IDE push hook (design「IDE 完成推送」), written only after the setup
+// page has listed the file and the owner agreed. Kiro IDE loads the hooks
+// in ~/.kiro/hooks/ for every workspace (P38: a hook there runs next to the
+// workspace's copy of it), so with Hooks.Global the hook is that one file;
+// kiro-cli runs with AgentRelay's KIRO_HOME, which has no hooks, so only
+// the IDE runs it. Without Global (and from before) it is design's
+// fallback: one file in every folder of every Kiro workspace. Git
+// repositories exclude that one locally; the Kiro executor's workspace
+// check skips it (kiro.IDEHookFile). With Global, the folder files written
+// before are replaced by the one file (Refresh).
 const (
 	HookName = "agentrelay-ide-done"
 	// HookFile is the hook's path in a workspace; it is also the line in
@@ -95,6 +99,38 @@ type Hooks struct {
 	DB *sql.DB
 	// Executable is agentrelay at the app's actual location (app.Deps).
 	Executable string
+	// Global is ~/.kiro/hooks/agentrelay-ide-done.json: the one hook file
+	// for every workspace. Empty writes a file in every folder instead.
+	Global string
+}
+
+// GlobalWorkspace is the Workspace of the global hook's plan.
+const GlobalWorkspace = "所有工作区（Kiro IDE 的全局 hook）"
+
+// globalPlan is the plan of the global hook file.
+func (h Hooks) globalPlan() HookPlan {
+	p := HookPlan{Workspace: GlobalWorkspace, File: h.Global, State: fileState(h.Global)}
+	hooks := filepath.Dir(h.Global)
+	for _, dir := range []string{filepath.Dir(hooks), hooks} { // ~/.kiro, ~/.kiro/hooks: never through a link
+		if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+			p.State = HookConflict
+		}
+	}
+	return p
+}
+
+// fileState is HookNew, HookOurs or HookConflict for the hook file at path.
+func fileState(path string) string {
+	switch fi, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		return HookNew
+	case err != nil || !fi.Mode().IsRegular():
+		return HookConflict
+	}
+	if data, err := os.ReadFile(path); err == nil && ours(data) {
+		return HookOurs
+	}
+	return HookConflict
 }
 
 type hookWorkspace struct {
@@ -139,6 +175,9 @@ func (h Hooks) workspaces(ctx context.Context, ids []int64, written bool) ([]hoo
 // Plan lists what Write would do for the given folders (none: every
 // folder of the Kiro workspaces).
 func (h Hooks) Plan(ctx context.Context, ids ...int64) ([]HookPlan, error) {
+	if h.Global != "" && len(ids) == 0 {
+		return []HookPlan{h.globalPlan()}, nil
+	}
 	ws, err := h.workspaces(ctx, ids, false)
 	if err != nil {
 		return nil, err
@@ -155,17 +194,7 @@ func plan(w hookWorkspace) HookPlan {
 	if fi, err := os.Lstat(filepath.Join(w.folder, ".git")); err == nil && fi.IsDir() {
 		p.Exclude = filepath.Join(w.folder, ".git", "info", "exclude")
 	}
-	switch fi, err := os.Lstat(p.File); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil || !fi.Mode().IsRegular():
-		p.State = HookConflict
-	default:
-		if data, err := os.ReadFile(p.File); err == nil && ours(data) {
-			p.State = HookOurs
-		} else {
-			p.State = HookConflict
-		}
-	}
+	p.State = fileState(p.File)
 	for _, dir := range []string{".kiro", ".kiro/hooks"} { // never write through a link
 		if fi, err := os.Lstat(filepath.Join(w.folder, dir)); err == nil && !fi.IsDir() {
 			p.State = HookConflict
@@ -182,6 +211,9 @@ func plan(w hookWorkspace) HookPlan {
 func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	if !filepath.IsAbs(h.Executable) {
 		return nil, errors.New("idesessions: Hooks.Executable must be an absolute path")
+	}
+	if h.Global != "" {
+		return h.writeGlobal(ctx)
 	}
 	ws, err := h.workspaces(ctx, ids, false)
 	if err != nil {
@@ -211,9 +243,40 @@ func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	return out, errors.Join(errs...)
 }
 
+// writeGlobal writes the global hook file (unless another file has its
+// name) and takes out the folder files written before it, so the push
+// comes once. The folder files stay when the global one could not be
+// written.
+func (h Hooks) writeGlobal(ctx context.Context) ([]HookPlan, error) {
+	p := h.globalPlan()
+	if p.State == HookConflict {
+		return []HookPlan{p}, nil
+	}
+	if err := writeHook(p.File, HookContent(h.Executable)); err != nil {
+		return []HookPlan{p}, err
+	}
+	return []HookPlan{p}, h.removeFolders(ctx)
+}
+
 // Refresh rewrites AgentRelay's hook files that point to another location
-// of agentrelay (the app was moved).
+// of agentrelay (the app was moved). With Global, folder files written
+// before become the global one.
 func (h Hooks) Refresh(ctx context.Context) error {
+	if h.Global != "" {
+		var n int
+		if err := h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`).Scan(&n); err != nil {
+			return err
+		}
+		p := h.globalPlan()
+		if n == 0 && p.State != HookOurs {
+			return nil // not written yet: the owner confirms it on the setup page
+		}
+		if data, err := os.ReadFile(p.File); n == 0 && err == nil && bytes.Equal(data, HookContent(h.Executable)) {
+			return nil
+		}
+		_, err := h.writeGlobal(ctx)
+		return err
+	}
 	rows, err := h.DB.QueryContext(ctx, `SELECT r.id FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
 		WHERE w.executor = 'kiro' AND w.removed_at IS NULL AND r.removed_at IS NULL AND r.ide_hook_written=1`)
 	if err != nil {
@@ -246,6 +309,18 @@ func (h Hooks) Refresh(ctx context.Context) error {
 // too). Everything else in the folder and in .git/info/exclude stays
 // as it is; a hook file the owner changed is left alone.
 func (h Hooks) Remove(ctx context.Context, ids ...int64) error {
+	if h.Global != "" && len(ids) == 0 {
+		if p := h.globalPlan(); p.State == HookOurs {
+			if err := os.Remove(p.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return h.removeFolders(ctx, ids...)
+}
+
+// removeFolders is Remove of the folder files.
+func (h Hooks) removeFolders(ctx context.Context, ids ...int64) error {
 	ws, err := h.workspaces(ctx, ids, true)
 	if err != nil {
 		return err

@@ -2,6 +2,7 @@ package lark
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -210,5 +211,30 @@ func TestConnectionStates(t *testing.T) {
 	f.waitFor("online again", func() bool { return f.ch.Status(appA).Online() })
 	if f.srv.Connects(appA) < 2 {
 		t.Fatalf("status %+v after %d connects", f.ch.Status(appA), f.srv.Connects(appA))
+	}
+}
+
+// Events an app may be subscribed to but AgentRelay does not use (read
+// receipts, recalls, reactions) are acknowledged, so Lark does not
+// deliver them again; an event type nobody handles is not.
+func TestUnusedEventsAreAcknowledged(t *testing.T) {
+	f := newFixture(t)
+	f.ch.Hold(appA, secretA)
+	if err := f.srv.WaitOnline(appA); err != nil {
+		t.Fatal(err)
+	}
+	event := func(typ string) []byte {
+		b, _ := json.Marshal(map[string]any{"schema": "2.0",
+			"header": map[string]any{"event_id": "ev-" + typ, "event_type": typ, "create_time": "0", "token": "", "app_id": appA, "tenant_key": tenantA},
+			"event":  map[string]any{}})
+		return b
+	}
+	for _, typ := range []string{"im.message.message_read_v1", "im.message.recalled_v1", "im.message.reaction.created_v1", "im.message.reaction.deleted_v1"} {
+		if code, _, err := f.srv.Push(appA, event(typ)); err != nil || code != 200 {
+			t.Errorf("%s: code %d, %v", typ, code, err)
+		}
+	}
+	if code, _, err := f.srv.Push(appA, event("im.chat.updated_v1")); err != nil || code == 200 {
+		t.Errorf("an event without a handler: code %d, %v", code, err)
 	}
 }

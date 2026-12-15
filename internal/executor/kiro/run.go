@@ -177,11 +177,17 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		if said {
 			dir = sessionDir(home, req.SessionID)
 		}
-		if m, ok := readModel(dir); ok {
-			defer restoreModel(dir, m)
+		if st, ok := readSettings(dir); ok {
+			defer restoreSettings(dir, st)
 		}
 	}
-	return e.launch(ctx, req, cb, real, env, rep)
+	rep, err = e.launch(ctx, req, cb, real, env, rep)
+	if home != e.KiroHome && req.SessionID == "" && err == nil {
+		// A session made on the phone: the IDE lists it, with the IDE's
+		// agent mode.
+		restoreSettings(sessionDir(home, rep.Result.SessionID), nil)
+	}
+	return rep, err
 }
 
 // realOr is the real path of p, p itself when it cannot be resolved.

@@ -368,7 +368,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
-		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable}},
+		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},
 		WT:          sys.WT,
 		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
 		Logf:        logf})
@@ -391,7 +391,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		sys.Recovery.Reaped, sys.Recovery.Started)
 	if settings().IDEPush {
 		// The app may have moved: rewrite hook commands that are not right.
-		if err := (idesessions.Hooks{DB: d.DB, Executable: d.Executable}).Refresh(ctx); err != nil {
+		// Folder files from before become the one in ~/.kiro/hooks.
+		if err := (idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}).Refresh(ctx); err != nil {
 			logf("app: refresh hook files: %v", err)
 		}
 	}
@@ -516,4 +517,10 @@ func scriptGUI() setup.GUI {
 			return err == nil && ok
 		},
 	}
+}
+
+// ideHook is the IDE push's hook file: ~/.kiro/hooks, which Kiro IDE loads
+// for every workspace.
+func ideHook(home string) string {
+	return filepath.Join(home, ".kiro", "hooks", idesessions.HookName+".json")
 }
