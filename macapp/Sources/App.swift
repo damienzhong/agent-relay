@@ -273,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             outcome = loginItem(params)
         case "confirm":
             outcome = confirm(params)
+        case "dismiss":
+            outcome = dismiss(params)
         default:
             outcome = .failure(code: "unsupported", message: kind)
         }
@@ -355,11 +357,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// A modal alert asking to allow one action (a work site write). The
     /// first button, 不允许, is the default (Return); no click within
     /// timeout_sec closes it as not allowed. Production gets a red stop sign.
+    /// The key of the confirm alert on screen (dismiss closes it) and
+    /// whether it was closed that way. Main thread only.
+    var shownConfirm: String?
+    var dismissedConfirm = false
+
+    /// Closes the confirm alert with this key: the owner answered on the
+    /// phone or in the console.
+    func dismiss(_ p: [String: Any]) -> Outcome {
+        let key = p["key"] as? String ?? ""
+        DispatchQueue.main.async {
+            if !key.isEmpty && self.shownConfirm == key {
+                self.dismissedConfirm = true
+                NSApp.abortModal()
+            }
+        }
+        return .success([:])
+    }
+
     func confirm(_ p: [String: Any]) -> Outcome {
         let timeout = max(5, (p["timeout_sec"] as? Double) ?? 120)
+        let key = p["key"] as? String
         var approved = false
         var timedOut = false
+        var dismissed = false
         DispatchQueue.main.sync {
+            self.shownConfirm = key
+            self.dismissedConfirm = false
+            defer { self.shownConfirm = nil }
             NSApp.activate(ignoringOtherApps: true)
             let a = NSAlert()
             a.messageText = p["title"] as? String ?? "AgentRelay"
@@ -385,9 +410,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             RunLoop.main.add(timer, forMode: .modalPanel)
             let r = a.runModal()
             timer.invalidate()
-            approved = r == .alertSecondButtonReturn && !timedOut
+            dismissed = self.dismissedConfirm
+            approved = r == .alertSecondButtonReturn && !timedOut && !dismissed
         }
-        return .success(["approved": approved, "timed_out": timedOut])
+        return .success(["approved": approved, "timed_out": timedOut, "dismissed": dismissed])
     }
 
     func requestNotifications() -> Outcome {

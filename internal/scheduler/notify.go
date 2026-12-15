@@ -226,6 +226,9 @@ const (
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
 	// out as a new message.
 	ReplyNotice ReplyKind = "notice"
+	// ReplyWorkSiteWrite: the answer to 允许 / 不允许 on a work site write
+	// from this Mac; Text says what happened.
+	ReplyWorkSiteWrite ReplyKind = "wt_write"
 )
 
 // The kinds of ReplyNotice (Reply.Word), for the card's title and color.
@@ -248,6 +251,13 @@ const (
 	// NoticeWorkSiteLogin: a work site's login is gone and did not renew
 	// by itself (internal/wt).
 	NoticeWorkSiteLogin = "wt_login"
+	// NoticeWorkSiteWrite: the AI in the IDE wants to write on a work
+	// site (…Prod: a production one); Number is what 允许 and 不允许
+	// answer (WorkSiteWrite). NoticeWorkSiteWriteDone: how one ended when
+	// it was answered on this Mac, in the console or not at all.
+	NoticeWorkSiteWrite     = "wt_write"
+	NoticeWorkSiteWriteProd = "wt_write_prod"
+	NoticeWorkSiteWriteDone = "wt_write_done"
 )
 
 // Reply is a text reply in the chat.

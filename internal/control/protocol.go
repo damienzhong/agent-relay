@@ -229,6 +229,9 @@ const (
 	// click within TimeoutSec closes it as not allowed. ConfirmParams →
 	// ConfirmResult.
 	GUIConfirm = "confirm"
+	// GUIDismiss: close the confirm alert with the same Key (answered on
+	// the phone or in the console). DismissParams → no result.
+	GUIDismiss = "dismiss"
 )
 
 // Error codes the GUI answers with (Request.Error of gui-result).
@@ -291,6 +294,12 @@ type ConfirmParams struct {
 	Critical bool   `json:"critical,omitempty"` // a red stop sign (production)
 	// TimeoutSec is how long the alert waits for a click.
 	TimeoutSec int `json:"timeout_sec"`
+	// Key names the alert for GUIDismiss.
+	Key string `json:"key,omitempty"`
+}
+
+type DismissParams struct {
+	Key string `json:"key"`
 }
 
 type ConfirmResult struct {

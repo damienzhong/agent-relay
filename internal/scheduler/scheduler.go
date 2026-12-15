@@ -113,12 +113,15 @@ type Attachments interface {
 // Config wires a Scheduler. Store, Executors, Notifier and AppData are
 // required.
 type Config struct {
-	Store       *task.Store
-	Executors   *executor.Registry
-	Notifier    Notifier
-	PushProxy   PushProxy   // nil: approved pushes are reported as not performed
-	Sessions    Sessions    // nil until task 18: /list, /use answer ReplyUnavailable
-	Attachments Attachments // nil: files are neither received nor sent, the reply goes out as it is
+	Store     *task.Store
+	Executors *executor.Registry
+	Notifier  Notifier
+	PushProxy PushProxy // nil: approved pushes are reported as not performed
+	Sessions  Sessions  // nil until task 18: /list, /use answer ReplyUnavailable
+	// WorkSiteWrite answers a work site write from this Mac (允许 / 不允许
+	// in the notification chat) and says what happened; nil: there are none.
+	WorkSiteWrite func(ctx context.Context, id int64, approve bool) string
+	Attachments   Attachments // nil: files are neither received nor sent, the reply goes out as it is
 
 	// AppData is the application data directory (its real path). Inboxes
 	// live under it.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type View struct {
 	// EgressBlocked are the hosts phone tasks were refused lately and that
 	// are still not allowed.
 	EgressBlocked []Blocked `json:"egress_blocked"`
+	// Writes are the writes from this Mac waiting for the owner (the
+	// console's 等你处理 answers them too).
+	Writes []PendingWrite `json:"writes"`
 }
 
 // AccountView is an account without its password.
@@ -57,6 +61,7 @@ func (s *Service) View(ctx context.Context) View {
 	v.Skill = s.skillState()
 	v.Egress, v.EgressAllow, v.EgressDefaults = !c.EgressOff, c.EgressAllow, egress.Defaults
 	v.EgressBlocked = s.recentBlocked(c.EgressAllow)
+	v.Writes = s.Writes()
 	used := map[string]int{}
 	for _, st := range c.Sites {
 		used[st.Account]++
@@ -228,6 +233,12 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 			return "", ErrInvalid{failure(err).Text}
 		}
 		return "已经在电脑上打开专用 Chrome。登录好以后窗口会自己关掉", nil
+	case "decide_write": // 允许 / 不允许 in the console's 等你处理
+		id, err := strconv.ParseInt(args["id"], 10, 64)
+		if err != nil || id <= 0 {
+			return "", ErrInvalid{"没有这个确认"}
+		}
+		return s.DecideWrite(id, args["value"] == "approve", "console"), nil
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil

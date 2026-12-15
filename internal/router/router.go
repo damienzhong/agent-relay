@@ -6,6 +6,7 @@
 package router
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -38,6 +39,7 @@ const (
 	Continue        Kind = "continue"         // 接着这件事 on a result message (task 29)
 	ProxyModel      Kind = "proxy_model"      // 临时用 <模型> / 不换 (代理断了): Text is the model, "" for 不换
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
+	WorkSiteWrite   Kind = "wt_write"         // 允许 / 不允许 a work site write from this Mac: Number, Approve
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )
@@ -137,6 +139,11 @@ func callback(cb im.Callback) Action {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: UseNotice, Card: id, Source: SourceButton}
+	case im.CallbackWorkSite: // 允许 / 不允许 on a work site write from this Mac
+		if !ok || (cb.Option != im.OptionApprove && cb.Option != im.OptionDecline) {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: WorkSiteWrite, Number: id, Approve: cb.Option == im.OptionApprove, Source: SourceButton}
 	case im.CallbackProxyModel: // 临时用 <模型> / 不换 on the 代理断了 notice
 		if cb.ID == "" || cb.Option != "" {
 			return Action{Kind: Ignore}
@@ -164,6 +171,10 @@ func callback(cb im.Callback) Action {
 	return a
 }
 
+// writeReply is 「允许 7」 or 「不允许 7」, the answer a work site write
+// from this Mac asks for in the notification chat.
+var writeReply = regexp.MustCompile(`^(允许|不允许)\s*#?(\d+)$`)
+
 func message(ev im.Event, q *Quote) Action {
 	text := strings.TrimSpace(ev.Text)
 	files := len(ev.Attachments) > 0
@@ -176,6 +187,11 @@ func message(ev im.Event, q *Quote) Action {
 	if strings.HasPrefix(text, "/") && !directive(text) {
 		if a, ok := command(text, files); ok {
 			return a
+		}
+	}
+	if m := writeReply.FindStringSubmatch(text); m != nil && !files {
+		if n, err := strconv.ParseInt(m[2], 10, 64); err == nil && n > 0 {
+			return Action{Kind: WorkSiteWrite, Number: n, Approve: m[1] == "允许", Source: SourceReply}
 		}
 	}
 	if !files {

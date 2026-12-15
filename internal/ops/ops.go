@@ -691,6 +691,20 @@ func (o *Ops) Notice(ctx context.Context, kind, text string) bool {
 	return ok
 }
 
+// Ask posts a notice of kind with answer buttons for id in the
+// notification chat (a work site write from this Mac); false: there is no
+// notification chat.
+func (o *Ops) Ask(ctx context.Context, kind, text string, id int64) bool {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Text: text, Number: id})
+	}
+	return ok
+}
+
 // send posts text, a notice of kind (scheduler.Notice*), in the
 // notification chat when there is one.
 func (o *Ops) send(ctx context.Context, kind, text string) {
