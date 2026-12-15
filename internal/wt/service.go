@@ -208,7 +208,7 @@ func New(cfg Options) (*Service, error) {
 	bg, stop := context.WithCancel(context.Background())
 	s := &Service{cfg: cfg, st: st, checks: map[string]Check{}, alerted: map[string]bool{}, checking: map[string]bool{}, bg: bg, stop: stop,
 		br: &Browser{Bin: cfg.Chrome, Dir: filepath.Join(cfg.DataDir, "wt-chrome"), IdleAfter: 10 * time.Minute,
-			HeadedFor: 20 * time.Minute, Logf: cfg.Logf}}
+			HeadedFor: 10 * time.Minute, HeadedWait: 2 * time.Minute, Logf: cfg.Logf}}
 	return s, nil
 }
 

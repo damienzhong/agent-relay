@@ -389,7 +389,7 @@
     const w = K.data && K.data.wt;
     if (!w) return `<h1>工作站点</h1><p class="lead">读取中…</p>`;
     let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、查库、配置中心、任务调度等）。读直接做，写操作每一个都要你确认。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
-    const run = w.headed ? `专用 Chrome 开着窗口，等你登录。登录好以后点 <button class="b pri" data-a="kwt:login-done">登录好了</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
+    const run = w.headed ? `专用 Chrome 开着窗口等你登录，登录好了窗口会自己关掉（最多开 10 分钟）；这期间 AI 要用站点会先等你登完（最多 2 分钟）。不想登了可以点 <button class="b" data-a="kwt:login-done">关掉窗口</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
     h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span>${fold(`打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。<br>写操作（POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET）要你确认：手机上的任务在聊天里发确认卡片，10 分钟没回算不同意；电脑上用时弹出确认框，2 分钟没点算不同意。上面写的是 AI 真正要发的请求，同意只放行那一个。<br>生产环境的输出里，邮箱和手机号会打码。`)}</div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
     if (!w.chrome) h += `<div class="pend">这台电脑没有装 Google Chrome。工作站点要用 Chrome 保存登录态，请先安装 Chrome。</div>`;
     if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill（可能是你以前自己配的 wt），AgentRelay 不会覆盖它。<div class="row"><button class="b" data-a="kwt:replace-skill">把它挪进废纸篓，换成 AgentRelay 的并打开</button></div></div>`;
@@ -579,7 +579,7 @@
   function live() {
     if (["home", "tasks"].includes(K.tab)) return true;
     const w = K.data && K.data.wt;
-    return K.tab === "wt" && !K.wtEdit && !!w && (w.sites || []).some((s) => s.checking);
+    return K.tab === "wt" && !K.wtEdit && !!w && (w.headed || (w.sites || []).some((s) => s.checking));
   }
   window.ARK = { K, page, load, click, change, live };
 })();

@@ -251,8 +251,11 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 		return err
 	}
 	// A tab in the background gets no frames, and Chrome then answers
-	// each mouse event only after 5 seconds.
-	_ = p.call(ctx, "Page.bringToFront", nil, nil)
+	// each mouse event only after 5 seconds. Not in the owner's login
+	// window: that would pull it in front of what the owner is doing.
+	if !p.headed {
+		_ = p.call(ctx, "Page.bringToFront", nil, nil)
+	}
 	triedURL, sentUser, sentPassword := false, false, false
 	ssoClicks := 0
 	upgrades := 0

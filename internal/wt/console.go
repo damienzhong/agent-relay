@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -200,10 +201,26 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		if err != nil {
 			return "", err
 		}
-		if err := s.br.OpenForLogin(ctx, u.String()); err != nil {
+		// Logged in: back on the site, off its login page, no password box.
+		done := func(href string) bool {
+			v, err := url.Parse(href)
+			return err == nil && (v.Scheme == "https" || v.Scheme == "http") && site.Owns(v.Host) && !loginPage(v, u)
+		}
+		loggedIn := func() {
+			s.forgetFail(site.Account)
+			go func() { // the site's state as the console shows it, from the headless Chrome
+				ctx, cancel := context.WithTimeout(s.bg, ReadWait)
+				defer cancel()
+				s.check(ctx, site)
+			}()
+		}
+		if err := s.br.OpenForLogin(ctx, u.String(), done, loggedIn); err != nil {
+			if errors.Is(err, ErrBusy) {
+				return "", ErrInvalid{"专用 Chrome 正在替 AI 访问站点，过几秒再点"}
+			}
 			return "", ErrInvalid{failure(err).Text}
 		}
-		return "已经在电脑上打开专用 Chrome，登录好以后点「登录好了」", nil
+		return "已经在电脑上打开专用 Chrome。登录好以后窗口会自己关掉", nil
 	case "login_done":
 		s.br.LoginDone()
 		return "专用 Chrome 已关闭，下次用到时在后台打开", nil
