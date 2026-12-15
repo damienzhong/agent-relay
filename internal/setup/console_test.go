@@ -59,7 +59,8 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	f := newFixture(t)
 	fc := &fakeConsole{}
 	f.svc.SetConsole(fc)
-	if len(fc.grant) != 1 || !fc.grant[0] {
+	// A new install: approving one action lets only that one through.
+	if len(fc.grant) != 1 || fc.grant[0] {
 		t.Fatalf("settings applied at start: %v", fc.grant)
 	}
 	f.addWorkspace(Kiro, "my-app", f.plainFolder("my-app"), KindGit)
@@ -72,7 +73,7 @@ func TestConsolePermissionsAndSettings(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil {
 		t.Fatalf("console: %d %s", resp.StatusCode, b)
 	}
-	if len(v.Folders) != 2 || len(v.Perms) != 4 || !v.Global.RoundGrant {
+	if len(v.Folders) != 2 || len(v.Perms) != 4 || v.Global.RoundGrant {
 		t.Fatalf("console view %+v", v)
 	}
 	var git, plain FolderPerms

@@ -143,6 +143,8 @@ type GlobalPerms struct {
 	AutoModel  bool  `json:"auto_model"`
 	FullAccess bool  `json:"full_access"`
 	Strict     bool  `json:"strict"` // 严格模式 (Kiro); off is 「和 IDE 一样」
+	// Managed: a company manages this Mac (MDM); 权限 recommends 严格模式.
+	Managed bool `json:"managed,omitempty"`
 	// Allow are the groups of 「和 IDE 一样」's list turned to 直接做.
 	Allow   map[string]bool `json:"allow"`
 	MaxRuns int             `json:"max_runs"` // -1: no limit
@@ -256,7 +258,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Quota = q
 	}
 	st := s.Settings()
-	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
+	v.Global = GlobalPerms{Managed: managed(), RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback,
 		ProxyAddr: st.ProxyAddr, SystemProxy: s.systemProxy()}

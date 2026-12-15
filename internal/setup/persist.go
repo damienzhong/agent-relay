@@ -70,6 +70,10 @@ func openState(path string) (*stateFile, error) {
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		// A new install: approving one action lets only that one through;
+		// 「同意一次后，这一轮里别的『先问你』也直接做」 is the owner's to turn
+		// on. Installs from before keep what they had.
+		f.p.Settings.NoRoundGrant = true
 	case err != nil:
 		return nil, fmt.Errorf("setup: read state: %w", err)
 	default:
