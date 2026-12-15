@@ -3,9 +3,12 @@
 # 给不允许运行 app 的电脑用（例如公司安全软件拦住了 app）。全程只用当前用户
 # 的权限，不需要管理员密码。
 #
-#   bash install-cli.sh [--check] [程序路径]
+#   bash install-cli.sh [--check] [--keep-data | --fresh] [程序路径]
 #
 #   --check        只检查，不安装
+#   --keep-data    已经装过时不问，升级并保留配置
+#   --fresh        已经装过时不问，全新安装：现在的配置挪到旁边的
+#                  「AgentRelay-旧配置-日期时间」，不删
 #   程序路径       agentrelay 可执行文件。省略时用和本脚本放在同一个文件夹里的
 #                  AgentRelay.app/Contents/MacOS/agentrelay（只读取，不打开 app），
 #                  或者同一个文件夹里的 agentrelay。
@@ -15,14 +18,22 @@
 #   ~/Library/LaunchAgents/com.agentrelay.agent.plist         后台的启动定义
 # 后台用这个程序直接运行，不经过 app。app 的登录项、通知等功能不会有；后台、
 # 引导页和 agentrelay 命令都照常。
+#
+# 已经装过（有以前的配置）时，和 install.sh 一样先列出配置里有什么，问一次：
+# 升级并保留配置（默认）、全新安装，还是取消。不在终端里运行时按升级并保留配置。
+# AGENTRELAY_INSTALL_DRY=1 只给测试用：不停也不启动后台，只换文件。
 set -euo pipefail
+dry=${AGENTRELAY_INSTALL_DRY:-}
 check_only=
+mode=
 bin_src=
 for a in "$@"; do
 	case "$a" in
 	--check) check_only=1 ;;
+	--keep-data) mode=keep ;;
+	--fresh) mode=fresh ;;
 	-*)
-		echo "用法：bash install-cli.sh [--check] [程序路径]" >&2
+		echo "用法：bash install-cli.sh [--check] [--keep-data | --fresh] [程序路径]" >&2
 		exit 2
 		;;
 	*) bin_src=$a ;;
@@ -120,12 +131,64 @@ fi
 if [ -n "$check_only" ]; then
 	exit 0
 fi
+# The new program, outside the data directory (全新安装 moves that), asked
+# what an earlier install left.
+stage=$(mktemp -d "${TMPDIR:-/tmp}/agentrelay-install.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cp "$bin_src" "$stage/agentrelay"
+chmod 755 "$stage/agentrelay"
+xattr -dr com.apple.quarantine "$stage/agentrelay" 2>/dev/null || true
+survey=$("$stage/agentrelay" install-survey 2>/dev/null || true)
+choice=keep
+if [ -n "$survey" ]; then
+	echo
+	echo "这台 Mac 上已经有 AgentRelay："
+	printf '%s\n' "$survey" | sed 's/^/  /'
+	backup_hint="$(dirname "$data_dir")/AgentRelay-旧配置-日期时间"
+	if [ -n "$mode" ]; then
+		choice=$mode
+	elif [ -t 0 ]; then
+		echo "  1) 升级，保留配置（直接回车）"
+		echo "  2) 全新安装：现在的配置挪到「${backup_hint}」，不删；新版从引导页重新开始"
+		echo "  3) 取消，什么都不动"
+		printf "选 1、2 或 3：" >&2
+		read -r answer || answer=3
+		case "$answer" in
+		"" | 1) choice=keep ;;
+		2) choice=fresh ;;
+		*) choice=cancel ;;
+		esac
+	else
+		echo "  不在终端里运行，按「升级，保留配置」继续（要全新安装就加 --fresh）"
+	fi
+fi
+if [ "$choice" = cancel ]; then
+	echo "没有安装，什么都没动。"
+	exit 0
+fi
 echo
 echo "安装到 ${bin}："
 # Stop what runs from this location (an older run of the same mode).
-if [ -x "$bin" ] && "$bin" status >/dev/null 2>&1; then
+if [ -z "$dry" ] && [ -x "$bin" ] && "$bin" status >/dev/null 2>&1; then
 	"$bin" stop >/dev/null 2>&1 || true
 	sleep 1
+fi
+if [ "$choice" = fresh ]; then
+	if [ -x "$bin" ] && [ -d "$data_dir" ]; then
+		"$bin" cleanup 2>&1 | sed 's/^/  /' || true
+	fi
+	if [ -z "$dry" ]; then
+		pkill -f "user-data-dir=$data_dir/wt-chrome" 2>/dev/null || true
+	fi
+	if backup=$("$stage/agentrelay" install-reset 2>&1); then
+		echo "  以前的配置挪到了 ${backup}（想找回时，把新的配置目录挪走，再把它改回原名 AgentRelay）"
+	else
+		echo "  $backup" >&2
+		echo "没有安装：以前的配置没能挪开，什么都没换。确认后台已经停了（$bin status 显示后台没有运行），再运行一次。" >&2
+		exit 1
+	fi
+	mkdir -p "$bin_dir"
+	chmod 700 "$data_dir"
 fi
 tmp="$bin_dir/.agentrelay.installing"
 rm -f "$tmp"
@@ -166,6 +229,10 @@ PLIST
 plutil -lint "$ptmp" >/dev/null
 mv -f "$ptmp" "$plist"
 echo "  已写入后台的启动定义：$plist"
+if [ -n "$dry" ]; then
+	echo "  （测试：本来会启动后台、打开引导页）"
+	exit 0
+fi
 echo "  启动后台……"
 if "$bin" start; then
 	if "$bin" setup; then

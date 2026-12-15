@@ -2,23 +2,35 @@
 # AgentRelay 安装脚本（R8.5）：装到「应用程序」或个人的「应用程序」，也用来升级。
 # 全程只用当前用户的权限，不需要管理员密码，不弹授权框。
 #
-#   bash install.sh           检查本机环境，然后安装或升级
-#   bash install.sh --check   只检查，不安装
+#   bash install.sh               检查本机环境，然后安装或升级
+#   bash install.sh --check       只检查，不安装
+#   bash install.sh --keep-data   已经装过时不问，升级并保留配置
+#   bash install.sh --fresh       已经装过时不问，全新安装：现在的配置挪到旁边的
+#                                 「AgentRelay-旧配置-日期时间」，不删
+#
+# 已经装过（有旧的 AgentRelay.app 或以前的配置）时，先列出装了什么、配置里有
+# 什么，问一次：升级并保留配置（默认）、全新安装，还是取消。不在终端里运行时
+# 按升级并保留配置。
 #
 # 随压缩包分发，和 AgentRelay.app 放在同一个文件夹。scripts/package.sh 把它
 # 放进包里。AGENTRELAY_SYSTEM_APPS 只给测试用：替换 /Applications，用来模拟
-# 不能写「应用程序」的账号。
+# 不能写「应用程序」的账号。AGENTRELAY_INSTALL_DRY=1 也只给测试用：不停后台、
+# 不退出窗口进程、不打开应用，只换文件。
 set -euo pipefail
-
 check_only=
-case "${1:-}" in
-"") ;;
---check) check_only=1 ;;
-*)
-	echo "用法：bash install.sh [--check]" >&2
-	exit 2
-	;;
-esac
+mode=
+for a in "$@"; do
+	case "$a" in
+	--check) check_only=1 ;;
+	--keep-data) mode=keep ;;
+	--fresh) mode=fresh ;;
+	*)
+		echo "用法：bash install.sh [--check] [--keep-data | --fresh]" >&2
+		exit 2
+		;;
+	esac
+done
+dry=${AGENTRELAY_INSTALL_DRY:-}
 
 here=$(cd "$(dirname "$0")" && pwd)
 src="$here/AgentRelay.app"
@@ -155,33 +167,98 @@ if [ -n "$check_only" ]; then
 	exit 0
 fi
 
-echo
-echo "安装到 ${dest}："
-
-# Stop the background that runs now, wherever it was installed: it ends its
-# running tasks and exits; KeepAlive does not restart a clean exit.
-# Not loaded yet (a Mac that never ran AgentRelay): launchctl exits 113, and
-# with pipefail the assignment would end the script without a word.
-running=$(launchctl print "gui/$uid/$label" 2>/dev/null | awk '$1 == "program" {print $3; exit}' || true)
-for p in "$running" "$dest/Contents/MacOS/agentrelay"; do
-	if [ -n "$p" ] && [ -x "$p" ]; then
-		"$p" stop >/dev/null 2>&1 || true
-		break
-	fi
-done
-pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' 2>/dev/null || true
-
 mkdir -p "$dest_dir"
 tmp="$dest_dir/.AgentRelay.app.installing"
 rm -rf "$tmp"
 ditto "$src" "$tmp"
 # Only this copy: no 「仍要打开」 in Privacy & Security, no App Translocation.
+# It is also the program asked what an earlier install left.
 xattr -dr com.apple.quarantine "$tmp" 2>/dev/null || true
+new_cli="$tmp/Contents/MacOS/agentrelay"
+data_dir="$HOME/Library/Application Support/AgentRelay"
+survey=$("$new_cli" install-survey --exclude "$src" --exclude "$tmp" 2>/dev/null || true)
+choice=keep
+if [ -n "$survey" ]; then
+	echo
+	echo "这台 Mac 上已经有 AgentRelay："
+	printf '%s\n' "$survey" | sed 's/^/  /'
+	if grep -q '^已装的 AgentRelay' <<<"$survey"; then
+		keep_text="升级，保留配置（直接回车）"
+		fresh_text="全新安装：现在的配置挪到「$(dirname "$data_dir")/AgentRelay-旧配置-日期时间」，不删；新版从引导页重新开始"
+	else
+		keep_text="接着用以前的配置（直接回车）"
+		fresh_text="重新开始：以前的配置挪到「$(dirname "$data_dir")/AgentRelay-旧配置-日期时间」，不删；新版从引导页重新开始"
+	fi
+	if [ -n "$mode" ]; then
+		choice=$mode
+	elif [ -t 0 ]; then
+		echo "  1) $keep_text"
+		echo "  2) $fresh_text"
+		echo "  3) 取消，什么都不动"
+		printf "选 1、2 或 3：" >&2
+		read -r answer || answer=3
+		case "$answer" in
+		"" | 1) choice=keep ;;
+		2) choice=fresh ;;
+		*) choice=cancel ;;
+		esac
+	else
+		echo "  不在终端里运行，按「${keep_text%%（*}」继续（要全新安装就加 --fresh）"
+	fi
+fi
+if [ "$choice" = cancel ]; then
+	rm -rf "$tmp"
+	echo "没有安装，什么都没动。"
+	exit 0
+fi
+echo
+echo "安装到 ${dest}："
+# Stop the background that runs now, wherever it was installed: it ends its
+# running tasks and exits; KeepAlive does not restart a clean exit.
+# Not loaded yet (a Mac that never ran AgentRelay): launchctl exits 113, and
+# with pipefail the assignment would end the script without a word.
+running=$(launchctl print "gui/$uid/$label" 2>/dev/null | awk '$1 == "program" {print $3; exit}' || true)
+old_cli=
+for p in "$running" "$dest/Contents/MacOS/agentrelay" "${other:+$other/Contents/MacOS/agentrelay}" "$data_dir/bin/agentrelay"; do
+	if [ -n "$p" ] && [ -x "$p" ]; then
+		old_cli=$p
+		break
+	fi
+done
+if [ -n "$dry" ]; then
+	echo "  （测试：本来会用 ${old_cli:-（没有）} 停后台，退出 AgentRelay 的窗口进程）"
+else
+	if [ -n "$old_cli" ]; then
+		"$old_cli" stop >/dev/null 2>&1 || true
+	fi
+	pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' 2>/dev/null || true
+fi
+if [ "$choice" = fresh ]; then
+	# The earlier version cleans what it wrote outside the data directory
+	# (IDE hook files, the work sites skill) while its data still says where.
+	if [ -n "$old_cli" ] && [ -d "$data_dir" ]; then
+		"$old_cli" cleanup 2>&1 | sed 's/^/  /' || true
+	fi
+	if [ -z "$dry" ]; then
+		pkill -f "user-data-dir=$data_dir/wt-chrome" 2>/dev/null || true
+	fi
+	if backup=$("$new_cli" install-reset 2>&1); then
+		echo "  以前的配置挪到了 ${backup}（想找回时，把新的配置目录挪走，再把它改回原名 AgentRelay）"
+	else
+		rm -rf "$tmp"
+		echo "  $backup" >&2
+		echo "没有安装：以前的配置没能挪开，什么都没换。确认 AgentRelay 都退出了（agentrelay status 显示后台没有运行），再运行一次。" >&2
+		exit 1
+	fi
+fi
 rm -rf "$dest"
 mv "$tmp" "$dest"
 codesign --verify --deep --strict "$dest"
 echo "  已复制，去掉了「从互联网下载」标记"
-
+if [ -n "$dry" ]; then
+	echo "  （测试：本来会打开 ${dest}）"
+	exit 0
+fi
 open "$dest"
 echo "  已打开 AgentRelay，等后台从新装的应用运行……"
 for _ in $(seq 90); do

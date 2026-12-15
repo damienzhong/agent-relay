@@ -6,7 +6,12 @@ import Foundation
 enum Location {
     static let bundleName = "AgentRelay.app"
 
-    static var systemApplications: URL { URL(fileURLWithPath: "/Applications", isDirectory: true) }
+    /// AGENTRELAY_SYSTEM_APPS replaces /Applications in tests (as in
+    /// install.sh).
+    static var systemApplications: URL {
+        let p = ProcessInfo.processInfo.environment["AGENTRELAY_SYSTEM_APPS"].flatMap { $0.isEmpty ? nil : $0 } ?? "/Applications"
+        return URL(fileURLWithPath: p, isDirectory: true)
+    }
     static var userApplications: URL {
         URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Applications", isDirectory: true)
     }

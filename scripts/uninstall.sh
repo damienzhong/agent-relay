@@ -3,8 +3,8 @@
 # 后台的启动定义和数据目录挪进废纸篓（不直接删，想恢复时从废纸篓拖回来）。
 # 全程只用当前用户的权限，不需要管理员密码。
 #
-#   bash uninstall.sh               卸载（先列出要做的事，问一次再动手）
-#   bash uninstall.sh --yes         不再问，直接卸载
+#   bash uninstall.sh               卸载（先问配置要不要保留，再列出要做的事，问一次再动手）
+#   bash uninstall.sh --yes         不再问，直接卸载（配置也挪进废纸篓）
 #   bash uninstall.sh --keep-data   保留数据目录（聊天工具的绑定、文件夹、记录、
 #                                   工作站点的账号和登录态），以后重装接着用
 #
@@ -73,6 +73,16 @@ for c in "${candidates[@]}"; do
 	fi
 done
 
+# 配置留不留：没说的话先问（默认保留，重装时安装会问接着用还是重新开始）。
+if [ -z "$keep_data" ] && [ -z "$yes" ] && [ -d "$data_dir" ] && [ -t 0 ]; then
+	echo "配置要保留吗？保留的话，以后重装 AgentRelay 可以接着用（聊天工具的绑定、文件夹、记录、工作站点的账号和登录态）。"
+	printf "保留输入 y 或直接回车，不保留（挪进废纸篓）输入 n：" >&2
+	read -r answer || answer=
+	case "$answer" in
+	n | N | no | NO) ;;
+	*) keep_data=1 ;;
+	esac
+fi
 echo "要卸载的 AgentRelay："
 found=0
 for a in "${apps[@]+"${apps[@]}"}"; do

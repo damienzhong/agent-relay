@@ -88,6 +88,10 @@ var background = map[string]func(c *cli, args []string) int{
 	"ide-notify": (*cli).cmdIDENotify,
 	"wt":         (*cli).cmdWT,
 	"cleanup":    (*cli).cmdCleanup,
+	// install.sh, install-cli.sh and AgentRelay.app ask these before an
+	// install over an earlier one (install.go).
+	"install-survey": (*cli).cmdInstallSurvey,
+	"install-reset":  (*cli).cmdInstallReset,
 }
 
 func (c *cli) run(name string, args []string) int { return background[name](c, args) }
