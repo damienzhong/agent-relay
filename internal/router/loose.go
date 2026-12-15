@@ -6,28 +6,45 @@ import (
 )
 
 // The words of kiro-bridge's replies to a confirmation (APPROVE_RE and
-// DENY_RE in lark-kiro-bridge.py), as wide as there: a message with an
-// approving word and no refusing one approves the approval its task
-// waits for; one with a refusing word declines it. Only a task that waits
-// for one reads them; any other message is a message.
+// DENY_RE in lark-kiro-bridge.py), read only where a reply puts them:
+// a message approves when its first clause is an approving word and
+// nothing in it refuses (「可以，推完顺便开个 PR」); it declines when it
+// starts with a refusing word (「不要装了，改成用标准库」), or approves
+// first and refuses after (「好的，但是别推 main」). A word inside a
+// sentence decides nothing: 「看看执行结果」 is not 执行, 「是否需要」 is
+// not 否. Only a task that waits for a confirmation reads them; any other
+// message is a message.
 var (
-	approveRE = regexp.MustCompile(`(?i)(合并|确认|同意|批准|发布|执行|可以|好的|没问题|继续|^好$|^ok$|^yes$)`)
-	declineRE = regexp.MustCompile(`(?i)(不要|不用|别|取消|先不|暂停|不同意|否|算了|no\b)`)
+	declineStartRE = regexp.MustCompile(`(?i)^(不要|不用|别|取消|先不|暂停|不同意|否|算了|no\b)`)
+	declineRE      = regexp.MustCompile(`(?i)(不要|不用|别|取消|先不|暂停|不同意|算了)`)
+	// benign are common words that hold a refusing one: 「别忘了」 asks
+	// for more, 「别的」 means "other".
+	benign    = regexp.MustCompile(`别忘|别的|别人|别处|否则`)
+	clauseEnd = regexp.MustCompile(`[，,。.！!；;？?\n]`)
 )
 
 // LooseDecision reads a message to a task that waits for a confirmation:
 // ok is false when it says neither yes nor no.
 func LooseDecision(text string) (approve, ok bool) {
 	t := normalize(text)
-	switch {
-	case t == "":
+	if t == "" {
 		return false, false
-	case declineRE.MatchString(t):
-		return false, true
-	case approveRE.MatchString(t):
-		return true, true
 	}
-	return false, false
+	plain := benign.ReplaceAllString(t, "·")
+	if declineStartRE.MatchString(plain) {
+		return false, true
+	}
+	first := t
+	if i := clauseEnd.FindStringIndex(t); i != nil {
+		first = t[:i[0]]
+	}
+	if !pureWords[first] || declineStartRE.MatchString(first) {
+		return false, false
+	}
+	if declineRE.MatchString(plain) {
+		return false, true // approved first, refused after: the safe reading
+	}
+	return true, true
 }
 
 // pureWords are the replies that are only a decision: nothing else goes
