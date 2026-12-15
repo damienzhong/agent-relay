@@ -67,6 +67,8 @@ type Browser struct {
 	last      time.Time
 	timer     *time.Timer
 	busy      int
+	// savedSession is the session cookies sessionFile has (JSON).
+	savedSession []byte
 }
 
 // watchEvery is how often the owner's login window is looked at.
@@ -81,7 +83,7 @@ func (b *Browser) logf(format string, args ...any) {
 // args are Chrome's flags. The mock keychain keeps the profile's cookies
 // readable in both modes without a keychain prompt; DevTools is on the
 // pipes start gives Chrome, never on a port.
-func (b *Browser) args(headed bool, open string) []string {
+func (b *Browser) args(headed bool) []string {
 	a := []string{"--user-data-dir=" + b.Dir, "--remote-debugging-pipe",
 		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
 		"--disable-sync", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
@@ -89,12 +91,7 @@ func (b *Browser) args(headed bool, open string) []string {
 	if !headed || testNoWindow {
 		a = append(a, "--headless=new", "--hide-scrollbars", "--mute-audio")
 	}
-	if open != "" {
-		a = append(a, open)
-	} else {
-		a = append(a, "about:blank")
-	}
-	return a
+	return append(a, "about:blank")
 }
 
 // acquire returns the connection, starting Chrome headless when none
@@ -136,6 +133,7 @@ func (b *Browser) release() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy--
+	b.saveSession(b.conn)
 	if b.headed && b.closeIdle && b.busy == 0 {
 		b.stop()
 		return
@@ -191,7 +189,9 @@ func (b *Browser) endWindow() {
 }
 
 // start launches Chrome (mu held). DevTools goes over two pipes (Chrome's
-// fd 3 and 4, --remote-debugging-pipe): nothing listens on a port.
+// fd 3 and 4, --remote-debugging-pipe): nothing listens on a port. Chrome
+// opens on about:blank and gets the session cookies sessionFile kept
+// before it goes to open.
 func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 	if b.Bin == "" {
 		return ErrNoChrome
@@ -211,7 +211,7 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 		inW.Close()
 		return err
 	}
-	cmd := exec.Command(b.Bin, b.args(headed, open)...)
+	cmd := exec.Command(b.Bin, b.args(headed)...)
 	cmd.ExtraFiles = []*os.File{inR, outW}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = cmd.Start()
@@ -253,6 +253,10 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 		}
 		return fmt.Errorf("wt: Chrome did not answer on DevTools within 20 seconds: %w", err)
 	}
+	b.restoreSession(ctx, conn)
+	if open != "" {
+		conn.openFirst(ctx, open)
+	}
 	b.cmd, b.conn, b.headed, b.done = cmd, conn, headed, done
 	if headed {
 		b.headedEnd, b.headedAt, b.closeIdle = make(chan struct{}), time.Now(), false
@@ -275,6 +279,7 @@ func (b *Browser) stop() {
 		b.timer.Stop()
 	}
 	if conn != nil {
+		b.saveSession(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = conn.call(ctx, "", "Browser.close", nil, nil)
 		cancel()
@@ -372,6 +377,11 @@ func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, 
 		if err != nil {
 			continue
 		}
+		b.mu.Lock()
+		if b.headedEnd == end {
+			b.saveSession(c) // the owner may quit Chrome by itself
+		}
+		b.mu.Unlock()
 		if ok || pages == 0 {
 			if ok {
 				time.Sleep(time.Second) // the login's cookies are written
@@ -390,6 +400,39 @@ func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, 
 			return
 		}
 	}
+}
+
+// openFirst loads url in Chrome's first tab (about:blank at start), or a
+// new one.
+func (c *cdp) openFirst(ctx context.Context, url string) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var r struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+		} `json:"targetInfos"`
+	}
+	if err := c.call(ctx, "", "Target.getTargets", nil, &r); err == nil {
+		for _, t := range r.TargetInfos {
+			if t.Type != "page" {
+				continue
+			}
+			var a struct {
+				SessionID string `json:"sessionId"`
+			}
+			if c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, &a) != nil {
+				break
+			}
+			err := c.call(ctx, a.SessionID, "Page.navigate", map[string]any{"url": url}, nil)
+			_ = c.call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": a.SessionID}, nil)
+			if err == nil {
+				return
+			}
+			break
+		}
+	}
+	_ = c.call(ctx, "", "Target.createTarget", map[string]any{"url": url}, nil)
 }
 
 // password reports whether tab target shows a password box (or cannot be
