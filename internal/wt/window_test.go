@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -200,4 +201,98 @@ func TestWorkWaitsForTheLoginWindow(t *testing.T) {
 		}
 	}
 	waitUntil(t, "the window ends when its tab is closed", 10*time.Second, func() bool { return !headed(s) })
+}
+
+// The owner is on the identity provider's second step (another host) in
+// the login window when work runs in that Chrome after HeadedWait: the
+// work's background tab, on the site and off its login page, is not the
+// owner logging in, and the window stays open. Nor does the owner's own
+// tab on the site for a moment before its script goes on to the login
+// page (zadig's page does that): the window closes once the owner's tab
+// stays on the site, logged in.
+func TestWorkTabDoesNotCloseTheLoginWindow(t *testing.T) {
+	windowTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head><title>osl - 登录</title></head><body><h2>通过安全密钥或生物特征识别身份验证器进行验证</h2></body></html>`))
+	}))
+	t.Cleanup(idp.Close)
+	var mu sync.Mutex
+	first := true
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/signin":
+			w.Write([]byte(`<html><body><a href="` + idp.URL + `/authorize">使用 Okta 登录</a></body></html>`))
+		case "/cb":
+			http.SetCookie(w, &http.Cookie{Name: "s", Value: "1", Path: "/"})
+			http.Redirect(w, r, "/", http.StatusFound)
+		default:
+			mu.Lock()
+			once := first
+			first = false
+			mu.Unlock()
+			if once {
+				// zadig: the page loads, then its script goes to the login page.
+				w.Write([]byte(`<html><body><div id="app"></div><script>setTimeout(() => location.href = '/signin', 150)</script></body></html>`))
+				return
+			}
+			w.Write([]byte(`<html><body><p>项目 3 个</p></body></html>`))
+		}
+	}))
+	t.Cleanup(site.Close)
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "save_account", "id": "me", "name": "自己登录", "kind": LoginManual})
+	act(t, s, map[string]string{"op": "save_site", "id": "zadig", "name": "Zadig", "url": site.URL, "env": EnvNonProd, "account": "me"})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	s.br.HeadedWait = 500 * time.Millisecond
+	act(t, s, map[string]string{"op": "login", "id": "zadig"})
+	time.Sleep(1500 * time.Millisecond)
+	if !headed(s) {
+		t.Fatal("the window closed while the owner's tab went on to the login page")
+	}
+	ownerTab(t, s, `location.href = '`+idp.URL+`/authorize'`) // the owner reached the second step
+	time.Sleep(time.Second)
+	settle = 2 * time.Second // the work's tab stays on the site a while
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "zadig"}, Caller{}); !strings.Contains(r.Text, "项目 3 个") {
+		t.Fatalf("work: %+v", r)
+	}
+	settle = 300 * time.Millisecond
+	time.Sleep(2 * time.Second) // a check the window's close would start runs, then lets it go
+	if !headed(s) {
+		t.Fatal("the work's tab closed the owner's login window")
+	}
+	// The owner finishes: back on the site, logged in.
+	ownerTab(t, s, `location.href = '`+site.URL+`/cb'`)
+	waitUntil(t, "the window closes once the owner is back on the site", 15*time.Second, func() bool { return !headed(s) })
+}
+
+// While the owner logs in by hand in the login window, work that finds the
+// login gone does not log in by itself next to it (another sign-in under
+// the owner's hands); it says why, and the window stays.
+func TestNoAutomaticLoginWhileTheWindowIsOpen(t *testing.T) {
+	windowTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	site := formSite(t, "zhang", "pw")
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "save_account", "id": "ldap", "name": "LDAP", "kind": LoginForm, "username": "zhang", "password": "pw"})
+	act(t, s, map[string]string{"op": "save_site", "id": "apollo", "name": "配置中心", "url": site.URL, "env": EnvNonProd, "account": "ldap"})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	s.br.HeadedWait = 500 * time.Millisecond
+	act(t, s, map[string]string{"op": "login", "id": "apollo"})
+	r := s.Do(ctx, Request{Cmd: "text", Site: "apollo"}, Caller{})
+	if r.Code != ExitLogin || !strings.Contains(r.Text, "登录窗口开着") {
+		t.Fatalf("while the window is open: %+v", r)
+	}
+	if !headed(s) {
+		t.Fatal("the window closed")
+	}
+	act(t, s, map[string]string{"op": "login_done"})
+	waitUntil(t, "the window closes", 10*time.Second, func() bool { return !headed(s) })
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "apollo"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "配置 30 项") {
+		t.Fatalf("after the window: %+v", r)
+	}
 }

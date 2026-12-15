@@ -441,6 +441,12 @@ func (s *Service) relogin(ctx context.Context, site Site) (tried bool, shot stri
 	if !ok {
 		return false, "", nil
 	}
+	// The owner is logging in by hand in the login window: a login of the
+	// same identity provider in a tab next to it would start another
+	// sign-in under the owner's hands (and work there waits for it).
+	if _, headed := s.br.Running(); headed {
+		return true, "", ErrLoginStuck{Where: "电脑上的登录窗口开着，等你在里面登录好，这时不自动登录"}
+	}
 	lock := s.loginLock(acct.ID)
 	lock.Lock()
 	defer lock.Unlock()
