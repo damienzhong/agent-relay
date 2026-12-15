@@ -5,7 +5,7 @@
   const W = window.ARW, K = window.ARK, Z = window.ARZ;
   const { esc, rich } = W;
   const $ = (s) => document.querySelector(s);
-  const st = { csrf: "", view: null, cur: "", error: "", timer: 0, demo: 0, hl: 0, local: {} };
+  const st = { csrf: "", view: null, cur: "", error: "", timer: 0, demo: 0, hl: 0, local: {}, busy: null, flash: null, inflight: 0, ok: true };
 
   async function start() {
     const ticket = location.hash.slice(1);
@@ -24,26 +24,100 @@
     try { r = await fetch("/api/state", { credentials: "same-origin" }); } catch (e) { return offline(); }
     if (r.status === 401) return expired();
     if (!r.ok) return offline();
-    apply(await r.json(), jump);
+    apply(await r.json(), jump, false);
   }
 
+  // send posts an action and says whether it went through. While it runs
+  // the control that started it shows it is working (st.busy); when the
+  // last request of a click is back it shows how it went (settle).
   async function send(url, body) {
-    let r;
+    st.inflight++;
+    let ok = false;
     try {
-      r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": st.csrf }, body: JSON.stringify(body) });
-    } catch (e) { return offline(); }
-    if (r.status === 401) return expired();
-    if (!r.ok) { st.error = "没有成功，刷新页面再试一次。"; return render(); }
-    apply(await r.json(), false);
+      let r;
+      try {
+        r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": st.csrf }, body: JSON.stringify(body) });
+      } catch (e) { offline(); return false; }
+      if (r.status === 401) { expired(); return false; }
+      if (!r.ok) { st.error = "没有成功，刷新页面再试一次。"; render(); return false; }
+      apply(await r.json(), false, true);
+      ok = !st.error;
+      return ok;
+    } finally {
+      st.inflight--;
+      st.ok = ok;
+      // A click may send several requests one after another (「都允许」):
+      // settle only when none follows.
+      if (!st.inflight) setTimeout(() => { if (!st.inflight) settle(st.ok); }, 0);
+    }
+  }
+
+  // ctl names the control a click or change came from, so it is found
+  // again after the page is drawn anew.
+  const ctlKey = (el) => el.dataset.a ? `a|${el.dataset.a}|${el.dataset.req || ""}` : el.dataset.c ? `c|${el.dataset.c}|${el.dataset.key || el.id || ""}` : el.id ? `i|${el.id}` : "";
+  const ctls = () => document.querySelectorAll("[data-a],[data-c],input[id],select[id]");
+  // ctl is the key plus which of the controls with that key it is (two
+  // 「更换」 buttons share one).
+  function ctl(el) {
+    const k = ctlKey(el);
+    if (!k) return "";
+    let n = 0;
+    for (const x of ctls()) { if (x === el) break; if (ctlKey(x) === k) n++; }
+    return `${k}#${n}`;
+  }
+  function busyOn(el) {
+    el.dataset.wasDisabled = el.disabled ? "1" : "";
+    el.classList.add("is-busy");
+    el.setAttribute("aria-busy", "true");
+    if ("disabled" in el) el.disabled = true;
+  }
+  function busyOff() {
+    for (const el of document.querySelectorAll("[aria-busy]")) {
+      el.classList.remove("is-busy");
+      el.removeAttribute("aria-busy");
+      if ("disabled" in el) el.disabled = el.dataset.wasDisabled === "1";
+    }
+  }
+  function settle(ok) {
+    if (!st.busy) return;
+    const key = st.busy;
+    st.busy = null;
+    st.flash = { key, ok, text: ok ? "" : st.error };
+    clearTimeout(st.flashTimer);
+    // ✓ for a moment; an error stays beside the control until the next action.
+    if (ok) st.flashTimer = setTimeout(() => { if (st.flash && st.flash.key === key) { st.flash = null; render(); } }, 1500);
+    render();
+  }
+  // nearby: the page already shows this error close to the control.
+  function nearby(el, text) {
+    const y = el.getBoundingClientRect().top;
+    return [...document.querySelectorAll(".err")].some((e) => e.textContent.trim() === text.trim() && Math.abs(e.getBoundingClientRect().top - y) < 240);
+  }
+  // marks puts st.busy and st.flash on the page just drawn.
+  function marks() {
+    if (!st.busy && !st.flash) return;
+    const seen = {};
+    for (const el of ctls()) {
+      const b = ctlKey(el);
+      if (!b) continue;
+      const k = `${b}#${seen[b] = (seen[b] ?? -1) + 1}`;
+      if (k === st.busy) busyOn(el);
+      else if (st.flash && k === st.flash.key) {
+        if (st.flash.ok) { if (el.tagName === "BUTTON" || el.classList.contains("b")) el.classList.add("is-done"); }
+        else if (st.flash.text && !el.nextElementSibling?.classList.contains("near-err") && !nearby(el, st.flash.text)) el.insertAdjacentHTML("afterend", `<span class="near-err" role="alert">${esc(st.flash.text)}</span>`);
+      }
+    }
   }
   const act = (body) => send("/api/action", body);
   Z.init({ st, act, send, render: () => render(), reload: () => refresh(false) });
 
-  function apply(v, jump) {
+  // apply shows a state. An action's answer sets the error; a poll keeps
+  // the error on screen until the owner does something else.
+  function apply(v, jump, fromAction) {
     const entering = v.mode === "configured" && (!st.view || st.view.mode !== "configured");
     st.view = v;
     if (v.csrf) st.csrf = v.csrf;
-    st.error = v.error || "";
+    if (fromAction || v.error) st.error = v.error || "";
     if (v.mode === "wizard" && (jump || !find(st.cur))) st.cur = v.resume;
     render();
     clearTimeout(st.timer);
@@ -89,8 +163,8 @@
     clearInterval(st.demo);
     const app = $("#app");
     app.className = Z.isNew(v) ? "" : "page";
-    if (v.mode === "configured") { app.innerHTML = K.page(v, st.error); return; }
-    if (Z.isNew(v)) { fill(app, Z.page(v)); return; }
+    if (v.mode === "configured") { app.innerHTML = K.page(v, st.error); return marks(); }
+    if (Z.isNew(v)) { fill(app, Z.page(v)); return marks(); }
     const s = find(st.cur) || all()[0];
     st.cur = s.key;
     const stage = v.stages.find((g) => g.id === s.stage);
@@ -111,6 +185,7 @@
     const back = v.flow && (v.flow.executor_only || v.flow.reconfigure) ? `<button class="b" data-a="req" data-req="${W.req({ action: "flow", value: "back" })}">${v.flow.reconfigure ? "不改了，" : ""}回到「已配置」</button>` : "";
     const foot = `${isFirst ? "" : `<button class="b" data-a="prev">← 上一步</button>`}${back}<span class="help">遇到问题？<a href="#" data-a="diag">复制诊断信息</a>，发给帮你安装的人。</span><span class="sp"></span>${last ? "" : `<button class="b ${canNext ? "pri" : ""}" data-a="next" ${canNext ? "" : "disabled"}>${esc(s.next || (s.stage === "welcome" && i === 0 ? "开始" : "继续"))} →</button>`}`;
     fill(app, `<div class="wz"><div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="stages">${head}</div><div class="save">✓ 进度已自动保存</div></div><div class="wz-b"><div class="rail">${rail}</div><div class="stepv"><div class="split"><div class="col">${left}</div>${demo}</div></div></div><div class="wz-f">${foot}</div></div>`);
+    marks();
     if (s.how && s.how.length > 1) {
       st.hl = 0;
       st.demo = setInterval(() => {
@@ -212,9 +287,11 @@
     return lines.join("\n");
   }
 
+  // copy says whether it worked, then puts the control back as it was.
   function copy(text, el) {
-    const done = () => { const o = el.textContent; el.textContent = "已复制"; setTimeout(() => { el.textContent = o; }, 1200); };
-    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, done); else done();
+    const say = (t) => { const o = el.innerHTML; el.textContent = t; setTimeout(() => { el.innerHTML = o; }, t === "已复制" ? 1200 : 3000); };
+    if (!navigator.clipboard) return say("复制不了，请手动选中");
+    navigator.clipboard.writeText(text).then(() => say("已复制"), () => say("复制不了，请手动选中"));
   }
 
   function reqBody(el) {
@@ -234,6 +311,8 @@
     const v = rest.join(":");
     const s = st.view && st.view.mode === "wizard" ? find(st.cur) : null;
     if (k !== "opened") e.preventDefault();
+    if (el.disabled || el.getAttribute("aria-busy") === "true") return;
+    begin(el);
     if (st.view && st.view.mode === "configured" && K.click(k, v, act, render)) {
       if (k === "ktab") refresh(false); // the overview and tasks refresh themselves
       return;
@@ -267,6 +346,7 @@
     const a = el.dataset.a || "";
     const s = st.view && st.view.mode === "wizard" ? find(st.cur) : null;
     if (a === "local:ack") { st.local.ack = el.checked; return render(); }
+    begin(el);
     if (st.view && st.view.mode === "configured" && K.change(el, act, render)) return;
     if (el.dataset.c === "req") {
       const body = JSON.parse(el.dataset.req);
@@ -275,6 +355,26 @@
       return act(body);
     }
   });
+
+  // begin starts an action from a control: the last one's message goes,
+  // and the control shows it is working if the action sends a request.
+  function begin(el) {
+    st.error = "";
+    st.flash = null;
+    if (K.toast !== undefined) K.toast = "";
+    const key = ctl(el);
+    if (!key) return;
+    st.busy = key;
+    // Marked at once: the page is drawn again only when the answer is in.
+    busyOn(el);
+    // No request went out (a tab, a copy, a dialog said no): undo the
+    // mark, also on the page drawn meanwhile.
+    setTimeout(() => {
+      if (st.inflight || st.busy !== key) return;
+      st.busy = null;
+      busyOff();
+    }, 0);
+  }
 
   // A new ticket opened in this tab only changes the fragment: trade it too.
   window.addEventListener("hashchange", () => { if (location.hash.length > 1) start(); });
