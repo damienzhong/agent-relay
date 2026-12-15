@@ -53,7 +53,7 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 	}
 	lines = append(lines,
 		"· 装软件、上传到网上、改文件夹以外的东西、丢掉没提交的改动，会先问你",
-		"· 有事等你确认时，回「可以」「好的」就是同意，回「不要」「先不」就是不同意",
+		"· 有事等你确认时，单独回「可以」「好的」就是同意，回「不要」「先不」就是不同意；句子中间带这些词不算",
 		"· 发「停止」：停下最近一件",
 		"· 长按卡片回复：接着改",
 	)
@@ -67,6 +67,7 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 		"· /status：看现在在做什么",
 		"· /list：看电脑上最近的会话；/use 编号：在手机上接着做",
 		"· /pause、/resume：暂停、恢复接单",
+		"· /stop：停下这个聊天里所有在做和排队的事",
 	)
 	return strings.Join(lines, "\n")
 }

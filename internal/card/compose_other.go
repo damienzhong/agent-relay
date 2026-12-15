@@ -52,7 +52,7 @@ func (p pen) approval(v *approvalView) im.Card {
 		title += "｜" + v.Title
 	}
 	if v.State == "pending" || v.State == "" {
-		grant := "同意后，这一轮里其他需要确认的动作也会直接做。"
+		grant := "同意后，这一轮里其他需要确认的动作也会直接做（想每一项都问你，在控制台「权限」里关掉）。"
 		if v.NoRoundGrant {
 			grant = "同意只放行这一步，之后需要确认的动作还会再问你。"
 		}

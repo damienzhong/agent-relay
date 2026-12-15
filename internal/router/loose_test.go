@@ -6,8 +6,9 @@ import (
 	"agentrelay/internal/im"
 )
 
-// kiro-bridge's words: an approving word without a refusing one approves,
-// a refusing word declines, anything else is no decision.
+// kiro-bridge's words where a reply puts them: an approving first clause
+// without a refusing word approves, a refusing start declines, and a
+// decision word inside a sentence decides nothing.
 func TestLooseDecision(t *testing.T) {
 	for _, c := range []struct {
 		text        string
@@ -21,7 +22,16 @@ func TestLooseDecision(t *testing.T) {
 		{"可以。", true, true, true},
 		{"确认，发布吧", true, true, false},
 		{"可以，推完顺便开个 PR", true, true, false},
-		{"继续写测试", true, true, false},
+		{"继续写测试", false, false, false},
+		{"看看执行结果", false, false, false},
+		{"是否需要加测试", false, false, false},
+		{"发布前先跑一遍测试", false, false, false},
+		{"可以帮我看看日志吗", false, false, false},
+		{"确认一下这个文件是不是最新的", false, false, false},
+		{"暂停", false, true, true},
+		{"别的文件也改一下", false, false, false},
+		{"可以，别忘了写测试", true, true, false},
+		{"可以，不用跑测试", false, true, false},
 		{"不要推 main", false, true, false},
 		{"先不", false, true, true},
 		{"不同意", false, true, true},
