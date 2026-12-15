@@ -39,25 +39,38 @@ var ErrNoChrome = errors.New("wt: Google Chrome is not installed")
 // Browser is the dedicated Chrome: its own profile (Dir) holds the sites'
 // logins. It starts headless when needed and stops after IdleAfter
 // without use; for the owner's login once on the computer it starts with
-// a window (Headed) until LoginDone or HeadedFor. DevTools goes over
-// pipes only AgentRelay holds: no port another process could use.
+// a window (headed) that closes by itself once the owner is logged in
+// (OpenForLogin's done), at LoginDone, when the owner closes its tabs, or
+// HeadedFor after it opened. The window is the owner's: work waits up to
+// HeadedWait for it to close and only then runs in it, in a tab in the
+// background, never brought to the front. DevTools goes over pipes only
+// AgentRelay holds: no port another process could use.
 type Browser struct {
 	Bin       string
 	Dir       string
 	IdleAfter time.Duration
 	HeadedFor time.Duration
-	Logf      func(format string, args ...any)
+	// HeadedWait is how long work waits for the owner's login window to
+	// close; 0 does not wait.
+	HeadedWait time.Duration
+	Logf       func(format string, args ...any)
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	conn   *cdp
-	headed bool
-	ua     string
-	done   chan struct{} // closed when cmd exits
-	last   time.Time
-	timer  *time.Timer
-	busy   int
+	mu        sync.Mutex
+	cmd       *exec.Cmd
+	conn      *cdp
+	headed    bool
+	headedEnd chan struct{} // closed when the window's Chrome stops
+	headedAt  time.Time
+	closeIdle bool // stop the window's Chrome once no work runs in it
+	ua        string
+	done      chan struct{} // closed when cmd exits
+	last      time.Time
+	timer     *time.Timer
+	busy      int
 }
+
+// watchEvery is how often the owner's login window is looked at.
+var watchEvery = 2 * time.Second
 
 func (b *Browser) logf(format string, args ...any) {
 	if b.Logf != nil {
@@ -73,7 +86,7 @@ func (b *Browser) args(headed bool, open string) []string {
 		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
 		"--disable-sync", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
 	a = append(a, testFlags...)
-	if !headed {
+	if !headed || testNoWindow {
 		a = append(a, "--headless=new", "--hide-scrollbars", "--mute-audio")
 	}
 	if open != "" {
@@ -85,25 +98,51 @@ func (b *Browser) args(headed bool, open string) []string {
 }
 
 // acquire returns the connection, starting Chrome headless when none
-// runs; release must follow.
-func (b *Browser) acquire(ctx context.Context) (*cdp, string, error) {
+// runs; release must follow. While the owner's login window is open it
+// waits for it to close (HeadedWait, and a minute before ctx ends at
+// most); headed says the work runs in that window's Chrome after all.
+func (b *Browser) acquire(ctx context.Context) (c *cdp, ua string, headed bool, err error) {
+	wait := b.HeadedWait
+	if d, ok := ctx.Deadline(); ok && time.Until(d)-time.Minute < wait {
+		wait = time.Until(d) - time.Minute
+	}
+	until := time.Now().Add(wait)
 	b.mu.Lock()
+	for b.conn != nil && b.headed && time.Now().Before(until) {
+		end := b.headedEnd
+		b.mu.Unlock()
+		select {
+		case <-end:
+		case <-time.After(time.Until(until)):
+		case <-ctx.Done():
+			return nil, "", false, ctx.Err()
+		}
+		b.mu.Lock()
+	}
 	defer b.mu.Unlock()
 	if b.conn == nil {
 		if err := b.start(ctx, false, ""); err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 	}
 	b.busy++
-	b.last = time.Now()
-	return b.conn, b.ua, nil
+	if !b.headed {
+		b.last = time.Now() // work keeps headless Chrome open, not the window
+	}
+	return b.conn, b.ua, b.headed, nil
 }
 
 func (b *Browser) release() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy--
-	b.last = time.Now()
+	if b.headed && b.closeIdle && b.busy == 0 {
+		b.stop()
+		return
+	}
+	if !b.headed {
+		b.last = time.Now()
+	}
 	b.arm()
 }
 
@@ -112,10 +151,22 @@ func (b *Browser) arm() {
 	if b.timer != nil {
 		b.timer.Stop()
 	}
-	wait := b.IdleAfter
 	if b.headed {
-		wait = b.HeadedFor
+		// The window is open HeadedFor from when it opened, whatever runs.
+		if b.HeadedFor <= 0 {
+			return
+		}
+		b.timer = time.AfterFunc(time.Until(b.headedAt.Add(b.HeadedFor)), func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.conn != nil && b.headed {
+				b.logf("wt: the login window was open for %s; closing it", b.HeadedFor)
+				b.endWindow()
+			}
+		})
+		return
 	}
+	wait := b.IdleAfter
 	if wait <= 0 {
 		return
 	}
@@ -127,6 +178,16 @@ func (b *Browser) arm() {
 			b.stop()
 		}
 	})
+}
+
+// endWindow stops the window's Chrome (mu held), once the work running in
+// it is done.
+func (b *Browser) endWindow() {
+	if b.busy > 0 {
+		b.closeIdle = true
+		return
+	}
+	b.stop()
 }
 
 // start launches Chrome (mu held). DevTools goes over two pipes (Chrome's
@@ -170,7 +231,8 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 			if b.conn != nil {
 				b.conn.close()
 			}
-			b.cmd, b.conn, b.headed = nil, nil, false
+			b.cmd, b.conn = nil, nil
+			b.endHeaded()
 		}
 		b.mu.Unlock()
 	}()
@@ -192,6 +254,9 @@ func (b *Browser) start(ctx context.Context, headed bool, open string) error {
 		return fmt.Errorf("wt: Chrome did not answer on DevTools within 20 seconds: %w", err)
 	}
 	b.cmd, b.conn, b.headed, b.done = cmd, conn, headed, done
+	if headed {
+		b.headedEnd, b.headedAt, b.closeIdle = make(chan struct{}), time.Now(), false
+	}
 	b.ua = strings.Replace(v.UserAgent, "HeadlessChrome", "Chrome", 1)
 	b.last = time.Now()
 	b.arm()
@@ -204,7 +269,8 @@ func (b *Browser) stop() {
 		return
 	}
 	cmd, conn, done := b.cmd, b.conn, b.done
-	b.cmd, b.conn, b.headed = nil, nil, false
+	b.cmd, b.conn = nil, nil
+	b.endHeaded()
 	if b.timer != nil {
 		b.timer.Stop()
 	}
@@ -222,6 +288,15 @@ func (b *Browser) stop() {
 	}
 }
 
+// endHeaded marks the window gone (mu held).
+func (b *Browser) endHeaded() {
+	if b.headedEnd != nil {
+		close(b.headedEnd)
+		b.headedEnd = nil
+	}
+	b.headed, b.closeIdle = false, false
+}
+
 // Close stops Chrome.
 func (b *Browser) Close() {
 	b.mu.Lock()
@@ -237,8 +312,11 @@ func (b *Browser) Running() (running, headed bool) {
 }
 
 // OpenForLogin restarts Chrome with a window on url for the owner to log
-// in by hand; the profile keeps what they do.
-func (b *Browser) OpenForLogin(ctx context.Context, url string) error {
+// in by hand; the profile keeps what they do. The window closes by itself
+// once one of its tabs is at an address done accepts without a password
+// box (the owner is logged in; loggedIn is called then), or the owner
+// closed its tabs.
+func (b *Browser) OpenForLogin(ctx context.Context, url string, done func(href string) bool, loggedIn func()) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.conn != nil && b.headed {
@@ -247,16 +325,100 @@ func (b *Browser) OpenForLogin(ctx context.Context, url string) error {
 		}
 		return b.conn.call(ctx, "", "Target.createTarget", map[string]any{"url": url}, &t)
 	}
+	if b.busy > 0 {
+		return ErrBusy
+	}
 	b.stop()
-	return b.start(ctx, true, url)
+	if err := b.start(ctx, true, url); err != nil {
+		return err
+	}
+	go b.watch(b.conn, b.headedEnd, done, loggedIn)
+	return nil
 }
 
-// LoginDone closes the window Chrome; the next use starts it headless.
+// ErrBusy: the dedicated Chrome is reading a site for the AI right now.
+var ErrBusy = errors.New("wt: the dedicated Chrome is in use")
+
+// watch looks at the owner's login window every watchEvery until it is
+// gone: the owner logged in (done, no password box) or closed its tabs
+// ends it.
+func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, loggedIn func()) {
+	for {
+		select {
+		case <-end:
+			return
+		case <-time.After(watchEvery):
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var r struct {
+			TargetInfos []struct {
+				TargetID string `json:"targetId"`
+				Type     string `json:"type"`
+				URL      string `json:"url"`
+			} `json:"targetInfos"`
+		}
+		err := c.call(ctx, "", "Target.getTargets", nil, &r)
+		ok, pages := false, 0
+		for _, t := range r.TargetInfos {
+			if t.Type != "page" {
+				continue
+			}
+			pages++
+			if !ok && done != nil && done(t.URL) && !c.password(ctx, t.TargetID) {
+				ok = true
+			}
+		}
+		cancel()
+		if err != nil {
+			continue
+		}
+		if ok || pages == 0 {
+			if ok {
+				time.Sleep(time.Second) // the login's cookies are written
+				b.logf("wt: the owner is logged in; closing the login window")
+			} else {
+				b.logf("wt: the owner closed the login window")
+			}
+			b.mu.Lock()
+			if b.headedEnd == end {
+				b.endWindow()
+			}
+			b.mu.Unlock()
+			if ok && loggedIn != nil {
+				loggedIn()
+			}
+			return
+		}
+	}
+}
+
+// password reports whether tab target shows a password box (or cannot be
+// looked at).
+func (c *cdp) password(ctx context.Context, target string) bool {
+	var a struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target, "flatten": true}, &a); err != nil {
+		return true
+	}
+	defer c.call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": a.SessionID}, nil)
+	var r struct {
+		Result struct {
+			Value pageState `json:"value"`
+		} `json:"result"`
+	}
+	if err := c.call(ctx, a.SessionID, "Runtime.evaluate", map[string]any{"expression": stateJS, "returnByValue": true}, &r); err != nil {
+		return true
+	}
+	return r.Result.Value.Password
+}
+
+// LoginDone closes the window's Chrome; the next use starts it headless.
 func (b *Browser) LoginDone() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.headed {
-		b.stop()
+		b.endWindow()
 	}
 }
 
@@ -265,6 +427,7 @@ type page struct {
 	c       *cdp
 	target  string
 	session string
+	headed  bool // in the owner's login window's Chrome: never brought to the front
 }
 
 func (b *Browser) newPage(ctx context.Context, c *cdp, ua string) (*page, error) {
@@ -309,8 +472,12 @@ type ErrUnreachable struct{ Text string }
 func (e ErrUnreachable) Error() string { return "wt: unreachable: " + e.Text }
 
 // testFlags are more Chrome flags, for tests (a test site's own TLS
-// certificate).
-var testFlags []string
+// certificate); testNoWindow keeps the login window's Chrome headless, so
+// tests of it open no window on the screen.
+var (
+	testFlags    []string
+	testNoWindow bool
+)
 
 // settle is how long a page gets after its load event to render.
 var settle = 1500 * time.Millisecond
@@ -476,7 +643,7 @@ func (p *page) cookies(ctx context.Context, url string) ([]*http.Cookie, error) 
 
 // withPage runs fn on a new tab of the running (or started) Chrome.
 func (b *Browser) withPage(ctx context.Context, fn func(p *page, ua string) error) error {
-	c, ua, err := b.acquire(ctx)
+	c, ua, headed, err := b.acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -485,6 +652,7 @@ func (b *Browser) withPage(ctx context.Context, fn func(p *page, ua string) erro
 	if err != nil {
 		return err
 	}
+	p.headed = headed
 	defer p.close()
 	return fn(p, ua)
 }
