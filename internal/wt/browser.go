@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +72,7 @@ func (b *Browser) args(headed bool, open string) []string {
 	a := []string{"--user-data-dir=" + b.Dir, "--remote-debugging-pipe",
 		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
 		"--disable-sync", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
+	a = append(a, testFlags...)
 	if !headed {
 		a = append(a, "--headless=new", "--hide-scrollbars", "--mute-audio")
 	}
@@ -306,12 +308,57 @@ type ErrUnreachable struct{ Text string }
 
 func (e ErrUnreachable) Error() string { return "wt: unreachable: " + e.Text }
 
+// testFlags are more Chrome flags, for tests (a test site's own TLS
+// certificate).
+var testFlags []string
+
 // settle is how long a page gets after its load event to render.
 var settle = 1500 * time.Millisecond
 
 // navigate loads url and waits for the load event (30 seconds at most),
-// then settle.
+// then settle. A load that ends on Chrome's error page for an http://
+// address it was sent to (a redirect to http:// a server answers only on
+// https://, as zadig's to …/dex/auth) is tried again on https://, as a
+// person's Chrome does by itself.
 func (p *page) navigate(ctx context.Context, url string) error {
+	err := p.navigateOnce(ctx, url)
+	var down ErrUnreachable
+	if err != nil && !errors.As(err, &down) {
+		return err
+	}
+	if up, ok := p.failedHTTP(ctx); ok {
+		if uerr := p.navigateOnce(ctx, up); uerr == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// failedHTTP is the https:// address of the http:// one the page failed
+// to load (Chrome's error page), if that is where it is.
+func (p *page) failedHTTP(ctx context.Context) (string, bool) {
+	var href string
+	if err := p.eval(ctx, `location.href`, &href); err != nil || !strings.HasPrefix(href, "chrome-error:") {
+		return "", false
+	}
+	var h struct {
+		CurrentIndex int `json:"currentIndex"`
+		Entries      []struct {
+			URL string `json:"url"`
+		} `json:"entries"`
+	}
+	if err := p.call(ctx, "Page.getNavigationHistory", nil, &h); err != nil || h.CurrentIndex < 0 || h.CurrentIndex >= len(h.Entries) {
+		return "", false
+	}
+	u, err := neturl.Parse(h.Entries[h.CurrentIndex].URL)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return "", false
+	}
+	u.Scheme = "https"
+	return u.String(), true
+}
+
+func (p *page) navigateOnce(ctx context.Context, url string) error {
 	loaded, stop := p.c.listen(p.session, "Page.loadEventFired")
 	defer stop()
 	var r struct {

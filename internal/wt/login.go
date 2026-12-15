@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -14,9 +15,11 @@ import (
 // Automatic login (第三期): when a site's login no longer holds and its
 // account keeps a user name and a password (Okta, Google, LDAP and other
 // forms), the dedicated Chrome logs in again by itself the way a person
-// would: a single sign-on button first when the page offers one, then the
-// user name (and 下一步 when the password comes on its own page), the
-// password, 「记住我」, submit. One account logs in once at a time
+// would: the user name (and 下一步 when the password comes on its own
+// page), the password, 「记住我」, submit; a single sign-on button only on a
+// page that has no account box once it is drawn (an Okta page draws its
+// box with script after it loaded), and never a link to an identity
+// vendor's own site (the 「Okta」 logo link to www.okta.com). One account logs in once at a time
 // (loginLocks); a password page that comes back after the password was
 // submitted stops it, so a wrong password is never tried twice.
 
@@ -57,7 +60,14 @@ const probeJS = `(() => {
   if (!field) {
     const prefer = new RegExp(%s, 'i');
     const generic = /(sign in|log ?in|continue|login) (with|via|using) |^\s*(sso|okta|saml|single sign[- ]?on|企业登录|单点登录|统一登录|sso ?登录|google)\b/i;
-    sso = clickable.find(e => prefer.test(label(e)) && label(e).length < 60) || clickable.find(e => generic.test(label(e)) && label(e).length < 60);
+    // Not a sign-on button: a link to an identity vendor's own site (the
+    // logo link, 帮助, 隐私政策), one that opens another tab, the footer.
+    const vendor = new RegExp(%s, 'i');
+    const away = e => { if (e.closest('footer')) return true; const a = e.closest('a[href]'); if (!a) return false;
+      if (a.target === '_blank') return true;
+      try { const u = new URL(a.href, location.href); return /^https?:$/.test(u.protocol) && vendor.test(u.hostname); } catch (_) { return false; } };
+    const ok = e => label(e).length < 60 && !away(e);
+    sso = clickable.find(e => prefer.test(label(e)) && ok(e)) || clickable.find(e => generic.test(label(e)) && ok(e));
     if (sso) sso.setAttribute('data-ar-login', 'sso');
   }
   const err = Array.from(document.querySelectorAll('[role=alert], .error, .errors, .alert, .o-form-error-container, [class*=error], [class*=Error]'))
@@ -88,13 +98,46 @@ var ssoWords = map[string]string{
 	LoginForm:   `ldap|账号密码|密码登录|password`,
 }
 
+// vendorHosts are identity vendors' own sites (home page, help, privacy):
+// a login page links to them, and they are never a step of a login. A
+// company's own tenant (bct.okta.com, login.microsoftonline.com,
+// accounts.google.com) is not among them.
+const vendorHosts = `^(www\.)?(okta|auth0|onelogin|pingidentity|duo|duosecurity|jumpcloud|google|microsoft)\.com$`
+
+var vendorHostRE = regexp.MustCompile(`(?i)` + vendorHosts)
+
 func (p *page) probe(ctx context.Context, kind string) (loginProbe, error) {
 	words, _ := json.Marshal(ssoWords[kind])
 	if string(words) == `""` {
 		words = []byte(`"^$"`)
 	}
+	vendor, _ := json.Marshal(vendorHosts)
 	var pr loginProbe
-	return pr, p.eval(ctx, fmt.Sprintf(probeJS, words), &pr)
+	return pr, p.eval(ctx, fmt.Sprintf(probeJS, words, vendor), &pr)
+}
+
+// fieldWait is how long a login page without an account or password box
+// is watched for one before its sign-on button is pressed: an Okta page
+// draws its box with script after it loaded.
+var fieldWait = 8 * time.Second
+
+// awaitField probes the page until it has an account or password box,
+// fieldWait at most, and returns the last probe.
+func (p *page) awaitField(ctx context.Context, kind string, pr loginProbe) (loginProbe, error) {
+	deadline := time.Now().Add(fieldWait)
+	for !pr.User && !pr.Password && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return pr, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		now, err := p.probe(ctx, kind)
+		if err != nil {
+			return pr, err
+		}
+		pr = now
+	}
+	return pr, nil
 }
 
 // fill replaces the marked field's value with text, typed as input
@@ -212,7 +255,17 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 	_ = p.call(ctx, "Page.bringToFront", nil, nil)
 	triedURL, sentUser, sentPassword := false, false, false
 	ssoClicks := 0
+	upgrades := 0
 	for step := 0; step < loginSteps; step++ {
+		// A step that ended on Chrome's error page for an http:// address:
+		// that address on https://, as a person's Chrome does.
+		if up, ok := p.failedHTTP(ctx); ok && upgrades < 3 {
+			upgrades++
+			if err := p.navigate(ctx, up); err != nil {
+				return err
+			}
+			continue
+		}
 		st, err := p.state(ctx)
 		if err != nil {
 			return err
@@ -220,8 +273,14 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 		if need, _ := loginNeeded(site, asked, st); !need {
 			return nil
 		}
+		if u, err := url.Parse(st.Href); err == nil && vendorHostRE.MatchString(u.Hostname()) && !site.Owns(u.Host) {
+			return ErrLoginStuck{Where: "点进了 " + u.Host + "（登录服务商自己的网站，不是登录页），没有接着往下点"}
+		}
 		pr, err := p.probe(ctx, acct.Kind)
 		if err != nil {
+			return err
+		}
+		if pr, err = p.awaitField(ctx, acct.Kind, pr); err != nil {
 			return err
 		}
 		where := pageWhere(pr)
