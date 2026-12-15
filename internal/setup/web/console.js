@@ -457,9 +457,11 @@
     if (s.checking || K.wtChecking === s.id) st = `${pill("正在检查", "ac")}<div class="small muted">要自动登录时会多等一会儿</div>`;
     else if (!s.login) st = `${pill("还没检查")}`;
     else {
+      // One line: what it is and what to do; the whole text folded under it.
       const ok = s.login.state === "ok";
       const word = ok ? "已登录" : s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了";
-      st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${ok ? "" : esc(s.login.text) + " · "}${when(s.login.at)}</div>`;
+      const short = !ok && s.login.short && s.login.short !== word ? s.login.short : "";
+      st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${short ? esc(short) + " · " : ""}${when(s.login.at)}</div>${ok || !s.login.text ? "" : fold(esc(s.login.text))}`;
     }
     const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : ""}</div>`;
     return st + acts;
@@ -483,7 +485,24 @@
     h += `</div><h3>站点</h3><div class="card"><div class="small muted">只有登记在这里的站点 AI 才能访问。保存后会在后台检查一次登录。</div>`;
     const sites = w.sites || [];
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
-    h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>账号</th><th>登录</th><th></th></tr>${sites.map((s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${esc(accName(s.account))}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
+    // Sites by their account: one login of an account (one Okta) holds for
+    // all its sites, so its row says how many hold and logs in once.
+    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
+    const groups = [];
+    for (const s of sites) {
+      let g = groups.find((x) => x.account === (s.account || ""));
+      if (!g) groups.push((g = { account: s.account || "", sites: [] }));
+      g.sites.push(s);
+    }
+    const head = (g) => {
+      const a = accs.find((x) => x.id === g.account);
+      const ok = g.sites.filter((s) => s.login && s.login.state === "ok").length;
+      const need = g.sites.filter((s) => s.login && s.login.state === "login");
+      const what = g.account ? `${a ? esc(KINDS[a.kind] || a.kind) + " · " : ""}${g.sites.length} 个站点${g.sites.length > 1 ? `，${ok} 个已登录` : ""}${need.length ? `，<span class="wac">${need.length} 个要登录</span>` : ""}` : "这些站点不用登录";
+      const login = need.length ? `<button class="b link" data-a="kwt:login:${esc(need[0].id)}">在电脑上登录一次</button>${g.sites.length > 1 ? `<span class="small muted">登录好以后，这个账号下的站点都会重新检查</span>` : ""}` : "";
+      return `<tr class="k-grp"><td colspan="4"><div class="row"><b>${g.account ? esc(accName(g.account)) : "不用登录"}</b><span class="small muted">${what}</span>${login}</div></td></tr>`;
+    };
+    h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>登录</th><th></th></tr>${groups.map((g) => head(g) + g.sites.map(row).join("")).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
     h += savedNote("site");
     if (K.wtBusy) h += `<div class="small muted k-saved">${esc(K.wtBusy)}</div>`;
     if (ed && ed.type === "site") h += siteForm(w, ed);

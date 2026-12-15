@@ -296,3 +296,44 @@ func TestNoAutomaticLoginWhileTheWindowIsOpen(t *testing.T) {
 		t.Fatalf("after the window: %+v", r)
 	}
 }
+
+// One login in the window holds for the account's other sites too: once
+// the window closes, they are checked again and show logged in.
+func TestLoginOnceChecksTheAccountsSites(t *testing.T) {
+	windowTest(t)
+	ctx := context.Background()
+	site := keptLoginSite(t, "zhang", "pw")
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "save_account", "id": "me", "name": "自己登录", "kind": LoginManual})
+	act(t, s, map[string]string{"op": "save_site", "id": "apollo", "name": "配置中心", "url": site.URL, "env": EnvNonProd, "account": "me"})
+	act(t, s, map[string]string{"op": "save_site", "id": "apollo2", "name": "配置中心二", "url": site.URL, "check": "/?b=1", "env": EnvNonProd, "account": "me"})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	act(t, s, map[string]string{"op": "check", "id": "apollo2"})
+	if l := s.View(ctx).Sites[1].Login; l.State != "login" || l.Short != "登录过期了" {
+		t.Fatalf("before: %+v", l)
+	}
+	act(t, s, map[string]string{"op": "login", "id": "apollo"})
+	time.Sleep(1500 * time.Millisecond)
+	ownerTab(t, s, `document.querySelector('[name=username]').value = 'zhang'; document.querySelector('[name=password]').value = 'pw';
+		document.querySelector('form').submit()`)
+	waitUntil(t, "the other site shows logged in", 60*time.Second, func() bool {
+		l := s.View(ctx).Sites[1].Login
+		return l != nil && l.State == "ok"
+	})
+}
+
+func TestShortLoginText(t *testing.T) {
+	for text, want := range map[string]string{
+		"自动重新登录没成功（提交密码以后，登录服务要用安全密钥或 Touch ID 验证（停在了 …），自动登录做不了这一步）": "要你用 Touch ID 或安全密钥验证一次",
+		"需要登录（跳到了登录页 /login）": "登录过期了",
+		"自动重新登录没成功（电脑上的登录窗口开着，等你在里面登录好，这时不自动登录）":       "等你在登录窗口里登录好",
+		"自动重新登录没成功（提交密码以后又回到了要输入密码的页面（…）。密码可能不对，没有再试）": "密码可能不对，改好账号的密码",
+	} {
+		if got := short(Check{State: "login", Text: text}); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+	if got := short(Check{State: "unreachable"}); got != "访问不到（多半是没连 VPN）" {
+		t.Errorf("unreachable: %q", got)
+	}
+}

@@ -201,6 +201,42 @@ type Check struct {
 	State string `json:"state"` // ok, login, unreachable, failed
 	Text  string `json:"text"`
 	At    int64  `json:"at"` // ms
+	// Short is Text in a few words for the console's row (View sets it);
+	// Text is its 详细说明.
+	Short string `json:"short,omitempty"`
+}
+
+// shorts are the few words of a check's text, by what it says: the first
+// that matches.
+var shorts = []struct{ has, short string }{
+	{"登录窗口开着", "等你在登录窗口里登录好"},
+	{"安全密钥或 Touch ID", "要你用 Touch ID 或安全密钥验证一次"},
+	{"在手机上确认", "要你在手机上确认一次"},
+	{"手机上的验证码", "要你填一次验证码"},
+	{"二次验证", "要你做一次二次验证"},
+	{"密码可能不对", "密码可能不对，改好账号的密码"},
+	{"填了账号以后页面提示", "账号可能不对"},
+	{"找不到账号框", "认不出登录页，要你登录一次"},
+	{"需要登录", "登录过期了"},
+	{"自动重新登录没成功", "自动登录没成功，要你登录一次"},
+}
+
+// short is ch's few words.
+func short(ch Check) string {
+	switch ch.State {
+	case "ok":
+		return "已登录"
+	case "unreachable":
+		return "访问不到（多半是没连 VPN）"
+	case "login":
+		for _, s := range shorts {
+			if strings.Contains(ch.Text, s.has) {
+				return s.short
+			}
+		}
+		return "要登录"
+	}
+	return "出错了"
 }
 
 // New opens the configuration.

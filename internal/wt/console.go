@@ -85,11 +85,26 @@ func (s *Service) View(ctx context.Context) View {
 	for _, st := range c.Sites {
 		sv := SiteView{Site: st, Checking: checking[st.ID]}
 		if ch, ok := checks[st.ID]; ok {
+			ch.Short = short(ch)
 			sv.Login = &ch
 		}
 		v.Sites = append(v.Sites, sv)
 	}
 	return v
+}
+
+// accountSites are site and the other sites of its account, site first.
+func (s *Service) accountSites(site Site) []Site {
+	out := []Site{site}
+	if site.Account == "" {
+		return out
+	}
+	for _, st := range s.st.get().Sites {
+		if st.ID != site.ID && st.Account == site.Account {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 // checkSoon checks the sites in the background (a site just saved, every
@@ -218,12 +233,17 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 			v, err := url.Parse(href)
 			return err == nil && (v.Scheme == "https" || v.Scheme == "http") && site.Owns(v.Host) && !loginPage(v, u)
 		}
+		// Logged in: the site's state as the console shows it, from the
+		// headless Chrome, and that of the other sites of its account (one
+		// Okta login holds for them too).
 		loggedIn := func() {
 			s.forgetFail(site.Account)
-			go func() { // the site's state as the console shows it, from the headless Chrome
-				ctx, cancel := context.WithTimeout(s.bg, ReadWait)
-				defer cancel()
-				s.check(ctx, site)
+			go func() {
+				for _, st := range s.accountSites(site) {
+					ctx, cancel := context.WithTimeout(s.bg, ReadWait)
+					s.check(ctx, st)
+					cancel()
+				}
 			}()
 		}
 		if err := s.br.OpenForLogin(ctx, u.String(), done, loggedIn); err != nil {
