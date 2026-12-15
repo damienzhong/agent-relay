@@ -81,7 +81,12 @@ func (m *memSecrets) Delete(s, a string) error {
 
 func newService(t *testing.T) (*Service, string, *[]string) {
 	t.Helper()
-	root := t.TempDir()
+	return newServiceAt(t, t.TempDir())
+}
+
+// newServiceAt is newService on root's data, as AgentRelay started again.
+func newServiceAt(t *testing.T, root string) (*Service, string, *[]string) {
+	t.Helper()
 	home := filepath.Join(root, "home")
 	var audits []string
 	var mu sync.Mutex

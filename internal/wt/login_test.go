@@ -95,10 +95,16 @@ func ssoSite(t *testing.T, d *idp) *httptest.Server {
 	return srv
 }
 
-// formSite logs in with a user name and password form on its own /login.
+// formSite logs in with a user name and password form on its own /login;
+// its login is a session cookie (no Expires), which /logout deletes.
 func formSite(t *testing.T, user, password string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
+	mux.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "s", Value: "", Path: "/", MaxAge: -1})
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><body><p>已退出</p></body></html>`))
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie("s"); err != nil || c.Value != "1" {
 			http.Redirect(w, r, "/login", http.StatusFound)
