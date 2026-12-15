@@ -13,6 +13,7 @@ package netproxy
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os/exec"
@@ -211,4 +212,51 @@ func System(ctx context.Context) Settings {
 		return Settings{}
 	}
 	return Parse(string(out))
+}
+
+// Manual is the proxy the owner typed in (控制台「网络代理」), for an owner
+// whose proxy app only sets the variables in the terminal and leaves the
+// system proxy off. addr is host:port or http://host:port; it carries
+// both http and https. A user name or password, or another scheme
+// (socks5://), is refused: passwords never reach the settings.
+func Manual(addr string) (Settings, error) {
+	v := strings.TrimSpace(addr)
+	if i := strings.Index(v, "://"); i >= 0 {
+		if !strings.EqualFold(v[:i], "http") {
+			return Settings{}, errors.New("netproxy: only an http proxy")
+		}
+		v = v[i+3:]
+	}
+	v = strings.TrimSuffix(v, "/")
+	if strings.ContainsAny(v, "@/?# ") {
+		return Settings{}, errors.New("netproxy: host:port without a user name or path")
+	}
+	host, port, err := net.SplitHostPort(v)
+	if err != nil || !validHost(host) {
+		return Settings{}, errors.New("netproxy: not host:port")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return Settings{}, errors.New("netproxy: bad port")
+	}
+	a := net.JoinHostPort(host, port)
+	return Settings{HTTP: a, HTTPS: a}, nil
+}
+
+// Reachable reports whether something accepts connections at the proxy's
+// address, within timeout.
+func (s Settings) Reachable(ctx context.Context, timeout time.Duration) bool {
+	addr := s.HTTPS
+	if addr == "" {
+		addr = s.HTTP
+	}
+	if addr == "" {
+		return false
+	}
+	d := net.Dialer{Timeout: timeout}
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }

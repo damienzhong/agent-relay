@@ -3,10 +3,13 @@ package setup
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"agentrelay/internal/netproxy"
 )
 
 // The helper whose session folder changed last is marked recent and is the
@@ -91,5 +94,45 @@ func TestClaudeDetectAndLogin(t *testing.T) {
 	writeScript(t, filepath.Join(f.bin, "claude"), claudeScript(f.cli, "2.0.9"))
 	if b := f.svc.Detect(ctx, Claude).Best(); b == nil || b.Verified {
 		t.Fatalf("2.0.9 must not be verified: %+v", b)
+	}
+}
+
+// 「网络代理」: a typed address is saved only when something listens on
+// it, and then wins over the system proxy; empty follows the system again.
+func TestProxyAddrSetting(t *testing.T) {
+	sys := netproxy.Settings{HTTP: "10.0.0.1:3128", HTTPS: "10.0.0.1:3128"}
+	f := newFixture(t, func(f *fixture) {
+		f.cfg.Proxy = func(context.Context) netproxy.Settings { return sys }
+	})
+	ctx := context.Background()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	if err := f.svc.consoleSetting(ctx, "proxy_addr", addr); err == nil {
+		t.Fatal("nothing listens there: refused")
+	}
+	if err := f.svc.consoleSetting(ctx, "proxy_addr", "socks5://127.0.0.1:1"); err == nil {
+		t.Fatal("socks refused")
+	}
+	ln, err = net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	addr = ln.Addr().String()
+	if err := f.svc.consoleSetting(ctx, "proxy_addr", "http://"+addr); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.proxy(); got.HTTPS != addr || got.HTTP != addr {
+		t.Fatalf("typed proxy %+v", got)
+	}
+	if err := f.svc.consoleSetting(ctx, "proxy_addr", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.proxy(); got.HTTPS != sys.HTTPS {
+		t.Fatalf("follows the system again: %+v", got)
 	}
 }

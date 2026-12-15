@@ -255,7 +255,10 @@
     if (bad && !rc.running) {
       const why = bad.fix ? `${esc(bad.fix.title)}：${esc(bad.fix.text)}` : "";
       const open = L().why;
-      return line("x", `${esc(name)} 安全检查没通过${link(open ? "收起" : "看原因", "why")}${link("再试一次", "check", 'data-step="ws-verify"')}`) + (open && why ? note(why, "bad") : "");
+      // Blocked by the network: the proxy can be typed in right here.
+      const net = bad.code === "network_blocked" || bad.code === "turn_failed";
+      const proxy = net ? `<div class="pathin"><input id="z-proxy" placeholder="代理地址，例如 127.0.0.1:7890">${btn("用这个代理再试", "proxy", "sm ghost")}</div>` : "";
+      return line("x", `${esc(name)} 安全检查没通过${link(open ? "收起" : "看原因", "why")}${link("再试一次", "check", 'data-step="ws-verify"')}`) + (open && why ? note(why, "bad") : "") + proxy;
     }
     return line("wait", `${spin}${esc(name)} 安全检查中，不用等`);
   }
@@ -594,6 +597,11 @@
         return;
       }
       case "redetect": return Z.act({ action: "check", step: "ai" });
+      case "proxy": {
+        await Z.act({ action: "console_setting", args: { key: "proxy_addr", value: val("#z-proxy") } });
+        if (!Z.st.error) return Z.act({ action: "check", step: "ws-verify" });
+        return;
+      }
       case "login": {
         // 「登录」 on the first screen: the AI helper becomes the flow's, then
         // its official login opens in the browser.

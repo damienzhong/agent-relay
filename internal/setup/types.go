@@ -218,6 +218,9 @@ type Settings struct {
 	// while the proxy is down (kiro-bridge's FALLBACK_MODEL); "" is 不换:
 	// the tasks wait for the proxy as before.
 	ProxyFallback string `json:"proxy_fallback,omitempty"`
+	// ProxyAddr is 「网络代理」: "" follows the system proxy, host:port is
+	// the proxy every AI helper and check uses instead (netproxy.Manual).
+	ProxyAddr string `json:"proxy_addr,omitempty"`
 	// IDEPushTo is where IDE pushes go (PushDM, PushGroup, PushBoth; ""
 	// is the private chat), IDEPushGroup the Lark group's chat and
 	// IDEPushGroupName its name as it was when chosen.

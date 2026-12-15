@@ -100,12 +100,25 @@ func (s *Service) lang() string {
 	return lang
 }
 
-// proxy is the system proxy of the moment (none without Config.Proxy).
+// proxy is the proxy of the moment: the one typed in 「网络代理」, else
+// the system proxy (none without Config.Proxy).
 func (s *Service) proxy() netproxy.Settings {
-	if s.cfg.Proxy == nil {
+	return ProxyFor(context.Background(), s.Settings(), s.cfg.Proxy)
+}
+
+// ProxyFor is the proxy the AI helpers get: st.ProxyAddr when the owner
+// typed one, else system (netproxy.System; nil: none). Every component
+// that hands a proxy to an executor or checks the route uses it.
+func ProxyFor(ctx context.Context, st Settings, system func(context.Context) netproxy.Settings) netproxy.Settings {
+	if st.ProxyAddr != "" {
+		if m, err := netproxy.Manual(st.ProxyAddr); err == nil {
+			return m
+		}
+	}
+	if system == nil {
 		return netproxy.Settings{}
 	}
-	return s.cfg.Proxy(context.Background())
+	return system(ctx)
 }
 
 // cliEnv is the whole environment for running an executor CLI from setup:
@@ -213,4 +226,12 @@ func oneLine(s string, n int) string {
 		}
 	}
 	return ""
+}
+
+// systemProxy is the system's https proxy right now, "" when none.
+func (s *Service) systemProxy() string {
+	if s.cfg.Proxy == nil {
+		return ""
+	}
+	return s.cfg.Proxy(context.Background()).HTTPS
 }

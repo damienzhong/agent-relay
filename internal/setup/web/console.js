@@ -252,9 +252,16 @@
   function conn(v) {
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
-    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + modelChoice(c);
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + proxyCard() + modelChoice(c);
     h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code");
     return h + more() + C.moreCard(c);
+  }
+  // proxyCard is 「网络代理」: follow the system proxy, or the address the
+  // owner's proxy app listens on when only the terminal uses it.
+  function proxyCard() {
+    const g = (K.data && K.data.global) || {};
+    const sys = g.system_proxy ? `系统代理现在是 ${esc(g.system_proxy)}。` : "系统代理现在是关的。";
+    return `<div class="card"><div class="k-sw-row"><div class="grow"><b>网络代理</b><span>AI 助手连 Kiro、OpenAI、Claude 的服务时走的代理。留空就跟随系统代理；${sys}代理只在终端里设置（比如 export HTTPS_PROXY=…）时，在这里填代理软件的地址，例如 127.0.0.1:7890。按回车保存，保存前会先试连一下。</span></div><input data-c="kset" data-key="proxy_addr" placeholder="跟随系统" value="${esc(g.proxy_addr || "")}" size="18"></div></div>`;
   }
   // modelChoice is how Kiro's model is picked: by the task (the default,
   // kiro-bridge's router) or the fixed model and effort below it.

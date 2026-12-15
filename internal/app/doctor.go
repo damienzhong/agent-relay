@@ -11,6 +11,7 @@ import (
 	"agentrelay/internal/doctor"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/netproxy"
+	"agentrelay/internal/setup"
 )
 
 // healthTTL is how long the overview's model service and power check is
@@ -47,7 +48,13 @@ func (c *checkup) config(st *control.Status) doctor.Config {
 		Executable: c.sys.deps.Executable, Bundle: AppBundle,
 		Launchctl: launchd.Exec, UID: os.Getuid(), AgentPlist: launchd.PlistPath(c.home),
 		Files: func() []string { return CheckFiles(dir) }, Sockets: []string{ControlSocket(dir), GuardSocket(dir)},
-		Proxy: netproxy.System}
+		Proxy: func(ctx context.Context) netproxy.Settings {
+			var st setup.Settings
+			if c.sys.Setup != nil {
+				st = c.sys.Setup.Settings()
+			}
+			return setup.ProxyFor(ctx, st, netproxy.System)
+		}}
 }
 
 // Doctor is 「一键体检」.

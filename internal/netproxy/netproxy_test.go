@@ -189,3 +189,21 @@ func TestDial(t *testing.T) {
 	}
 	c.Close()
 }
+
+func TestManual(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1:7890":          "127.0.0.1:7890",
+		" http://127.0.0.1:7890/": "127.0.0.1:7890",
+		"proxy.local:8080":        "proxy.local:8080",
+		"socks5://127.0.0.1:7890": "",
+		"http://u:p@host:1":       "",
+		"127.0.0.1":               "",
+		"host:99999":              "",
+		"":                        "",
+	} {
+		s, err := Manual(in)
+		if (err == nil) != (want != "") || s.HTTPS != want || s.HTTP != want {
+			t.Errorf("%q: %+v %v", in, s, err)
+		}
+	}
+}
