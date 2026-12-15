@@ -120,8 +120,8 @@ func TestConsoleAccountsSitesAndSkill(t *testing.T) {
 		t.Fatalf("off: %+v", r)
 	}
 	act(t, s, map[string]string{"op": "save_account", "id": "okta", "name": "公司 Okta", "kind": LoginOkta, "username": "me@corp", "password": "s3cret"})
-	if _, err := s.Action(ctx, map[string]string{"op": "save_account", "id": "Bad ID", "name": "x", "kind": LoginForm}); err == nil {
-		t.Fatal("bad id accepted")
+	if a, err := (Account{ID: "Bad ID", Name: "x", Kind: LoginForm}).Normalize(); err != nil || a.ID != "bad-id" {
+		t.Fatalf("a typed id is made to fit: %q %v", a.ID, err)
 	}
 	act(t, s, map[string]string{"op": "save_site", "id": "logs-qa", "name": "日志 QA", "url": "https://logs.qa.example.com/", "env": EnvNonProd,
 		"account": "okta", "read_post": "/api/search, /api/query/*"})

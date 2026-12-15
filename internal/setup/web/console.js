@@ -432,7 +432,7 @@
     const a = Object.assign({ kind: "okta" }, (w.accounts || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const kind = ed.kind || a.kind;
     const opts = (w.login_kinds || []).map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(KINDS[k] || k)}</option>`).join("");
-    let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号", a.id, 'placeholder="例如：okta" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
+    let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号（可不填）", a.id, 'placeholder="不填就按名称起" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
     if (needsPassword(kind)) h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
     else h += `<div class="small muted">${kind === "manual" ? "这种账号不存密码：登录失效时，点站点的「在电脑上登录一次」，在弹出的 Chrome 里自己登录（适合要两步验证的站点）。" : "站点不需要登录。"}</div>`;
     return h + `${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-account">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
@@ -449,7 +449,7 @@
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
-    return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点）", s.id, 'placeholder="例如：logs-qa" class="mono"')}</div>
+    return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
