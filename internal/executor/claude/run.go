@@ -542,6 +542,8 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 			res.NeedsOwner, res.ErrorCode = executor.LoginExpired, CodeUnauthorized
 		case r.limited || strings.Contains(errText, "usage limit") || strings.Contains(errText, "limit reached"):
 			res.ErrorCode = CodeUsageLimit
+		case networkBlocked(errText):
+			res.ErrorCode = CodeNetwork
 		}
 	case cause == CodeConfig:
 		res.Outcome, res.NeedsOwner, res.ErrorCode = executor.Failed, executor.ConfigCheckFailed, CodeConfig
@@ -554,7 +556,9 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 		res.Outcome, res.ErrorCode = executor.Failed, cause
 	}
 	if res.ErrorCode != "" {
-		r.e.logf("claude: run ended with %s; stderr: %s", res.ErrorCode, r.stderr.String())
+		// The result text of a failed turn is the API's error, not the
+		// owner's content; cut short all the same.
+		r.e.logf("claude: run ended with %s; result: %.300q; stderr: %.300q", res.ErrorCode, r.res.Result, r.stderr.String())
 	}
 	return res
 }
@@ -697,4 +701,17 @@ func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return string(bytes.TrimSpace(t.b))
+}
+
+// networkBlocked reports an API error that comes from the network rather
+// than the account: the request was blocked before reaching the API (an
+// unsupported region, without a proxy) or the connection failed.
+func networkBlocked(errText string) bool {
+	for _, k := range []string{"request blocked", "unsupported region", "http 403", "403 forbidden",
+		"connection error", "unable to connect", "econnrefused", "etimedout", "enotfound"} {
+		if strings.Contains(errText, k) {
+			return true
+		}
+	}
+	return false
 }

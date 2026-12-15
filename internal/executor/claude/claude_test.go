@@ -411,3 +411,16 @@ func TestRunCancelInterrupts(t *testing.T) {
 		t.Errorf("interrupt %v, deny %v", interrupted, denied)
 	}
 }
+
+func TestNetworkBlocked(t *testing.T) {
+	for text, want := range map[string]bool{
+		"api error: request blocked before it reached anthropic's api (http 403)": true,
+		"api error: connection error.":                                            true,
+		"please run /login":                                                       false,
+		"the tests failed":                                                        false,
+	} {
+		if got := networkBlocked(text); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}

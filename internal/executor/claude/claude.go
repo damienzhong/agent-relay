@@ -43,6 +43,9 @@ const (
 	CodeExited       = "claude_exited"      // the process ended before the result
 	CodeUsageLimit   = "usage_limit"        // the plan's usage limit was reached
 	CodeTurnFailed   = "turn_failed"        // the result is an error for another reason
+	// CodeNetwork: the API refused the network the request came from
+	// (HTTP 403, unsupported region), or could not be reached: no proxy.
+	CodeNetwork = "network_blocked"
 )
 
 // Tools are the built-in tools a run gets; init must list exactly these.

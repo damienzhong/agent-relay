@@ -167,6 +167,11 @@ var reasons = map[string]Fix{
 	"sandbox_mismatch":       {Title: "Codex 的沙箱和预期不一样", Text: "Codex 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 	"no_approval_request":    {Title: "没能停下来等确认", Text: "Codex 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 	"usage_limit":            {Title: "账号的用量到上限了", Text: "等用量恢复后再试跑。"},
+	"network_blocked":        {Title: "连不上 AI 服务", Text: "请求在到达 AI 服务之前被拦下了，通常是没走代理。AgentRelay 用的是 macOS 的系统代理：在代理软件里打开「设置为系统代理」，再试一次。"},
+	"turn_failed":            {Title: "试跑没有完成", Text: "AI 助手报了错。再试一次；还是不行，点「复制诊断信息」。"},
+	"claude_start":           {Title: "Claude Code 没能启动", Text: "再试一次；还是不行，点「复制诊断信息」。"},
+	"claude_exited":          {Title: "Claude Code 中途退出了", Text: "再试一次；还是不行，点「复制诊断信息」。"},
+	"protocol_error":         {Title: "Claude Code 的回应看不懂", Text: "可能是 Claude Code 升级后改了格式。点「复制诊断信息」发给帮你安装的人。"},
 	"run_failed":             {Title: "试跑没有完成", Text: "再试一次；还是不行，点「复制诊断信息」。"},
 }
 
@@ -198,10 +203,7 @@ func withFixes(r Result, exec string) Result {
 var claudeReasons = map[string]Fix{
 	"version_unverified":  {Title: "这个版本的 Claude Code 还没经过验证", Text: "AgentRelay 需要 " + claude.MinVersion + " 或同一系列更新的版本。Claude Code 会自己升级；跨了大版本的话，等 AgentRelay 更新后再用。"},
 	"config_mismatch":     {Title: "Claude Code 的配置没核对上", Text: "启动后的工具、沙箱或确认方式和 AgentRelay 要求的不一样，所以不会接任务。点「复制诊断信息」发给帮你安装的人。"},
-	"claude_start":        {Title: "Claude Code 没能启动", Text: "再试一次；还是不行，点「复制诊断信息」。"},
-	"claude_exited":       {Title: "Claude Code 中途退出了", Text: "再试一次；还是不行，点「复制诊断信息」。"},
 	"no_approval_request": {Title: "AI 的动作没有先经过 AgentRelay", Text: "Claude Code 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
-	"turn_failed":         {Title: "试跑没有完成", Text: "可能是网络连不上 Claude（公司网络或代理）。检查网络后再试；还是不行，点「复制诊断信息」。"},
 }
 
 // pauseText is the reason of a paused line in everyday words.
