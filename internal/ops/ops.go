@@ -161,6 +161,7 @@ func New(cfg Config) (*Ops, error) {
 // Run is app.Ops: a heartbeat and a check at once, then every
 // HeartbeatEvery and CheckEvery until ctx ends.
 func (o *Ops) Run(ctx context.Context) error {
+	go o.KeepAwake(ctx)
 	o.logErr("heartbeat", o.Beat(ctx))
 	o.logErr("check", o.Check(ctx))
 	hb := time.NewTicker(o.cfg.HeartbeatEvery)

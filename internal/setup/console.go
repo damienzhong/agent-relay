@@ -67,6 +67,9 @@ type ConsoleView struct {
 	// Quota is the Kiro account's credits, nil when not asked (no Kiro
 	// line); Error set when it could not be read.
 	Quota *QuotaView `json:"quota,omitempty"`
+	// Version and Program are this AgentRelay's (帮助).
+	Version string `json:"version,omitempty"`
+	Program string `json:"program,omitempty"`
 }
 
 // QuotaView is the overview's 「Kiro 额度」.
@@ -187,7 +190,7 @@ const recentDays = 30
 func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	now := s.now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	var v ConsoleView
+	v := ConsoleView{Version: s.cfg.Version, Program: s.cfg.Executable}
 	c, err := s.tasks.Counts(ctx, day)
 	if err != nil {
 		return v, err
@@ -237,6 +240,9 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	s.mu.Unlock()
 	if d, ok := b.(ConsoleDoctor); ok {
 		v.Health = d.Health(ctx)
+	}
+	if f := s.bridgeConflict(ctx); f != nil {
+		v.Health = append([]doctor.Finding{*f}, v.Health...)
 	}
 	v.Doctor = dv
 	if s.cfg.Usage != nil && s.kiroLine(ctx) {
@@ -488,6 +494,14 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		s.mu.Lock()
 		s.doctor = &DoctorView{At: s.nowMs(), Findings: fs, Failed: doctor.Failed(fs)}
 		s.mu.Unlock()
+		return nil
+	case "stop_bridge": // 「帮我停掉旧桥接」 on the overview's health
+		if err := StopOldBridge(ctx, s.cfg.Home); err != nil {
+			return ErrWorkspace{"没能停掉旧桥接：" + err.Error() + "。在终端里运行页面上写的命令停掉它"}
+		}
+		s.bridge.mu.Lock()
+		s.bridge.at = time.Time{}
+		s.bridge.mu.Unlock()
 		return nil
 	case "health_recheck": // the overview's 「再查一次」
 		s.mu.Lock()

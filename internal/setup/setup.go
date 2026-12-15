@@ -55,9 +55,12 @@ type Config struct {
 	DB      *sql.DB
 	Tasks   *task.Store
 	DataDir string // ~/Library/Application Support/AgentRelay, real path
-	Home    string // the owner's home directory
-	User    string
-	TmpDir  string // real path of the owner's $TMPDIR
+	// Version and Executable are this program's (the console's 帮助 and the
+	// diagnostics bundle say them).
+	Version, Executable string
+	Home                string // the owner's home directory
+	User                string
+	TmpDir              string // real path of the owner's $TMPDIR
 	// Shell is the owner's login shell; empty uses $SHELL, then /bin/zsh.
 	Shell string
 	// Proxy is the system proxy (netproxy.System), read for each CLI the
@@ -106,13 +109,14 @@ type Config struct {
 
 // Service holds the setup state. It is safe for concurrent use.
 type Service struct {
-	cfg   Config
-	db    *sql.DB
-	tasks *task.Store
-	now   func() time.Time
-	state *stateFile
-	chans map[string]ChannelProvider
-	order []string // channel IDs in registration order
+	bridge bridgeCache // the earlier bridge on this Mac (conflict.go)
+	cfg    Config
+	db     *sql.DB
+	tasks  *task.Store
+	now    func() time.Time
+	state  *stateFile
+	chans  map[string]ChannelProvider
+	order  []string // channel IDs in registration order
 
 	mu      sync.Mutex
 	running map[string]bool // step keys whose check is running
