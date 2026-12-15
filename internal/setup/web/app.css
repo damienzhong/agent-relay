@@ -243,3 +243,10 @@ button.is-busy:disabled,.b.is-busy:disabled{opacity:.8}
 button.is-busy:after,a.is-busy:after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-1px}
 button.is-done:after,a.is-done:after{content:" ✓"}
 .near-err{display:inline-block;margin:4px 10px;color:#D23C3C;font-size:13px;line-height:1.4;vertical-align:middle;max-width:36em}
+/* 正在做: the background's work now, under the console header. */
+.k-act{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 26px;background:var(--acl);border-bottom:1px solid var(--ln);font-size:13px}
+.k-act b{color:var(--ac);font-weight:600}
+.k-act-i{display:inline-flex;align-items:center;gap:6px;color:var(--ink);text-decoration:none}
+.k-act-i:hover{text-decoration:underline}
+.k-act-i.wa{color:var(--wa);font-weight:600}
+.k-act-i .spin{width:10px;height:10px}
