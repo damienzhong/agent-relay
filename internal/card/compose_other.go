@@ -63,7 +63,7 @@ func (p pen) approval(v *approvalView) im.Card {
 			footer = fmt.Sprintf("AI 在等你回复；%d 分钟内没回，按不同意处理", int(wt.PhoneWait.Minutes()))
 			loose = "直接回复「可以」「确认」也算同意，回复「不要」「取消」算不同意。"
 		}
-		c := im.Card{Title: title, Status: "ask",
+		c := im.Card{Title: title, Subtitle: p.subtitle(v.Number, v.convView), Status: "ask",
 			Body:   blocks(d.lines(what...), grant, loose),
 			Footer: footer}
 		id := itoa(v.ApprovalID)
@@ -99,7 +99,7 @@ func (p pen) approval(v *approvalView) im.Card {
 	default:
 		state, result = "已失效", "这个确认已失效。"
 	}
-	return im.Card{Title: title, Status: "decided", Body: blocks(d.lines(what...), d.bold(state), result)}
+	return im.Card{Title: title, Subtitle: p.subtitle(v.Number, v.convView), Status: "decided", Body: blocks(d.lines(what...), d.bold(state), result)}
 }
 
 // when is a file's change time on the computer, with the date.
@@ -177,7 +177,7 @@ func (p pen) contact(v *verifyView) im.Card {
 // page draws a continuation page of a long reply (kiro-bridge): 「<状态>｜续 k/N」
 // in the state's color, the text, and no footer or button.
 func (p pen) page(v *pageView) im.Card {
-	return im.Card{Title: fmt.Sprintf("%s｜续 %d/%d", v.Title, v.Page, v.Pages), Status: v.Status, Body: v.Text}
+	return im.Card{Title: fmt.Sprintf("%s｜续 %d/%d", v.Title, v.Page, v.Pages), Subtitle: p.subtitle(v.Number, v.convView), Status: v.Status, Body: v.Text}
 }
 
 // notice draws a page of an IDE completion push (R9.3).

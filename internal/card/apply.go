@@ -50,7 +50,7 @@ func (n *Notifier) apply(ctx context.Context, it item) {
 		}
 		s.env.Approval.merge(in, n.screen)
 		if ts := n.known(ctx, n.byRound[in.RoundID]); ts != nil && ts.env.Task != nil {
-			s.env.Approval.Title = ts.env.Task.Title
+			s.env.Approval.Title, s.env.Approval.convView = ts.env.Task.Title, ts.env.Task.convView
 		}
 		n.want(ctx, s, false, false)
 	case scheduler.Reply:
@@ -102,13 +102,18 @@ func (n *Notifier) applyTask(ctx context.Context, in scheduler.TaskCard) {
 		s.env.Task = &taskView{}
 	}
 	v := s.env.Task
-	if v.Title == "" && in.From != 0 { // a moved round's new card: the old card's title and quote
+	fresh := v.TaskID == 0             // the card's first update
+	if v.Title == "" && in.From != 0 { // a moved round's new card: the old card's title, quote and conversation
 		if from := n.known(ctx, in.From); from != nil && from.env.Task != nil {
-			v.Title, v.Quote = from.env.Task.Title, from.env.Task.Quote
+			v.Title, v.Quote, v.convView = from.env.Task.Title, from.env.Task.Quote, from.env.Task.convView
 			if v.Workspace == "" {
 				v.Workspace = from.env.Task.Workspace
 			}
+			fresh = false
 		}
+	}
+	if fresh {
+		v.convView = n.conversation(ctx, in.TaskID, in.RoundID)
 	}
 	if v.Workspace == "" {
 		v.Workspace = n.workspaceName(ctx, in.TaskID)
@@ -218,6 +223,32 @@ func (n *Notifier) resultLost(ctx context.Context, taskSlot int64, in scheduler.
 	n.want(ctx, s, false, false)
 }
 
+// conversation is the conversation of task taskID as round roundID's card
+// shows it: an imported session's title; otherwise the title of the task's
+// first round's card, or Fresh on that first round.
+func (n *Notifier) conversation(ctx context.Context, taskID, roundID int64) convView {
+	t, err := n.store.Task(ctx, taskID)
+	if err != nil {
+		return convView{}
+	}
+	if t.Source == "session_import" && t.SessionID != "" && n.cfg.SessionTitle != nil {
+		if title := titleOf(strings.TrimSpace(n.screen(oneLine(n.cfg.SessionTitle(ctx, t.Executor, t.SessionID), 200)))); title != "" {
+			return convView{Conv: title}
+		}
+	}
+	var first, card int64
+	if err := n.db.QueryRowContext(ctx, `SELECT id, COALESCE(card_id, 0) FROM round WHERE task_id=? ORDER BY id LIMIT 1`, taskID).Scan(&first, &card); err != nil {
+		return convView{}
+	}
+	if first == roundID {
+		return convView{Fresh: t.Source != "session_import"}
+	}
+	if fs := n.known(ctx, card); fs != nil && fs.env.Task != nil {
+		return convView{Conv: fs.env.Task.Title}
+	}
+	return convView{}
+}
+
 func (n *Notifier) workspaceName(ctx context.Context, taskID int64) string {
 	t, err := n.store.Task(ctx, taskID)
 	if err != nil {
@@ -279,7 +310,7 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 			return
 		}
 		ps.env.ReplyCard, ps.env.After, ps.env.AfterRev = s.id, after, afterRev
-		ps.env.Page = &pageView{TaskID: in.TaskID, Number: in.Number, Text: pages[k], Page: k + 1, Pages: len(pages),
+		ps.env.Page = &pageView{convView: v.convView, TaskID: in.TaskID, Number: in.Number, Text: pages[k], Page: k + 1, Pages: len(pages),
 			Title: state, Status: status}
 		n.want(ctx, ps, false, false)
 		v.PageCards = append(v.PageCards, id)

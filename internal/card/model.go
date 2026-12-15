@@ -53,7 +53,19 @@ type fileView struct {
 	Change string `json:"change"` // added, modified or deleted
 }
 
+// convView is the conversation a card belongs to, shown on each of its
+// cards the way an IDE tab shows its session (Lark: the header's second
+// line 「#2 · <标题>」), so the owner can tell which conversation a card is
+// in. Conv is the conversation's title (screened): the imported session's
+// title, or the start of the message that began the task. Fresh: the first
+// round of a task a message began (「新会话」).
+type convView struct {
+	Conv  string `json:"conv,omitempty"`
+	Fresh bool   `json:"fresh,omitempty"`
+}
+
 type taskView struct {
+	convView
 	TaskID    int64  `json:"task_id"`
 	Number    int64  `json:"number"`
 	RoundID   int64  `json:"round_id"`
@@ -142,6 +154,7 @@ type proxyView struct {
 }
 
 type pageView struct {
+	convView
 	TaskID int64  `json:"task_id"`
 	Number int64  `json:"number"`
 	Text   string `json:"text"` // card markdown
@@ -161,6 +174,7 @@ type pushView struct {
 }
 
 type approvalView struct {
+	convView
 	ApprovalID  int64     `json:"approval_id"`
 	TaskID      int64     `json:"task_id"`
 	Number      int64     `json:"number"`

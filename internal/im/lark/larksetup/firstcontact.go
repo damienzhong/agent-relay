@@ -276,9 +276,12 @@ func (p *Provider) contactCard(ctx context.Context, c *contact, state string) {
 		return
 	}
 	c.pending++
+	// Never back: an update asked for before a later one (the phone's tap
+	// racing the page's binding, a 「重试」) shows the latest state too.
 	if stateRank(state) > stateRank(c.want) {
 		c.want = state
 	}
+	state = c.want
 	c.updErr, c.lastErr = nil, nil
 	p.mu.Unlock()
 	_, err := p.cards.Verify(ctx, card.VerifyCard{Chat: chat, CardID: id, VerifyID: c.id, State: state, At: c.at, Contact: true})

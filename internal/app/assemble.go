@@ -199,7 +199,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return nil
 		},
-		Secrets: sys.secrets, Logf: logf})
+		Secrets: sys.secrets, Logf: logf,
+		// The sessions are wired below; a card drawn before that shows the
+		// task's first message instead.
+		SessionTitle: func(ctx context.Context, exec task.Executor, id string) string {
+			if sys.Sessions == nil {
+				return ""
+			}
+			return sys.Sessions.SessionTitle(ctx, exec, id)
+		}})
 	if err != nil {
 		return nil, err
 	}
