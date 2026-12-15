@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 )
@@ -50,15 +52,21 @@ func (d Detection) Best() *Detected {
 
 // binName is the executable's file name.
 func binName(exec string) string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return "kiro-cli"
+	case Claude:
+		return "claude"
 	}
 	return "codex"
 }
 
 func displayName(exec string) string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return "Kiro"
+	case Claude:
+		return "Claude Code"
 	}
 	return "OpenAI Codex"
 }
@@ -69,6 +77,9 @@ func verifiedVersion(exec string) string {
 	if exec == Kiro {
 		return kiro.VerifiedVersions[0]
 	}
+	if exec == Claude {
+		return claude.MinVersion
+	}
 	var vs []string
 	for v := range codexapp.VerifiedVersions {
 		vs = append(vs, v)
@@ -78,18 +89,24 @@ func verifiedVersion(exec string) string {
 }
 
 func isVerified(exec, version string) bool {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return kiro.Accepts(version)
+	case Claude:
+		return claude.Accepts(version)
 	}
 	return codexapp.Verified(version)
 }
 
 // DefaultLocations are the official install locations: kiro-cli's
-// installer writes ~/.local/bin; codex comes from Homebrew or npm.
+// installer writes ~/.local/bin; codex comes from Homebrew or npm; Claude
+// Code's native installer writes ~/.local/bin, npm and Homebrew the others.
 func DefaultLocations(home string) map[string][]string {
 	return map[string][]string{
 		Kiro:  {filepath.Join(home, ".local", "bin", "kiro-cli")},
 		Codex: {"/opt/homebrew/bin/codex", "/usr/local/bin/codex", filepath.Join(home, ".local", "bin", "codex")},
+		Claude: {filepath.Join(home, ".local", "bin", "claude"), filepath.Join(home, ".claude", "local", "claude"),
+			"/opt/homebrew/bin/claude", "/usr/local/bin/claude"},
 	}
 }
 
@@ -176,6 +193,10 @@ func (s *Service) readVersion(ctx context.Context, exec, real string) (string, e
 		_, v, err := kiro.Resolve(ctx, real, s.envFor(Kiro))
 		return v, err
 	}
+	if exec == Claude {
+		_, v, err := claude.Resolve(real, s.envFor(Claude))
+		return v, err
+	}
 	_, v, err := codexapp.Resolve(real)
 	return v, err
 }
@@ -204,6 +225,9 @@ var emailLine = regexp.MustCompile(`(?mi)^\s*email:\s*([^\s@]{1,64}@[A-Za-z0-9.-
 
 // CheckLogin runs the executor's own login check (R2.2, R2.5).
 func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus {
+	if exec == Claude {
+		return s.claudeLogin(ctx, real)
+	}
 	args := []string{"whoami"}
 	if exec == Codex {
 		args = []string{"login", "status"}
@@ -221,6 +245,37 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 	}
 	ls := LoginStatus{LoggedIn: true, Account: accountKind(line)}
 	if m := emailLine.FindStringSubmatch(res.Stdout); m != nil {
+		ls.Email = m[1]
+	}
+	return ls
+}
+
+// claudeLogin reads `claude auth status --json`: loggedIn, and the email
+// and how it logged in for the page.
+func (s *Service) claudeLogin(ctx context.Context, real string) LoginStatus {
+	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, []string{"auth", "status", "--json"}, s.envFor(Claude))
+	if err != nil {
+		return LoginStatus{Code: "cli_failed"}
+	}
+	var st struct {
+		LoggedIn   bool   `json:"loggedIn"`
+		AuthMethod string `json:"authMethod"`
+		Email      string `json:"email"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &st) != nil {
+		return LoginStatus{Code: "cli_failed"}
+	}
+	if !st.LoggedIn {
+		return LoginStatus{Code: "not_logged_in"}
+	}
+	ls := LoginStatus{LoggedIn: true, Account: "已登录"}
+	switch st.AuthMethod {
+	case "claude.ai":
+		ls.Account = "用 Claude 账号登录"
+	case "console", "api_key", "apiKey":
+		ls.Account = "用 Anthropic Console 登录"
+	}
+	if m := emailLine.FindStringSubmatch("Email: " + st.Email); m != nil {
 		ls.Email = m[1]
 	}
 	return ls
@@ -259,6 +314,9 @@ type readiness struct {
 	// fills them.
 	Account    string `json:"account,omitempty"`
 	InstallURL string `json:"install_url,omitempty"`
+	// Recent marks the installed helper the owner used last on this Mac
+	// (sessionDirs); the first screen selects it among the ready ones.
+	Recent bool `json:"recent,omitempty"`
 }
 
 // readyState detects exec and checks its login.

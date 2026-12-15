@@ -102,6 +102,11 @@ func (s *Service) viewContact(ctx context.Context, v StepView, f Flow, fc FirstC
 	}
 	v.Widget, v.Data, v.Result = "try", cv, &r
 	v.Check = ""
+	// The page keeps following the phone: once the binding is stored, the
+	// next request goes on to viewContactBound, which switches the line in
+	// and hands the first message over. With every item passed the result
+	// alone would not keep the page refreshing.
+	v.follow = true
 	return finish(v)
 }
 
@@ -153,6 +158,9 @@ func (s *Service) viewContactBound(ctx context.Context, v StepView, f Flow, fc F
 		}
 	}
 	v.Widget, v.Data, v.Check = "try", cv, ""
+	// Until the line switched in (the card's update, the AI helper's check)
+	// the page keeps asking: switching in happens on a request.
+	v.follow = !v.Done
 	return finish(v)
 }
 

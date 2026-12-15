@@ -207,7 +207,7 @@ func folderTaken(ctx context.Context, q querier, exec, real string) (bool, error
 	return n > 0, err
 }
 
-func validExecutor(exec string) bool { return exec == Kiro || exec == Codex }
+func validExecutor(exec string) bool { return exec == Kiro || exec == Codex || exec == Claude }
 
 // AnalyseFolder checks a picked folder for a workspace of exec (into: one
 // more folder of that Kiro workspace): real path, read and write access,
@@ -367,7 +367,7 @@ func (s *Service) AddFolder(ctx context.Context, f FolderInfo, name, branch stri
 				return err
 			}
 			if exec != Kiro || exec != f.Executor {
-				return ErrWorkspace{"Codex 的工作区只能有一个文件夹"}
+				return ErrWorkspace{displayName(exec) + " 的工作区只能有一个文件夹"}
 			}
 		} else {
 			if taken, err := nameTaken(ctx, tx, f.Executor, name, 0); err != nil {

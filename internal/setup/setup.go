@@ -30,9 +30,13 @@ import (
 
 // Executor IDs (executor_profile.executor).
 const (
-	Kiro  = "kiro"
-	Codex = "codex"
+	Kiro   = "kiro"
+	Codex  = "codex"
+	Claude = "claude"
 )
+
+// Executors are every executor, in the order the pages list them.
+var Executors = []string{Kiro, Codex, Claude}
 
 // Workspace kinds (workspace.kind).
 const (

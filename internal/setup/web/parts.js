@@ -19,13 +19,13 @@
   const bytes = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(1) + " KB" : n + " 字节");
 
   function welcome() {
-    return `<div class="tier"><div><b>1 · 连接聊天工具</b>Lark 扫一次码，或在钉钉里建一个机器人</div><div><b>2 · 连接 AI 助手</b>安装 Kiro 或 Codex，用你的账号登录</div><div><b>3 · 选工作文件夹 → 4 · 试一下</b>选一个文件夹，从手机发一条验证消息</div></div>
-<details class="adv"><summary>你的数据会去哪</summary><ul><li>任务内容和 AI 需要看的文件，发给你选的 AI 服务（Kiro 或 OpenAI）</li><li>Lark 或钉钉会保存私聊记录和结果摘要</li><li>机器人的密钥存在这台 Mac 上 AgentRelay 的数据目录里，只有你能读，完整记录只留在本机</li></ul></details>`;
+    return `<div class="tier"><div><b>1 · 连接聊天工具</b>Lark 扫一次码，或在钉钉里建一个机器人</div><div><b>2 · 连接 AI 助手</b>安装 Kiro、Codex 或 Claude Code，用你的账号登录</div><div><b>3 · 选工作文件夹 → 4 · 试一下</b>选一个文件夹，从手机发一条验证消息</div></div>
+<details class="adv"><summary>你的数据会去哪</summary><ul><li>任务内容和 AI 需要看的文件，发给你选的 AI 服务（Kiro、OpenAI 或 Anthropic）</li><li>Lark 或钉钉会保存私聊记录和结果摘要</li><li>机器人的密钥存在这台 Mac 上 AgentRelay 的数据目录里，只有你能读，完整记录只留在本机</li></ul></details>`;
   }
 
   function executors(s) {
     const d = s.data || {};
-    const meta = { kiro: ["K", "用 Kiro 账号登录，支持 Google、GitHub 等方式。"], codex: ["C", "用 ChatGPT 账号登录。"] };
+    const meta = { kiro: ["K", "用 Kiro 账号登录，支持 Google、GitHub 等方式。"], codex: ["C", "用 ChatGPT 账号登录。"], claude: ["C", "用 Claude 账号登录（Pro、Max、Team 或 Enterprise）。"] };
     return `<div class="opts">${(d.executors || []).map((e) => {
       const tags = [];
       if (e.ready) tags.push("本机已装好并登录");
@@ -73,7 +73,7 @@
     const n = ctx === "cfg" ? "c" : "f";
     let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected))}${f.detected === "git" && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}</div></div></div>`;
     h += `<div class="banner">AI 的改动直接写进这个文件夹，没有副本，也不能一键撤回。${f.detected === "git" ? "AI 在当前检出的分支上改，可以提交到这个分支；建议先提交手头的改动。" : ""}同一个文件夹上的几件事同时改同一个文件时，后写的会覆盖先写的。</div>`;
-    if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经在 ${f.executor === "codex" ? "Codex" : "Kiro"} 的工作区里了</b>换一个文件夹。</div>`;
+    if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经在 ${({ kiro: "Kiro", codex: "Codex", claude: "Claude Code" })[f.executor] || "Kiro"} 的工作区里了</b>换一个文件夹。</div>`;
     if (f.icloud) h += `<div class="banner">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到；同步中的改动可能和 AI 的改动冲突。</div>`;
     if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，按普通文件夹处理：推送和开 PR 不做。</div>`;
     if (f.detected === "git") {

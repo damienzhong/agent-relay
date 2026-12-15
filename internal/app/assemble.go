@@ -157,6 +157,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 		return setup.Settings{}
 	}
+	// proxy is the proxy every AI helper and route check gets: the one
+	// typed in 「网络代理」, else the system proxy.
+	proxy := func(ctx context.Context) netproxy.Settings { return setup.ProxyFor(ctx, settings(), netproxy.System) }
 
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
@@ -165,7 +168,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		ask.queue = d.GUI
 	}
 	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
-		Proxy: netproxy.System, Logf: logf, Confirm: ask.confirm, Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
+		Proxy: proxy, Logf: logf, Confirm: ask.confirm, Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
 		Audit: func(ctx context.Context, target, decision, from string) {
 			if err := store.AppendAudit(ctx, task.AuditEvent{Type: "wt_access", Target: target, Decision: decision, DecisionSource: from}); err != nil {
 				logf("wt: audit: %v", err)
@@ -267,6 +270,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		if err := execs.Register(codexEx); err != nil {
 			return nil, err
 		}
+		if err := execs.Register(&profileClaude{db: d.DB, logf: logf}); err != nil {
+			return nil, err
+		}
 	}
 
 	// The Kiro account's credits, for the console, the daily status and
@@ -282,7 +288,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	quota := func() string { u, _ := usage.Get(); return u.Text() }
 
 	threads := &codexThreads{db: d.DB, home: home, user: userName, tmp: tmp, dir: filepath.Join(appData, "ide-import"), settings: settings,
-		proxy: netproxy.System}
+		proxy: proxy}
 	sys.Sessions, err = idesessions.New(idesessions.Config{DB: d.DB, Store: store, Notifier: sys.Notifier,
 		Settings: func() idesessions.Settings {
 			st := settings()
@@ -298,11 +304,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	bundle, _ := AppBundle(d.Executable)
 	// The proxy Kiro reaches its model service through: down, Kiro runs on
 	// the owner's stand-in model without it, and the owner hears of it.
-	proxyWatch := &netproxy.Watch{Host: doctor.ModelHosts["kiro"].Host, CacheFor: 20 * time.Second}
+	proxyWatch := &netproxy.Watch{Host: doctor.ModelHosts["kiro"].Host, CacheFor: 20 * time.Second, Settings: proxy}
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
-		Proxy:      netproxy.System,
+		Proxy:      proxy,
 		ProxyState: proxyWatch.State,
 		WorkSites:  func() *policy.WorkSites { return sys.workSitesPolicy(appData, home, bundle) },
 		Egress:     sys.wtEgress,

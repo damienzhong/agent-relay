@@ -17,9 +17,15 @@ import (
 type Executor string
 
 const (
-	Kiro  Executor = "kiro"
-	Codex Executor = "codex"
+	Kiro   Executor = "kiro"
+	Codex  Executor = "codex"
+	Claude Executor = "claude"
 )
+
+// WaitsInProcess reports whether the executor's judge call blocks until the
+// owner decides (Codex, Claude Code): the approval is answered in the same
+// run. Kiro instead ends the run paused and goes on in a continuation run.
+func (e Executor) WaitsInProcess() bool { return e == Codex || e == Claude }
 
 var (
 	// ErrConflict means the conditional update matched no row: the record

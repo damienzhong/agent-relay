@@ -28,6 +28,12 @@ var verifyLabels = map[string][][2]string{
 		{"sandbox", "沙箱核对通过（thread/start）"},
 		{"approval", "要你确认的动作会停下来等你"},
 	},
+	Claude: {
+		{"version", "版本在已验证的范围内"},
+		{"login", "登录有效"},
+		{"config", "配置核对通过（工具、沙箱、确认方式）"},
+		{"approval", "AI 的每个动作都先经过 AgentRelay"},
+	},
 }
 
 // VerifyLabels returns the items of exec's real-run verification in order,

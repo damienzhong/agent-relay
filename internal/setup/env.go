@@ -100,12 +100,25 @@ func (s *Service) lang() string {
 	return lang
 }
 
-// proxy is the system proxy of the moment (none without Config.Proxy).
+// proxy is the proxy of the moment: the one typed in 「网络代理」, else
+// the system proxy (none without Config.Proxy).
 func (s *Service) proxy() netproxy.Settings {
-	if s.cfg.Proxy == nil {
+	return ProxyFor(context.Background(), s.Settings(), s.cfg.Proxy)
+}
+
+// ProxyFor is the proxy the AI helpers get: st.ProxyAddr when the owner
+// typed one, else system (netproxy.System; nil: none). Every component
+// that hands a proxy to an executor or checks the route uses it.
+func ProxyFor(ctx context.Context, st Settings, system func(context.Context) netproxy.Settings) netproxy.Settings {
+	if st.ProxyAddr != "" {
+		if m, err := netproxy.Manual(st.ProxyAddr); err == nil {
+			return m
+		}
+	}
+	if system == nil {
 		return netproxy.Settings{}
 	}
-	return s.cfg.Proxy(context.Background())
+	return system(ctx)
 }
 
 // cliEnv is the whole environment for running an executor CLI from setup:
@@ -123,16 +136,26 @@ func (s *Service) kiroHome() string { return filepath.Join(s.cfg.DataDir, "kiro-
 // codexHome is the shared ~/.codex (design「Codex 执行器」).
 func (s *Service) codexHome() string { return filepath.Join(s.cfg.Home, ".codex") }
 
+// claudeHome is the owner's ~/.claude: Claude Code shares the owner's
+// login and settings directory (its CLAUDE_CONFIG_DIR stays unset).
+func (s *Service) claudeHome() string { return filepath.Join(s.cfg.Home, ".claude") }
+
 func (s *Service) homeDir(exec string) string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return s.kiroHome()
+	case Claude:
+		return s.claudeHome()
 	}
 	return s.codexHome()
 }
 
 func (s *Service) envFor(exec string) []string {
-	if exec == Kiro {
+	switch exec {
+	case Kiro:
 		return s.cliEnv("KIRO_HOME=" + s.kiroHome())
+	case Claude:
+		return s.cliEnv()
 	}
 	return s.cliEnv("CODEX_HOME=" + s.codexHome())
 }
@@ -203,4 +226,12 @@ func oneLine(s string, n int) string {
 		}
 	}
 	return ""
+}
+
+// systemProxy is the system's https proxy right now, "" when none.
+func (s *Service) systemProxy() string {
+	if s.cfg.Proxy == nil {
+		return ""
+	}
+	return s.cfg.Proxy(context.Background()).HTTPS
 }

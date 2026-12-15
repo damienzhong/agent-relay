@@ -78,7 +78,7 @@ func TestPageSmokeFullFlow(t *testing.T) {
 	if err := json.Unmarshal(mustJSON(t, findStep(v, stepEnv).Data), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.SystemOK || len(env.Executors) != 2 || env.Rules == "" {
+	if !env.SystemOK || len(env.Executors) != 3 || env.Rules == "" {
 		t.Fatalf("first screen data %+v", env)
 	}
 	f.login(Kiro, true)

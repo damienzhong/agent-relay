@@ -139,6 +139,7 @@ func (e ErrInvalid) Error() string { return e.Text }
 func (a Account) Normalize() (Account, error) {
 	a.ID, a.Name = strings.TrimSpace(a.ID), strings.TrimSpace(a.Name)
 	a.Username, a.LoginURL = strings.TrimSpace(a.Username), strings.TrimSpace(a.LoginURL)
+	a.ID = slugID(a.ID, a.Name, a.Kind)
 	switch {
 	case !idRE.MatchString(a.ID):
 		return a, ErrInvalid{"账号的代号只能用小写字母、数字、点、横线，最多 48 个字"}
@@ -148,9 +149,11 @@ func (a Account) Normalize() (Account, error) {
 		return a, ErrInvalid{"不认识的登录方式"}
 	}
 	if a.LoginURL != "" {
-		if _, err := siteURL(a.LoginURL); err != nil {
-			return a, ErrInvalid{"登录地址要是 https:// 或 http:// 开头的网址"}
+		u, err := siteURL(withScheme(a.LoginURL))
+		if err != nil {
+			return a, ErrInvalid{"登录地址不是一个网址，例如 https://公司.okta.com"}
 		}
+		a.LoginURL = u.String()
 	}
 	if a.Kind == LoginManual || a.Kind == LoginNone {
 		a.Username = ""
@@ -162,15 +165,20 @@ func (a Account) Normalize() (Account, error) {
 func (s Site) Normalize() (Site, error) {
 	s.ID, s.Name, s.URL = strings.TrimSpace(s.ID), strings.TrimSpace(s.Name), strings.TrimSpace(s.URL)
 	s.Account, s.Check = strings.TrimSpace(s.Account), strings.TrimSpace(s.Check)
+	host := ""
+	if u, err := siteURL(withScheme(s.URL)); err == nil {
+		host = strings.Split(u.Hostname(), ".")[0]
+	}
+	s.ID = slugID(s.ID, s.Name, host)
 	if !idRE.MatchString(s.ID) {
 		return s, ErrInvalid{"站点的代号只能用小写字母、数字、点、横线，最多 48 个字"}
 	}
 	if s.Name == "" {
 		s.Name = s.ID
 	}
-	u, err := siteURL(s.URL)
+	u, err := siteURL(withScheme(s.URL))
 	if err != nil {
-		return s, ErrInvalid{"站点地址要是 https:// 或 http:// 开头的网址"}
+		return s, ErrInvalid{"站点地址不是一个网址，例如 https://grafana.公司.com"}
 	}
 	s.URL = strings.TrimRight(u.String(), "/")
 	if s.Env != EnvProd && s.Env != EnvNonProd {
@@ -461,4 +469,56 @@ func (s *Service) allowHost(host string) error {
 	c := s.st.get()
 	list := strings.Join(append(append([]string(nil), c.EgressAllow...), host), "\n")
 	return s.saveEgress(!c.EgressOff, list)
+}
+
+// withScheme adds the scheme the owner left out: zsl.okta.com is
+// https://zsl.okta.com; a site on this Mac (localhost, 127.x, [::1]) is
+// http://. A value with a scheme is kept as it is (siteURL checks it).
+func withScheme(raw string) string {
+	if raw == "" || strings.Contains(raw, "://") {
+		return raw
+	}
+	host := raw
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.ToLower(host), "[]")
+	if host == "localhost" || strings.HasPrefix(host, "127.") || host == "::1" {
+		return "http://" + raw
+	}
+	return "https://" + raw
+}
+
+// slugID makes the 代号 the owner typed fit idRE: lower case, spaces and
+// underscores become "-", other characters go. Typed empty (or nothing
+// left, a Chinese name), it comes from name, then from fallback (the login
+// kind, the site's host name).
+func slugID(id string, from ...string) string {
+	for _, v := range append([]string{id}, from...) {
+		var b strings.Builder
+		dash := false
+		for _, r := range strings.ToLower(strings.TrimSpace(v)) {
+			switch {
+			case r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.':
+				b.WriteRune(r)
+				dash = false
+			case r == '-' || r == '_' || r == ' ' || r == '/':
+				if !dash && b.Len() > 0 {
+					b.WriteByte('-')
+					dash = true
+				}
+			}
+		}
+		out := strings.Trim(b.String(), "-.")
+		if len(out) > 48 {
+			out = strings.Trim(out[:48], "-.")
+		}
+		if out != "" {
+			return out
+		}
+	}
+	return ""
 }

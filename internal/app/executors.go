@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/guard"
@@ -128,6 +129,24 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome,
 		Unjudged: p.unjudged, Effort: p.effort, Logf: p.logf}
 	return e.Run(ctx, req, cb)
+}
+
+// profileClaude is the Claude Code executor of the registry: each run uses
+// the claude CLI of its profile. claude.Executor holds no state between
+// runs, so one is made per run.
+type profileClaude struct {
+	db   *sql.DB
+	logf func(format string, args ...any)
+}
+
+func (p *profileClaude) ID() executor.ID { return claude.ID }
+
+func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+	bin, _, err := cliOf(ctx, p.db, req.Run)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	return (&claude.Executor{Bin: bin, Logf: p.logf}).Run(ctx, req, cb)
 }
 
 // codexThreads is idesessions.Codex over the Codex CLI of the newest Codex

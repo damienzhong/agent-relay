@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -267,10 +268,16 @@ func (s *Service) dirtyCount(ctx context.Context, dir string) int {
 }
 
 // envExecutor is the AI helper the first screen selects: the flow's, else
-// the one installed and logged in, else one installed, else none.
+// the one installed, logged in and used last, else one installed and
+// logged in, else one installed, else none.
 func envExecutor(f Flow, execs []readiness) string {
 	if f.Executor != "" {
 		return f.Executor
+	}
+	for _, r := range execs {
+		if r.Ready && r.Recent {
+			return r.Executor
+		}
 	}
 	for _, r := range execs {
 		if r.Ready {
@@ -288,7 +295,7 @@ func envExecutor(f Flow, execs []readiness) string {
 func (s *Service) readinessAll() ([]readiness, bool) {
 	var execs []readiness
 	known := true
-	for _, ex := range []string{Kiro, Codex} {
+	for _, ex := range Executors {
 		r := readiness{Executor: ex, Name: displayName(ex)}
 		if d, ok := s.lastDetection(ex); ok {
 			r.Found = d.Best()
@@ -301,7 +308,49 @@ func (s *Service) readinessAll() ([]readiness, bool) {
 		}
 		execs = append(execs, r)
 	}
+	markRecent(execs, s.cfg.Home)
 	return execs, known
+}
+
+// sessionDirs are where each helper keeps its sessions under the home
+// directory: what changed there last tells which one the owner used last.
+var sessionDirs = map[string]string{
+	Kiro:   ".kiro/sessions",
+	Codex:  ".codex/sessions",
+	Claude: ".claude/projects",
+}
+
+// markRecent sets Recent on the installed helper whose session directory
+// changed last. Only the directory and its direct entries are looked at.
+func markRecent(execs []readiness, home string) {
+	best, at := -1, time.Time{}
+	for i, r := range execs {
+		if r.Found == nil || home == "" {
+			continue
+		}
+		if t := lastChange(filepath.Join(home, sessionDirs[r.Executor])); t.After(at) {
+			best, at = i, t
+		}
+	}
+	if best >= 0 {
+		execs[best].Recent = true
+	}
+}
+
+func lastChange(dir string) time.Time {
+	var last time.Time
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return last
+	}
+	last = fi.ModTime()
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && info.ModTime().After(last) {
+			last = info.ModTime()
+		}
+	}
+	return last
 }
 
 const rulesText = "AI 会直接看、改这个文件夹里的文件，跑测试和构建。推送代码、删东西、装新软件、连服务器这类要紧的事，会先在手机上问你。密码和密钥它碰不到。"

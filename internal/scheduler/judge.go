@@ -144,7 +144,7 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 		s.auditJudged(db, rs, d, JudgedDenied, sourcePolicy)
 		return executor.Judgement{Verdict: executor.Decline, Message: guard.DenyMessage(policy.RuleTitle(d.Rule))}
 	}
-	codex := rs.info.Task.Executor == task.Codex
+	codex := rs.info.Task.Executor.WaitsInProcess() // Codex, Claude Code: the judge call waits for the owner
 	summary := s.describeAction(d, req.Action)
 	plan := proxyPlan{decision: d, command: req.Action.Command}
 	if s.ownerAllows(db, rs, d) {

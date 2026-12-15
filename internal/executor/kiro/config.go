@@ -37,7 +37,7 @@ const HookTimeout = 150
 // the same list as Policy's 凭据位置 (TestCredentialsMatchPolicy).
 var credentialPaths = []string{
 	".ssh", ".aws", ".gnupg", ".config/gh", ".netrc", ".git-credentials",
-	".docker/config.json", ".kube", "Library/Keychains", ".codex/auth.json",
+	".docker/config.json", ".kube", "Library/Keychains", ".codex/auth.json", ".claude/.credentials.json",
 	"Library/Application Support/kiro-cli",
 }
 

@@ -1,0 +1,154 @@
+// Package claude runs Claude Code (`claude -p`) as an executor
+// (.kiro/specs/claude-code-executor/verification/probe-claude-code.md).
+// Every run starts one process in the task's workspace with stream-json on
+// stdin and stdout, the official SDK's permission protocol
+// (--permission-prompt-tool stdio), --restricted (no user, project or local
+// settings files; the file tools stay in the working directories), only the
+// tools Bash, Read, Edit and Write, no MCP servers, and settings that make
+// every call of those tools ask and run Bash in Claude Code's sandbox. Each
+// can_use_tool request becomes a policy.Action for Callbacks.Judge, one at
+// a time in arrival order; the run waits for the owner like Codex does.
+//
+// The permission protocol is not in `claude --help`: only the versions in
+// the accepted range run (Accepts), and each run checks the session's
+// init message (tools, sandbox, permission mode) before the prompt goes in.
+package claude
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentrelay/internal/executor"
+)
+
+// ID is the executor ID.
+const ID executor.ID = "claude"
+
+// Result.ErrorCode values. The ones with NeedsOwner set pause the line.
+const (
+	CodeMissing      = "claude_missing"     // NeedsOwner DependencyMissing: the CLI cannot be resolved or run
+	CodeVersion      = "version_unverified" // NeedsOwner VersionUnverified
+	CodeNotLoggedIn  = "not_logged_in"      // NeedsOwner LoginExpired: claude auth status says logged out
+	CodeUnauthorized = "unauthorized"       // NeedsOwner LoginExpired: the turn failed for the login
+	CodeConfig       = "config_mismatch"    // NeedsOwner ConfigCheckFailed: init shows other tools, no sandbox or another mode
+	CodeStart        = "claude_start"       // NeedsOwner ConfigCheckFailed: the process ended before init
+	CodeResume       = "resume_failed"      // --resume failed; the session cannot be continued
+	CodeProtocol     = "protocol_error"     // a line that is not the protocol
+	CodeExited       = "claude_exited"      // the process ended before the result
+	CodeUsageLimit   = "usage_limit"        // the plan's usage limit was reached
+	CodeTurnFailed   = "turn_failed"        // the result is an error for another reason
+	// CodeNetwork: the API refused the network the request came from
+	// (HTTP 403, unsupported region), or could not be reached: no proxy.
+	CodeNetwork = "network_blocked"
+)
+
+// Tools are the built-in tools a run gets; init must list exactly these.
+var Tools = []string{"Bash", "Edit", "Read", "Write"}
+
+// MinVersion is the first version whose protocol passed the probes and the
+// real runs. Claude Code updates itself, so the versions of the same minor
+// release from MinVersion on are accepted (Accepts); a new minor release
+// stops the executor until it is verified.
+const MinVersion = "2.1.346"
+
+// Accepts reports whether version is in the accepted range.
+func Accepts(version string) bool {
+	v, ok := parse(version)
+	m, _ := parse(MinVersion)
+	return ok && v[0] == m[0] && v[1] == m[1] && v[2] >= m[2]
+}
+
+func parse(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+const versionTimeout = 30 * time.Second
+
+// Resolve returns the real path of bin (symbolic links resolved: the native
+// install points ~/.local/bin/claude at versions/<version>) and the version
+// that real binary reports. Run starts the real path, so the version read
+// is the version that runs.
+func Resolve(bin string, env []string) (path, version string, err error) {
+	path, err = filepath.EvalSymlinks(bin)
+	if err != nil {
+		return "", "", fmt.Errorf("claude: resolve %s: %w", bin, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), versionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("claude: %s --version: %w", path, err)
+	}
+	// "2.1.346 (Claude Code)"
+	f := strings.Fields(string(out))
+	if len(f) == 0 {
+		return "", "", fmt.Errorf("claude: unexpected version output %q", strings.TrimSpace(string(out)))
+	}
+	return path, f[0], nil
+}
+
+// Executor runs Claude Code. One value serves every task; it is safe for
+// concurrent runs.
+type Executor struct {
+	// Bin is the claude CLI as configured; every run resolves symbolic
+	// links, reads the version of the real binary and starts that.
+	Bin string
+	// Logf receives diagnostics: error codes, mismatches and the last
+	// stderr lines. Never prompts or command lines.
+	Logf func(format string, args ...any)
+}
+
+var _ executor.Executor = (*Executor)(nil)
+
+// ID implements executor.Executor.
+func (e *Executor) ID() executor.ID { return ID }
+
+func (e *Executor) logf(format string, args ...any) {
+	if e.Logf != nil {
+		e.Logf(format, args...)
+	}
+}
+
+func owner(reason executor.OwnerReason, code string) executor.Result {
+	return executor.Result{Outcome: executor.Failed, NeedsOwner: reason, ErrorCode: code}
+}
+
+// ProjectDir is where Claude Code keeps the sessions of a working
+// directory: ~/.claude/projects/<cwd with every character other than a
+// letter or digit turned into "-">.
+func ProjectDir(home, cwd string) string {
+	b := []byte(cwd)
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			b[i] = '-'
+		}
+	}
+	return filepath.Join(home, ".claude", "projects", string(b))
+}
+
+// DeleteSessions removes the sessions Claude Code kept for cwd, a
+// synthetic directory AgentRelay made (the setup page's real-run check),
+// so they never show in the owner's `claude --resume` list.
+func DeleteSessions(home, cwd string) error {
+	return os.RemoveAll(ProjectDir(home, cwd))
+}

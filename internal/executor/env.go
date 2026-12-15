@@ -79,6 +79,15 @@ func (r Request) CodexEnv(codexHome string) []string {
 	return list(vars)
 }
 
+// ClaudeEnv returns the whole environment of a Claude Code process: the
+// shared variables only. CLAUDE_CONFIG_DIR stays unset, so Claude Code uses
+// the owner's ~/.claude and the login it keeps in the login keychain under
+// the default name (setting the variable would make it look for another
+// one). It has no hook, so it gets no AGENTRELAY_* variables.
+func (r Request) ClaudeEnv() []string {
+	return list(r.Env.shared())
+}
+
 func (e Env) shared() map[string]string {
 	vars := map[string]string{}
 	set(vars, "PATH", e.Path)

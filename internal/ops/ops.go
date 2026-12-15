@@ -278,7 +278,7 @@ func (l line) name() string {
 
 var (
 	channelNames  = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
-	executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Codex"}
+	executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Codex", task.Claude: "Claude Code"}
 	lineStates    = map[string]string{"active": "可以接单", "paused": "已暂停", "draft": "配置中",
 		"waiting_for_owner": "等你确认绑定", "verifying": "验通中"}
 	pauseReasons = map[string]string{
@@ -287,7 +287,7 @@ var (
 		task.PauseDependencyMissing: "依赖缺失",
 	}
 	// itemNames name the missing_key items for the owner.
-	itemNames = map[string]string{"kiro": "kiro-cli", "codex": "codex", "git": "git"}
+	itemNames = map[string]string{"kiro": "kiro-cli", "codex": "codex", "claude": "claude", "git": "git"}
 )
 
 func (o *Ops) lines(ctx context.Context) ([]line, error) {

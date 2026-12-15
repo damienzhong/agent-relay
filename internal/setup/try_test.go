@@ -234,9 +234,33 @@ func TestThirdScreenScannerNeedsOnlyThePhone(t *testing.T) {
 		t.Fatalf("before the tap: %+v", cv)
 	}
 	cc.set(func(c *contactChan) { c.tapped = true })
-	f.settled()
+	v := f.view() // one request, as the page's: it stores the binding
+	f.wait()
+	if !v.Waiting && !v.Busy {
+		t.Fatalf("the request that stored the binding stops the page: %+v", contactData(t, *findStep(v, stepTest)))
+	}
 	if n := f.count(`SELECT COUNT(*) FROM binding`); n != 1 {
 		t.Fatalf("bindings %d", n)
+	}
+	// The page refreshes only while the view says waiting or busy: from
+	// the request that stored the binding on, refreshing alone must reach
+	// the switched-in line (it once stopped here, the first message never
+	// handed over).
+	for i := 0; i < 20 && v.Resume != stepDone; i++ {
+		if !v.Waiting && !v.Busy {
+			t.Fatalf("the page would stop refreshing at %s: %+v", v.Resume, contactData(t, *findStep(v, stepTest)))
+		}
+		f.clock.Advance(4e9)
+		v = f.settled()
+	}
+	if v.Resume != stepDone {
+		t.Fatalf("resume %s", v.Resume)
+	}
+	cc.mu.Lock()
+	act := len(cc.activated)
+	cc.mu.Unlock()
+	if act != 1 {
+		t.Fatalf("activated %d times", act)
 	}
 	f.do(ActionRequest{Action: "act", Step: stepTest, Value: "no"}) // nothing to refuse any more
 	if n := f.count(`SELECT COUNT(*) FROM binding`); n != 1 {

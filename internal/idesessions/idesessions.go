@@ -278,7 +278,7 @@ func displayTitle(title, id string) string {
 	return t
 }
 
-var executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Codex"}
+var executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Codex", task.Claude: "Claude Code"}
 
 var pauseReasons = map[string]string{
 	task.PauseLoginExpired:         "执行器登录过期",

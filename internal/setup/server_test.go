@@ -236,6 +236,14 @@ func TestPageIsEmbeddedWithStrictHeaders(t *testing.T) {
 			t.Fatalf("%s: %d", asset, resp.StatusCode)
 		}
 	}
+	// The official marks on the first screen, with types the browser
+	// renders under nosniff.
+	for asset, ct := range map[string]string{"/setup/icons/kiro.svg": "image/svg+xml", "/setup/icons/codex.svg": "image/svg+xml",
+		"/setup/icons/claude.svg": "image/svg+xml", "/setup/icons/lark.png": "image/png", "/setup/icons/dingtalk.png": "image/png"} {
+		if resp, b := p.do(http.MethodGet, asset, nil); resp.StatusCode != http.StatusOK || len(b) == 0 || resp.Header.Get("Content-Type") != ct {
+			t.Fatalf("%s: %d %q", asset, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+	}
 	for _, bad := range []string{"/setup/../server.go", "/setup/web/app.js", "/etc/passwd"} {
 		if resp, _ := p.do(http.MethodGet, bad, nil); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: %d", bad, resp.StatusCode)

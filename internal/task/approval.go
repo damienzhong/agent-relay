@@ -292,7 +292,7 @@ func decideTx(ctx context.Context, tx *sql.Tx, approvalID int64, d Decision, src
 		}
 	}
 	switch {
-	case Executor(executor) == Codex && runState == "running":
+	case Executor(executor).WaitsInProcess() && runState == "running":
 		if _, err := tx.ExecContext(ctx, `UPDATE approval SET reply_pending=1 WHERE id=?`, approvalID); err != nil {
 			return false, 0, err
 		}

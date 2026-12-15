@@ -86,6 +86,9 @@ func officialInstallPage(exec string) string {
 	if exec == Kiro {
 		return "https://kiro.dev/docs/cli/installation/"
 	}
+	if exec == Claude {
+		return "https://code.claude.com/docs/en/setup"
+	}
 	return "https://github.com/openai/codex/releases/tag/rust-v" + verifiedVersion(Codex)
 }
 

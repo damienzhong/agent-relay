@@ -229,7 +229,7 @@
       const keys = (f.executor === "kiro" && mode === "ide") ? ["push", "delete_merged"] : null;
       const rows = d.perms.filter((p) => (p.key === "dependency" || f.kind === "git") && (!keys || keys.includes(p.key)));
       if (rows.length) {
-        h += `<div class="k-tabs">${fs.map((x) => `<button class="${x.root_id === K.folder ? "on" : ""}" data-a="kfold:${x.root_id}">${esc(x.workspace)}${both ? `<small>${x.executor === "kiro" ? "Kiro" : "Codex"}</small>` : ""}</button>`).join("")}</div>`;
+        h += `<div class="k-tabs">${fs.map((x) => `<button class="${x.root_id === K.folder ? "on" : ""}" data-a="kfold:${x.root_id}">${esc(x.workspace)}${both ? `<small>${({ kiro: "Kiro", codex: "Codex", claude: "Claude Code" })[x.executor] || x.executor}</small>` : ""}</button>`).join("")}</div>`;
         h += `<div class="card"><div class="ct"><span><span class="k-lv q">先问你</span> 可以改成直接做</span><span class="small muted">只对「${esc(f.workspace)}」生效 · <span class="mono">${esc(f.path)}</span></span></div>`;
         for (const p of rows) {
           const on = !!f.allowed[p.key];
@@ -252,9 +252,16 @@
   function conn(v) {
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
-    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + modelChoice(c);
-    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex");
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + proxyCard() + modelChoice(c);
+    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code");
     return h + more() + C.moreCard(c);
+  }
+  // proxyCard is 「网络代理」: follow the system proxy, or the address the
+  // owner's proxy app listens on when only the terminal uses it.
+  function proxyCard() {
+    const g = (K.data && K.data.global) || {};
+    const sys = g.system_proxy ? `系统代理现在是 ${esc(g.system_proxy)}。` : "系统代理现在是关的。";
+    return `<div class="card"><div class="k-sw-row"><div class="grow"><b>网络代理</b><span>AI 助手连 Kiro、OpenAI、Claude 的服务时走的代理。留空就跟随系统代理；${sys}代理只在终端里设置（比如 export HTTPS_PROXY=…）时，在这里填代理软件的地址，例如 127.0.0.1:7890。按回车保存，保存前会先试连一下。</span></div><input data-c="kset" data-key="proxy_addr" placeholder="跟随系统" value="${esc(g.proxy_addr || "")}" size="18"></div></div>`;
   }
   // modelChoice is how Kiro's model is picked: by the task (the default,
   // kiro-bridge's router) or the fixed model and effort below it.
@@ -425,7 +432,7 @@
     const a = Object.assign({ kind: "okta" }, (w.accounts || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const kind = ed.kind || a.kind;
     const opts = (w.login_kinds || []).map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(KINDS[k] || k)}</option>`).join("");
-    let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号", a.id, 'placeholder="例如：okta" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
+    let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号（可不填）", a.id, 'placeholder="不填就按名称起" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
     if (needsPassword(kind)) h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
     else h += `<div class="small muted">${kind === "manual" ? "这种账号不存密码：登录失效时，点站点的「在电脑上登录一次」，在弹出的 Chrome 里自己登录（适合要两步验证的站点）。" : "站点不需要登录。"}</div>`;
     return h + `${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-account">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
@@ -442,7 +449,7 @@
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
-    return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点）", s.id, 'placeholder="例如：logs-qa" class="mono"')}</div>
+    return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>

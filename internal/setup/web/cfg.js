@@ -75,7 +75,7 @@
     const list = (c.workspaces || []).filter((w) => w.executor === ex);
     const kiro = ex === "kiro";
     let h = `<div class="card"><div class="ct"><span>${esc(name)} 的工作区</span>${c.no_window ? `<input id="wsp-${ex}" placeholder="文件夹的完整路径，例如 /Users/你/项目" size="32">${btn("添加工作区", { action: "workspace", args: { op: "path", executor: ex } }, "", "path=#wsp-" + ex)}` : btn(c.picking ? "正在打开…" : "添加工作区…", { action: "workspace", args: { op: "pick", executor: ex } })}</div>`;
-    h += `<div class="small muted">${kiro ? "一个工作区可以有几个文件夹，和 Kiro IDE 里一个窗口打开几个文件夹一样：AI 在第一个文件夹里开工，其他文件夹也能直接改。" : "Codex 的一个工作区就是一个文件夹。"}${list.length ? "" : `还没有文件夹，用 ${esc(name)} 的聊天工具不接活。`}</div>`;
+    h += `<div class="small muted">${kiro ? "一个工作区可以有几个文件夹，和 Kiro IDE 里一个窗口打开几个文件夹一样：AI 在第一个文件夹里开工，其他文件夹也能直接改。" : `${esc(name)} 的一个工作区就是一个文件夹。`}${list.length ? "" : `还没有文件夹，用 ${esc(name)} 的聊天工具不接活。`}</div>`;
     h += list.map((w) => {
       const many = kiro && w.folders.length > 1;
       return `<div class="card"><div class="ws"><div class="grow"><b>${esc(w.name)}</b></div><input id="rn-${w.id}" value="${esc(w.name)}" maxlength="64">${btn("改名", { action: "workspace", args: { op: "rename", id: String(w.id) } }, "", "name=#rn-" + w.id)}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentrelay/internal/doctor"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
@@ -149,6 +150,10 @@ type GlobalPerms struct {
 	MaxRunsOf  []int `json:"max_runs_choices"`
 	// ProxyFallback is 「代理断了时临时用哪个模型」 ("" 不换).
 	ProxyFallback string `json:"proxy_fallback"`
+	// ProxyAddr is 「网络代理」 ("" 跟随系统); SystemProxy the system's
+	// https proxy right now ("" none), shown next to it.
+	ProxyAddr   string `json:"proxy_addr"`
+	SystemProxy string `json:"system_proxy"`
 }
 
 // PermInfo describes a permission the owner may allow.
@@ -211,7 +216,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	if err != nil {
 		return v, err
 	}
-	for _, exec := range []string{Kiro, Codex} {
+	for _, exec := range Executors {
 		ws, err := s.Workspaces(ctx, exec)
 		if err != nil {
 			return v, err
@@ -247,7 +252,8 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	st := s.Settings()
 	v.Global = GlobalPerms{RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
-		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback}
+		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback,
+		ProxyAddr: st.ProxyAddr, SystemProxy: s.systemProxy()}
 	v.Perms = permInfos
 	if s.cfg.WT != nil {
 		w := s.cfg.WT.View(ctx)
@@ -516,7 +522,7 @@ func decidedText(d task.Decided) string {
 // in the notification chat (R6.5: someone else changing it would show).
 func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed bool) error {
 	var folder, name string
-	for _, exec := range []string{Kiro, Codex} {
+	for _, exec := range Executors {
 		ws, err := s.Workspaces(ctx, exec)
 		if err != nil {
 			return err
@@ -536,7 +542,7 @@ func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed
 		return ErrWorkspace{"没有这个文件夹"}
 	}
 	if (key == task.PermPush || key == task.PermDeleteMerged || key == task.PermDiscard) && allowed {
-		for _, exec := range []string{Kiro, Codex} {
+		for _, exec := range Executors {
 			ws, _ := s.Workspaces(ctx, exec)
 			for _, w := range ws {
 				for _, f := range w.Folders {
@@ -672,6 +678,25 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "代理断了时临时用的模型", fallbackShown(model)
+	case "proxy_addr":
+		addr := strings.TrimSpace(value)
+		if addr != "" {
+			m, err := netproxy.Manual(addr)
+			if err != nil {
+				return ErrWorkspace{"代理地址的格式是 地址:端口，例如 127.0.0.1:7890"}
+			}
+			if !m.Reachable(ctx, 2*time.Second) {
+				return ErrWorkspace{"连不上 " + m.HTTPS + "：先打开代理软件，再保存"}
+			}
+			addr = m.HTTPS
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.ProxyAddr = addr }); err != nil {
+			return err
+		}
+		target, shown = "网络代理", addr
+		if addr == "" {
+			shown = "跟随系统"
+		}
 	case "daily_hour":
 		h, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(DailyHours, h) {

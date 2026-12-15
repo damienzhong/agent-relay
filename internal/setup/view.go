@@ -186,7 +186,9 @@ func (s *Service) stageSteps(ctx context.Context, stage string, f Flow) ([]StepV
 // state.
 func (s *Service) base(key, stage string) StepView {
 	v := StepView{Step: builtin[key], Key: key, Stage: stage}
-	s.fill(&v, "")
+	// The AI helper of the flow words the fixes of its steps (Claude
+	// Code's own reasons, 「没找到 Kiro」).
+	s.fill(&v, s.flow().Executor)
 	return v
 }
 

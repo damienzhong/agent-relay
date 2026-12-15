@@ -26,7 +26,7 @@
   const chatName = (id) => ({ lark: "Lark", dingtalk: "钉钉" }[id] || "聊天工具");
   const inChat = (id) => chatName(id) === "Lark" ? " Lark " : chatName(id);
   const chatFull = (id) => ({ lark: "Lark 国际版", dingtalk: "钉钉" }[id] || "");
-  const execName = (id) => ({ kiro: "Kiro", codex: "OpenAI Codex" }[id] || "AI 助手");
+  const execName = (id) => ({ kiro: "Kiro", codex: "OpenAI Codex", claude: "Claude Code" }[id] || "AI 助手");
   const H = (title, lead) => `<h1>${esc(title)}</h1>${lead ? `<p class="lead">${lead}</p>` : ""}`;
   const fixRow = (text, buttons, bad) => `<div class="fix ${bad ? "bad" : ""}"><span>${text}</span>${buttons || ""}</div>`;
   const note = (text, cls) => `<div class="note ${cls || ""}">${text}</div>`;
@@ -138,41 +138,62 @@
     return h + `<div class="row">${acts.join("")}</div></div>`;
   }
 
+  // mark is the official mark of a chat app or AI helper (web/icons/).
+  const mark = (id, cls) => `<img class="mark ${cls || ""}" alt="" src="/setup/icons/${esc(id)}.${id === "lark" || id === "dingtalk" ? "png" : "svg"}">`;
+  // change is the small 「更换 ▼」 button after a line; open, it turns blue
+  // and shows ▲.
+  const change = (what, open) => `<button class="btn sm ghost chg ${open ? "on" : ""}" data-a="z:toggle" data-v="${what}">更换<i class="caret">${open ? "▲" : "▼"}</i></button>`;
+
   function chatPart(d) {
     const sel = envSel(d).chat, z = L();
-    const opts = () => `<div class="choose">${(d.channels || []).map((c) => `<button class="${c.id === sel ? "sel" : ""}" data-a="z:chat" data-v="${esc(c.id)}"><span class="ic ${c.id === "dingtalk" ? "ding" : "lark"}">${c.id === "dingtalk" ? "钉" : "L"}</span><span><b>${esc(chatFull(c.id) || c.title)}</b><small>${esc(c.id === "dingtalk" ? "需要组织的开发者权限" : d.im.lark ? "这台 Mac 上装了" : "手机扫码就能建机器人")}</small></span></button>`).join("")}</div>`;
+    const opts = () => `<div class="choose">${(d.channels || []).map((c) => `<button class="${c.id === sel ? "sel" : ""}" data-a="z:chat" data-v="${esc(c.id)}">${mark(c.id, "ic")}<span><b>${esc(chatFull(c.id) || c.title)}</b><small>${esc(c.id === "dingtalk" ? "需要组织的开发者权限" : d.im.lark ? "这台 Mac 上装了" : "手机扫码就能建机器人")}</small></span></button>`).join("")}</div>`;
     if (!sel) {
       return { item: "", block: opts() + note(d.im.feishu ? "检测到的是飞书。AgentRelay 只支持 Lark 国际版，手机上装 Lark 国际版就行。" : "手机上装好 Lark 国际版或钉钉就行，Mac 上不装也可以。"), ok: false };
     }
-    return { item: `<span class="ok">${esc(chatFull(sel))}${link("换", "toggle", 'data-v="chat"')}</span>`, block: z.open === "chat" ? opts() : "", ok: true };
+    const open = z.open === "chat";
+    return { item: `<span class="ok">${esc(chatFull(sel))}${(d.channels || []).length > 1 ? change("chat", open) : ""}</span>`, block: open ? opts() : "", ok: true };
+  }
+
+  // aiList is the AI helper list under the line (prototype: 「点了 AI 助手
+  // 的「更换」」): every helper, the chosen one marked; the ones found can
+  // be picked, the others are greyed with their official install page.
+  function aiList(d, sel) {
+    const rows = (d.executors || []).map((e) => {
+      const id = e.executor, recent = e.recent ? " · 最近用过" : "";
+      const name = `${mark(id)}<b>${esc(execName(id))}</b>`;
+      if (!e.found) return `<div class="off">${name}<small>没装 · ${extLink("去装", e.install_url || "")}</small></div>`;
+      const state = !e.found.verified ? "版本太旧" : e.logged_in ? "已登录" : "还没登录";
+      const tick = id === sel && e.ready ? "✓ " : "";
+      return `<button class="${id === sel ? "sel" : ""}" data-a="z:exec" data-v="${esc(id)}">${name}<small class="${tick ? "ok" : ""}">${tick}${state}${recent}</small></button>`;
+    }).join("");
+    return `<div class="dlg ai">${rows}<div class="dlgmore">${link("装好了，再找一次", "redetect")}</div></div>`;
   }
 
   function aiPart(d) {
     const sel = envSel(d).exec, z = L();
     const r = (d.executors || []).find((e) => e.executor === sel);
-    const kiro = (d.executors || []).find((e) => e.executor === "kiro") || {};
-    const codex = (d.executors || []).find((e) => e.executor === "codex") || {};
-    const swap = (d.executors || []).filter((e) => e.found).length > 1 ? link("换", "toggle", 'data-v="ai"') : "";
-    const opts = z.open === "ai" ? `<div class="choose">${(d.executors || []).filter((e) => e.found).map((e) => `<button class="${e.executor === sel ? "sel" : ""}" data-a="z:exec" data-v="${esc(e.executor)}"><span class="ic ${e.executor}">${e.executor === "codex" ? "C" : "K"}</span><span><b>${esc(execName(e.executor))}</b><small>${e.ready ? "已登录" : "还没登录"}</small></span></button>`).join("")}</div>` : "";
+    const open = z.open === "ai";
+    const list = open ? aiList(d, sel) : "";
+    const chg = change("ai", open);
     if (!r || !r.found) {
       if (d.scanning) return { item: `<span class="wait">${spin}正在找 AI 助手</span>`, block: "", ok: false };
-      return { item: `<span class="x">还没有 AI 助手${ext("去装 Kiro", kiro.install_url || "https://kiro.dev/docs/cli/installation/")}${extLink("我用 Codex", codex.install_url || "https://github.com/openai/codex")}${link("装好了，再找一次", "redetect")}</span>`, block: "", ok: false };
+      return { item: `<span class="x">还没有 AI 助手<button class="btn sm" data-a="z:toggle" data-v="ai">选一个装<i class="caret">${open ? "▲" : "▼"}</i></button></span>`, block: list, ok: false };
     }
-    if (!r.found.verified) return { item: `<span class="x">${esc(execName(sel))} 版本太旧${ext("去更新", r.install_url || kiro.install_url)}${link("更新好了，再找一次", "redetect")}</span>`, block: opts, ok: false };
+    if (!r.found.verified) return { item: `<span class="x">${esc(execName(sel))} 版本太旧${ext("去更新", r.install_url || "")}${link("更新好了，再找一次", "redetect")}${chg}</span>`, block: list, ok: false };
     if (!r.logged_in) {
       const ls = d.login || {};
       if (ls.running) return { item: `<span class="wait">${spin}在浏览器里登录完会自动继续</span>`, block: "", ok: false };
-      return { item: `<span class="x">${esc(execName(sel))} 还没登录${btn("登录", "login", "sm")}${swap}</span>`, block: opts, ok: false };
+      return { item: `<span class="x">${esc(execName(sel))} 还没登录${btn("登录", "login", "sm")}${chg}</span>`, block: list, ok: false };
     }
-    let item = `<span class="ok">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""}${swap}</span>`;
+    let item = `<span class="ok">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""}${chg}</span>`;
     let extra = "";
     const q = d.quota;
     if (sel === "kiro" && q && q.known && q.limit > 0) {
       const left = q.limit - q.used;
       if (left <= 0) extra = note("Kiro 这个月的额度用完了，接下来按超额计费；超额上限也用完就做不了事。", "w");
-      else if (left < q.limit * 0.1) item = `<span class="ok w">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""} · 只剩 ${Math.floor(left)} credits${swap}</span>`;
+      else if (left < q.limit * 0.1) item = `<span class="ok w">${esc(execName(sel))}${r.account ? " · " + esc(r.account) : ""} · 只剩 ${Math.floor(left)} credits${chg}</span>`;
     }
-    return { item, block: opts + extra, ok: true };
+    return { item, block: list + extra, ok: true };
   }
 
   function screen1(v) {
@@ -234,7 +255,10 @@
     if (bad && !rc.running) {
       const why = bad.fix ? `${esc(bad.fix.title)}：${esc(bad.fix.text)}` : "";
       const open = L().why;
-      return line("x", `${esc(name)} 安全检查没通过${link(open ? "收起" : "看原因", "why")}${link("再试一次", "check", 'data-step="ws-verify"')}`) + (open && why ? note(why, "bad") : "");
+      // Blocked by the network: the proxy can be typed in right here.
+      const net = bad.code === "network_blocked" || bad.code === "turn_failed";
+      const proxy = net ? `<div class="pathin"><input id="z-proxy" placeholder="代理地址，例如 127.0.0.1:7890">${btn("用这个代理再试", "proxy", "sm ghost")}</div>` : "";
+      return line("x", `${esc(name)} 安全检查没通过${link(open ? "收起" : "看原因", "why")}${link("再试一次", "check", 'data-step="ws-verify"')}`) + (open && why ? note(why, "bad") : "") + proxy;
     }
     return line("wait", `${spin}${esc(name)} 安全检查中，不用等`);
   }
@@ -573,6 +597,11 @@
         return;
       }
       case "redetect": return Z.act({ action: "check", step: "ai" });
+      case "proxy": {
+        await Z.act({ action: "console_setting", args: { key: "proxy_addr", value: val("#z-proxy") } });
+        if (!Z.st.error) return Z.act({ action: "check", step: "ws-verify" });
+        return;
+      }
       case "login": {
         // 「登录」 on the first screen: the AI helper becomes the flow's, then
         // its official login opens in the browser.

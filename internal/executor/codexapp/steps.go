@@ -173,3 +173,7 @@ func firstWord(prog string, args []string) string {
 	}
 	return ""
 }
+
+// CommandStep is the progress step of a shell command line, as stepText
+// makes it: other executors (Claude Code) use it for their command tool.
+func CommandStep(command string) string { return stepText(command, nil) }
