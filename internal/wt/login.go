@@ -74,7 +74,7 @@ const probeJS = `(() => {
     .filter(vis).map(e => e.innerText.trim()).filter(t => t && t.length < 300)[0] || '';
   return {href: location.href, title: document.title, user: !!user, userValue: user ? user.value : '', password: !!pw,
     remember: !!(remember && !remember.checked), submit: !!submit, sso: sso ? label(sso).slice(0, 60) : '', error: err,
-    text: (document.body ? document.body.innerText : '').slice(0, 400)};
+    text: (document.body ? document.body.innerText : '').slice(0, 1500)};
 })()`
 
 // loginProbe is what probeJS returns.
@@ -337,7 +337,7 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 			}
 			continue
 		case sentPassword:
-			return ErrLoginStuck{Where: "提交密码以后停在了 " + where + "，多半要二次验证（手机验证码、Okta Verify、Google 两步验证），这一步只能主人自己来"}
+			return ErrLoginStuck{Where: "提交密码以后" + secondStep(pr) + "（停在了 " + where + "），自动登录做不了这一步，要在电脑上自己验证一次"}
 		default:
 			return ErrLoginStuck{Where: "在 " + where + " 上找不到账号框、密码框或单点登录按钮"}
 		}
@@ -352,6 +352,31 @@ func (p *page) submit(ctx context.Context, pr loginProbe) error {
 		return p.click(ctx, "submit")
 	}
 	return p.enter(ctx)
+}
+
+// secondSteps name what a page after the password asks for, by its
+// words: the first that matches. A security key or a fingerprint (Okta's
+// 「通过安全密钥或生物特征识别身份验证器进行验证」, WebAuthn) needs the
+// owner's finger or key at the computer; a push needs the phone.
+var secondSteps = []struct {
+	re   *regexp.Regexp
+	text string
+}{
+	{regexp.MustCompile(`(?i)安全密钥|生物特征|生物识别|通行密钥|security key|biometric|touch ?id|face ?id|windows hello|passkey|webauthn`),
+		"，登录服务要用安全密钥或 Touch ID 验证"},
+	{regexp.MustCompile(`(?i)okta verify|推送|push|在手机上确认|在手机上批准|approve`), "，登录服务要在手机上确认（例如 Okta Verify 推送）"},
+	{regexp.MustCompile(`(?i)验证码|动态口令|一次性密码|verification code|one-time|enter (the )?code|authenticator app|google authenticator`),
+		"，登录服务要填手机上的验证码"},
+}
+
+// secondStep says what the page after the password asks for.
+func secondStep(pr loginProbe) string {
+	for _, s := range secondSteps {
+		if s.re.MatchString(pr.Text) || s.re.MatchString(pr.Title) {
+			return s.text
+		}
+	}
+	return "要二次验证（手机验证码、Okta Verify、Touch ID 之类）"
 }
 
 func pageWhere(pr loginProbe) string {

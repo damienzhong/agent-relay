@@ -174,3 +174,60 @@ func TestLoginGoesOnOverHTTPS(t *testing.T) {
 		t.Fatalf("after the login: %+v", r)
 	}
 }
+
+// After the password the company's Okta asks for a second step the
+// automatic login cannot do; the reply and the console say which one,
+// from the page's words: a security key or Touch ID (WebAuthn), a push to
+// the phone, a code; another page says a second step in general.
+func TestSecondStepIsNamed(t *testing.T) {
+	needChrome(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	pages := map[string]string{
+		"webauthn": `<div class="okta-sign-in"><h2>通过安全密钥或生物特征识别身份验证器进行验证</h2><p>ming.zhong@osl.com</p>
+			<p>系统将提示您使用安全密钥或生物识别验证（Windows Hello、Touch ID 等）。请按照说明完成验证。</p><a href="#">无法验证？</a><a href="#">返回登录</a></div>`,
+		"push":  `<h2>Get a push notification</h2><p>Okta Verify</p><a href="#">Send push</a>`,
+		"code":  `<h2>请输入验证码</h2><p>我们已把验证码发到你的手机</p>`,
+		"other": `<h2>请稍候</h2>`,
+	}
+	want := map[string]string{
+		"webauthn": "登录服务要用安全密钥或 Touch ID 验证",
+		"push":     "登录服务要在手机上确认",
+		"code":     "登录服务要填手机上的验证码",
+		"other":    "要二次验证",
+	}
+	for kind, body := range pages {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(`<html><head><title>osl - 登录</title></head><body><form method="post" action="/verify">
+				<input type="text" name="identifier" autocomplete="username"><input type="password" name="pw"><input type="submit" value="登录"></form></body></html>`))
+		})
+		mux.HandleFunc("/verify", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(`<html><head><title>osl - 登录</title></head><body>` + body + `</body></html>`))
+		})
+		okta := httptest.NewServer(mux)
+		t.Cleanup(okta.Close)
+		site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, okta.URL+"/authorize", http.StatusFound)
+		}))
+		t.Cleanup(site.Close)
+		s, _, _ := newService(t)
+		act(t, s, map[string]string{"op": "save_account", "id": "okta", "name": "Okta", "kind": LoginOkta, "username": "me@corp", "password": "right"})
+		act(t, s, map[string]string{"op": "save_site", "id": "zadig", "name": "Zadig", "url": site.URL, "env": EnvNonProd, "account": "okta"})
+		act(t, s, map[string]string{"op": "enable", "value": "1"})
+		r := s.Do(ctx, Request{Cmd: "text", Site: "zadig"}, Caller{})
+		if r.Code != ExitLogin || !strings.Contains(r.Text, "提交密码以后") || !strings.Contains(r.Text, want[kind]) ||
+			!strings.Contains(r.Text, "「osl - 登录」") || !strings.Contains(r.Text, "在电脑上登录一次") {
+			t.Errorf("%s: %+v", kind, r)
+		}
+		if kind != "webauthn" && strings.Contains(r.Text, "Touch ID 验证") {
+			t.Errorf("%s says Touch ID: %s", kind, r.Text)
+		}
+		if l := s.View(ctx).Sites[0].Login; l == nil || l.State != "login" || !strings.Contains(l.Text, want[kind]) {
+			t.Errorf("%s: console %+v", kind, l)
+		}
+		s.Close()
+	}
+}
