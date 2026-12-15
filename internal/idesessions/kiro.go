@@ -69,9 +69,6 @@ type KiroSession struct {
 	Updated        time.Time // messages.jsonl's modification time, else session.json's
 	Model          string    // session.json's modelId: the model the session runs on, "" when unknown
 	Effort         string    // session.json's effortLevel, "" when unknown
-	// Modified is session.json's lastModifiedAt, Kiro IDE's order; Updated
-	// when it has none.
-	Modified time.Time
 	// Step: a workflow step's session (_meta.kiro.workflow), which Kiro
 	// IDE lists under its workflow, not among the sessions.
 	Step bool
@@ -170,7 +167,6 @@ func readSession(dir string) (KiroSession, error) {
 		WorkspacePaths []string `json:"workspacePaths"`
 		ModelID        string   `json:"modelId"`
 		EffortLevel    string   `json:"effortLevel"`
-		LastModifiedAt string   `json:"lastModifiedAt"`
 		Meta           struct {
 			Kiro struct {
 				Workflow json.RawMessage `json:"workflow"`
@@ -189,10 +185,6 @@ func readSession(dir string) (KiroSession, error) {
 	}
 	if mi, err := os.Lstat(filepath.Join(dir, messagesFile)); err == nil && mi.Mode().IsRegular() {
 		s.Updated = mi.ModTime()
-	}
-	s.Modified = s.Updated
-	if t, err := time.Parse(time.RFC3339Nano, meta.LastModifiedAt); err == nil {
-		s.Modified = t
 	}
 	if w := strings.TrimSpace(string(meta.Meta.Kiro.Workflow)); w != "" && w != "null" {
 		s.Step = true

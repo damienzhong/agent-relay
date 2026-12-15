@@ -74,8 +74,8 @@ type Config struct {
 	// KiroSessions is the owner's ~/.kiro/sessions, read only.
 	KiroSessions string
 	// KiroIDE is Kiro IDE's workspaceStorage (~/Library/Application
-	// Support/Kiro/User/workspaceStorage), read only: /list shows the
-	// sessions open in its windows, its 「Active Sessions」. "": not read.
+	// Support/Kiro/User/workspaceStorage), read only: /list marks the
+	// sessions open in its windows (its Active Sessions). "": not read.
 	KiroIDE string
 	// Codex reaches the owner's Codex threads; nil: Codex sessions can be
 	// neither listed nor taken over.

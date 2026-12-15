@@ -19,35 +19,29 @@ import (
 // (Kiro/User/workspaceStorage/<hash>/, workspace.json {"folder": URI})
 // keeps them in state.vscdb, table ItemTable, key kiro.kiroAgent, a JSON
 // object whose sessionPanels.entries is [{id, title, location, source}].
-// Sorted newest first by session.json's lastModifiedAt; workflow step
-// sessions are never in its lists (_meta.kiro.workflow). Read from Kiro
-// IDE 0.x's kiro.kiro-agent (session-manager's useSessionHistory and
-// SessionPanelRegistry, listSessions' isWorkflowStepSession); none of it
-// is documented, and what does not parse counts as no window.
+// Workflow step sessions are never in its lists (_meta.kiro.workflow).
+// Read from Kiro IDE 0.x's kiro.kiro-agent (session-manager's
+// useSessionHistory and SessionPanelRegistry, listSessions'
+// isWorkflowStepSession); none of it is documented, and what does not
+// parse counts as no window.
 const (
 	ideStateFile = "state.vscdb"
 	ideStateKey  = "kiro.kiroAgent"
 )
 
-// ideWindow is one Kiro IDE window's open session panels.
-type ideWindow struct {
-	folder string
-	ids    []string
-	titles map[string]string // the panel's title, as the IDE shows it
-}
-
-// ideWindows reads the windows whose folder is in a workspace of live;
-// none when Kiro IDE's storage is not configured or not there.
-func (s *Service) ideWindows(ctx context.Context, live []task.WorkspaceInfo) []ideWindow {
+// ideOpen is the sessions open in the Kiro IDE windows whose folder is in
+// a workspace of live; none when Kiro IDE's storage is not configured or
+// not there.
+func (s *Service) ideOpen(ctx context.Context, live []task.WorkspaceInfo) map[string]bool {
+	out := map[string]bool{}
 	root := s.cfg.KiroIDE
 	if root == "" {
-		return nil
+		return out
 	}
 	ents, err := os.ReadDir(root)
 	if err != nil {
-		return nil
+		return out
 	}
-	var out []ideWindow
 	for _, e := range ents {
 		if !e.IsDir() {
 			continue
@@ -60,13 +54,14 @@ func (s *Service) ideWindows(ctx context.Context, live []task.WorkspaceInfo) []i
 		if _, ok := matchWorkspace(live, []string{folder}); !ok {
 			continue
 		}
-		w, err := readPanels(ctx, filepath.Join(dir, ideStateFile))
+		ids, err := readPanels(ctx, filepath.Join(dir, ideStateFile))
 		if err != nil {
 			s.logf("idesessions: Kiro IDE window state %s: %v", e.Name(), err)
 			continue
 		}
-		w.folder = folder
-		out = append(out, w)
+		for _, id := range ids {
+			out[id] = true
+		}
 	}
 	return out
 }
@@ -91,24 +86,23 @@ func ideFolder(dir string) string {
 	return filepath.Clean(u.Path)
 }
 
-// readPanels reads a window's open session panels, read only: the IDE
-// may be writing the database.
-func readPanels(ctx context.Context, path string) (ideWindow, error) {
-	w := ideWindow{titles: map[string]string{}}
+// readPanels reads the sessions of a window's open panels, read only:
+// the IDE may be writing the database.
+func readPanels(ctx context.Context, path string) ([]string, error) {
 	if fi, err := os.Lstat(path); err != nil {
 		if os.IsNotExist(err) {
-			return w, nil
+			return nil, nil
 		}
-		return w, err
+		return nil, err
 	} else if !fi.Mode().IsRegular() {
-		return w, nil
+		return nil, nil
 	}
 	q := url.Values{}
 	q.Set("mode", "ro")
 	q.Add("_pragma", "busy_timeout(2000)")
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
-		return w, err
+		return nil, err
 	}
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -116,30 +110,25 @@ func readPanels(ctx context.Context, path string) (ideWindow, error) {
 	var raw []byte
 	err = db.QueryRowContext(ctx, `SELECT value FROM ItemTable WHERE key = ?`, ideStateKey).Scan(&raw)
 	if err == sql.ErrNoRows {
-		return w, nil
+		return nil, nil
 	}
 	if err != nil {
-		return w, err
+		return nil, err
 	}
 	var st struct {
 		Entries []struct {
 			ID     string `json:"id"`
-			Title  string `json:"title"`
 			Source string `json:"source"`
 		} `json:"sessionPanels.entries"`
 	}
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return w, err
+		return nil, err
 	}
+	var ids []string
 	for _, e := range st.Entries {
-		if !idPattern.MatchString(e.ID) || (e.Source != "" && e.Source != "local") {
-			continue
+		if idPattern.MatchString(e.ID) && (e.Source == "" || e.Source == "local") {
+			ids = append(ids, e.ID)
 		}
-		if _, dup := w.titles[e.ID]; dup {
-			continue
-		}
-		w.ids = append(w.ids, e.ID)
-		w.titles[e.ID] = e.Title
 	}
-	return w, nil
+	return ids, nil
 }
