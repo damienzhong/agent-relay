@@ -224,14 +224,16 @@ func (n *Notifier) resultLost(ctx context.Context, taskSlot int64, in scheduler.
 }
 
 // conversation is the conversation of task taskID as round roundID's card
-// shows it: an imported session's title; otherwise the title of the task's
-// first round's card, or Fresh on that first round.
+// shows it: the title of the task's session as Kiro IDE lists it (an
+// imported session's, or the one Kiro gave the session a message began);
+// before there is one, the title of the task's first round's card, or
+// Fresh on that first round.
 func (n *Notifier) conversation(ctx context.Context, taskID, roundID int64) convView {
 	t, err := n.store.Task(ctx, taskID)
 	if err != nil {
 		return convView{}
 	}
-	if t.Source == "session_import" && t.SessionID != "" && n.cfg.SessionTitle != nil {
+	if t.SessionID != "" && n.cfg.SessionTitle != nil {
 		if title := titleOf(strings.TrimSpace(n.screen(oneLine(n.cfg.SessionTitle(ctx, t.Executor, t.SessionID), 200)))); title != "" {
 			return convView{Conv: title}
 		}

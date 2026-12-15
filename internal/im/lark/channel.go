@@ -30,6 +30,7 @@ import (
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"agentrelay/internal/im"
 )
@@ -147,9 +148,18 @@ func New(cfg Config) (*Channel, error) {
 	d := dispatcher.NewEventDispatcher("", "")
 	d.InitConfig(larkevent.WithLogger(sdkLogger{c}), larkevent.WithLogLevel(larkcore.LogLevelError))
 	d.OnP2MessageReceiveV1(c.onMessage).OnP2CardActionTrigger(c.onCallback).OnP2BotMenuV6(c.onMenu)
+	// Events an app may be subscribed to (the old bridge's app is) that
+	// AgentRelay has no use for: taken and dropped. Without a handler the
+	// SDK answers with an error and Lark delivers them again and again.
+	d.OnP2MessageReadV1(ignore[*larkim.P2MessageReadV1]).OnP2MessageRecalledV1(ignore[*larkim.P2MessageRecalledV1]).
+		OnP2MessageReactionCreatedV1(ignore[*larkim.P2MessageReactionCreatedV1]).
+		OnP2MessageReactionDeletedV1(ignore[*larkim.P2MessageReactionDeletedV1])
 	c.disp = d
 	return c, nil
 }
+
+// ignore is the handler of an event AgentRelay does not use.
+func ignore[E any](context.Context, E) error { return nil }
 
 // ID is "lark".
 func (c *Channel) ID() im.ID { return ID }

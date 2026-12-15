@@ -1,6 +1,7 @@
 package kiro
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -314,35 +316,54 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// ideModel is the model a session records (session.json modelId and its
-// display), read before kiro-cli continues it.
-type ideModel struct {
-	ID      string
-	Display json.RawMessage
-}
+// ideKeys are the session.json fields that are the IDE's settings of a
+// session: its model, agent mode, effort and the switches of the session's
+// chat. kiro-cli writes its own into the session it continues (its agent
+// agentrelay-<n>, the effort and model the phone's run used); they are put
+// back afterwards, so going back to the IDE goes on as it was set there.
+var ideKeys = []string{"modelId", "contextSnapshotModelDisplay", "modelNamedBy", "agentMode", "effortLevel", "autopilot",
+	"autoMoveToBackground", "universalBackgroundTool", "memoryConfig", "memoryConfigSource", "memoryToolProfile",
+	"workflowLaunch", "workflowsEnabled", "semanticReviewEnabled", "codeReviewEnabled", "ftaEnabled", "specPlanEnabled",
+	"specWorkflow", "specSkipClarificationEnabled", "disableAutoCompaction"}
 
-func readModel(dir string) (ideModel, bool) {
+// ideMode is the IDE's agent mode a session made on the phone gets: kiro-cli
+// records AgentRelay's agent (agentrelay-<n>), which the IDE does not have.
+const ideMode = "vibe"
+
+// ideSettings are a session's IDE settings (ideKeys), read before kiro-cli
+// continues it; nil for a session the run makes.
+type ideSettings map[string]json.RawMessage
+
+func readSettings(dir string) (ideSettings, bool) {
 	if dir == "" {
-		return ideModel{}, false
+		return nil, false
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "session.json"))
 	if err != nil {
-		return ideModel{}, false
+		return nil, false
 	}
-	var m struct {
-		ModelID string          `json:"modelId"`
-		Display json.RawMessage `json:"contextSnapshotModelDisplay"`
+	var v map[string]json.RawMessage
+	if json.Unmarshal(b, &v) != nil {
+		return nil, false
 	}
-	if json.Unmarshal(b, &m) != nil || m.ModelID == "" {
-		return ideModel{}, false
+	out := ideSettings{}
+	for _, k := range ideKeys {
+		if raw, ok := v[k]; ok {
+			out[k] = raw
+		}
 	}
-	return ideModel{ID: m.ModelID, Display: m.Display}, true
+	return out, true
 }
 
-// restoreModel puts the session's model back after kiro-cli continued it
-// with another one (kiro-cli writes its own into session.json), so the IDE
-// goes on with the model chosen there. A session running again is left.
-func restoreModel(dir string, m ideModel) {
+// restoreSettings puts a session's IDE settings back after kiro-cli
+// continued it: each of ideKeys as it was before (one kiro-cli added is
+// taken out); before nil (a session the run made) only gives AgentRelay's
+// agent mode the IDE's. A session running again (the IDE took it) is
+// left.
+func restoreSettings(dir string, before ideSettings) {
+	if dir == "" {
+		return
+	}
 	path := filepath.Join(dir, "session.json")
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -353,17 +374,33 @@ func restoreModel(dir string, m ideModel) {
 		return
 	}
 	var cur struct {
-		Status  string `json:"status"`
-		ModelID string `json:"modelId"`
+		Status string `json:"status"`
 	}
 	_ = json.Unmarshal(b, &cur)
-	if cur.Status == "in_progress" || cur.ModelID == m.ID {
+	if cur.Status == "in_progress" {
 		return
 	}
-	id, _ := json.Marshal(m.ID)
-	v["modelId"] = id
-	if len(m.Display) > 0 {
-		v["contextSnapshotModelDisplay"] = m.Display
+	changed := false
+	if before != nil {
+		for _, k := range ideKeys {
+			old, had := before[k]
+			now, has := v[k]
+			switch {
+			case had && (!has || !bytes.Equal(old, now)):
+				v[k], changed = old, true
+			case !had && has:
+				delete(v, k)
+				changed = true
+			}
+		}
+	}
+	var mode string
+	if raw, ok := v["agentMode"]; ok && json.Unmarshal(raw, &mode) == nil && strings.HasPrefix(mode, "agentrelay") {
+		v["agentMode"], _ = json.Marshal(ideMode)
+		changed = true
+	}
+	if !changed {
+		return
 	}
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

@@ -127,3 +127,60 @@ func TestModelRouteTellsSessionTitle(t *testing.T) {
 	checkf(t, l2.req.SessionID == "kiro-session-1", "resumed %q", l2.req.SessionID)
 	checkf(t, len(k.asks) == 2 && strings.Contains(k.asks[1], "会话标题：「重构支付模块」"), "follow-up asks %v", k.asks)
 }
+
+// ideSessions tells the IDE settings of the sessions the runs resume.
+type ideSessions struct {
+	cleanedSessions
+	settings map[string][2]string
+}
+
+func (s *ideSessions) SessionSettings(_ context.Context, exec task.Executor, id string) (string, string) {
+	if exec != task.Kiro {
+		return "", ""
+	}
+	v := s.settings[id]
+	return v[0], v[1]
+}
+
+// A task that took over an IDE session goes on with the session's model
+// and effort, as the IDE would, without the automatic choice; 「强度 …」
+// still names the effort. A task a message began is chosen as before, and
+// a session model the account does not have is chosen too.
+func TestModelRouteKeepsTheIDESession(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{AutoModel: true} }
+	sessions := &ideSessions{settings: map[string][2]string{"kiro-session-1": {"claude-opus-5.5", "high"}}}
+	f.s.cfg.Sessions = sessions
+	k := f.exec[task.Kiro]
+	k.models = []string{"claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5"}
+	k.answers = []string{`{"tier":"sonnet","effort":"medium","reason":"改代码"}`, `{"tier":"haiku","effort":"low","reason":"发个文件"}`}
+	f.send(f.text(chatA, "看下状态"))
+	f.started(task.Kiro)
+	r1 := f.lastRound(chatA)
+	f.waitRound(r1, task.RoundDone)
+	taskID := f.taskOf(r1)
+	// A task a message began: chosen (its session is not imported).
+	r2 := f.followUp(taskID, "把报告发给我", false)
+	l2 := f.started(task.Kiro)
+	f.waitRound(r2, task.RoundDone)
+	checkf(t, l2.req.SessionID == "kiro-session-1" && l2.req.Model == "claude-sonnet-5.5" && len(k.asks) == 2, "message task %+v asks %d", l2.req, len(k.asks))
+	// The same session taken over from the IDE: its own settings, no choice.
+	f.sql(`UPDATE task SET source='session_import' WHERE id=?`, taskID.ID)
+	r3 := f.followUp(taskID, "把这报告发给我看看", false)
+	l3 := f.started(task.Kiro)
+	f.waitRound(r3, task.RoundDone)
+	checkf(t, l3.req.Model == "claude-opus-5.5" && l3.req.Effort == "high" && len(k.asks) == 2, "imported %+v asks %d", l3.req, len(k.asks))
+	checkf(t, f.endCard(r3).Route == IDEReason, "route %q", f.endCard(r3).Route)
+	// 「强度 low」 in the message: the session's model, that effort.
+	r4 := f.followUp(taskID, "强度 low 再发一次", false)
+	l4 := f.started(task.Kiro)
+	f.waitRound(r4, task.RoundDone)
+	checkf(t, l4.req.Model == "claude-opus-5.5" && l4.req.Effort == "low", "effort named %+v", l4.req)
+	// A model the account does not have: the automatic choice.
+	sessions.settings["kiro-session-1"] = [2]string{"claude-opus-9", "high"}
+	k.answers = []string{`{"tier":"opus","effort":"high","reason":"重构"}`}
+	r6 := f.followUp(taskID, "重构一下", false)
+	l6 := f.started(task.Kiro)
+	f.waitRound(r6, task.RoundDone)
+	checkf(t, l6.req.Model == "claude-opus-5.5" && f.endCard(r6).Route != IDEReason, "unknown model %+v %q", l6.req, f.endCard(r6).Route)
+}

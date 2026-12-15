@@ -2,6 +2,7 @@ package idesessions
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"agentrelay/internal/task"
@@ -128,6 +129,29 @@ func (s *Service) withRecap(ctx context.Context, exec task.Executor, id, head, t
 	}
 	return head + "\n" + r + "\n" + tail
 }
+
+// SessionSettings implements scheduler.SessionSettings: the model and
+// effort Kiro session id runs with in the IDE, from the owner's sessions.
+// Values that could not be a kiro-cli argument are left out.
+func (s *Service) SessionSettings(_ context.Context, exec task.Executor, id string) (model, effort string) {
+	if exec != task.Kiro {
+		return "", ""
+	}
+	ks, err := s.owner.Find(id)
+	if err != nil {
+		return "", ""
+	}
+	if settingValue.MatchString(ks.Model) {
+		model = ks.Model
+	}
+	if settingValue.MatchString(ks.Effort) {
+		effort = ks.Effort
+	}
+	return model, effort
+}
+
+// settingValue is a model or effort as kiro-cli takes it.
+var settingValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // SessionTitle implements scheduler.SessionTitles: the title of Kiro
 // session id, from the owner's sessions (shared with the IDE) or

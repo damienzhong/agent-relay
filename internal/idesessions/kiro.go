@@ -68,6 +68,7 @@ type KiroSession struct {
 	WorkspacePaths []string
 	Updated        time.Time // messages.jsonl's modification time, else session.json's
 	Model          string    // session.json's modelId: the model the session runs on, "" when unknown
+	Effort         string    // session.json's effortLevel, "" when unknown
 }
 
 // All lists every readable session, newest first. Entries that are not
@@ -162,12 +163,13 @@ func readSession(dir string) (KiroSession, error) {
 		Title          string   `json:"title"`
 		WorkspacePaths []string `json:"workspacePaths"`
 		ModelID        string   `json:"modelId"`
+		EffortLevel    string   `json:"effortLevel"`
 	}
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return KiroSession{}, fmt.Errorf("idesessions: %s: %w", sessionFile, err)
 	}
 	s := KiroSession{ID: filepath.Base(dir), Dir: dir, Title: strings.TrimSpace(meta.Title), Updated: fi.ModTime(),
-		Model: strings.TrimSpace(meta.ModelID)}
+		Model: strings.TrimSpace(meta.ModelID), Effort: strings.TrimSpace(meta.EffortLevel)}
 	for _, p := range meta.WorkspacePaths {
 		if filepath.IsAbs(p) {
 			s.WorkspacePaths = append(s.WorkspacePaths, filepath.Clean(p))

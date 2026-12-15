@@ -161,3 +161,69 @@ func TestHookFileDoesNotStopKiro(t *testing.T) {
 		t.Fatalf("hook file gone from the workspace: %v", err)
 	}
 }
+
+// With Global the push is one file in ~/.kiro/hooks for every workspace:
+// listed before it is written, written once confirmed, the folder files
+// of before taken out (Refresh moves them over too, so the push comes
+// once), rewritten when the app moved, removed on 关闭. Another file of
+// that name is left alone, and then the folder files stay.
+func TestGlobalHook(t *testing.T) {
+	f := newFixture(t, task.Kiro)
+	global := filepath.Join(t.TempDir(), ".kiro", "hooks", HookName+".json")
+	folders := Hooks{DB: f.db, Executable: appExe}
+	if _, err := folders.Write(f.ctx, 1, 2); err != nil { // an older version wrote the folder files
+		t.Fatal(err)
+	}
+	h := Hooks{DB: f.db, Executable: appExe, Global: global}
+	plans, err := h.Plan(f.ctx)
+	if err != nil || len(plans) != 1 || plans[0].File != global || plans[0].State != HookNew || plans[0].Workspace != GlobalWorkspace {
+		t.Fatalf("plan %+v %v", plans, err)
+	}
+	if err := h.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(global)
+	if err != nil || string(data) != string(HookContent(appExe)) {
+		t.Fatalf("global hook after Refresh: %q %v", data, err)
+	}
+	for _, dir := range []string{f.notes, f.draft} {
+		if _, err := os.Stat(filepath.Join(dir, HookFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("folder file left in %s: %v", dir, err)
+		}
+	}
+	if n := f.count(`SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`); n != 0 {
+		t.Fatalf("%d folders still marked", n)
+	}
+	// The app moved.
+	moved := Hooks{DB: f.db, Executable: "/Applications/AgentRelay.app/Contents/MacOS/agentrelay", Global: global}
+	if err := moved.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(global); string(data) != string(HookContent(moved.Executable)) {
+		t.Fatalf("not rewritten after the move: %s", data)
+	}
+	if err := moved.Remove(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(global); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("global hook after 关闭: %v", err)
+	}
+	// Not written yet: Refresh writes nothing.
+	if err := h.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(global); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Refresh wrote an unconfirmed hook: %v", err)
+	}
+	// Another file with that name: left alone, nothing written.
+	write(t, global, `{"version":"v1","hooks":[]}`)
+	if plans, _ := h.Plan(f.ctx); plans[0].State != HookConflict {
+		t.Fatalf("plan with the owner's file %+v", plans)
+	}
+	if _, err := h.Write(f.ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(global); string(data) != `{"version":"v1","hooks":[]}` {
+		t.Fatalf("the owner's file was changed: %s", data)
+	}
+}

@@ -110,8 +110,11 @@ func TestCardsNameTheirConversation(t *testing.T) {
 
 	// An imported session: its title, from its first card on.
 	f.n.cfg.SessionTitle = func(_ context.Context, exec task.Executor, id string) string {
-		if exec == task.Kiro && id == "sess_synthetic" {
+		switch {
+		case exec == task.Kiro && id == "sess_synthetic":
 			return "IDE 里的会话标题\n第二行"
+		case exec == task.Kiro && id == "sess_message_synthetic":
+			return "列出文件夹文件清单"
 		}
 		return ""
 	}
@@ -127,5 +130,29 @@ func TestCardsNameTheirConversation(t *testing.T) {
 	}
 	if got != "#3 · IDE 里的会话标题 第二行" {
 		t.Fatalf("imported session's subtitle %q", got)
+	}
+
+	// A task a message began, once Kiro titled its session: that title,
+	// as Kiro IDE lists the session.
+	msg, r4, c4 := f.newTask(1, 4, 1, "kiro")
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: c4, TaskID: msg, Number: 4, RoundID: r4, Executor: "kiro",
+		State: scheduler.CardRunning, Prompt: "把这个文件夹里的文件列个清单，每个写一句是什么"})
+	f.exec(`UPDATE task SET session_id='sess_message_synthetic' WHERE id=?`, msg) // the first run made it
+	r5 := f.newRound(msg)
+	c5, err := f.store.RegisterCard(f.ctx, task.CardInput{Kind: task.CardTask, TaskID: msg, RoundID: r5, Channel: "lark", ChatID: chatOf(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.notify(scheduler.TaskCard{Chat: chatFor(1), CardID: c5, TaskID: msg, Number: 4, RoundID: r5, Executor: "kiro",
+		State: scheduler.CardRunning, FollowUp: true, Prompt: "再挑一份写成三条要点"})
+	f.advance(3*time.Second, 100*time.Millisecond) // a Lark chat takes a few sends a second
+	got = ""
+	for _, c := range f.outs[Lark].ok() {
+		if c.card.Title == "执行中｜再挑一份写成三条要点" {
+			got = c.card.Subtitle
+		}
+	}
+	if got != "#4 · 列出文件夹文件清单" {
+		t.Fatalf("a message task subtitle after Kiro titled the session %q", got)
 	}
 }
