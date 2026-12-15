@@ -70,6 +70,11 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, pick scheduler.S
 	case exec != cache.Executor:
 		return s.once(ctx, dedupKey, textRelist)
 	}
+	// A session a task of this chat started (from a message): that task
+	// becomes the current one again, nothing is taken over.
+	if text, ok, err := s.backToTask(ctx, chat.BindingID, exec, item, dedupKey); err != nil || ok {
+		return text, err
+	}
 	if pick.ID != "" {
 		number, err := s.currentImport(ctx, chat.BindingID, item.ID)
 		if err != nil {
@@ -109,6 +114,34 @@ func (s *Service) Use(ctx context.Context, chat scheduler.Chat, pick scheduler.S
 		return res.reply, nil
 	}
 	return s.withRecap(ctx, exec, item.ID, fmt.Sprintf("已接手「%s」，#%d。", res.title, res.out.Number), "发消息接着做。"), nil
+}
+
+// backToTask makes the task of this chat that started session item (from
+// a message) the current task; ok is false when there is none.
+func (s *Service) backToTask(ctx context.Context, bindingID int64, exec task.Executor, item cacheItem, dedupKey string) (string, bool, error) {
+	tasks, err := s.taskSessions(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	t, found := tasks[item.ID]
+	if !found || t.bindingID != bindingID || t.source != "message" {
+		return "", false, nil
+	}
+	if s.currentSessions(ctx, bindingID)[item.ID] {
+		text, err := s.once(ctx, dedupKey, s.withRecap(ctx, exec, item.ID,
+			fmt.Sprintf("现在用的就是「%s」，#%d。", item.Title, t.number), "发消息接着做。"))
+		return text, true, err
+	}
+	res, err := s.store.SetCurrentTask(ctx, task.CommandInput{DedupKey: dedupKey, BindingID: bindingID}, t.taskID)
+	switch {
+	case errors.Is(err, task.ErrNotFound): // checked above: not this chat's
+		return textStaleList, true, nil
+	case err != nil:
+		return "", false, err
+	case res.Duplicate:
+		return "", true, nil
+	}
+	return s.withRecap(ctx, exec, item.ID, fmt.Sprintf("已换回 #%d「%s」。", t.number, item.Title), "发消息接着做。"), true, nil
 }
 
 // FromNotice implements scheduler.Sessions: a reply to an IDE push takes

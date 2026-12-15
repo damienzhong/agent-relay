@@ -32,11 +32,11 @@
             "elements": [
               {
                 "tag": "markdown",
-                "content": "**1. 询问版本更新内容缺失**"
+                "content": "**1. 询问版本更新内容缺失** <font color='green'>当前</font>"
               },
               {
                 "tag": "markdown",
-                "content": "<font color='grey'>今天 02&#58;54</font>",
+                "content": "<font color='grey'>IDE 开着 · Lark · 今天 02&#58;54</font>",
                 "text_size": "notation"
               }
             ]
@@ -123,7 +123,7 @@
       },
       {
         "tag": "markdown",
-        "content": "和电脑上 Kiro IDE 的 Active Sessions 一样。也可以发 /use 编号；原来的会话记录不会被改动",
+        "content": "也可以发 /use 编号；原来的会话记录不会被改动",
         "text_size": "notation"
       }
     ]

@@ -235,7 +235,8 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 
 // sessionsCard is /list: one row per session with 接着做; the workspace's
 // name goes into the subtitle when every session is in one workspace, else
-// into each row's note.
+// into each row's note, after the session's marks IDE 开着 and Lark; 当前
+// is green after the title.
 func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Card {
 	one := true
 	for _, it := range l.Items {
@@ -243,9 +244,6 @@ func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Ca
 	}
 	c := im.Card{Title: "会话列表", Status: replyInfo,
 		Footer: "也可以发 /use 编号；原来的会话记录不会被改动"}
-	if l.Note != "" {
-		c.Footer = e(l.Note) + "。" + c.Footer
-	}
 	if one {
 		c.Subtitle = screen(l.Items[0].Workspace) // plain text: shown as it is
 	}
@@ -254,7 +252,20 @@ func sessionsCard(l *scheduler.SessionList, e, screen func(string) string) im.Ca
 		if !one {
 			note = e(it.Workspace) + " · " + note
 		}
-		c.Rows = append(c.Rows, im.CardRow{Text: "**" + strconv.Itoa(it.N) + ". " + e(oneLine(screen(it.Title), 28)) + "**", Note: note,
+		var marks []string
+		for _, m := range it.Marks() {
+			if m != "当前" {
+				marks = append(marks, e(m))
+			}
+		}
+		if len(marks) > 0 {
+			note = strings.Join(marks, " · ") + " · " + note
+		}
+		text := "**" + strconv.Itoa(it.N) + ". " + e(oneLine(screen(it.Title), 28)) + "**"
+		if it.Current {
+			text += " " + lark.Font("green", "当前") // the note is all grey
+		}
+		c.Rows = append(c.Rows, im.CardRow{Text: text, Note: note,
 			Button: &im.Button{Text: "接着用", Callback: im.Callback{Object: im.CallbackSession, ID: it.ID}}})
 	}
 	return c

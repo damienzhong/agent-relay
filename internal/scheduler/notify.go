@@ -284,9 +284,6 @@ type SessionList struct {
 	Executor string // the display name: Kiro, Codex
 	Items    []SessionItem
 	Text     string
-	// Note says where the list comes from (Kiro IDE's open sessions, or
-	// the newest when it has none open); "" says nothing.
-	Note string
 }
 
 // SessionItem is one entry of /list.
@@ -296,6 +293,24 @@ type SessionItem struct {
 	Title     string
 	Workspace string // the workspace's name
 	When      string // the update time as shown
+	Current   bool   // the chat's current task runs in it (当前)
+	IDEOpen   bool   // open in a Kiro IDE window (IDE 开着)
+	From      string // started from this chat app (Lark, 钉钉); "" in the IDE
+}
+
+// Marks are it's marks as /list shows them: 当前, IDE 开着, Lark.
+func (it SessionItem) Marks() []string {
+	var m []string
+	if it.Current {
+		m = append(m, "当前")
+	}
+	if it.IDEOpen {
+		m = append(m, "IDE 开着")
+	}
+	if it.From != "" {
+		m = append(m, it.From)
+	}
+	return m
 }
 
 // SessionPick is the session /use takes: number N of the chat's last

@@ -2,6 +2,7 @@ package idesessions
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -22,11 +23,14 @@ type listed struct {
 	workspace string // the workspace's name
 	cwd       string // Codex: the thread's working directory
 	updated   time.Time
+	ideOpen   bool // Kiro: open in a Kiro IDE window (its Active Sessions)
 }
 
 // List implements scheduler.Sessions: the latest sessions in the folders
 // of the workspaces of the chat's executor (Kiro: Kiro's own records; Codex:
-// app-server's thread/list), numbered in the chat's /list cache.
+// app-server's thread/list), wherever they were started, numbered in the
+// chat's /list cache. Each says whether it is the chat's current task's
+// (当前), open in Kiro IDE (IDE 开着) and started from a chat (Lark, 钉钉).
 func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.SessionList, error) {
 	note := func(text string) (scheduler.SessionList, error) { return scheduler.SessionList{Text: text}, nil }
 	exec, err := s.lineExecutor(ctx, chat.BindingID)
@@ -43,11 +47,14 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.Sess
 	if len(live) == 0 {
 		return note("还没有添加工作区，先在引导页添加。")
 	}
+	tasks, err := s.taskSessions(ctx)
+	if err != nil {
+		return scheduler.SessionList{}, err
+	}
 	var items []listed
-	var open bool
 	switch exec {
 	case task.Kiro:
-		items, open, err = s.kiroList(ctx, live)
+		items, err = s.kiroList(ctx, live, tasks)
 	case task.Codex:
 		if s.cfg.Codex == nil {
 			return note("这台 Mac 上现在列不出 Codex 会话。")
@@ -77,30 +84,18 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.Sess
 	}
 	name := executorNames[exec]
 	out := scheduler.SessionList{Executor: name}
-	if exec == task.Kiro && s.cfg.KiroIDE != "" {
-		if open {
-			out.Note = textIDEOpen
-		} else {
-			out.Note = textIDENoneOpen
-		}
-	}
 	if len(items) == 0 {
 		out.Text = "已添加的工作区里还没有 " + name + " 会话。"
 		return out, nil
 	}
+	current := s.currentSessions(ctx, chat.BindingID)
 	var b strings.Builder
-	if open {
-		fmt.Fprintf(&b, "电脑上 %s 开着的会话（和 IDE 里的 Active Sessions 一样）：\n", name)
-	} else {
-		if out.Note != "" {
-			b.WriteString(out.Note + "。\n")
-		}
-		fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
-	}
+	fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
 	for i, it := range items {
-		when := s.when(it.updated)
-		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, when)
-		out.Items = append(out.Items, scheduler.SessionItem{N: i + 1, ID: it.id, Title: it.title, Workspace: it.workspace, When: when})
+		item := scheduler.SessionItem{N: i + 1, ID: it.id, Title: it.title, Workspace: it.workspace, When: s.when(it.updated),
+			Current: current[it.id], IDEOpen: it.ideOpen, From: tasks[it.id].from()}
+		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, strings.Join(append([]string{item.When}, item.Marks()...), " · "))
+		out.Items = append(out.Items, item)
 	}
 	b.WriteString("发 /use 编号 接手一个会话，在同一个文件夹里接着做，原来的会话记录不会被改动。")
 	out.Text = b.String()
@@ -127,78 +122,98 @@ func sameDay(a, b time.Time) bool {
 	return ay == by && am == bm && ad == bd
 }
 
-// What /list says about Kiro IDE's windows.
-const (
-	textIDEOpen     = "和电脑上 Kiro IDE 的 Active Sessions 一样"
-	textIDENoneOpen = "电脑上的 Kiro IDE 里没有开着这些工作区的会话，下面是最近用过的"
-)
-
 // kiroList reads the owner's Kiro sessions whose workspacePaths contain
-// the real path of a folder of a Kiro workspace. When Kiro IDE has some of
-// them open (its Active Sessions), those, as the IDE orders them
-// (lastModifiedAt, newest first) and titles them (open is true); else the
-// newest (messages.jsonl's time, else session.json's), without workflow
-// steps, which the IDE does not list either.
-func (s *Service) kiroList(ctx context.Context, live []task.WorkspaceInfo) (items []listed, open bool, err error) {
+// the real path of a folder of a Kiro workspace, and the sessions of tasks
+// in AgentRelay's own KIRO_HOME (严格模式 runs there), newest first
+// (messages.jsonl's time, else session.json's). Workflow steps are left
+// out, as Kiro IDE lists them under their workflow, not as sessions.
+func (s *Service) kiroList(ctx context.Context, live []task.WorkspaceInfo, tasks map[string]taskSession) ([]listed, error) {
 	all, err := s.owner.All()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if items := s.ideOpenList(ctx, live, all); len(items) > 0 {
-		return items, true, nil
+	own, err := s.own.All()
+	if err != nil {
+		s.logf("idesessions: AgentRelay's Kiro sessions: %v", err)
 	}
+	for _, ks := range own {
+		if _, ok := tasks[ks.ID]; ok {
+			all = append(all, ks)
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Updated.After(all[j].Updated) })
+	open := s.ideOpen(ctx, live)
 	var out []listed
+	seen := map[string]bool{}
 	for _, ks := range all {
-		if ks.Step {
+		if ks.Step || seen[ks.ID] {
 			continue
 		}
 		w, ok := matchWorkspace(live, ks.WorkspacePaths)
 		if !ok {
 			continue
 		}
-		out = append(out, listed{id: ks.ID, title: displayTitle(ks.Title, ks.ID), workspace: w.Name, updated: ks.Updated})
+		seen[ks.ID] = true
+		out = append(out, listed{id: ks.ID, title: displayTitle(ks.Title, ks.ID), workspace: w.Name, updated: ks.Updated, ideOpen: open[ks.ID]})
 		if len(out) == maxList {
-			break // All is sorted newest first
+			break
 		}
 	}
-	return out, false, nil
+	return out, nil
 }
 
-// ideOpenList is the sessions of all open in a Kiro IDE window of a
-// workspace of live, as kiroList shows them.
-func (s *Service) ideOpenList(ctx context.Context, live []task.WorkspaceInfo, all []KiroSession) []listed {
-	titles := map[string]string{}
-	for _, win := range s.ideWindows(ctx, live) {
-		for _, id := range win.ids {
-			if _, ok := titles[id]; !ok {
-				titles[id] = win.titles[id]
-			}
-		}
+// taskSession is the newest task that runs in a session.
+type taskSession struct {
+	taskID, number, bindingID int64
+	channel, source           string
+}
+
+// from is where the session was started: the chat of a task made from a
+// message, "" for an IDE session (also one taken over).
+func (t taskSession) from() string {
+	if t.source != "message" {
+		return ""
 	}
-	if len(titles) == 0 {
-		return nil
+	return channelNames[t.channel]
+}
+
+// channelNames are the chats' names in /list.
+var channelNames = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
+
+// taskSessions maps sessions to the newest task that runs in them.
+func (s *Service) taskSessions(ctx context.Context) (map[string]taskSession, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT session_id, id, number, binding_id, channel, source FROM task
+		WHERE session_id IS NOT NULL AND session_id <> '' ORDER BY id`)
+	if err != nil {
+		return nil, err
 	}
-	var open []KiroSession
-	seen := map[string]bool{}
-	for _, ks := range all {
-		if _, ok := titles[ks.ID]; !ok || seen[ks.ID] || ks.Step {
-			continue
+	defer rows.Close()
+	out := map[string]taskSession{}
+	for rows.Next() {
+		var id string
+		var t taskSession
+		if err := rows.Scan(&id, &t.taskID, &t.number, &t.bindingID, &t.channel, &t.source); err != nil {
+			return nil, err
 		}
-		if _, ok := matchWorkspace(live, ks.WorkspacePaths); !ok {
-			continue
-		}
-		seen[ks.ID] = true
-		open = append(open, ks)
+		out[id] = t
 	}
-	sort.SliceStable(open, func(i, j int) bool { return open[i].Modified.After(open[j].Modified) })
-	var out []listed
-	for _, ks := range open {
-		w, _ := matchWorkspace(live, ks.WorkspacePaths)
-		title := titles[ks.ID]
-		if strings.TrimSpace(title) == "" {
-			title = ks.Title
+	return out, rows.Err()
+}
+
+// currentSessions are the sessions of the chat's current task: its own
+// and the one it was taken over from.
+func (s *Service) currentSessions(ctx context.Context, bindingID int64) map[string]bool {
+	out := map[string]bool{}
+	var own, source sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT t.session_id, si.source_session_id FROM chat_state c JOIN task t ON t.id = c.current_task_id
+		LEFT JOIN session_import si ON si.task_id = t.id WHERE c.binding_id = ?`, bindingID).Scan(&own, &source)
+	if err != nil {
+		return out
+	}
+	for _, v := range []sql.NullString{own, source} {
+		if v.String != "" {
+			out[v.String] = true
 		}
-		out = append(out, listed{id: ks.ID, title: displayTitle(title, ks.ID), workspace: w.Name, updated: ks.Modified})
 	}
 	return out
 }
