@@ -136,3 +136,15 @@ func TestProxyAddrSetting(t *testing.T) {
 		t.Fatalf("follows the system again: %+v", got)
 	}
 }
+
+// Every console action the page sends goes through Do (the page's
+// /api/action): 「工作站点」's "wt" was once refused there as 「不认识的操作」.
+func TestConsoleActionsReachDo(t *testing.T) {
+	f := newFixture(t)
+	for _, a := range []string{"approve", "stop_task", "perm", "console_setting", "wt", "doctor", "health_recheck", "test_notify"} {
+		err := f.svc.Do(context.Background(), ActionRequest{Action: a, Args: map[string]string{}})
+		if we, ok := err.(ErrWorkspace); ok && we.Reason == "不认识的操作" {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+}
