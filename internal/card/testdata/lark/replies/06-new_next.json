@@ -3,13 +3,13 @@
   "config": {
     "update_multi": true,
     "summary": {
-      "content": "新的事"
+      "content": "新任务"
     }
   },
   "header": {
     "title": {
       "tag": "plain_text",
-      "content": "新的事"
+      "content": "新任务"
     },
     "template": "blue"
   },
@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "好，下一条消息开一件新的事。"
+        "content": "好，下一条消息开一个新任务。"
       }
     ]
   }

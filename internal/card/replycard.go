@@ -25,7 +25,7 @@ const (
 // text of replyText under a header.
 var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyUsage:             {"用法", replyWarn},
-	scheduler.ReplyNewNext:           {"新的事", replyInfo},
+	scheduler.ReplyNewNext:           {"新任务", replyInfo},
 	scheduler.ReplyWorkSiteWrite:     {"工作站点写操作", replyInfo},
 	scheduler.ReplyWorkspaceSwitched: {"已换文件夹", replyOK},
 	scheduler.ReplyIntakePaused:      {"已暂停接单", replyQuiet},
@@ -43,7 +43,7 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyFilesNotReceived:  {"有文件没收到", replyWarn},
 	scheduler.ReplyFilesNotSent:      {"附件没发出去", replyError},
 	scheduler.ReplyWorkspaceMoved:    {"换了文件夹", replyWarn},
-	scheduler.ReplyContinue:          {"接着这件事", replyOK},
+	scheduler.ReplyContinue:          {"接着这个任务", replyOK},
 	scheduler.ReplyProxyModel:        {"代理断了时用的模型", replyOK},
 }
 
@@ -105,7 +105,7 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			return textCard("工作区", replyWarn, replyText(r), e), true
 		}
 		return im.Card{Title: "工作区", Status: replyInfo, Rows: workspaceRows(r.Workspaces, r.Current, e),
-			Footer: "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事"}, true
+			Footer: "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新任务"}, true
 	case scheduler.ReplyWorkspaceUnknown:
 		head := "没找到叫「" + e(r.Text) + "」的文件夹，或者有重名。点下面的「切换」，或者发 /ws 编号。"
 		if r.Text == "" {
@@ -204,7 +204,7 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 		ls = append(ls, label("文件夹", "现在没有可用的文件夹"))
 	}
 	if st.CurrentTask != 0 {
-		ls = append(ls, label("当前的事", fmt.Sprintf("&#35;%d", st.CurrentTask)))
+		ls = append(ls, label("当前任务", fmt.Sprintf("&#35;%d", st.CurrentTask)))
 	}
 	if len(st.Tasks) == 0 {
 		ls = append(ls, label("在做", "没有在做或排队的事"))

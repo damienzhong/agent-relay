@@ -389,8 +389,17 @@ func (p pen) done(v *taskView) im.Card {
 		tail = p.gitBlock(v)
 	}
 	return im.Card{Title: "已完成", Status: "done",
-		Body:   blocks(p.replyBlock(v), p.filesBlock(v), p.unsentBlock(v), tail, p.skipped(v), p.notes(v)),
+		Body:   blocks(p.replyBlock(v), p.filesBlock(v), p.unsentBlock(v), tail, p.skipped(v), p.notes(v), p.next(v)),
 		Footer: p.footer(v)}
+}
+
+// next says where the next message goes, under a finished round: the
+// latest card of the chat names the task a plain message continues.
+func (p pen) next(v *taskView) string {
+	if v.Number == 0 {
+		return ""
+	}
+	return p.d.grey(p.d.esc(fmt.Sprintf("直接发消息就接着 #%d 做；开新任务发 /new 加上要做的事。", v.Number)))
 }
 
 // kept says that what the round did stays in the workspace (design「工作区」:

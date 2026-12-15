@@ -21,7 +21,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n<font color='grey'>命令改动的文件没有列出</font>"
+        "content": "**周报写好了：本周 3 件进展、2 个待办、1 个风险。**\n\n<font color='red'>− 删除　草稿/旧周报.md</font>\n<font color='green'>+ 新建　周报/12月第1周.md</font>\n<font color='grey'>命令改动的文件没有列出</font>\n\n<font color='grey'>直接发消息就接着 &#35;12 做；开新任务发 /new 加上要做的事。</font>"
       },
       {
         "tag": "column_set",

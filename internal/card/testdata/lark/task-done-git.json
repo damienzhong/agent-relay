@@ -21,7 +21,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "修好了回调重复入账，测试全部通过。\n\n<font color='blue'>~ 修改　payment/callback.go</font>\n<font color='blue'>~ 修改　payment/retry.go</font>\n<font color='grey'>命令改动的文件没有列出</font>\n\n<font color='grey'>分支 payment-dedup</font>\n<font color='grey'>go test 通过</font>\n<font color='grey'>已代为推送到 origin 的 payment-dedup</font>\n<font color='grey'>分支已推送，PR 还没开</font><font color='grey'>：</font>[在网页上开 PR](https://github.com/example/shop/compare/main...payment-dedup?expand=1)"
+        "content": "修好了回调重复入账，测试全部通过。\n\n<font color='blue'>~ 修改　payment/callback.go</font>\n<font color='blue'>~ 修改　payment/retry.go</font>\n<font color='grey'>命令改动的文件没有列出</font>\n\n<font color='grey'>分支 payment-dedup</font>\n<font color='grey'>go test 通过</font>\n<font color='grey'>已代为推送到 origin 的 payment-dedup</font>\n<font color='grey'>分支已推送，PR 还没开</font><font color='grey'>：</font>[在网页上开 PR](https://github.com/example/shop/compare/main...payment-dedup?expand=1)\n\n<font color='grey'>直接发消息就接着 &#35;14 做；开新任务发 /new 加上要做的事。</font>"
       },
       {
         "tag": "column_set",

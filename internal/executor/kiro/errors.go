@@ -49,7 +49,7 @@ var reasons = map[string]string{
 	ErrKiro:              "Kiro 运行出错",
 	ErrNoResult:          "Kiro 没有给出结果就结束了",
 	ErrResumeFailed:      "原会话无法恢复",
-	ErrSessionInIDE:      "这个会话在 Kiro IDE 里正在跑，为了不打断它，这一条没有执行。等它在 IDE 里停下来再发一次；或者发「/new 内容」开一件新的事",
+	ErrSessionInIDE:      "这个会话在 Kiro IDE 里正在跑，为了不打断它，这一条没有执行。等它在 IDE 里停下来再发一次；或者发「/new 内容」开一个新任务",
 }
 
 // Reason is the everyday text for an ErrorCode, "" for unknown codes.

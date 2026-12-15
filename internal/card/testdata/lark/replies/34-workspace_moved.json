@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "原来的文件夹已经从 AgentRelay 里移除了，现在换到「repo」（git 仓库），新的事在这里做。"
+        "content": "原来的文件夹已经从 AgentRelay 里移除了，现在换到「repo」（git 仓库），新任务在这里做。"
       }
     ]
   }
