@@ -69,6 +69,10 @@ type Browser struct {
 	busy      int
 	// savedSession is the session cookies sessionFile has (JSON).
 	savedSession []byte
+	// work are the tabs work opened (newPage), by target ID: in the
+	// owner's login window they are not the owner's, so watch does not
+	// take one on the site for the owner logged in.
+	work map[string]bool
 }
 
 // watchEvery is how often the owner's login window is looked at.
@@ -349,9 +353,13 @@ func (b *Browser) OpenForLogin(ctx context.Context, url string, done func(href s
 var ErrBusy = errors.New("wt: the dedicated Chrome is in use")
 
 // watch looks at the owner's login window every watchEvery until it is
-// gone: the owner logged in (done, no password box) or closed its tabs
-// ends it.
+// gone: the owner logged in (one of the owner's tabs at an address done
+// accepts, without a password box, at two looks in a row: a site's page
+// that goes on to its login page with script, or a sign-in callback on
+// the way back, is there only a moment) or closed its tabs ends it. The
+// tabs work opened in this Chrome are not the owner's.
 func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, loggedIn func()) {
+	streak := map[string]int{}
 	for {
 		select {
 		case <-end:
@@ -368,19 +376,28 @@ func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, 
 		}
 		err := c.call(ctx, "", "Target.getTargets", nil, &r)
 		ok, pages := false, 0
+		seen := map[string]int{}
+		b.mu.Lock()
+		work := make(map[string]bool, len(b.work))
+		for id := range b.work {
+			work[id] = true
+		}
+		b.mu.Unlock()
 		for _, t := range r.TargetInfos {
-			if t.Type != "page" {
+			if t.Type != "page" || work[t.TargetID] {
 				continue
 			}
 			pages++
-			if !ok && done != nil && done(t.URL) && !c.password(ctx, t.TargetID) {
-				ok = true
+			if done != nil && done(t.URL) && !c.password(ctx, t.TargetID) {
+				seen[t.TargetID] = streak[t.TargetID] + 1
+				ok = ok || seen[t.TargetID] >= 2
 			}
 		}
 		cancel()
 		if err != nil {
 			continue
 		}
+		streak = seen
 		b.mu.Lock()
 		if b.headedEnd == end {
 			b.saveSession(c) // the owner may quit Chrome by itself
@@ -388,7 +405,6 @@ func (b *Browser) watch(c *cdp, end chan struct{}, done func(href string) bool, 
 		b.mu.Unlock()
 		if ok || pages == 0 {
 			if ok {
-				time.Sleep(time.Second) // the login's cookies are written
 				b.logf("wt: the owner is logged in; closing the login window")
 			} else {
 				b.logf("wt: the owner closed the login window")
@@ -484,17 +500,30 @@ func (b *Browser) newPage(ctx context.Context, c *cdp, ua string) (*page, error)
 	if err := c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "background": true}, &t); err != nil {
 		return nil, err
 	}
+	b.mu.Lock()
+	if b.work == nil {
+		b.work = map[string]bool{}
+	}
+	b.work[t.TargetID] = true
+	b.mu.Unlock()
 	var s struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, &s); err != nil {
+	p := &page{c: c, target: t.TargetID}
+	fail := func(err error) (*page, error) {
+		p.close()
+		b.mu.Lock()
+		delete(b.work, t.TargetID)
+		b.mu.Unlock()
 		return nil, err
 	}
-	p := &page{c: c, target: t.TargetID, session: s.SessionID}
+	if err := c.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.TargetID, "flatten": true}, &s); err != nil {
+		return fail(err)
+	}
+	p.session = s.SessionID
 	for _, m := range []string{"Page.enable", "Network.enable"} {
 		if err := p.call(ctx, m, nil, nil); err != nil {
-			p.close()
-			return nil, err
+			return fail(err)
 		}
 	}
 	if ua != "" {
@@ -700,6 +729,11 @@ func (b *Browser) withPage(ctx context.Context, fn func(p *page, ua string) erro
 		return err
 	}
 	p.headed = headed
-	defer p.close()
+	defer func() {
+		p.close()
+		b.mu.Lock()
+		delete(b.work, p.target)
+		b.mu.Unlock()
+	}()
 	return fn(p, ua)
 }
