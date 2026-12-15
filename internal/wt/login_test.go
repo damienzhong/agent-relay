@@ -130,7 +130,7 @@ func needChrome(t *testing.T) {
 	if testing.Short() || FindChrome(os.Getenv("HOME")) == "" {
 		t.Skip("needs Google Chrome")
 	}
-	settle = 300 * time.Millisecond
+	settle, fieldWait = 300*time.Millisecond, 3*time.Second
 }
 
 // An Okta-like login: the SSO button on the site, the user name, then the
