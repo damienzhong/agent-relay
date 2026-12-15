@@ -62,6 +62,7 @@ xcrun stapler validate /Applications/AgentRelay.app
 | `/usr/bin/xcode-select -p` | 判断 git 是否可用 |
 | `/usr/sbin/scutil --proxy` | 每次启动执行器、引导页调用执行器、体检检查模型服务之前，只读 macOS 的系统代理设置，把 HTTP/HTTPS 代理的地址和端口作为 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY` 交给执行器；体检经同一个代理做 TCP 和 TLS 握手。不读代理密码 |
 | `/usr/bin/pmset -g batt` | 体检和控制台概览读电源状态（只读） |
+| `/usr/bin/caffeinate -i -s -w <后台的 pid>` | 有任务在做时让电脑不因闲置睡眠（插电时也不系统睡眠），任务做完就结束它；后台退出时它自己跟着退出 |
 | `/bin/ps` | 读取受管进程的启动时间 |
 | `/bin/launchctl` | 命令行的 `start`、`setup`、`doctor` 查询后台服务是否加载；`start` 在定义文件已写好但没加载时 `bootstrap`，已加载时 `kickstart` |
 | `/usr/bin/open` | 用默认浏览器打开本机引导页；`open -a <安装路径> --args --gui-requests` 拉起 GUI 进程 |

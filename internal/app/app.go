@@ -87,6 +87,8 @@ type Deps struct {
 	// app, notifications, login item).
 	GUI *control.GUIQueue
 	Log *log.Logger
+	// Version is this program's (agentrelay version).
+	Version string
 }
 
 // Components are what Options.Build returns. Nil fields get empty
@@ -224,7 +226,7 @@ func Run(ctx context.Context, opts Options) error {
 
 	comps := Components{}
 	if opts.Build != nil {
-		if comps, err = opts.Build(Deps{DataDir: a.dataDir, Executable: a.exe, DB: db, Guard: gsrv, GUI: gui, Log: a.log}); err != nil {
+		if comps, err = opts.Build(Deps{DataDir: a.dataDir, Executable: a.exe, DB: db, Guard: gsrv, GUI: gui, Log: a.log, Version: opts.Version}); err != nil {
 			return fmt.Errorf("app: build components: %w", err)
 		}
 	}

@@ -246,6 +246,14 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 		}
 		writeJSON(w, http.StatusOK, v)
 		return
+	case r.URL.Path == "/api/console/diagnostics.zip" && r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="agentrelay-diagnostics-`+s.svc.now().Format("20060102-150405")+`.zip"`)
+		w.WriteHeader(http.StatusOK)
+		if err := s.svc.WriteDiagnostics(ctx, w); err != nil {
+			s.svc.logf("console diagnostics: %v", err)
+		}
+		return
 	case r.URL.Path == "/api/console/audit.csv" && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="agentrelay-audit.csv"`)

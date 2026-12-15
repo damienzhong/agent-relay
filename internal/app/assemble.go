@@ -378,6 +378,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
+		Version: d.Version, Executable: d.Executable,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(syncer),

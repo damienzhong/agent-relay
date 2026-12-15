@@ -197,6 +197,7 @@
           : `这台 Mac 连不上 ${who}，检查一下网络。`;
         why = `<small class="k-why">${esc(why)}1 分钟后会自动再查。</small>${K.rechecking ? `<small class="k-why">正在查…</small>` : `<a href="#" class="link k-re" data-a="khealth">再查一次</a>`}`;
       }
+      if (f.action === "stop_bridge") why = `<small class="k-why">${esc(f.hint)}</small>${K.stoppingBridge ? `<small class="k-why">正在停…</small>` : `<a href="#" class="link k-re" data-a="kbridge">帮我停掉旧桥接</a>`}`;
       cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span>${why}</div>`);
     }
     return cells.join("");
@@ -382,9 +383,12 @@
     return `<div class="small muted">${when(d.at)} 体检：${head}</div>${rows}`;
   }
   function help() {
-    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>
+    const d = K.data || {};
+    const ver = d.version ? `<div class="card k-ver"><b>AgentRelay 版本 ${esc(d.version)}</b><div class="small muted mono">${esc(d.program || "")}</div><div class="small muted">新版本的安装包由帮你安装的人发给你：解压后运行里面的 install.sh，或者双击新的 AgentRelay.app，选「升级，保留配置」，不用先卸载。</div></div>` : "";
+    return `<h1>帮助</h1><p class="lead">出问题时先看「概览」里的健康状态，红色的那一项点「去处理」。</p>${ver}
       <div class="card"><div class="k-sw-row"><div class="grow"><b>一键体检</b><span>检查后台、聊天工具、AI 助手的登录和模型服务、文件夹、登录项、电源。只读，不改任何设置。</span></div><button class="b pri" data-a="kdoctor" ${K.doctoring ? "disabled" : ""}>${K.data && K.data.doctor ? "再查一次" : "开始体检"}</button></div>${doctorHTML()}</div><div class="card">
-      <div class="k-sw-row"><div class="grow"><b>复制诊断信息</b><span>已经去掉密钥和消息内容，可以发给技术支持。</span></div><button class="b" data-a="diag">复制</button></div>
+      <div class="k-sw-row"><div class="grow"><b>导出诊断包</b><span>出问题时把这个文件发给帮你安装的人：版本、线路和 AI 助手的状态、体检结果、工作站点的登录状态和后台日志的最后一段。已经去掉密钥、密码、账号名和消息内容。</span></div><a class="b pri" href="/api/console/diagnostics.zip" download>导出</a></div>
+      <div class="k-sw-row"><div class="grow"><b>复制诊断信息</b><span>只是一小段文字，适合直接贴进聊天；已经去掉密钥和消息内容。</span></div><button class="b" data-a="diag">复制</button></div>
       <div class="k-sw-row"><div class="grow"><b>重新检测这台 Mac</b><span>装了新的 AI 助手之后用。</span></div><button class="b" data-a="req" data-req="${req({ action: "line", args: { op: "detect" } })}">重新检测</button></div></div>`;
   }
 
@@ -612,6 +616,7 @@
           .then((ok) => { if (ok) K.toast = strict ? "已换成严格模式，下一轮开始生效。" : "已换成「和 IDE 一样」，下一轮开始生效。"; load(render); });
         return true;
       }
+      case "kbridge": K.stoppingBridge = true; render(); act({ action: "stop_bridge" }).then((ok) => { if (ok) K.toast = "已经停掉旧桥接，之后的消息和按钮都交给 AgentRelay。"; }).finally(() => { K.stoppingBridge = false; load(render); }); return true;
       case "khealth": K.rechecking = true; render(); act({ action: "health_recheck" }).finally(() => { K.rechecking = false; load(render); }); return true;
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
       case "ctest": act({ action: "test_notify" }).then((ok) => { if (ok) K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
