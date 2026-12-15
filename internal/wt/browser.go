@@ -82,11 +82,15 @@ func (b *Browser) logf(format string, args ...any) {
 
 // args are Chrome's flags. The mock keychain keeps the profile's cookies
 // readable in both modes without a keychain prompt; DevTools is on the
-// pipes start gives Chrome, never on a port.
+// pipes start gives Chrome, never on a port. Chrome left to itself wakes
+// Google's updater about 20 seconds after it starts; started by
+// AgentRelay, the updater counts as AgentRelay's, and macOS stops it
+// changing Google Chrome.app with 「“AgentRelay” was prevented from
+// modifying apps on your Mac」. The owner's own Chrome keeps updating.
 func (b *Browser) args(headed bool) []string {
 	a := []string{"--user-data-dir=" + b.Dir, "--remote-debugging-pipe",
 		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
-		"--disable-sync", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
+		"--disable-sync", "--disable-updater-scheduler", "--disable-features=Translate,MediaRouter", "--window-size=1440,900"}
 	a = append(a, testFlags...)
 	if !headed || testNoWindow {
 		a = append(a, "--headless=new", "--hide-scrollbars", "--mute-audio")

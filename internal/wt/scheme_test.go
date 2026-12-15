@@ -51,3 +51,19 @@ func TestIDIsMadeToFit(t *testing.T) {
 		t.Errorf("site id %q %v", s.ID, err)
 	}
 }
+
+// The dedicated Chrome never wakes Google's updater: started by
+// AgentRelay, the updater would be AgentRelay's in macOS's eyes and be
+// stopped changing Google Chrome.app, with a notice to the owner.
+func TestChromeLeavesTheUpdaterAlone(t *testing.T) {
+	b := &Browser{Dir: t.TempDir()}
+	for _, headed := range []bool{false, true} {
+		found := false
+		for _, a := range b.args(headed) {
+			found = found || a == "--disable-updater-scheduler"
+		}
+		if !found {
+			t.Errorf("headed=%v: Chrome starts without --disable-updater-scheduler", headed)
+		}
+	}
+}
