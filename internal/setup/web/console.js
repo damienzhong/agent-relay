@@ -507,8 +507,8 @@
       case "kwt": wtClick(val, act, render); return true;
       case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
       case "kmore": loadAudit(true).then(render); return true;
-      case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then(() => { K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
-      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then(() => { K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then((ok) => { if (ok) K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
+      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then((ok) => { if (ok) K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
       case "kmode": {
         // 和 IDE 一样 / 严格模式 / 完全权限 (完全权限 asks first, in its modal).
         const g = (K.data && K.data.global) || {};
@@ -517,16 +517,16 @@
         if (!g.full_access && !!g.strict === strict) return true;
         (g.full_access ? act({ action: "console_setting", args: { key: "full_access", value: "0" } }) : Promise.resolve())
           .then(() => act({ action: "console_setting", args: { key: "strict", value: strict ? "1" : "0" } }))
-          .then(() => { K.toast = strict ? "已换成严格模式，下一轮开始生效。" : "已换成「和 IDE 一样」，下一轮开始生效。"; load(render); });
+          .then((ok) => { if (ok) K.toast = strict ? "已换成严格模式，下一轮开始生效。" : "已换成「和 IDE 一样」，下一轮开始生效。"; load(render); });
         return true;
       }
       case "khealth": K.rechecking = true; render(); act({ action: "health_recheck" }).finally(() => { K.rechecking = false; load(render); }); return true;
       case "kdoctor": K.doctoring = true; render(); act({ action: "doctor" }).finally(() => { K.doctoring = false; load(render); }); return true;
-      case "ctest": act({ action: "test_notify" }).then(() => { K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
+      case "ctest": act({ action: "test_notify" }).then((ok) => { if (ok) K.toast = "测试消息已发出，看一眼聊天工具。"; render(); }); return true;
       case "kmodal":
-        if (val === "yes" && K.modal && K.modal.allow) { const a = K.modal.allow; K.modal = null; act({ action: "console_setting", args: { key: "allow_" + a, value: "1" } }).then(() => { K.toast = "已改成直接做，下一轮开始生效。"; load(render); }); }
-        else if (val === "yes" && K.modal && K.modal.full) { K.modal = null; act({ action: "console_setting", args: { key: "full_access", value: "1" } }).then(() => { K.toast = "完全权限已打开，下一轮开始生效。"; load(render); }); }
-        else if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then(() => { K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
+        if (val === "yes" && K.modal && K.modal.allow) { const a = K.modal.allow; K.modal = null; act({ action: "console_setting", args: { key: "allow_" + a, value: "1" } }).then((ok) => { if (ok) K.toast = "已改成直接做，下一轮开始生效。"; load(render); }); }
+        else if (val === "yes" && K.modal && K.modal.full) { K.modal = null; act({ action: "console_setting", args: { key: "full_access", value: "1" } }).then((ok) => { if (ok) K.toast = "完全权限已打开，下一轮开始生效。"; load(render); }); }
+        else if (val === "yes" && K.modal) { const m = K.modal; K.modal = null; act({ action: "perm", args: { root_id: String(m.root), key: m.key, allowed: "1" } }).then((ok) => { if (ok) K.toast = "已放开，聊天工具里也发了通知。"; load(render); }); }
         else { K.modal = null; render(); }
         return true;
     }
@@ -535,7 +535,7 @@
   function change(el, act, render) {
     if (el.dataset.c === "kperm") {
       const root = Number(el.dataset.root), key = el.dataset.key;
-      if (!el.checked) { act({ action: "perm", args: { root_id: String(root), key, allowed: "0" } }).then(() => { K.toast = "已改回先问你。"; load(render); }); return true; }
+      if (!el.checked) { act({ action: "perm", args: { root_id: String(root), key, allowed: "0" } }).then((ok) => { if (ok) K.toast = "已改回先问你。"; load(render); }); return true; }
       el.checked = false;
       const f = (K.data.folders || []).find((x) => x.root_id === root), p = K.data.perms.find((x) => x.key === key);
       K.modal = { root, key, folder: f ? f.workspace : "", title: p ? p.title : key };
@@ -544,7 +544,7 @@
     }
     if (el.dataset.c === "kallow") {
       const key = el.dataset.key;
-      if (!el.checked) { act({ action: "console_setting", args: { key: "allow_" + key, value: "0" } }).then(() => { K.toast = "已改回先问你。"; load(render); }); return true; }
+      if (!el.checked) { act({ action: "console_setting", args: { key: "allow_" + key, value: "0" } }).then((ok) => { if (ok) K.toast = "已改回先问你。"; load(render); }); return true; }
       el.checked = false;
       const row = el.closest(".k-sw-row"), b = row && row.querySelector("b");
       K.modal = { allow: key, title: b ? b.textContent : key };
@@ -574,7 +574,14 @@
     }
     if (el.dataset.c === "kset") {
       const value = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
-      act({ action: "console_setting", args: { key: el.dataset.key, value } }).then(() => { K.toast = "已保存。"; load(render); });
+      // On an error the field keeps what was typed (the page draws it from the saved value).
+      act({ action: "console_setting", args: { key: el.dataset.key, value } }).then((ok) => {
+        if (ok) K.toast = "已保存。";
+        load(render).then(() => {
+          const i = !ok && el.type !== "checkbox" && document.querySelector(`[data-c="kset"][data-key="${el.dataset.key}"]`);
+          if (i) i.value = value;
+        });
+      });
       return true;
     }
     return false;
