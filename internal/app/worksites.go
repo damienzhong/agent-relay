@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentrelay/internal/control"
@@ -28,6 +29,8 @@ type wtAsk struct {
 	sys   *System
 	queue *control.GUIQueue // nil: osascript
 	logf  func(format string, args ...any)
+	mu    sync.Mutex
+	n     int64 // the alerts' keys
 }
 
 func (k *wtAsk) confirm(ctx context.Context, c wt.Caller, w wt.Write) wt.Verdict {
@@ -40,34 +43,81 @@ func (k *wtAsk) confirm(ctx context.Context, c wt.Caller, w wt.Write) wt.Verdict
 		return wt.Verdict{OK: ok, Why: why}
 	}
 	title, msg := dialogText(w)
-	ctx, cancel := context.WithTimeout(ctx, wt.IDEWait+30*time.Second)
+	// ctx ends when the owner answered on the phone or in the console:
+	// the alert is closed then (GUIDismiss; osascript is killed).
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wt.IDEWait+30*time.Second)
 	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	k.mu.Lock()
+	k.n++
+	key := "wt-" + strconv.FormatInt(k.n, 10)
+	k.mu.Unlock()
 	var r control.ConfirmResult
 	var err error
 	if k.queue != nil {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				// Answered elsewhere: the alert goes away.
+				dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer dcancel()
+				_, _ = k.queue.Submit(dctx, control.GUIDismiss, control.DismissParams{Key: key})
+			}
+		}()
 		var raw json.RawMessage
-		raw, err = k.queue.Submit(ctx, control.GUIConfirm, control.ConfirmParams{Title: title, Message: msg,
-			Critical: w.Site.Env == wt.EnvProd, TimeoutSec: int(wt.IDEWait.Seconds())})
+		raw, err = k.queue.Submit(dctx, control.GUIConfirm, control.ConfirmParams{Title: title, Message: msg,
+			Critical: w.Site.Env == wt.EnvProd, TimeoutSec: int(wt.IDEWait.Seconds()), Key: key})
 		if err == nil {
 			err = json.Unmarshal(raw, &r)
 		}
 	} else {
-		r, err = osaConfirm(ctx, title, msg, w.Site.Env == wt.EnvProd)
+		r, err = osaConfirm(dctx, title, msg, w.Site.Env == wt.EnvProd)
 	}
 	switch {
+	case ctx.Err() != nil:
+		return wt.Verdict{Why: "在别处回答了"}
 	case err != nil:
 		k.logf("wt: confirmation dialog: %v", err)
 		var ge *control.GUIError
 		if errors.As(err, &ge) && ge.Code == control.GUIUnsupported {
-			return wt.Verdict{Why: "这个版本的 AgentRelay 窗口进程弹不出确认框，请重新打开 AgentRelay"}
+			return wt.Verdict{NotShown: true, Why: "这个版本的 AgentRelay 窗口进程弹不出确认框，请重新打开 AgentRelay"}
 		}
-		return wt.Verdict{Why: "确认框没能弹出来"}
+		return wt.Verdict{NotShown: true, Why: "确认框没能弹出来"}
 	case r.Approved:
 		return wt.Verdict{OK: true}
 	case r.TimedOut:
-		return wt.Verdict{Why: "主人在 2 分钟内没有点，按不允许处理"}
+		return wt.Verdict{TimedOut: true, Why: "主人在 " + strconv.Itoa(int(wt.IDEWait.Minutes())) + " 分钟内没有点，按不允许处理"}
 	}
 	return wt.Verdict{Why: "主人点了不允许"}
+}
+
+// askPhone puts a write from this Mac in the notification chat too, with
+// 允许 and 不允许 (wt.Options.AskPhone).
+func (k *wtAsk) askPhone(ctx context.Context, id int64, w wt.Write) bool {
+	o := k.sys.Ops
+	if o == nil {
+		return false
+	}
+	word := scheduler.NoticeWorkSiteWrite
+	if w.Site.Env == wt.EnvProd {
+		word = scheduler.NoticeWorkSiteWriteProd
+	}
+	_, msg := dialogText(w)
+	msg = strings.Replace(msg, "看清站点和环境再点「允许」；"+strconv.Itoa(int(wt.IDEWait.Minutes()))+" 分钟没点按不允许处理。",
+		"电脑上也弹了同样的确认框，在哪边点都行，只认第一次；"+strconv.Itoa(int(wt.IDEWait.Minutes()))+" 分钟没人点按不允许处理。"+
+			"也可以回复「允许 "+strconv.FormatInt(id, 10)+"」或「不允许 "+strconv.FormatInt(id, 10)+"」。", 1)
+	return o.Ask(ctx, word, msg, id)
+}
+
+// tellPhone says how a write asked in the chat ended elsewhere.
+func (k *wtAsk) tellPhone(ctx context.Context, text string) {
+	if k.sys.Ops != nil {
+		k.sys.Ops.Notice(ctx, scheduler.NoticeWorkSiteWriteDone, text)
+	}
 }
 
 // dialogText is the alert's title and text: the request as wt will send
@@ -80,7 +130,7 @@ func dialogText(w wt.Write) (title, msg string) {
 		title = "AI 想在生产环境的工作站点上做写操作"
 	}
 	msg = "站点：" + first + "\n\n" + rest + "\n\n这是 AgentRelay 按 AI 真正要发的请求列出来的，只放行这一个请求。" +
-		"看清站点和环境再点「允许」；2 分钟没点按不允许处理。"
+		"看清站点和环境再点「允许」；" + strconv.Itoa(int(wt.IDEWait.Minutes())) + " 分钟没点按不允许处理。"
 	return title, msg
 }
 

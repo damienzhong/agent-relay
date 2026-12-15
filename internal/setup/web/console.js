@@ -118,6 +118,7 @@
     const d = K.data, s = status(v);
     let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
     if (!d) return h + `<div class="small muted">正在读取…</div>`;
+    h += `<div class="k-todo-slot">${todo(v)}</div>`;
     const c = d.counts;
     h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>一直等你回复</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
     if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
@@ -126,6 +127,34 @@
     h += `<h3>最近做完的 <button class="b link" data-a="ktab:tasks">全部任务 →</button></h3><div class="card">${table((d.recent || []).slice(0, 3))}</div>`;
     h += `<h3>健康状态</h3><div class="k-health">${health(v)}</div>`;
     return h;
+  }
+  // todo is 「等你处理」: what only the owner can do, in one place, each
+  // with the button that does it: writes from the IDE on work sites
+  // (answered here, on the phone or in the dialog, the first counts),
+  // sites that need a login on this computer, lines that need the
+  // computer. Task approvals have their own 「等你确认」 below.
+  function todos(v) {
+    const d = K.data || {}, w = d.wt || {}, out = [];
+    for (const x of w.writes || []) {
+      const prod = x.env === "prod";
+      out.push(`<div class="k-appr"><div class="k-ah">${pill(prod ? "生产 · 写操作" : "写操作", prod ? "bad" : "wa")}<b>电脑上的 AI 想在「${esc(x.name)}」上做写操作</b><span class="small muted">${waited(x.since)}</span></div>
+        <pre class="mono k-req">${esc(x.summary.split("\n").slice(1).join("\n"))}</pre>
+        <div class="row"><button class="b" data-a="kwt:write:${x.id}:approve">允许</button><button class="b pri" data-a="kwt:write:${x.id}:decline">不允许</button><span class="small muted">电脑上的确认框和手机上的卡片也能点，只认第一次；10 分钟没人点按不允许处理。</span></div></div>`);
+    }
+    if (w.enabled) for (const x of w.sites || []) {
+      if (!x.login || x.login.state !== "login") continue;
+      out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」要登录</b><span class="small muted"> · AI 用到它时拿不到内容</span></span><button class="b pri" data-a="kwt:login:${esc(x.id)}">在电脑上登录一次</button></div></div>`);
+    }
+    for (const l of (v && v.configured && v.configured.lines) || []) {
+      if (l.state !== "paused" && !l.reconfigure_text) continue;
+      const what = l.state === "paused" ? (l.reason_text || "要回到电脑前处理") : "连不上 " + l.channel_name;
+      out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>${esc(l.channel_name)} · ${esc(l.executor_name || "")}：${esc(what)}</b><span class="small muted"> · 手机上派的活先排着</span></span><button class="b pri" data-a="ktab:conn">去处理</button></div></div>`);
+    }
+    return out;
+  }
+  function todo(v) {
+    const t = todos(v);
+    return t.length ? `<h3>等你处理</h3>${t.join("")}` : "";
   }
   // quota is the 「Kiro 额度」 figure: what is left of the month's credits.
   function quota(q) {
@@ -379,6 +408,8 @@
     else if (run.length) out.push(["tasks", `${run.length} 件任务在做`, true]);
     if (c.queued) out.push(["tasks", `${c.queued} 件排队`]);
     if (c.pending) out.push(["tasks", `${c.pending} 件等你确认`, false, "wa"]);
+    const todoN = todos(K.view).length;
+    if (todoN) out.push(["home", `${todoN} 件等你处理`, false, "wa"]);
     const checking = (w.sites || []).filter((x) => x.checking).length;
     if (checking) out.push(["wt", `正在检查 ${checking} 个站点`, true]);
     if (w.headed) out.push(["wt", "专用 Chrome 开着窗口等你登录", false, "wa"]);
@@ -404,8 +435,11 @@
     } catch (e) { return; }
     const slot = document.querySelector(".k-act-slot");
     if (slot) slot.innerHTML = activityBar();
+    const todoSlot = document.querySelector(".k-todo-slot");
+    if (todoSlot) todoSlot.innerHTML = todo(K.view);
   }
   function page(v, error) {
+    K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     const body = { home, tasks, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
     return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? `<div class="err">${esc(error)}</div>` : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
@@ -435,7 +469,7 @@
     if (!w) return `<h1>工作站点</h1><p class="lead">读取中…</p>`;
     let h = `<h1>工作站点</h1><p class="lead">让 AI 带着你的登录态访问工作上的站点（日志、查库、配置中心、任务调度等）。读直接做，写操作每一个都要你确认。电脑上的 Kiro IDE 和手机上的任务都能用。</p>`;
     const run = w.headed ? `专用 Chrome 开着窗口等你登录，登录好了窗口会自己关掉（最多开 10 分钟）；这期间 AI 要用站点会先等你登完（最多 2 分钟）。不想登了可以点 <button class="b" data-a="kwt:login-done">关掉窗口</button>` : w.running ? "专用 Chrome 在后台运行，10 分钟没用会自己关掉。" : "专用 Chrome 没在运行，用到时在后台打开。";
-    h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span>${fold(`打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。<br>写操作（POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET）要你确认：手机上的任务在聊天里发确认卡片，10 分钟没回算不同意；电脑上用时弹出确认框，2 分钟没点算不同意。上面写的是 AI 真正要发的请求，同意只放行那一个。<br>生产环境的输出里，邮箱和手机号会打码。`)}</div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
+    h += `<div class="card"><div class="k-sw-row"><div class="grow"><b>打开工作站点</b><span>登录态存在 AgentRelay 自己的专用 Chrome 里，和你平时用的 Chrome 分开，AI 拿不到 cookie 和密码。</span>${fold(`打开后，AgentRelay 在 <code>${esc(w.skill_path)}</code> 放一份说明（skill），告诉 AI 有哪些站点、怎么用 <code>agentrelay wt</code> 访问；关掉时移走。<br>写操作（POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET）要你确认：手机上的任务在聊天里发确认卡片，10 分钟没回算不同意；电脑上（Kiro IDE）用时弹出确认框，同时在通知聊天里发一张确认卡片、在「概览」的「等你处理」里列出来，哪边先点算哪边，10 分钟没人点算不同意。上面写的是 AI 真正要发的请求，同意只放行那一个。<br>生产环境的输出里，邮箱和手机号会打码。`)}</div><input type="checkbox" class="k-sw" data-c="kwt-enable" ${w.enabled ? "checked" : ""}></div>`;
     if (!w.chrome) h += `<div class="pend">这台电脑没有装 Google Chrome。工作站点要用 Chrome 保存登录态，请先安装 Chrome。</div>`;
     if (w.skill === "conflict") h += `<div class="pend">${esc(w.skill_path)} 已经有一个不是 AgentRelay 写的 skill（可能是你以前自己配的 wt），AgentRelay 不会覆盖它。<div class="row"><button class="b" data-a="kwt:replace-skill">把它挪进废纸篓，换成 AgentRelay 的并打开</button></div></div>`;
     h += `<div class="small muted">${run}</div></div>`;
@@ -532,6 +566,7 @@
       case "check-all": K.wtSaved = { type: "site", id: "", check: true }; return send({ op: "check" });
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
+      case "write": { const [n, dec] = id.split(":"); return send({ op: "decide_write", id: n, value: dec }); }
       case "allow-host": return send({ op: "allow_host", host: id });
       case "replace-skill": if (confirm("把 " + (K.data.wt.skill_path || "这个 skill") + " 所在的文件夹挪进废纸篓，换成 AgentRelay 写的，并打开工作站点？想恢复时从废纸篓拖回来。")) send({ op: "replace_skill" }); return;
       case "save-egress": return send({ op: "save_egress", value: (K.data && K.data.wt && K.data.wt.egress) ? "1" : "0", allow: val("wt-e-allow") });

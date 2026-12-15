@@ -111,14 +111,19 @@ func (w Write) Summary() string {
 type Verdict struct {
 	OK  bool
 	Why string
+	// TimedOut: nobody answered; NotShown: the dialog could not be shown
+	// (the phone or the console may still answer).
+	TimedOut, NotShown bool
 }
 
 // How long the owner has to answer a write: on the phone (the approval
-// card) and on this Mac (the dialog). No answer is a no.
-const (
-	PhoneWait = 10 * time.Minute
-	IDEWait   = 2 * time.Minute
-)
+// card of a phone task), and for a write from this Mac (the IDE) the
+// dialog together with the card in the notification chat and the
+// console. No answer is a no.
+const PhoneWait = 10 * time.Minute
+
+// IDEWait is a var for tests.
+var IDEWait = 10 * time.Minute
 
 // ReadWait bounds the reading part of one command (pages, a login).
 const ReadWait = 3 * time.Minute
@@ -149,9 +154,17 @@ type Options struct {
 	// SkillsDir is where the skill goes; "" is ~/.kiro/skills.
 	SkillsDir string
 	// Confirm asks the owner about a write: in the task's chat for a
-	// phone task, with a dialog on this Mac otherwise. Nil refuses every
-	// write.
+	// phone task, with a dialog on this Mac otherwise (ctx ends when the
+	// owner answered elsewhere: the dialog goes away). Nil (and no
+	// AskPhone) refuses every write.
 	Confirm func(ctx context.Context, c Caller, w Write) Verdict
+	// AskPhone shows a write from this Mac in the notification chat too,
+	// with 允许 and 不允许 (DecideWrite takes the answer by id); false:
+	// there is no notification chat. Nil: only the dialog.
+	AskPhone func(ctx context.Context, id int64, w Write) bool
+	// TellPhone says in the notification chat how a write asked there
+	// ended when it was not answered there.
+	TellPhone func(ctx context.Context, text string)
 	// Notify tells the owner in the notification chat that a site's login
 	// is gone (once until it holds again); nil: no notice.
 	Notify func(ctx context.Context, text string)
@@ -176,8 +189,11 @@ type Service struct {
 	// bg ends those checks when the service closes.
 	blocked  []Blocked // hosts the outbound limit refused lately (Blocked)
 	checking map[string]bool
-	bg       context.Context
-	stop     context.CancelFunc
+	// writes are the writes from this Mac waiting for the owner (asked.go).
+	writes    map[int64]*pendingWrite
+	lastWrite int64
+	bg        context.Context
+	stop      context.CancelFunc
 }
 
 // Check is the last login check of a site.
@@ -310,12 +326,20 @@ func (s *Service) confirm(ctx context.Context, c Caller, w Write, target string)
 	how := "这台电脑上弹出的确认框"
 	if c.Phone {
 		how = "手机上的确认卡片"
+	} else if s.cfg.AskPhone != nil {
+		how = "电脑上的确认框和通知聊天里的确认卡片"
+	}
+	if !c.Phone && (s.cfg.Confirm != nil || s.cfg.AskPhone != nil) {
+		return s.finish(ctx, c, w, target, how, s.askEverywhere(ctx, c, w))
 	}
 	if s.cfg.Confirm == nil {
 		s.audit(ctx, c.from(), target, "refused")
 		return Reply{Code: ExitRefused, Text: "这是写操作（" + w.Method + " " + w.URL + "），这里没法找主人确认，没有发。"}, false
 	}
-	v := s.cfg.Confirm(ctx, c, w)
+	return s.finish(ctx, c, w, target, how, s.cfg.Confirm(ctx, c, w))
+}
+
+func (s *Service) finish(ctx context.Context, c Caller, w Write, target, how string, v Verdict) (Reply, bool) {
 	if v.OK {
 		s.audit(ctx, c.from(), target, "write_approved")
 		return Reply{}, true

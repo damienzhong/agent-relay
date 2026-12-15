@@ -67,6 +67,9 @@ const (
 	KeyNotice = "notice_id"
 	// KeyProxyModel is the stand-in model of a 代理断了 notice's button.
 	KeyProxyModel = "proxy_model"
+	// KeyWorkSite is the number of a work site write from this Mac (with
+	// KeyDecision).
+	KeyWorkSite = "wt_write"
 )
 
 // MaxSessionID bounds a session_id value; Kiro session and Codex thread
@@ -417,6 +420,10 @@ func Value(cb im.Callback) (map[string]string, error) {
 		if cb.Option == "" && len(cb.ID) <= 128 {
 			return map[string]string{KeyProxyModel: cb.ID}, nil
 		}
+	case im.CallbackWorkSite:
+		if positiveID(cb.ID) && (cb.Option == im.OptionApprove || cb.Option == im.OptionDecline) {
+			return map[string]string{KeyWorkSite: cb.ID, KeyDecision: cb.Option}, nil
+		}
 	}
 	return nil, bad
 }
@@ -465,6 +472,8 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 	}
 	var cb im.Callback
 	switch {
+	case has(KeyWorkSite, KeyDecision):
+		cb = im.Callback{Object: im.CallbackWorkSite, ID: s[KeyWorkSite], Option: s[KeyDecision]}
 	case has(KeyApproval, KeyDecision):
 		cb = im.Callback{Object: im.CallbackApproval, ID: s[KeyApproval], Option: s[KeyDecision]}
 	case has(KeyTask, KeyAction) && (s[KeyAction] == im.OptionStop || s[KeyAction] == im.OptionContinue):

@@ -71,6 +71,15 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.continueTask(ctx, a.TaskID)
 	case router.ProxyModel:
 		return h.setFallback(ctx, a.Text)
+	case router.WorkSiteWrite:
+		if ok, err := h.once(ctx); !ok {
+			return err
+		}
+		text := "这个确认已经处理过了。"
+		if f := h.s.cfg.WorkSiteWrite; f != nil {
+			text = f(ctx, a.Number, a.Approve)
+		}
+		return h.reply(ctx, Reply{Kind: ReplyWorkSiteWrite, Text: text})
 	}
 	return nil // Ignore, Verify (the verification flow of tasks 16, 17)
 }

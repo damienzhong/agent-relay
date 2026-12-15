@@ -233,6 +233,8 @@ func replyText(r scheduler.Reply) string {
 		return usage(ch, r.Word)
 	case scheduler.ReplyNewNext:
 		return "好，下一条消息开一件新的事。"
+	case scheduler.ReplyWorkSiteWrite:
+		return r.Text
 	case scheduler.ReplyWorkspaces:
 		if len(r.Workspaces) == 0 {
 			who := "现在用的 AI 助手"

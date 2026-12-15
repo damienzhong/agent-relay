@@ -77,3 +77,27 @@ func TestProxyModelAnswers(t *testing.T) {
 		t.Errorf("不换 %+v", a)
 	}
 }
+
+// 允许 / 不允许 a work site write from this Mac: the card's buttons and
+// the reply 「允许 7」; a lone 「允许」 is not one.
+func TestWorkSiteWriteAnswers(t *testing.T) {
+	msg := func(text string) Action { return Parse(im.Event{Kind: im.EventMessage, Text: text}, nil) }
+	if a := msg("允许 7"); a.Kind != WorkSiteWrite || a.Number != 7 || !a.Approve || a.Source != SourceReply {
+		t.Errorf("允许 7 %+v", a)
+	}
+	if a := msg("不允许#12"); a.Kind != WorkSiteWrite || a.Number != 12 || a.Approve {
+		t.Errorf("不允许#12 %+v", a)
+	}
+	if a := msg("允许"); a.Kind == WorkSiteWrite {
+		t.Errorf("a lone 允许 %+v", a)
+	}
+	cb := func(id, opt string) Action {
+		return Parse(im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: im.CallbackWorkSite, ID: id, Option: opt}}, nil)
+	}
+	if a := cb("3", im.OptionApprove); a.Kind != WorkSiteWrite || a.Number != 3 || !a.Approve || a.Source != SourceButton {
+		t.Errorf("button %+v", a)
+	}
+	if a := cb("3", im.OptionStop); a.Kind != Ignore {
+		t.Errorf("a wrong option %+v", a)
+	}
+}

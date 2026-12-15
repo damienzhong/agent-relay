@@ -26,6 +26,7 @@ const (
 var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyUsage:             {"用法", replyWarn},
 	scheduler.ReplyNewNext:           {"新的事", replyInfo},
+	scheduler.ReplyWorkSiteWrite:     {"工作站点写操作", replyInfo},
 	scheduler.ReplyWorkspaceSwitched: {"已换文件夹", replyOK},
 	scheduler.ReplyIntakePaused:      {"已暂停接单", replyQuiet},
 	scheduler.ReplyLinePaused:        {"线路暂停了", replyWarn},
@@ -49,17 +50,20 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 // noticeTitles are the titles and colors of the status notices (design
 // 「运行状态通知」), by Reply.Word.
 var noticeTitles = map[string][2]string{
-	scheduler.NoticeOnline:        {"恢复在线", replyWarn},
-	scheduler.NoticeMissing:       {"依赖程序不见了", replyError},
-	scheduler.NoticeRestored:      {"依赖已恢复", replyOK},
-	scheduler.NoticeDaily:         {"每日状态", replyInfo},
-	scheduler.NoticeDailyMissing:  {"每日状态", replyError},
-	scheduler.NoticeStarted:       {"已上线", replyOK},
-	scheduler.NoticeTest:          {"测试消息", replyOK},
-	scheduler.NoticeSetting:       {"设置改了", replyWarn},
-	scheduler.NoticeProxyDown:     {"代理断了", replyError},
-	scheduler.NoticeProxyBack:     {"代理恢复了", replyOK},
-	scheduler.NoticeWorkSiteLogin: {"工作站点要重新登录", replyWarn},
+	scheduler.NoticeOnline:            {"恢复在线", replyWarn},
+	scheduler.NoticeMissing:           {"依赖程序不见了", replyError},
+	scheduler.NoticeRestored:          {"依赖已恢复", replyOK},
+	scheduler.NoticeDaily:             {"每日状态", replyInfo},
+	scheduler.NoticeDailyMissing:      {"每日状态", replyError},
+	scheduler.NoticeStarted:           {"已上线", replyOK},
+	scheduler.NoticeTest:              {"测试消息", replyOK},
+	scheduler.NoticeSetting:           {"设置改了", replyWarn},
+	scheduler.NoticeProxyDown:         {"代理断了", replyError},
+	scheduler.NoticeProxyBack:         {"代理恢复了", replyOK},
+	scheduler.NoticeWorkSiteLogin:     {"工作站点要重新登录", replyWarn},
+	scheduler.NoticeWorkSiteWrite:     {"AI 想在工作站点上做写操作", replyWarn},
+	scheduler.NoticeWorkSiteWriteProd: {"AI 想在生产环境的工作站点上做写操作", replyError},
+	scheduler.NoticeWorkSiteWriteDone: {"工作站点写操作", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -122,8 +126,15 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			t = [2]string{"AgentRelay", replyInfo}
 		}
 		c := im.Card{Title: t[0], Status: t[1], Body: noticeBody(replyText(r), e)}
-		if r.Word == scheduler.NoticeProxyDown {
+		switch r.Word {
+		case scheduler.NoticeProxyDown:
 			c.Buttons = fallbackButtons(r.Choices, r.Reason)
+		case scheduler.NoticeWorkSiteWrite, scheduler.NoticeWorkSiteWriteProd:
+			id := strconv.FormatInt(r.Number, 10)
+			c.Buttons = []im.Button{
+				{Text: "允许", Callback: im.Callback{Object: im.CallbackWorkSite, ID: id, Option: im.OptionApprove}},
+				{Text: "不允许", Primary: true, Callback: im.Callback{Object: im.CallbackWorkSite, ID: id, Option: im.OptionDecline}},
+			}
 		}
 		return c, true
 	}

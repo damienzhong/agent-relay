@@ -168,7 +168,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		ask.queue = d.GUI
 	}
 	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
-		Proxy: proxy, Logf: logf, Confirm: ask.confirm, Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
+		Proxy: proxy, Logf: logf, Confirm: ask.confirm, AskPhone: ask.askPhone, TellPhone: ask.tellPhone,
+		Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
 		Audit: func(ctx context.Context, target, decision, from string) {
 			if err := store.AppendAudit(ctx, task.AuditEvent{Type: "wt_access", Target: target, Decision: decision, DecisionSource: from}); err != nil {
 				logf("wt: audit: %v", err)
@@ -307,6 +308,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	// the owner's stand-in model without it, and the owner hears of it.
 	proxyWatch := &netproxy.Watch{Host: doctor.ModelHosts["kiro"].Host, CacheFor: 20 * time.Second, Settings: proxy}
 	sys.Scheduler, err = scheduler.New(scheduler.Config{Store: store, Executors: execs, Notifier: sys.Notifier,
+		WorkSiteWrite: func(_ context.Context, id int64, approve bool) string {
+			if sys.WT == nil {
+				return "这个确认已经处理过了。"
+			}
+			return sys.WT.DecideWrite(id, approve, "phone")
+		},
 		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy:      proxy,

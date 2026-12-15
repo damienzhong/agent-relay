@@ -68,6 +68,9 @@ const (
 	// 临时用 <模型> / 不换 on the 代理断了 notice: ID is the model, "-" for
 	// 不换.
 	CallbackProxyModel = "proxy_model"
+	// 允许 / 不允许 on a work site write from this Mac in the notification
+	// chat: ID is the write's number, Option OptionApprove or OptionDecline.
+	CallbackWorkSite = "wt_write"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
