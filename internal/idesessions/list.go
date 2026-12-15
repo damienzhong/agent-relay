@@ -44,9 +44,10 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.Sess
 		return note("还没有添加工作区，先在引导页添加。")
 	}
 	var items []listed
+	var open bool
 	switch exec {
 	case task.Kiro:
-		items, err = s.kiroList(live)
+		items, open, err = s.kiroList(ctx, live)
 	case task.Codex:
 		if s.cfg.Codex == nil {
 			return note("这台 Mac 上现在列不出 Codex 会话。")
@@ -76,12 +77,26 @@ func (s *Service) List(ctx context.Context, chat scheduler.Chat) (scheduler.Sess
 	}
 	name := executorNames[exec]
 	out := scheduler.SessionList{Executor: name}
+	if exec == task.Kiro && s.cfg.KiroIDE != "" {
+		if open {
+			out.Note = textIDEOpen
+		} else {
+			out.Note = textIDENoneOpen
+		}
+	}
 	if len(items) == 0 {
 		out.Text = "已添加的工作区里还没有 " + name + " 会话。"
 		return out, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
+	if open {
+		fmt.Fprintf(&b, "电脑上 %s 开着的会话（和 IDE 里的 Active Sessions 一样）：\n", name)
+	} else {
+		if out.Note != "" {
+			b.WriteString(out.Note + "。\n")
+		}
+		fmt.Fprintf(&b, "最近的 %s 会话：\n", name)
+	}
 	for i, it := range items {
 		when := s.when(it.updated)
 		fmt.Fprintf(&b, "%d. %s · %s · %s\n", i+1, it.workspace, it.title, when)
@@ -112,16 +127,31 @@ func sameDay(a, b time.Time) bool {
 	return ay == by && am == bm && ad == bd
 }
 
+// What /list says about Kiro IDE's windows.
+const (
+	textIDEOpen     = "和电脑上 Kiro IDE 的 Active Sessions 一样"
+	textIDENoneOpen = "电脑上的 Kiro IDE 里没有开着这些工作区的会话，下面是最近用过的"
+)
+
 // kiroList reads the owner's Kiro sessions whose workspacePaths contain
-// the real path of a folder of a Kiro workspace, newest first (messages.jsonl's time, else
-// session.json's).
-func (s *Service) kiroList(live []task.WorkspaceInfo) ([]listed, error) {
+// the real path of a folder of a Kiro workspace. When Kiro IDE has some of
+// them open (its Active Sessions), those, as the IDE orders them
+// (lastModifiedAt, newest first) and titles them (open is true); else the
+// newest (messages.jsonl's time, else session.json's), without workflow
+// steps, which the IDE does not list either.
+func (s *Service) kiroList(ctx context.Context, live []task.WorkspaceInfo) (items []listed, open bool, err error) {
 	all, err := s.owner.All()
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if items := s.ideOpenList(ctx, live, all); len(items) > 0 {
+		return items, true, nil
 	}
 	var out []listed
 	for _, ks := range all {
+		if ks.Step {
+			continue
+		}
 		w, ok := matchWorkspace(live, ks.WorkspacePaths)
 		if !ok {
 			continue
@@ -131,7 +161,46 @@ func (s *Service) kiroList(live []task.WorkspaceInfo) ([]listed, error) {
 			break // All is sorted newest first
 		}
 	}
-	return out, nil
+	return out, false, nil
+}
+
+// ideOpenList is the sessions of all open in a Kiro IDE window of a
+// workspace of live, as kiroList shows them.
+func (s *Service) ideOpenList(ctx context.Context, live []task.WorkspaceInfo, all []KiroSession) []listed {
+	titles := map[string]string{}
+	for _, win := range s.ideWindows(ctx, live) {
+		for _, id := range win.ids {
+			if _, ok := titles[id]; !ok {
+				titles[id] = win.titles[id]
+			}
+		}
+	}
+	if len(titles) == 0 {
+		return nil
+	}
+	var open []KiroSession
+	seen := map[string]bool{}
+	for _, ks := range all {
+		if _, ok := titles[ks.ID]; !ok || seen[ks.ID] || ks.Step {
+			continue
+		}
+		if _, ok := matchWorkspace(live, ks.WorkspacePaths); !ok {
+			continue
+		}
+		seen[ks.ID] = true
+		open = append(open, ks)
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Modified.After(open[j].Modified) })
+	var out []listed
+	for _, ks := range open {
+		w, _ := matchWorkspace(live, ks.WorkspacePaths)
+		title := titles[ks.ID]
+		if strings.TrimSpace(title) == "" {
+			title = ks.Title
+		}
+		out = append(out, listed{id: ks.ID, title: displayTitle(title, ks.ID), workspace: w.Name, updated: ks.Modified})
+	}
+	return out
 }
 
 // codexList asks app-server for the threads in the folders of the Codex

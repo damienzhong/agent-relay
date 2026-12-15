@@ -296,7 +296,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				PushTo: st.IDEPushTo, PushGroupChat: st.IDEPushGroup}
 		},
 		Quota:   quota,
-		AppData: appData, KiroSessions: filepath.Join(home, ".kiro", "sessions"), Codex: threads, Logf: logf})
+		AppData: appData, KiroSessions: filepath.Join(home, ".kiro", "sessions"),
+		KiroIDE: filepath.Join(home, "Library", "Application Support", "Kiro", "User", "workspaceStorage"), Codex: threads, Logf: logf})
 	if err != nil {
 		return nil, err
 	}

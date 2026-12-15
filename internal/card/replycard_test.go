@@ -24,7 +24,7 @@ func replyCardCases() []scheduler.Reply {
 	paused := &task.Status{Workspace: ws, IntakePaused: true, Lines: []task.LineStatus{
 		{Channel: "lark", Executor: task.Kiro, State: "paused", Reason: task.PauseLoginExpired},
 		{Channel: "dingtalk", Executor: task.Codex, State: "active"}}}
-	one := &scheduler.SessionList{Executor: "Kiro", Text: "（文本版）", Items: []scheduler.SessionItem{
+	one := &scheduler.SessionList{Executor: "Kiro", Text: "（文本版）", Note: "和电脑上 Kiro IDE 的 Active Sessions 一样", Items: []scheduler.SessionItem{
 		{N: 1, ID: "sess-1", Title: "询问版本更新内容缺失", Workspace: "huiying", When: "今天 02:54"},
 		{N: 2, ID: "sess-2", Title: "排查 *收盘日报* 盈亏不一致问题 #3", Workspace: "huiying", When: "12-05 14:49"}}}
 	two := &scheduler.SessionList{Executor: "Kiro", Text: "（文本版）", Items: []scheduler.SessionItem{
@@ -101,11 +101,12 @@ func TestLarkReplyCardContent(t *testing.T) {
 	one, _ := replyCard(cs[n-4], same)
 	if one.Title != "会话列表" || one.Subtitle != "huiying" || len(one.Rows) != 2 ||
 		one.Rows[1].Button == nil || one.Rows[1].Button.Callback != (im.Callback{Object: im.CallbackSession, ID: "sess-2"}) ||
-		strings.Contains(one.Rows[0].Note, "huiying") || !strings.Contains(decode(one.Rows[1].Text), "*收盘日报*") {
+		strings.Contains(one.Rows[0].Note, "huiying") || !strings.Contains(decode(one.Rows[1].Text), "*收盘日报*") ||
+		decode(one.Footer) != "和电脑上 Kiro IDE 的 Active Sessions 一样。也可以发 /use 编号；原来的会话记录不会被改动" {
 		t.Errorf("one-workspace list %+v", one)
 	}
 	two, _ := replyCard(cs[n-3], same)
-	if two.Subtitle != "" || !strings.Contains(two.Rows[1].Note, "notes") {
+	if two.Subtitle != "" || !strings.Contains(two.Rows[1].Note, "notes") || two.Footer != "也可以发 /use 编号；原来的会话记录不会被改动" {
 		t.Errorf("two-workspace list %+v", two)
 	}
 	var wsReply scheduler.Reply
