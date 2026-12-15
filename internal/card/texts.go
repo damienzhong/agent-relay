@@ -62,7 +62,7 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 	}
 	lines = append(lines,
 		"· 发出后没出卡片：Mac 没开或没联网",
-		"· /new：下一条消息开一件新的事；/new 内容：直接开",
+		"· /new：下一条消息开一个新任务；/new 内容：直接开",
 		"· /ws：看有哪些文件夹；/ws 编号：换一个文件夹",
 		"· /status：看现在在做什么",
 		"· /list：看电脑上最近的会话；/use 编号：在手机上接着做",
@@ -117,11 +117,11 @@ func usage(ch im.ID, word string) string {
 	switch word {
 	case "同意", "不同意":
 		if ch == Lark {
-			return "当前这件事没有在等你确认。要确认别的事，点那张确认卡片上的按钮，或者长按它回复「" + word + "」，也可以发「" + word + " #编号」。"
+			return "当前任务没有在等你确认。要确认别的任务，点那张确认卡片上的按钮，或者长按它回复「" + word + "」，也可以发「" + word + " #编号」。"
 		}
-		return "当前这件事没有在等你确认。要确认别的事，长按那张确认卡片回复「" + word + "」，或者发「" + word + " #编号」。"
+		return "当前任务没有在等你确认。要确认别的任务，长按那张确认卡片回复「" + word + "」，或者发「" + word + " #编号」。"
 	case "#":
-		return "要接着某件事做，发「#编号 内容」，例如「#12 再加一段下周计划」。"
+		return "要接着某个任务做，发「#编号 内容」，例如「#12 再加一段下周计划」。"
 	case "/use":
 		return "先发 /list，再 /use 列表里的编号。"
 	}
@@ -184,7 +184,7 @@ func status(st *task.Status, ch im.ID) string {
 		ls = append(ls, "现在没有可用的文件夹。")
 	}
 	if st.CurrentTask != 0 {
-		ls = append(ls, fmt.Sprintf("当前的事：#%d", st.CurrentTask))
+		ls = append(ls, fmt.Sprintf("当前任务：#%d", st.CurrentTask))
 	}
 	if len(st.Tasks) == 0 {
 		ls = append(ls, "没有在做或排队的事。")
@@ -232,7 +232,7 @@ func replyText(r scheduler.Reply) string {
 	case scheduler.ReplyUsage:
 		return usage(ch, r.Word)
 	case scheduler.ReplyNewNext:
-		return "好，下一条消息开一件新的事。"
+		return "好，下一条消息开一个新任务。"
 	case scheduler.ReplyWorkSiteWrite:
 		return r.Text
 	case scheduler.ReplyWorkspaces:
@@ -243,15 +243,15 @@ func replyText(r scheduler.Reply) string {
 			}
 			return who + "还没有添加文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 		}
-		return "你添加的文件夹：" + workspaceList(r.Workspaces, r.Current) + "\n发「/ws 编号」换一个，下一条消息在那里开新的事。"
+		return "你添加的文件夹：" + workspaceList(r.Workspaces, r.Current) + "\n发「/ws 编号」换一个，下一条消息在那里开新任务。"
 	case scheduler.ReplyWorkspaceSwitched:
 		if r.Workspace == nil {
-			return "好，换好了。下一条消息开一件新的事。"
+			return "好，换好了。下一条消息开一个新任务。"
 		}
 		if r.Changed {
-			return "好，加上了「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）并换到这里。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
+			return "好，加上了「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）并换到这里。下一条消息在这里开新任务；正在做的任务照旧在原来的文件夹做完。"
 		}
-		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新的事；正在做的事照旧在原来的文件夹做完。"
+		return "好，换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "）。下一条消息在这里开新任务；正在做的任务照旧在原来的文件夹做完。"
 	case scheduler.ReplyWorkspaceUnknown:
 		if r.Text == "" { // a /ws card's 切换 on a workspace no longer listed
 			return "这个文件夹已经不在列表里了。现在的文件夹：" + workspaceList(r.Workspaces, r.Current)
@@ -287,12 +287,12 @@ func replyText(r scheduler.Reply) string {
 		}
 		return name + " 还没通过试跑验证，这条先不做。回到电脑后" + appmode.Open() + "，在引导页试跑一次。"
 	case scheduler.ReplyWorkspaceRemoved:
-		return fmt.Sprintf("#%d 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。", n)
+		return fmt.Sprintf("#%d 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一个新任务。", n)
 	case scheduler.ReplyNoWorkspace:
 		return "还没有可用的文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 	case scheduler.ReplyNotFound:
 		if n == 0 {
-			return "没找到你说的那件事。发 /status 看看现在在做的事。"
+			return "没找到你说的任务。发 /status 看看现在在做的任务。"
 		}
 		return fmt.Sprintf("这里没有 #%d。发 /status 看看现在在做的事。", n)
 	case scheduler.ReplyStopped:
@@ -372,7 +372,7 @@ func replyText(r scheduler.Reply) string {
 		if r.Workspace == nil {
 			return "原来的文件夹已经从 AgentRelay 里移除了，现在没有可用的文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
 		}
-		return "原来的文件夹已经从 AgentRelay 里移除了，现在换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "），新的事在这里做。"
+		return "原来的文件夹已经从 AgentRelay 里移除了，现在换到「" + r.Workspace.Name + "」（" + folderKinds(*r.Workspace) + "），新任务在这里做。"
 	case scheduler.ReplyUnavailable:
 		switch r.Word {
 		case "/list":

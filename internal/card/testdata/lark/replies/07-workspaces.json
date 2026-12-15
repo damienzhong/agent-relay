@@ -146,7 +146,7 @@
       },
       {
         "tag": "markdown",
-        "content": "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新的事",
+        "content": "也可以发 /ws 编号 或 /ws 名字；换过去之后，下一条消息在那里开新任务",
         "text_size": "notation"
       }
     ]

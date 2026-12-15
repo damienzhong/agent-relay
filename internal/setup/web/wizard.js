@@ -449,7 +449,7 @@
       h += !ft ? timeline(3, null, vlabels)
         : notStarted ? timeline(2, { warn: true }, ["收到你的消息", "确认是你本人", "AI 没开始，原因写在卡片上"])
         : timeline(notDone ? 3 : 4, notDone ? { warn: true } : null, notDone ? ["收到你的消息", "确认是你本人", "AI 在这台 Mac 上干活", "没做完，原因写在卡片上"] : null);
-      if (!(notStarted && ft.code === "kiro_config_in_workspace")) h += note("接着说就是接着这件事做；发「/new 内容」开一件新的；发「停止」停下来。");
+      if (!(notStarted && ft.code === "kiro_config_in_workspace")) h += note("接着说就是接着这个任务做；发「/new 内容」开一个新任务；发「停止」停下来。");
       h += err + `<div class="foot">${btn("完成", "finish")}</div>`;
       return h;
     }

@@ -445,7 +445,7 @@ func (s *Service) consoleAction(ctx context.Context, a ActionRequest) error {
 		}
 		err = s.cfg.Console.StopConsole(ctx, n)
 		if errors.Is(err, task.ErrNothingToStop) {
-			return ErrWorkspace{"这件事已经停了"}
+			return ErrWorkspace{"这个任务已经停了"}
 		}
 		return err
 	case "perm":
@@ -648,7 +648,7 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		if err := s.state.update(func(p *persisted) { p.Settings.MaxRuns = n }); err != nil {
 			return err
 		}
-		target, shown = "同时最多做几件事", strconv.Itoa(n)+" 件"
+		target, shown = "同时最多做几个任务", strconv.Itoa(n)+" 件"
 		if n < 0 {
 			shown = "不限"
 		}

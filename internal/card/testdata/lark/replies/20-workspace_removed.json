@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "&#35;9 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一件新的事。"
+        "content": "&#35;9 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一个新任务。"
       }
     ]
   }

@@ -17,7 +17,7 @@
     "elements": [
       {
         "tag": "markdown",
-        "content": "没找到你说的那件事。发 /status 看看现在在做的事。"
+        "content": "没找到你说的任务。发 /status 看看现在在做的任务。"
       }
     ]
   }

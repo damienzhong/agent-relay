@@ -318,7 +318,7 @@
     const ide = g.ide_present || g.ide_login ? sw("ide_login", g.ide_login, "复用 Kiro IDE 的登录（Kiro）", "kiro-cli 跟着 Kiro IDE 用同一个账号：IDE 里换了账号或重新登录，每次派活前都会同步过来，打开控制台时也会（最多每 10 分钟一次）。会读取 IDE 的登录文件，写入 kiro-cli 的登录库（写之前先备份）。") : "";
     return `<h3>更多设置</h3><div class="card">${ide}
       ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
-      <div class="k-sw-row"><div class="grow"><b>同时最多做几件事</b><span>超过的排队，前面有一件做完就开始。同一件事的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
+      <div class="k-sw-row"><div class="grow"><b>同时最多做几个任务</b><span>超过的排队，前面有一件做完就开始。同一个任务的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
   }
   function notify(v) {
     const c = v.configured;

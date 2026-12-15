@@ -72,7 +72,7 @@
     if (!f) return "";
     const n = ctx === "cfg" ? "c" : "f";
     let h = `<div class="folder"><span class="fic"></span><div class="grow"><b>${esc(f.name)}</b><div class="small muted mono">${esc(f.path)}</div><div class="small">${esc(kindText(f.detected))}${f.detected === "git" && f.default_branch ? ` · 默认分支 ${esc(f.default_branch)}` : ""}</div></div></div>`;
-    h += `<div class="banner">AI 的改动直接写进这个文件夹，没有副本，也不能一键撤回。${f.detected === "git" ? "AI 在当前检出的分支上改，可以提交到这个分支；建议先提交手头的改动。" : ""}同一个文件夹上的几件事同时改同一个文件时，后写的会覆盖先写的。</div>`;
+    h += `<div class="banner">AI 的改动直接写进这个文件夹，没有副本，也不能一键撤回。${f.detected === "git" ? "AI 在当前检出的分支上改，可以提交到这个分支；建议先提交手头的改动。" : ""}同一个文件夹上的几个任务同时改同一个文件时，后写的会覆盖先写的。</div>`;
     if (f.duplicate) h += `<div class="fix"><b>这个文件夹已经在 ${({ kiro: "Kiro", codex: "Codex", claude: "Claude Code" })[f.executor] || "Kiro"} 的工作区里了</b>换一个文件夹。</div>`;
     if (f.icloud) h += `<div class="banner">这个文件夹在 iCloud 云盘里。只在云端、没下载到这台 Mac 的文件，AI 可能看不到；同步中的改动可能和 AI 的改动冲突。</div>`;
     if (f.git_missing) h += `<div class="small muted">这是一个 git 仓库，但这台 Mac 上没有可用的 git，按普通文件夹处理：推送和开 PR 不做。</div>`;
