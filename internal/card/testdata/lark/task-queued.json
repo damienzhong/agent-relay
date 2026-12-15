@@ -11,13 +11,17 @@
       "tag": "plain_text",
       "content": "排队中"
     },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "#12 · 新会话"
+    },
     "template": "grey"
   },
   "body": {
     "elements": [
       {
         "tag": "markdown",
-        "content": "<font color='grey'>接着 #12 做</font>\n排在 #12 正在做的那一轮之后，那一轮做完就开始。"
+        "content": "排在 #12 正在做的那一轮之后，那一轮做完就开始。"
       },
       {
         "tag": "column_set",

@@ -11,6 +11,10 @@
       "tag": "plain_text",
       "content": "已中止"
     },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "#18 · 新会话"
+    },
     "template": "grey"
   },
   "body": {

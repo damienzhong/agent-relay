@@ -11,6 +11,10 @@
       "tag": "plain_text",
       "content": "已完成"
     },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "#12 · 新会话"
+    },
     "template": "green"
   },
   "body": {

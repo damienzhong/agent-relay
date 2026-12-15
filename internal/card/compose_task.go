@@ -53,13 +53,33 @@ func (p pen) task(v *taskView) im.Card {
 		if v.Title != "" {
 			c.Title += "｜" + v.Title
 		}
+		c.Subtitle = p.subtitle(v.Number, v.convView)
 	case p.d.ch == Lark && (v.State == "done" || v.State == "needs_owner"):
 		// 在这个会话里继续 is for a round with a session to go on (kiro-bridge);
 		// an error or a stop has no button.
 		c.Buttons = []im.Button{{Text: "在这个会话里继续", Primary: true,
 			Callback: im.Callback{Object: im.CallbackTask, ID: itoa(v.TaskID), Option: im.OptionContinue}}}
 	}
+	c.Subtitle = p.subtitle(v.Number, v.convView)
 	return c
+}
+
+// subtitle is the conversation on a Lark card's header, under its title,
+// the same on every card of the task like an IDE tab's title: 「#2 · 骑牛记
+// 产品多维度分析报告」, 「#3 · 新会话」 on the first round of a task a message
+// began, 「#2」 when the title is not known. DingTalk cards have no second
+// header line (the running card's 「接着 #2「…」做」 says it).
+func (p pen) subtitle(number int64, c convView) string {
+	if p.d.ch != Lark || number == 0 {
+		return ""
+	}
+	switch {
+	case c.Fresh:
+		return fmt.Sprintf("#%d · 新会话", number)
+	case c.Conv != "":
+		return fmt.Sprintf("#%d · %s", number, c.Conv)
+	}
+	return fmt.Sprintf("#%d", number)
 }
 
 // moved is the collapsed task card of a round that went on in a new task
@@ -73,7 +93,7 @@ func (p pen) moved(v *taskView) im.Card {
 	if n := max(v.StepCount, len(v.Steps)); n > 0 {
 		body = fmt.Sprintf("已同意，进度在下面的卡片里 ↓（之前 %d 步）", n)
 	}
-	return im.Card{Title: title, Status: "decided", Body: body, Footer: p.footer(v)}
+	return im.Card{Title: title, Subtitle: p.subtitle(v.Number, v.convView), Status: "decided", Body: body, Footer: p.footer(v)}
 }
 
 // pointer is the body of the collapsed task card of a round whose result
@@ -102,9 +122,14 @@ func (p pen) quote(v *taskView) string {
 	return strings.Join(ls, "\n")
 }
 
+// context is the follow-up line of a queued or running card. On Lark the
+// header's second line (subtitle) names the conversation instead.
 func (p pen) context(v *taskView) string {
-	if !v.FollowUp {
+	if !v.FollowUp || p.d.ch == Lark {
 		return ""
+	}
+	if v.Conv != "" {
+		return p.d.grey(fmt.Sprintf("接着 #%d「%s」做", v.Number, p.d.esc(v.Conv)))
 	}
 	return p.d.grey(fmt.Sprintf("接着 #%d 做", v.Number))
 }

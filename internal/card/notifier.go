@@ -81,6 +81,11 @@ type Config struct {
 	Clock Clock
 	// Location is the time zone of the times on cards; nil is time.Local.
 	Location *time.Location
+	// SessionTitle is the title of an executor's session (the imported
+	// session of a task begun by /use or 在手机上接着做), shown on the
+	// task's cards as their conversation; nil or "" shows the start of the
+	// task's first message instead.
+	SessionTitle func(ctx context.Context, exec task.Executor, session string) string
 	// Logf gets diagnostics: card IDs and codes, never content.
 	Logf func(format string, args ...any)
 }
