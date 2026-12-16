@@ -163,12 +163,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
-	ask := &wtAsk{sys: sys, logf: logf}
+	ask := &wtAsk{sys: sys, logf: logf, full: func() bool { return settings().FullAccess }}
 	if _, inBundle := AppBundle(d.Executable); inBundle && !a.Dev {
 		ask.queue = d.GUI
 	}
 	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
-		Proxy: proxy, Logf: logf, Confirm: ask.confirm, AskPhone: ask.askPhone, TellPhone: ask.tellPhone,
+		Proxy: proxy, Logf: logf, Confirm: ask.confirm, AskPhone: ask.askPhone, TellPhone: ask.tellPhone, AllowWrite: ask.allowWrite,
 		Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
 		AskCode: func(ctx context.Context, text string) {
 			if sys.Ops != nil {

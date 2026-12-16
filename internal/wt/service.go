@@ -158,6 +158,10 @@ type Options struct {
 	// owner answered elsewhere: the dialog goes away). Nil (and no
 	// AskPhone) refuses every write.
 	Confirm func(ctx context.Context, c Caller, w Write) Verdict
+	// AllowWrite reports whether a write may go through without asking the
+	// owner at all (the owner's 完全权限 covers non-prod work-site writes,
+	// say). Nil, or false, asks as usual.
+	AllowWrite func(c Caller, w Write) bool
 	// AskPhone shows a write from this Mac in the notification chat too,
 	// with 允许 and 不允许 (DecideWrite takes the answer by id); false:
 	// there is no notification chat. Nil: only the dialog.
@@ -345,7 +349,11 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 				return Reply{Code: ExitRefused, Text: "不能自己带 Cookie，登录态由 wt 提供"}
 			}
 		}
-		if r, ok := s.confirm(ctx, c, Write{Site: site, Method: method, URL: u.String(), Headers: req.Headers, Body: req.Data}, target); !ok {
+		w := Write{Site: site, Method: method, URL: u.String(), Headers: req.Headers, Body: req.Data}
+		if s.cfg.AllowWrite != nil && s.cfg.AllowWrite(c, w) {
+			// The owner's 完全权限 lets this write go without asking.
+			s.audit(ctx, from, target, "write_approved")
+		} else if r, ok := s.confirm(ctx, c, w, target); !ok {
 			return r
 		}
 	}
