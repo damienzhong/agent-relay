@@ -203,6 +203,8 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		return "已保存站点「" + st.Name + "」（代号 " + id + "），正在后台检查它的登录", nil
 	case "delete_site":
 		return "站点已删除", s.deleteSite(args["id"])
+	case "import_curl":
+		return s.importCurl(ctx, args["id"], args["curl"])
 	case "check":
 		c := s.st.get()
 		if id := args["id"]; id != "" {
@@ -383,6 +385,7 @@ func (s *Service) saveSite(args map[string]string) error {
 	if err != nil {
 		return err
 	}
+	st.Keep = args["keep"] == "1"
 	old := strings.TrimSpace(args["old_id"])
 	err = s.st.update(func(c *Config) error {
 		if st.Account != "" {
@@ -402,6 +405,12 @@ func (s *Service) saveSite(args map[string]string) error {
 		if idx < 0 {
 			c.Sites = append(c.Sites, st)
 		} else {
+			// What an import brought stays; 保持登录 is the form's.
+			was := c.Sites[idx]
+			st.Imported, st.KeepURLs, st.Keep = was.Imported, was.KeepURLs, was.Keep
+			if v, ok := args["keep"]; ok {
+				st.Keep = v == "1"
+			}
 			c.Sites[idx] = st
 		}
 		return nil
@@ -499,6 +508,7 @@ func (s *Service) Run(ctx context.Context) {
 	if every <= 0 {
 		return
 	}
+	go s.keepAlive(ctx)
 	t := time.NewTimer(startCheck)
 	defer t.Stop()
 	for {

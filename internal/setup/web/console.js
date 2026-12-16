@@ -143,7 +143,8 @@
     }
     if (w.enabled) for (const x of w.sites || []) {
       if (!x.login || x.login.state !== "login") continue;
-      out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」要登录</b><span class="small muted"> · AI 用到它时拿不到内容</span></span><button class="b pri" data-a="kwt:login:${esc(x.id)}">在电脑上登录一次</button></div></div>`);
+      const imp = wantsImport(x);
+      out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」要登录</b><span class="small muted"> · ${imp ? esc(x.login.short || "") : "AI 用到它时拿不到内容"}</span></span>${imp ? `<button class="b pri" data-a="kwt:import:${esc(x.id)}">粘贴 curl 导入登录</button>` : `<button class="b pri" data-a="kwt:login:${esc(x.id)}">在电脑上登录一次</button>`}</div></div>`);
     }
     for (const l of (v && v.configured && v.configured.lines) || []) {
       if (l.state !== "paused" && !l.reconfigure_text) continue;
@@ -482,7 +483,11 @@
   const needsPassword = (k) => k === "okta" || k === "google" || k === "form";
   // more is a folded block of the longer explanation under a short one.
   const fold = (text) => `<details class="small muted k-more"><summary>详细说明</summary>${text}</details>`;
-  // loginCell is a site's login: its state, when it was seen, and the two
+  // wantsImport: the site's login comes by 粘贴 curl 导入登录 (it was
+  // imported before, or the login wants a Touch ID the dedicated Chrome
+  // does not have).
+  const wantsImport = (s) => !!(s.imported || (s.login && /Touch ID/.test(s.login.text || "") && /粘贴 curl/.test(s.login.text || "")));
+  // loginCell is a site's login: its state, when it was seen, and the
   // things to do about it.
   function loginCell(s) {
     let st;
@@ -495,7 +500,10 @@
       const short = !ok && s.login.short && s.login.short !== word ? s.login.short : "";
       st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${short ? esc(short) + " · " : ""}${when(s.login.at)}</div>${ok || !s.login.text ? "" : fold(esc(s.login.text))}`;
     }
-    const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : ""}</div>`;
+    if (s.imported) st += `<div class="small muted">登录是 ${when(s.imported)} 粘贴 curl 导入的${s.keep ? "，每 20 分钟在后台访问一次保持登录" : ""}</div>`;
+    const login = s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : "";
+    const imp = `<button class="b link" data-a="kwt:import:${esc(s.id)}">粘贴 curl 导入登录</button>`;
+    const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${wantsImport(s) ? imp + login : login + imp}</div>`;
     return st + acts;
   }
   function wtPage() {
@@ -531,14 +539,15 @@
       const ok = g.sites.filter((s) => s.login && s.login.state === "ok").length;
       const need = g.sites.filter((s) => s.login && s.login.state === "login");
       const what = g.account ? `${a ? esc(KINDS[a.kind] || a.kind) + " · " : ""}${g.sites.length} 个站点${g.sites.length > 1 ? `，${ok} 个已登录` : ""}${need.length ? `，<span class="wac">${need.length} 个要登录</span>` : ""}` : "这些站点不用登录";
-      const login = need.length ? `<button class="b link" data-a="kwt:login:${esc(need[0].id)}">在电脑上登录一次</button>${g.sites.length > 1 ? `<span class="small muted">登录好以后，这个账号下的站点都会重新检查</span>` : ""}` : "";
+      const login = need.length ? (wantsImport(need[0]) ? `<button class="b link" data-a="kwt:import:${esc(need[0].id)}">粘贴 curl 导入登录</button>` : `<button class="b link" data-a="kwt:login:${esc(need[0].id)}">在电脑上登录一次</button>${g.sites.length > 1 ? `<span class="small muted">登录好以后，这个账号下的站点都会重新检查</span>` : ""}`) : "";
       return `<tr class="k-grp"><td colspan="4"><div class="row"><b>${g.account ? esc(accName(g.account)) : "不用登录"}</b><span class="small muted">${what}</span>${login}</div></td></tr>`;
     };
     h += sites.length ? `<table class="k-t k-sites"><tr><th>站点</th><th>地址</th><th>登录</th><th></th></tr>${groups.map((g) => head(g) + g.sites.map(row).join("")).join("")}</table>` : `<div class="small muted">还没有站点。</div>`;
     h += savedNote("site");
     if (K.wtBusy) h += `<div class="small muted k-saved">${esc(K.wtBusy)}</div>`;
+    if (ed && ed.type === "import") h += importForm(w, ed);
     if (ed && ed.type === "site") h += siteForm(w, ed);
-    else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? (sites.some((s) => s.checking) || K.wtChecking ? `<button class="b" disabled>正在检查…</button>` : `<button class="b" data-a="kwt:check-all">全部检查一遍</button>`) : ""}</div>`;
+    else if (!ed || ed.type !== "import") h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? (sites.some((s) => s.checking) || K.wtChecking ? `<button class="b" disabled>正在检查…</button>` : `<button class="b" data-a="kwt:check-all">全部检查一遍</button>`) : ""}</div>`;
     h += `</div>`;
     const defs = w.egress_defaults || [], blocked = w.egress_blocked || [];
     h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>免得 AI 被网页里的话骗着把查到的数据发出去。别的网站一律拒绝，记在「记录」里。电脑上的 Kiro IDE 不受影响。</span>${fold("手机上派的任务联网都经过 AgentRelay，只放行一直放行的网站（AI 服务、Lark、GitHub、常用的包仓库）、任务所在仓库的远端和你在下面加的网站。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。改了以后，下一轮任务开始生效。")}</div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
@@ -569,12 +578,22 @@
   // above its buttons (the page's own error line is out of sight up top).
   const formErr = (ed) => (ed.err ? `<div class="err">${esc(ed.err)}</div>` : "");
   const listText = (x) => (Array.isArray(x) ? x.join(", ") : x || "");
+  // importForm is 粘贴 curl 导入登录 for one site.
+  function importForm(w, ed) {
+    const s = (w.sites || []).find((x) => x.id === ed.id) || { name: ed.id, url: "" };
+    return `<div class="card"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl 导入登录</span></div>
+      <div class="small">专用 Chrome 自己登录不上时（比如登录要 Touch ID），把你平时 Chrome 里的登录搬过来：</div>
+      <ol class="small k-steps"><li>在平时的 Chrome 里打开 <span class="mono">${esc(s.url)}</span>，确认已经登录。</li><li>按 <b>F12</b>（或 ⌥⌘I）打开开发者工具，点「网络」，刷新一下页面。</li><li>在列表里右键第一个请求（名字通常是网址的最后一段），选「复制 → 以 cURL 格式复制」。</li><li>粘贴到下面。站点会跳到 Okta 登录的，再打开 Okta 的页面复制一条一起粘贴，站点的登录过期时能自动续上。</li></ol>
+      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>只取里面的 cookie 放进专用 Chrome，粘贴的内容用完就丢，不存、不进日志。导入后每 20 分钟在后台访问一次，让登录一直有效；过期了会在通知里提醒你重新粘贴。</small></div>
+      ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-import">导入并检查</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
+  }
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
+      <label class="k-chk"><input type="checkbox" id="wt-s-keep" ${s.keep ? "checked" : ""}> 保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）</label>
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
       ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
@@ -600,6 +619,19 @@
       case "edit-account": K.wtEdit = { type: "account", id }; K.wtSaved = null; return render();
       case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; return render();
       case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; return render();
+      case "import": K.tab = "wt"; K.wtEdit = { type: "import", id }; K.wtSaved = null; render(); { const e = document.getElementById("wt-i-curl"); if (e) { e.scrollIntoView({ block: "center" }); e.focus(); } } return;
+      case "save-import": {
+        const ed = K.wtEdit || {};
+        const curl = val("wt-i-curl");
+        K.wtBusy = "正在导入并打开这个站点检查登录…"; render();
+        { const e = document.getElementById("wt-i-curl"); if (e) e.value = curl; }
+        return act({ action: "wt", args: { op: "import_curl", id: ed.id, curl } }).then(() => {
+          K.wtBusy = "";
+          const e = document.querySelector(".k-main .err");
+          if (e) { K.wtEdit = Object.assign({}, ed, { err: e.textContent }); render(); { const t = document.getElementById("wt-i-curl"); if (t) t.value = curl; } return; }
+          K.wtEdit = null; K.wtSaved = { type: "site", id: ed.id }; load(render);
+        });
+      }
       case "cancel": K.wtEdit = null; K.wtSaved = null; return render();
       case "save-account": {
         const ed = K.wtEdit || {};
@@ -608,7 +640,8 @@
       }
       case "save-site": {
         const ed = K.wtEdit || {};
-        const draft = { id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read") };
+        const keepBox = document.getElementById("wt-s-keep");
+        const draft = { id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read"), keep: keepBox && keepBox.checked ? "1" : "0" };
         return save(ed, draft, Object.assign({ op: "save_site", old_id: ed.id || "" }, draft, { hosts: draft.hosts, read_post: draft.read_post }));
       }
       case "del-account": if (confirm("删除这个账号？它的密码也会删掉。")) send({ op: "delete_account", id }); return;

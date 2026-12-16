@@ -190,7 +190,7 @@ func TestOfflineNoteText(t *testing.T) {
 	for in, want := range map[string]string{
 		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(16, 6, 53), at(16, 7, 25)): "这台 Mac 06:53 → 07:25 离线了约 32 分钟（睡眠或后台停过），这段时间发的消息可能没收到，没回复的话重发一次。",
 		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(15, 22, 10), at(16, 9, 0)): "这台 Mac 12-15 22:10 → 12-16 09:00 离线了约 10 小时 50 分钟（睡眠或后台停过），这段时间发的消息可能没收到，没回复的话重发一次。",
-		scheduler.NoteOfflinePrefix + "x-1": "",
+		scheduler.NoteOfflinePrefix + "x-1":                                               "",
 		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(16, 7, 25), at(16, 6, 53)): "",
 	} {
 		if got := noteTextAt(in, loc); got != want {
