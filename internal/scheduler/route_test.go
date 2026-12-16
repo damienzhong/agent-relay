@@ -184,3 +184,33 @@ func TestModelRouteKeepsTheIDESession(t *testing.T) {
 	f.waitRound(r6, task.RoundDone)
 	checkf(t, l6.req.Model == "claude-opus-5.5" && f.endCard(r6).Route != IDEReason, "unknown model %+v %q", l6.req, f.endCard(r6).Route)
 }
+
+// 可用模型范围: with AutoModel on and an allowed set, the automatic choice
+// stays in the set, and a task that took over an IDE session on a model
+// outside the set does not inherit it — it is routed within the set.
+func TestModelRouteAllowedRange(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options {
+		return Options{AutoModel: true, AllowedModels: []string{"claude-opus-5.5", "claude-sonnet-5.5"}}
+	}
+	sessions := &ideSessions{settings: map[string][2]string{"kiro-session-1": {"claude-opus-4.8", "high"}}}
+	f.s.cfg.Sessions = sessions
+	k := f.exec[task.Kiro]
+	k.models = []string{"claude-sonnet-5.5", "claude-opus-4.8", "claude-opus-5.5"}
+	k.answers = []string{`{"tier":"opus","effort":"high","reason":"重构"}`, `{"tier":"opus","effort":"high","reason":"接着"}`}
+	f.send(f.text(chatA, "重构这个模块"))
+	l1 := f.started(task.Kiro)
+	r1 := f.lastRound(chatA)
+	f.waitRound(r1, task.RoundDone)
+	// Auto opus picks the allowed opus (5.5), never the out-of-range 4.8.
+	checkf(t, l1.req.Model == "claude-opus-5.5", "auto within range %+v", l1.req)
+	taskID := f.taskOf(r1)
+	// Taken over from the IDE on claude-opus-4.8 (out of range): not
+	// inherited; routed within the set to 5.5.
+	f.sql(`UPDATE task SET source='session_import' WHERE id=?`, taskID.ID)
+	r2 := f.followUp(taskID, "接着改", false)
+	l2 := f.started(task.Kiro)
+	f.waitRound(r2, task.RoundDone)
+	checkf(t, l2.req.Model == "claude-opus-5.5" && f.endCard(r2).Route != IDEReason,
+		"out-of-range session not inherited %+v %q", l2.req, f.endCard(r2).Route)
+}

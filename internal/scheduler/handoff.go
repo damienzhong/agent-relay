@@ -23,6 +23,12 @@ type Options struct {
 	// AutoModel turns on the automatic model choice (R11.1), off by
 	// default.
 	AutoModel bool
+	// AllowedModels, when AutoModel is on, is the set of Kiro model IDs
+	// the owner lets the automatic choice use; empty means no limit. A
+	// task that took over an IDE session on a model outside this set does
+	// not inherit it (it is routed within the set instead), so the model
+	// never drifts out of range.
+	AllowedModels []string
 	// MaxRuns is how many runs may execute at once, over all tasks; 0 is
 	// no limit.
 	MaxRuns int

@@ -30,6 +30,66 @@ type modelCache struct {
 	at  time.Time
 }
 
+// bestAllowed picks a model of tier t from models, allow-set applied;
+// when the set has none of that tier it steps down (cheaper) then up, so
+// the result is always within the set as long as it has any model.
+func (s *Scheduler) bestAllowed(models []string, t modelroute.Tier) string {
+	in := s.withinAllowed(models)
+	order := []modelroute.Tier{t}
+	for d := modelroute.Tier(1); d < modelroute.Opus; d++ {
+		if t-d >= modelroute.Haiku {
+			order = append(order, t-d)
+		}
+		if t+d <= modelroute.Opus {
+			order = append(order, t+d)
+		}
+	}
+	for _, tt := range order {
+		if m := modelroute.Model(in, tt); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// allowed reports whether model is within the owner's allowed set (no
+// set, or AutoModel off, means any model is allowed).
+func (s *Scheduler) allowed(model string) bool {
+	o := s.options()
+	if !o.AutoModel || len(o.AllowedModels) == 0 || model == "" {
+		return true
+	}
+	for _, m := range o.AllowedModels {
+		if m == model {
+			return true
+		}
+	}
+	return false
+}
+
+// withinAllowed keeps only the models in the owner's allowed set; it
+// returns ids unchanged when there is no set, AutoModel is off, or the
+// set would leave nothing (so a task still has models to pick from).
+func (s *Scheduler) withinAllowed(ids []string) []string {
+	o := s.options()
+	if !o.AutoModel || len(o.AllowedModels) == 0 {
+		return ids
+	}
+	var out []string
+	for _, id := range ids {
+		for _, m := range o.AllowedModels {
+			if m == id {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return ids
+	}
+	return out
+}
+
 func (s *Scheduler) models(ctx context.Context, a Asker, req executor.Request) []string {
 	c := &s.modelList
 	c.mu.Lock()
@@ -88,8 +148,7 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 	case rs.dir.tier != "":
 		r = modelroute.Route{Tier: modelroute.ParseTier(rs.dir.tier), Effort: req.Effort, Reason: modelroute.OwnerReason}
 	case s.options().AutoModel && canAsk:
-		var models []string
-		models = s.models(db, a, *req)
+		models := s.withinAllowed(s.models(db, a, *req))
 		title := ""
 		if st, ok := s.cfg.Sessions.(SessionTitles); ok && req.SessionID != "" {
 			title = st.SessionTitle(db, info.Task.Executor, req.SessionID)
@@ -124,7 +183,9 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		r.Effort = rs.dir.effort
 	}
 	if canAsk {
-		if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {
+		if m := s.bestAllowed(s.models(db, a, *req), r.Tier); m != "" {
+			req.Model = m
+		} else if m := modelroute.Model(s.models(db, a, *req), r.Tier); m != "" {
 			req.Model = m
 		}
 	}
@@ -149,7 +210,9 @@ func (s *Scheduler) ideSettings(ctx context.Context, rs *runState, ex executor.E
 		return false
 	}
 	model, effort := st.SessionSettings(ctx, info.Task.Executor, req.SessionID)
-	if model == "" {
+	if model == "" || !s.allowed(model) {
+		// Outside the owner's allowed set: route within the set instead of
+		// drifting to the session's model.
 		return false
 	}
 	if a, canAsk := ex.(Asker); canAsk {

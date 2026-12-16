@@ -201,6 +201,10 @@ type Settings struct {
 	// NoAutoModel turns 「按任务自动选模型」 off (Kiro, R11.1): on by default,
 	// like kiro-bridge's router. The earlier auto_model key is ignored.
 	NoAutoModel bool `json:"no_auto_model,omitempty"`
+	// ModelsAllowed, when 自动选模型 is on, limits the automatic choice to
+	// these Kiro model IDs (and keeps an imported IDE session from drifting
+	// to a model outside them); empty means no limit.
+	ModelsAllowed []string `json:"models_allowed,omitempty"`
 	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
 	// nothing asked, every action done like on the owner's own terminal.
 	FullAccess bool `json:"full_access,omitempty"`
