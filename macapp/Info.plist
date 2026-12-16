@@ -28,5 +28,7 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>工作站点里设成「平时的 Chrome」的站点，AgentRelay 要在你平时的 Chrome 里开标签页、读取页面，让 AI 带着你已经登着的登录访问。</string>
 </dict>
 </plist>

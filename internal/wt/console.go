@@ -205,6 +205,15 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		return "站点已删除", s.deleteSite(args["id"])
 	case "import_curl":
 		return s.importCurl(ctx, args["id"], args["curl"])
+	case "show_everyday": // 在平时的 Chrome 里打开, for the owner to log in there
+		site, ok := s.st.get().Site(args["id"])
+		if !ok {
+			return "", ErrInvalid{"没有这个站点"}
+		}
+		if err := s.tabs.Show(ctx, site.URL); err != nil {
+			return "", ErrInvalid{everydayFailure(err).Text}
+		}
+		return "已经在平时的 Chrome 里打开「" + site.Name + "」。登录好以后回来点「检查」", nil
 	case "check":
 		c := s.st.get()
 		if id := args["id"]; id != "" {
@@ -381,7 +390,7 @@ func (s *Service) saveSite(args map[string]string) error {
 		return strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '，' })
 	}
 	st, err := Site{ID: args["id"], Name: args["name"], URL: args["url"], Env: args["env"], Account: args["account"],
-		Check: args["check"], ReadPOST: split(args["read_post"]), Hosts: split(args["hosts"])}.Normalize()
+		Check: args["check"], ReadPOST: split(args["read_post"]), Hosts: split(args["hosts"]), Browser: args["browser"]}.Normalize()
 	if err != nil {
 		return err
 	}

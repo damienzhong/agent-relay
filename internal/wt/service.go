@@ -176,9 +176,10 @@ type Options struct {
 
 // Service is safe for concurrent use.
 type Service struct {
-	cfg Options
-	st  *store
-	br  *Browser
+	cfg  Options
+	st   *store
+	br   *Browser
+	tabs chromeTabs // the owner's everyday Chrome (用平时的 Chrome)
 
 	mu      sync.Mutex
 	checks  map[string]Check
@@ -211,6 +212,10 @@ type Check struct {
 var shorts = []struct{ has, short string }{
 	{"登录窗口开着", "等你在登录窗口里登录好"},
 	{"专用 Chrome 用不了你平时 Chrome 里登记的 Touch ID", "要 Touch ID，这里用不了：粘贴 curl 导入登录"},
+	{"要在平时的 Chrome 里登录", "在平时的 Chrome 里登录一下"},
+	{"允许 Apple 事件中的 JavaScript", "要在 Chrome 里打开「允许 Apple 事件中的 JavaScript」"},
+	{"隐私与安全性 → 自动化", "要在系统设置里允许 AgentRelay 控制 Chrome"},
+	{"平时的 Chrome 没在运行", "平时的 Chrome 没开"},
 	{"安全密钥或 Touch ID", "要你用 Touch ID 或安全密钥验证一次"},
 	{"在手机上确认", "要你在手机上确认一次"},
 	{"手机上的验证码", "要你填一次验证码"},
@@ -229,12 +234,13 @@ func short(ch Check) string {
 		return "已登录"
 	case "unreachable":
 		return "访问不到（多半是没连 VPN）"
-	case "login":
-		for _, s := range shorts {
-			if strings.Contains(ch.Text, s.has) {
-				return s.short
-			}
+	}
+	for _, s := range shorts {
+		if strings.Contains(ch.Text, s.has) {
+			return s.short
 		}
+	}
+	if ch.State == "login" {
 		return "要登录"
 	}
 	return "出错了"
@@ -259,7 +265,7 @@ func New(cfg Options) (*Service, error) {
 		return nil, err
 	}
 	bg, stop := context.WithCancel(context.Background())
-	s := &Service{cfg: cfg, st: st, checks: map[string]Check{}, alerted: map[string]bool{}, checking: map[string]bool{}, bg: bg, stop: stop,
+	s := &Service{cfg: cfg, st: st, tabs: appleChrome{}, checks: map[string]Check{}, alerted: map[string]bool{}, checking: map[string]bool{}, bg: bg, stop: stop,
 		br: &Browser{Bin: cfg.Chrome, Dir: filepath.Join(cfg.DataDir, "wt-chrome"), IdleAfter: 10 * time.Minute,
 			HeadedFor: 10 * time.Minute, HeadedWait: 2 * time.Minute, Logf: cfg.Logf}}
 	return s, nil
@@ -338,12 +344,18 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 	rctx, cancel := context.WithTimeout(ctx, ReadWait)
 	defer cancel()
 	var r Reply
-	switch req.Cmd {
-	case "text":
+	switch {
+	case site.Browser == BrowserEveryday && req.Cmd == "text":
+		r = s.everydayText(rctx, site, u)
+	case site.Browser == BrowserEveryday && req.Cmd == "shot":
+		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用的是主人平时的 Chrome，那里截不了图；用 text 读页面的文字"}
+	case site.Browser == BrowserEveryday:
+		r = s.everydayFetch(rctx, site, u, method, req)
+	case req.Cmd == "text":
 		r = s.text(rctx, site, u)
-	case "shot":
+	case req.Cmd == "shot":
 		r = s.shot(rctx, site, u, req.Full)
-	case "fetch":
+	case req.Cmd == "fetch":
 		r = s.fetch(rctx, site, u, method, req)
 	}
 	if site.Env == EnvProd && r.Code == ExitOK && req.Cmd != "shot" {
@@ -414,7 +426,11 @@ func sitesText(c Config) string {
 		if st.Env == EnvProd {
 			env = "生产"
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\n", st.ID, env, st.Name, st.URL)
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s", st.ID, env, st.Name, st.URL)
+		if st.Browser == BrowserEveryday {
+			b.WriteString("\t用主人平时的 Chrome（不能截图）")
+		}
+		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -498,7 +514,10 @@ func (s *Service) record(site Site, state, text string) {
 	s.mu.Unlock()
 	if tell && s.cfg.Notify != nil {
 		how := "请在电脑上打开 AgentRelay 控制台「工作站点」，" + loginHow(site) + "。"
-		if strings.Contains(text, PasskeyHelp) {
+		switch {
+		case site.Browser == BrowserEveryday:
+			how = "这个站点用的是你平时的 Chrome：在平时的 Chrome 里打开 " + site.URL + " 登录一下。"
+		case strings.Contains(text, PasskeyHelp):
 			how = ""
 		}
 		msg := "工作站点「" + site.Name + "」（" + site.ID + "）的登录失效了：" + text + "。AI 用到它时会拿不到内容。" + how
@@ -799,7 +818,12 @@ func (s *Service) check(ctx context.Context, site Site) Check {
 		s.mu.Unlock()
 		return ch
 	}
-	r := s.visit(ctx, site, u, func(*page, pageState) (Reply, error) { return Reply{}, nil })
+	var r Reply
+	if site.Browser == BrowserEveryday {
+		r = s.everydayVisit(ctx, site, u, func(*everydayPage, everydayState) (Reply, error) { return Reply{}, nil })
+	} else {
+		r = s.visit(ctx, site, u, func(*page, pageState) (Reply, error) { return Reply{}, nil })
+	}
 	if r.Code == ExitOK || r.Code == ExitLogin {
 		s.mu.Lock()
 		ch := s.checks[site.ID]

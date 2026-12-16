@@ -83,6 +83,8 @@ type Site struct {
 	// other hosts an import brought (its Okta), visited first.
 	Keep     bool     `json:"keep,omitempty"`
 	KeepURLs []string `json:"keep_urls,omitempty"`
+	// Browser is where it is read: BrowserDedicated or BrowserEveryday.
+	Browser string `json:"browser,omitempty"`
 }
 
 // Config is the file.
@@ -191,6 +193,9 @@ func (s Site) Normalize() (Site, error) {
 	s.URL = strings.TrimRight(u.String(), "/")
 	if s.Env != EnvProd && s.Env != EnvNonProd {
 		return s, ErrInvalid{"环境要选生产或非生产"}
+	}
+	if s.Browser != BrowserDedicated && s.Browser != BrowserEveryday {
+		return s, ErrInvalid{"要选专用 Chrome 或平时的 Chrome"}
 	}
 	if s.Check != "" && !strings.HasPrefix(s.Check, "/") {
 		s.Check = "/" + s.Check
