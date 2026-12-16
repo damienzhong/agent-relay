@@ -93,6 +93,7 @@ const tabScript = `on run argv
 	tell application "Google Chrome"
 		set t to tab id tid of window id wid
 		if what is "loading" then return loading of t
+		if what is "url" then return URL of t
 		if what is "close" then
 			close t
 			return ""
@@ -124,12 +125,25 @@ func osascript(ctx context.Context, script string, args ...string) (string, erro
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
+// rawHint appends Chrome's own words to a message, for diagnosis when the
+// friendly guidance does not resolve it; "" when there is nothing to add.
+func rawHint(stderr string) string {
+	s := oneLine(strings.TrimSpace(stderr))
+	if s == "" {
+		return ""
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return "（Chrome 原话：" + s + "）"
+}
+
 // everydayErr says what went wrong in words.
 func everydayErr(stderr string, err error) error {
 	l := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(l, "javascript") && (strings.Contains(l, "apple event") || strings.Contains(l, "apple 事件") || strings.Contains(l, "applescript")):
-		return ErrEveryday{"平时的 Chrome 没打开「允许 Apple 事件中的 JavaScript」：在 Chrome 菜单「显示 → 开发者」里勾上它（每个 Chrome 个人资料各勾一次）"}
+		return ErrEveryday{"平时的 Chrome 没打开「允许 Apple 事件中的 JavaScript」。这个开关每个 Chrome 个人资料各自独立，而 AgentRelay 可能在你任意一个 Chrome 窗口里开标签页——只勾一个个人资料不够。请在你常用的每个个人资料里都勾一次：切到那个个人资料的窗口，在菜单「显示 → 开发者」里勾上「允许 Apple 事件中的 JavaScript」，再回来点「检查」。" + rawHint(stderr)}
 	case strings.Contains(l, "-1743") || strings.Contains(l, "not authorized") || strings.Contains(l, "不允许") || strings.Contains(l, "未获得授权"):
 		return ErrEveryday{"macOS 没允许 AgentRelay 控制 Google Chrome：打开「系统设置 → 隐私与安全性 → 自动化」，在 AgentRelay 下面勾上 Google Chrome"}
 	case strings.Contains(l, "-600") || strings.Contains(l, "isn’t running") || strings.Contains(l, "is not running"):
@@ -168,7 +182,24 @@ func (appleChrome) Loading(ctx context.Context, t tabRef) (bool, error) {
 }
 
 func (appleChrome) Eval(ctx context.Context, t tabRef, js string) (string, error) {
-	return osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "eval", js)
+	out, err := osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "eval", js)
+	if err != nil {
+		// The "JavaScript from Apple Events is off" error reads the same
+		// whether the profile has the switch off or the tab sits on a page
+		// that refuses scripts (a chrome:// or error page): add the tab's
+		// own address (a native read, no switch needed) so the two can be
+		// told apart.
+		var e ErrEveryday
+		if errors.As(err, &e) && strings.Contains(e.Text, "允许 Apple 事件中的 JavaScript") {
+			if u, uerr := osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "url"); uerr == nil {
+				if u = strings.TrimSpace(u); u != "" {
+					return "", ErrEveryday{e.Text + "（这个标签页现在停在 " + u + "）"}
+				}
+			}
+		}
+		return "", err
+	}
+	return out, nil
 }
 
 func (appleChrome) Close(t tabRef) {
