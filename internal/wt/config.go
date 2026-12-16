@@ -213,6 +213,12 @@ func (s Site) Normalize() (Site, error) {
 	if !s.TokenAuth {
 		s.TokenKey = ""
 	}
+	if s.Browser == BrowserEveryday {
+		// Keep-alive is for an imported-cookie login in the dedicated
+		// Chrome; the everyday Chrome's login is kept alive by the owner's
+		// own use, so it never runs the background keep-alive.
+		s.Keep = false
+	}
 	if s.Check != "" && !strings.HasPrefix(s.Check, "/") {
 		s.Check = "/" + s.Check
 	}
