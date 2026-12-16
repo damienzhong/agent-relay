@@ -306,7 +306,18 @@
     const g = (K.data && K.data.global) || {};
     const auto = !!g.auto_model;
     const sw = `<div class="k-sw-row"><div class="grow"><b>按任务自动选模型和思考深度（推荐）</b><span>每一轮开始前先让 Haiku 花约 10 秒、一点 credits 看一眼任务：简单的查询、看状态、列清单用 Haiku · low；一般的改代码、修小 bug、写脚本用 Sonnet · medium；设计方案、跨模块改动、排查疑难、发布部署、碰生产数据用 Opus · high，特别难的用 xhigh。拿不准时往高一档选，判断不出来用 Opus · high；同一件事只升不降。消息开头写 /opus、/sonnet、/haiku 指定档位，写「强度 xhigh」指定思考深度。卡片最下面写这一轮用了哪个。</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="auto_model" ${auto ? "checked" : ""}></div>`;
-    return `<div class="card"><div class="ct"><span>Kiro 用哪个模型</span></div>${sw}</div>` + (auto ? "" : C.modelCard(c)) + fallbackCard(c, g);
+    return `<div class="card"><div class="ct"><span>Kiro 用哪个模型</span></div>${sw}${auto ? allowCard(c, g) : ""}</div>` + (auto ? "" : C.modelCard(c)) + fallbackCard(c, g);
+  }
+  // allowCard lets the owner limit 自动选模型 to a few models, so a task
+  // (including one that took over an IDE session) never runs on a model
+  // outside the range.
+  function allowCard(c, g) {
+    const models = (c.kiro && c.kiro.models) || [];
+    if (!models.length) return `<div class="small muted" style="margin-top:10px">可用模型范围：拿不到模型列表，在「连接」页刷新一下模型列表。</div>`;
+    const allow = g.models_allowed || [];
+    const on = (id) => allow.length === 0 || allow.includes(id);
+    const rows = models.map((m) => `<label class="k-chk"><input type="checkbox" class="k-allow" value="${esc(m.id)}" ${on(m.id) ? "checked" : ""}> ${esc(m.name)}<span class="small muted mono"> ${esc(m.id)}</span></label>`).join("");
+    return `<div style="margin-top:12px;border-top:1px solid var(--ln);padding-top:12px"><b>可用模型范围</b><div class="small muted">只让上面的自动选在勾中的模型里挑。接手 IDE 会话时，如果会话用的模型不在范围内，就改成在范围内自动选，不会漂出去。全勾或全不勾都表示不限。</div>${rows}<div class="row"><button class="b pri" data-a="kallow">保存范围</button></div></div>`;
   }
   // fallbackCard is 「代理断了时」: the model Kiro tasks run on without the
   // proxy until it works again (kiro-bridge's grok); not Claude, not auto.
@@ -691,6 +702,14 @@
       case "ktab": K.tab = val; K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
+      case "kallow": {
+        const boxes = [...document.querySelectorAll(".k-allow")];
+        const checked = boxes.filter((b) => b.checked).map((b) => b.value);
+        // All or none checked means no limit (send empty).
+        const ids = checked.length === boxes.length ? [] : checked;
+        act({ action: "console_setting", args: { key: "models_allowed", value: ids.join(",") } }).then((ok) => { if (ok) K.toast = ids.length ? "已限定自动选模型的范围。" : "已取消限定，自动选可用全部模型。"; load(render); });
+        return true;
+      }
       case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
       case "kmore": loadAudit(true).then(render); return true;
       case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then((ok) => { if (ok) K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }

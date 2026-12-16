@@ -141,8 +141,10 @@ type GlobalPerms struct {
 	DailyHours []int `json:"daily_hours"`
 	Handoff    bool  `json:"handoff"`
 	AutoModel  bool  `json:"auto_model"`
-	FullAccess bool  `json:"full_access"`
-	Strict     bool  `json:"strict"` // 严格模式 (Kiro); off is 「和 IDE 一样」
+	// ModelsAllowed limits 自动选模型 to these model IDs; empty: no limit.
+	ModelsAllowed []string `json:"models_allowed,omitempty"`
+	FullAccess    bool     `json:"full_access"`
+	Strict        bool     `json:"strict"` // 严格模式 (Kiro); off is 「和 IDE 一样」
 	// Managed: a company manages this Mac (MDM); 权限 recommends 严格模式.
 	Managed bool `json:"managed,omitempty"`
 	// Allow are the groups of 「和 IDE 一样」's list turned to 直接做.
@@ -259,7 +261,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 	}
 	st := s.Settings()
 	v.Global = GlobalPerms{Managed: managed(), RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
-		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
+		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, ModelsAllowed: st.ModelsAllowed, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback,
 		ProxyAddr: st.ProxyAddr, SystemProxy: s.systemProxy()}
 	v.Perms = permInfos
@@ -640,6 +642,17 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "自动选模型", map[bool]string{true: "开", false: "关"}[on]
+	case "models_allowed":
+		var ids []string
+		for _, id := range strings.Split(value, ",") {
+			if id = strings.TrimSpace(id); id != "" && modelIDRE.MatchString(id) {
+				ids = append(ids, id)
+			}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.ModelsAllowed = ids }); err != nil {
+			return err
+		}
+		target, shown = "自动选模型的可用范围", map[bool]string{true: "全部", false: "已限定"}[len(ids) == 0]
 	case "ide_login":
 		on := value == "1"
 		if on && (s.cfg.IDELogin == nil || !s.cfg.IDELogin.Present()) {
