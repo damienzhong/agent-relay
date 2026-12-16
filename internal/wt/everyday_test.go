@@ -64,18 +64,20 @@ func (f *fakeChrome) pickToken(key string) string {
 	}
 	if key != "" {
 		v := f.store[key]
-		if jwtRE.MatchString(v) {
-			return v
+		if v == "" {
+			return ""
 		}
-		var o map[string]string
-		if json.Unmarshal([]byte(v), &o) == nil {
-			for _, iv := range o {
-				if jwtRE.MatchString(iv) {
-					return iv
+		if strings.HasPrefix(v, "{") {
+			var o map[string]string
+			if json.Unmarshal([]byte(v), &o) == nil {
+				for _, iv := range o {
+					if jwtRE.MatchString(iv) {
+						return iv
+					}
 				}
 			}
 		}
-		return ""
+		return v // a named key's value is used as-is (opaque tokens too)
 	}
 	best, bestRank := "", 9
 	take := func(name, val string) {
@@ -346,13 +348,15 @@ func TestEverydayTokenSPA(t *testing.T) {
 		t.Fatalf("site %+v", st)
 	}
 
-	// No token in the store yet: the page opens, but that is not logged in.
+	// No token in the store, but the page shows real content (the SPA keeps
+	// its token in memory): reading still works — a missing token does not
+	// hard-fail. The fetch then has no bearer and the API answers 401.
 	r := s.Do(ctx, Request{Cmd: "text", Site: "kms"}, Caller{})
-	if r.Code != ExitLogin || !strings.Contains(r.Text, "没有找到登录令牌") {
-		t.Fatalf("no token: %+v", r)
+	if r.Code != ExitOK || !strings.Contains(r.Text, "KMS") {
+		t.Fatalf("no token, content shows: %+v", r)
 	}
-	if ch := s.check(ctx, func() Site { st, _ := s.st.get().Site("kms"); return st }()); ch.State != "login" {
-		t.Fatalf("check without token: %+v", ch)
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "kms", Path: "/api/keys"}, Caller{}); r.Code != ExitLogin {
+		t.Fatalf("no token, api wants login: %+v", r)
 	}
 
 	// The owner is logged in: an access_token JWT sits in localStorage,
@@ -366,5 +370,41 @@ func TestEverydayTokenSPA(t *testing.T) {
 	}
 	if gotAuth != "Bearer eyJhbG.payload.sig" {
 		t.Fatalf("the access token was not used: %q", gotAuth)
+	}
+}
+
+// A keyed token need not be a JWT: when the owner names the localStorage
+// key, its value is used as the bearer as-is (opaque tokens too).
+func TestEverydayTokenByKey(t *testing.T) {
+	settle = 10 * time.Millisecond
+	mux := http.NewServeMux()
+	var gotAuth string
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head><title>APP</title></head><body>ok</body></html>`))
+	})
+	mux.HandleFunc("/api/x", func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if gotAuth != "Bearer opaque-123" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"ok":1}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s, _, _ := newService(t)
+	fc := newFakeChrome()
+	s.tabs = fc
+	ctx := context.Background()
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	act(t, s, map[string]string{"op": "save_site", "id": "app", "name": "APP", "url": srv.URL, "env": "nonprod",
+		"browser": BrowserEveryday, "token_auth": "1", "token_key": "my_tok"})
+	if st, _ := s.st.get().Site("app"); st.TokenKey != "my_tok" {
+		t.Fatalf("key not kept: %+v", st)
+	}
+	fc.setStore("my_tok", "opaque-123") // not a JWT
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "app", Path: "/api/x"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"ok":1`) {
+		t.Fatalf("opaque token by key: %+v (auth %q)", r, gotAuth)
 	}
 }

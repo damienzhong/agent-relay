@@ -237,8 +237,9 @@ func (p *everydayPage) close() { p.c.Close(p.t) }
 const tokenJS = `(() => { const key = %q;
   const stores = []; try { stores.push(localStorage); } catch(e){} try { stores.push(sessionStorage); } catch(e){}
   const isJwt = v => typeof v === 'string' && /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(v);
-  if (key) { for (const s of stores) { const v = s.getItem(key); if (v) { if (isJwt(v)) return v;
-    try { const o = JSON.parse(v); for (const k in o) if (isJwt(o[k])) return o[k]; } catch(e){} } } return ''; }
+  if (key) { for (const s of stores) { const v = s.getItem(key); if (!v) continue;
+    if (v[0] === '{') { try { const o = JSON.parse(v); for (const k in o) if (isJwt(o[k])) return o[k]; } catch(e){} }
+    return v; } return ''; }
   const rank = k => /access/i.test(k) ? 0 : /(^|[_.-])(id)_?token/i.test(k) ? 2 : /token|auth|jwt|bearer/i.test(k) ? 1 : 3;
   let best = '', bestRank = 9;
   const take = (name, val) => { if (isJwt(val)) { const r = rank(name); if (r < bestRank) { bestRank = r; best = val; } } };
@@ -297,12 +298,29 @@ func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn f
 		return everydayFailure(err)
 	}
 	if site.TokenAuth {
-		// A single-page app: the login is a token in localStorage, not the
-		// page opening. Logged in exactly when the token is there.
+		// A single-page app: use its token when it is there (then API calls
+		// carry it and the check is exact). A fresh tab may still be doing
+		// its silent sign-in, so wait a little; when there is no token to be
+		// found, fall back to the page content, so reading still works for a
+		// SPA that keeps the token in memory.
 		p.token = p.readToken(ctx, site.TokenKey)
+		for i := 0; p.token == "" && i < 5; i++ {
+			if need, _ := loginNeeded(site, u, st.pageState); !need {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return everydayFailure(ctx.Err())
+			case <-time.After(time.Second):
+			}
+			p.token = p.readToken(ctx, site.TokenKey)
+			_ = p.evalJSON(ctx, everydayStateJS, &st)
+		}
 		if p.token == "" {
-			s.record(site, "login", "要在平时的 Chrome 里登录（没有找到登录令牌）")
-			return everydayLogin(site, "没有找到登录令牌")
+			if need, why := loginNeeded(site, u, st.pageState); need {
+				s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
+				return everydayLogin(site, why)
+			}
 		}
 	} else if need, why := loginNeeded(site, u, st.pageState); need {
 		s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
