@@ -62,7 +62,7 @@ func LineStateText(state, intake string) string {
 // 「线路暂停」 and 「需要你回到电脑前」); lineHints the same on the console.
 var lineFixes = map[string]string{
 	"login_expired":          appmode.Open() + "，在引导页「连接 AI 助手」重新登录，点「我已登录，检查一下」",
-	"version_unverified":     "装回已验证的版本（kiro-cli 3.8.2、codex-cli 0.174.0），再在引导页重新做一次真实运行验证",
+	"version_unverified":     "装回已验证的版本（kiro-cli 3.8.2；codex-cli 0.174.0，或 ChatGPT 自带的 0.178.0-alpha.5），再在引导页重新做一次真实运行验证",
 	"guard_selfcheck_failed": appmode.Open() + "，在引导页重新做一次真实运行验证；应用移动过的话先确认它在「应用程序」里",
 	"config_check_failed":    appmode.Open() + "，在引导页重新做一次真实运行验证",
 	"dependency_missing":     "程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过；依赖恢复后会自动恢复接单",

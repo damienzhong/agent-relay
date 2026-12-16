@@ -80,12 +80,7 @@ func verifiedVersion(exec string) string {
 	if exec == Claude {
 		return claude.MinVersion
 	}
-	var vs []string
-	for v := range codexapp.VerifiedVersions {
-		vs = append(vs, v)
-	}
-	sort.Strings(vs)
-	return vs[len(vs)-1]
+	return codexapp.InstallVersion
 }
 
 func isVerified(exec, version string) bool {
@@ -99,12 +94,14 @@ func isVerified(exec, version string) bool {
 }
 
 // DefaultLocations are the official install locations: kiro-cli's
-// installer writes ~/.local/bin; codex comes from Homebrew or npm; Claude
+// installer writes ~/.local/bin; codex comes from Homebrew or npm, or
+// with ChatGPT.app (the Codex app; after the standalone ones); Claude
 // Code's native installer writes ~/.local/bin, npm and Homebrew the others.
 func DefaultLocations(home string) map[string][]string {
 	return map[string][]string{
-		Kiro:  {filepath.Join(home, ".local", "bin", "kiro-cli")},
-		Codex: {"/opt/homebrew/bin/codex", "/usr/local/bin/codex", filepath.Join(home, ".local", "bin", "codex")},
+		Kiro: {filepath.Join(home, ".local", "bin", "kiro-cli")},
+		Codex: {"/opt/homebrew/bin/codex", "/usr/local/bin/codex", filepath.Join(home, ".local", "bin", "codex"),
+			filepath.Join("/Applications", codexapp.ChatGPTApp), filepath.Join(home, "Applications", codexapp.ChatGPTApp)},
 		Claude: {filepath.Join(home, ".local", "bin", "claude"), filepath.Join(home, ".claude", "local", "claude"),
 			"/opt/homebrew/bin/claude", "/usr/local/bin/claude"},
 	}

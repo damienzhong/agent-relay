@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/kiroauth"
 )
 
@@ -427,5 +428,37 @@ func TestSlowLoginCheckDoesNotLandOnThePickedProgram(t *testing.T) {
 	f.settled()
 	if s := f.step(stepLogin); s.Result == nil || s.Result.Passed() || s.Result.Failure().Code != "not_logged_in" {
 		t.Fatalf("the picked kiro-cli is not logged in, the login step shows %+v", s.Result)
+	}
+}
+
+// The Codex app comes inside ChatGPT.app with its own codex-cli
+// (0.178.0-alpha.5 on 2026-12-16): it is one of the official locations,
+// after the standalone ones, and its version is accepted.
+func TestDetectFindsChatGPTCodex(t *testing.T) {
+	home := "/Users/someone"
+	locs := DefaultLocations(home)[Codex]
+	want := []string{"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+		home + "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"}
+	if len(locs) < 2 || locs[len(locs)-2] != want[0] || locs[len(locs)-1] != want[1] || locs[0] != "/opt/homebrew/bin/codex" {
+		t.Fatalf("codex locations %q", locs)
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	app := filepath.Join(f.root, "Applications", codexapp.ChatGPTApp)
+	mustDir(t, filepath.Dir(app))
+	writeScript(t, app, codexScript(f.cli, "0.178.0-alpha.5"))
+	f.svc.cfg.Locations = map[string][]string{Kiro: nil, Codex: {filepath.Join(f.root, "nowhere", "codex"), app}}
+	c := f.svc.Detect(ctx, Codex)
+	var got *Detected
+	for i := range c.Found {
+		if c.Found[i].Path == app {
+			got = &c.Found[i]
+		}
+	}
+	if got == nil || got.Version != "0.178.0-alpha.5" || !got.Verified || got.Source != "official" {
+		t.Fatalf("ChatGPT's codex: %+v", c)
+	}
+	if v := verifiedVersion(Codex); v != "0.174.0" {
+		t.Errorf("the version to install is %s", v)
 	}
 }

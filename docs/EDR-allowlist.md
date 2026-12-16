@@ -53,7 +53,7 @@ xcrun stapler validate /Applications/AgentRelay.app
 | 进程 | 什么时候 |
 | --- | --- |
 | `kiro-cli`（`chat --no-interactive --output-format stream-json`、`whoami`、`login`、`chat --list-models`、`--version`） | 选用 Kiro 的线路：每一轮任务、检查登录、伪终端里运行官方登录、读模型列表、读版本 |
-| `codex`（`app-server --listen stdio://`、`login`、`login status`、`--version`） | 选用 Codex 的线路：每一轮任务、登录、检查登录、读版本。只用 `app-server`，不用 `codex exec` |
+| `codex`（`app-server --listen stdio://`、`login`、`login status`、`--version`；单独安装的，或 ChatGPT 自带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`） | 选用 Codex 的线路：每一轮任务、登录、检查登录、读版本。只用 `app-server`，不用 `codex exec` |
 | 执行器运行的项目命令 | AI 在工作区里运行的构建、测试、lint、模拟器等命令（`go`、`npm`、`make`、`python`、`xcrun` 等，取决于项目）。它们是 `kiro-cli` 或 `codex` 的子孙进程。Codex 的在 macOS seatbelt 沙箱里运行（经 `/usr/bin/sandbox-exec`）；Kiro 的默认不在沙箱里（使用者选的「和 IDE 一样」，见第 6 节），选了严格模式时在 Kiro 自带的本地命令沙箱里（报告 `backend: seatbelt`） |
 | `/bin/sh -c '<安装路径>/Contents/MacOS/agentrelay guard'` | Kiro 每次执行工具前的钩子（由 `kiro-cli` 启动），以及每轮开始前 AgentRelay 用合成输入做的钩子自检 |
 | 系统的 `git`（`/usr/bin/git`，或使用者 `PATH` 里的其他 git） | 建立任务的 worktree、统计改动、自动提交到任务分支、代为推送。不随包附带 git。只有 `/usr/bin/xcode-select -p` 确认装了命令行开发者工具后才运行 `/usr/bin/git`，不会触发安装弹窗 |
