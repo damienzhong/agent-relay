@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -26,7 +27,8 @@ type fakeChrome struct {
 	opened  []string // url|host of every Open
 	shown   []string
 	closed  int
-	failErr error // Open fails with it
+	failErr error             // Open fails with it
+	store   map[string]string // the everyday Chrome's localStorage
 }
 
 type fakeTab struct {
@@ -36,7 +38,65 @@ type fakeTab struct {
 
 func newFakeChrome() *fakeChrome {
 	jar, _ := cookiejar.New(nil)
-	return &fakeChrome{client: &http.Client{Jar: jar, Timeout: 10 * time.Second}, tabs: map[int64]*fakeTab{}}
+	return &fakeChrome{client: &http.Client{Jar: jar, Timeout: 10 * time.Second}, tabs: map[int64]*fakeTab{}, store: map[string]string{}}
+}
+
+// setStore sets a localStorage entry of the fake everyday Chrome.
+func (f *fakeChrome) setStore(k, v string) { f.mu.Lock(); f.store[k] = v; f.mu.Unlock() }
+
+var jwtRE = regexp.MustCompile(`^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$`)
+
+// pickToken mirrors tokenJS: the value at key, or the best JWT (access <
+// token/auth < id_token < other), looking into JSON objects one level.
+func (f *fakeChrome) pickToken(key string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rank := func(k string) int {
+		switch {
+		case regexp.MustCompile(`(?i)access`).MatchString(k):
+			return 0
+		case regexp.MustCompile(`(?i)(^|[_.-])id_?token`).MatchString(k):
+			return 2
+		case regexp.MustCompile(`(?i)token|auth|jwt|bearer`).MatchString(k):
+			return 1
+		}
+		return 3
+	}
+	if key != "" {
+		v := f.store[key]
+		if jwtRE.MatchString(v) {
+			return v
+		}
+		var o map[string]string
+		if json.Unmarshal([]byte(v), &o) == nil {
+			for _, iv := range o {
+				if jwtRE.MatchString(iv) {
+					return iv
+				}
+			}
+		}
+		return ""
+	}
+	best, bestRank := "", 9
+	take := func(name, val string) {
+		if jwtRE.MatchString(val) {
+			if r := rank(name); r < bestRank {
+				bestRank, best = r, val
+			}
+		}
+	}
+	for k, v := range f.store {
+		take(k, v)
+		if strings.HasPrefix(v, "{") {
+			var o map[string]string
+			if json.Unmarshal([]byte(v), &o) == nil {
+				for ik, iv := range o {
+					take(ik, iv)
+				}
+			}
+		}
+	}
+	return best
 }
 
 // login gives the jar the site's session cookie, as the owner logged in.
@@ -81,6 +141,13 @@ func (f *fakeChrome) Eval(_ context.Context, r tabRef, js string) (string, error
 		return "", ErrEveryday{"AgentRelay 打开的标签页被关掉了"}
 	}
 	switch {
+	case strings.HasPrefix(js, "(() => { const key = "):
+		key := ""
+		if m := regexp.MustCompile(`const key = "([^"]*)"`).FindStringSubmatch(js); m != nil {
+			key = m[1]
+		}
+		b, _ := json.Marshal(f.pickToken(key))
+		return string(b), nil
 	case js == everydayStateJS:
 		b, _ := json.Marshal(map[string]any{"href": t.href, "title": t.title, "password": strings.Contains(t.body, `type="password"`),
 			"text": strings.TrimSpace(tagRE.ReplaceAllString(t.body, " "))})
@@ -240,5 +307,64 @@ func TestEverydayErrors(t *testing.T) {
 		if got := everydayErr(in, errors.New("exit 1")).Error(); !strings.Contains(got, want) {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+// A token single-page app via the everyday Chrome: the login is a JWT in
+// localStorage (not a cookie), sent as Authorization: Bearer. The page
+// opening is not "logged in" — only the token is; the fetch carries the
+// token; no token means a login is needed.
+func TestEverydayTokenSPA(t *testing.T) {
+	settle = 10 * time.Millisecond
+	mux := http.NewServeMux()
+	var gotAuth string
+	// The SPA shell always loads (200, no redirect); the API wants the token.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(`<html><head><title>KMS</title></head><body><div id=app>加载中</div></body></html>`))
+	})
+	mux.HandleFunc("/api/keys", func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if gotAuth != "Bearer eyJhbG.payload.sig" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"keys":3}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	s, _, _ := newService(t)
+	fc := newFakeChrome()
+	s.tabs = fc
+	ctx := context.Background()
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	act(t, s, map[string]string{"op": "save_site", "id": "kms", "name": "KMS", "url": srv.URL, "env": "nonprod",
+		"browser": BrowserEveryday, "token_auth": "1"})
+	if st, _ := s.st.get().Site("kms"); !st.TokenAuth || st.Browser != BrowserEveryday {
+		t.Fatalf("site %+v", st)
+	}
+
+	// No token in the store yet: the page opens, but that is not logged in.
+	r := s.Do(ctx, Request{Cmd: "text", Site: "kms"}, Caller{})
+	if r.Code != ExitLogin || !strings.Contains(r.Text, "没有找到登录令牌") {
+		t.Fatalf("no token: %+v", r)
+	}
+	if ch := s.check(ctx, func() Site { st, _ := s.st.get().Site("kms"); return st }()); ch.State != "login" {
+		t.Fatalf("check without token: %+v", ch)
+	}
+
+	// The owner is logged in: an access_token JWT sits in localStorage,
+	// alongside an id_token that must not be picked.
+	fc.setStore("kms-oidc", `{"id_token":"eyJpZC.x.y","access_token":"eyJhbG.payload.sig"}`)
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "kms"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "KMS") {
+		t.Fatalf("text with token: %+v", r)
+	}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "kms", Path: "/api/keys"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"keys":3`) {
+		t.Fatalf("fetch with token: %+v (auth %q)", r, gotAuth)
+	}
+	if gotAuth != "Bearer eyJhbG.payload.sig" {
+		t.Fatalf("the access token was not used: %q", gotAuth)
 	}
 }

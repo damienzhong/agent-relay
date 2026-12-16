@@ -454,7 +454,8 @@ func (s *Service) saveSite(args map[string]string) error {
 		return strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' || r == '，' })
 	}
 	st, err := Site{ID: args["id"], Name: args["name"], URL: args["url"], Env: args["env"], Account: args["account"],
-		Check: args["check"], ReadPOST: split(args["read_post"]), Hosts: split(args["hosts"]), Browser: args["browser"]}.Normalize()
+		Check: args["check"], ReadPOST: split(args["read_post"]), Hosts: split(args["hosts"]), Browser: args["browser"],
+		TokenAuth: args["token_auth"] == "1", TokenKey: args["token_key"]}.Normalize()
 	if err != nil {
 		return err
 	}

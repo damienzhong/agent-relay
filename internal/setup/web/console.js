@@ -532,7 +532,7 @@
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
     // Sites by their account: one login of an account (one Okta) holds for
     // all its sites, so its row says how many hold and logs in once.
-    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
+    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}${s.token_auth ? " " + pill("单页应用令牌") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
     const groups = [];
     for (const s of sites) {
       let g = groups.find((x) => x.account === (s.account || ""));
@@ -601,12 +601,16 @@
   }
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
+    // Checkboxes: the server sends booleans, a redrawn draft sends "1"/"0".
+    const on = (v) => v === true || v === "1";
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     return `<div class="card" id="wt-form"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
       <div class="fld"><label for="wt-s-browser">用哪个 Chrome 访问</label><select id="wt-s-browser"><option value="" ${s.browser !== "everyday" ? "selected" : ""}>专用 Chrome（默认：在后台，能自动登录、能截图）</option><option value="everyday" ${s.browser === "everyday" ? "selected" : ""}>平时的 Chrome（用你已经登着的登录，Touch ID 也能用；会在你的 Chrome 里开标签页，不能截图）</option></select></div>
-      <label class="k-chk"><input type="checkbox" id="wt-s-keep" ${s.keep ? "checked" : ""}> 保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）</label>
+      <label class="k-chk"><input type="checkbox" id="wt-s-token" data-c="kwt-token" ${on(s.token_auth) ? "checked" : ""}> 单页应用：登录态是浏览器 localStorage 里的令牌（接口用 <span class="mono" style="white-space:nowrap">Authorization: Bearer</span> 带上，不是 cookie）。只在「平时的 Chrome」下有用：AI 会自动取出令牌带上，登录检查也看令牌在不在。</label>
+      ${on(s.token_auth) ? fld("wt-s-tokenkey", "令牌在 localStorage 里的键名（可不填，自动找 JWT）", s.token_key, 'class="mono" placeholder="不填就自动找 eyJ… 开头的那串"') : ""}
+      <label class="k-chk"><input type="checkbox" id="wt-s-keep" ${on(s.keep) ? "checked" : ""}> 保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）</label>
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
       ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
@@ -661,7 +665,8 @@
       case "save-site": {
         const ed = K.wtEdit || {};
         const keepBox = document.getElementById("wt-s-keep");
-        const draft = { id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read"), keep: keepBox && keepBox.checked ? "1" : "0", browser: val("wt-s-browser") };
+        const draft = { id: val("wt-s-id"), name: val("wt-s-name"), url: val("wt-s-url"), env: val("wt-s-env"), account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read"), keep: keepBox && keepBox.checked ? "1" : "0", browser: val("wt-s-browser"),
+          token_auth: (document.getElementById("wt-s-token") || {}).checked ? "1" : "0", token_key: val("wt-s-tokenkey") };
         return save(ed, draft, Object.assign({ op: "save_site", old_id: ed.id || "" }, draft, { hosts: draft.hosts, read_post: draft.read_post }));
       }
       case "del-account": if (confirm("删除这个账号？它的密码也会删掉。")) send({ op: "delete_account", id }); return;
@@ -742,6 +747,14 @@
     if (el.dataset.c === "kwt-kind") {
       // Keep what was typed, show the fields of the chosen kind.
       K.wtEdit = Object.assign({}, K.wtEdit, { kind: el.value, draft: { name: val("wt-a-name"), id: val("wt-a-id"), username: val("wt-a-user"), login_url: val("wt-a-login") } });
+      render();
+      return true;
+    }
+    if (el.dataset.c === "kwt-token") {
+      const b = (id) => (document.getElementById(id) || {}).checked ? "1" : "0";
+      K.wtEdit = Object.assign({}, K.wtEdit, { draft: { name: val("wt-s-name"), id: val("wt-s-id"), url: val("wt-s-url"), env: val("wt-s-env"),
+        account: val("wt-s-acc"), check: val("wt-s-check"), hosts: val("wt-s-hosts"), read_post: val("wt-s-read"), browser: val("wt-s-browser"),
+        keep: b("wt-s-keep"), token_auth: el.checked ? "1" : "0", token_key: val("wt-s-tokenkey") } });
       render();
       return true;
     }
