@@ -388,6 +388,9 @@ func (s *Service) importCurl(ctx context.Context, id, text string) (string, erro
 	if !ok {
 		return "", ErrInvalid{"没有这个站点"}
 	}
+	if site.Browser == BrowserEveryday {
+		return "", ErrInvalid{"站点「" + site.Name + "」用的是「平时的 Chrome」。粘贴 curl 导入登录只给「专用 Chrome」用——导入的 cookie 放进专用 Chrome，平时的 Chrome 用不到它。请先编辑这个站点，把「用哪个 Chrome 访问」改成「专用 Chrome」再导入。"}
+	}
 	curls, err := ParseCurls(text)
 	if err != nil {
 		return "", err
