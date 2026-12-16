@@ -2,7 +2,9 @@ package card
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/codexapp"
@@ -99,6 +101,50 @@ var noteTexts = map[string]string{
 	scheduler.NoteRequeued:    "后台停止了，重启后接着做。",
 	scheduler.NoteWaitingSlot: "同时在做的事已经到了上限，前面有一件做完就开始。",
 	scheduler.NoteReplyAgain:  "",
+}
+
+// noteTextAt is noteText with the offline note (scheduler.
+// NoteOfflinePrefix), whose times are said in loc.
+func noteTextAt(n string, loc *time.Location) string {
+	if span, ok := strings.CutPrefix(n, scheduler.NoteOfflinePrefix); ok {
+		a, b, _ := strings.Cut(span, "-")
+		from, err1 := strconv.ParseInt(a, 10, 64)
+		to, err2 := strconv.ParseInt(b, 10, 64)
+		if err1 != nil || err2 != nil || to < from {
+			return ""
+		}
+		return offlineText(time.UnixMilli(from).In(loc), time.UnixMilli(to).In(loc))
+	}
+	return noteText(n)
+}
+
+// offlineText says an offline gap: 「这台 Mac 06:53 → 07:25 离线了约 32
+// 分钟（睡眠或后台停过），这段时间发的消息可能没收到，没回的话重发一次。」
+func offlineText(from, to time.Time) string {
+	layout := "15:04"
+	if from.Format("2006-01-02") != to.Format("2006-01-02") {
+		layout = "01-02 15:04"
+	}
+	span := from.Format(layout) + " → " + to.Format(layout)
+	return fmt.Sprintf("这台 Mac %s 离线了约 %s（睡眠或后台停过），这段时间发的消息可能没收到，没回复的话重发一次。", span, gapText(to.Sub(from)))
+}
+
+// gapText says d in minutes, hours and days (ops.Duration).
+func gapText(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	switch {
+	case m < 60:
+		return fmt.Sprintf("%d 分钟", m)
+	case m < 24*60:
+		if m%60 == 0 {
+			return fmt.Sprintf("%d 小时", m/60)
+		}
+		return fmt.Sprintf("%d 小时 %d 分钟", m/60, m%60)
+	}
+	if h := m % (24 * 60) / 60; h != 0 {
+		return fmt.Sprintf("%d 天 %d 小时", m/(24*60), h)
+	}
+	return fmt.Sprintf("%d 天", m/(24*60))
 }
 
 // noteText is a round note in words; the handoff notes carry the context

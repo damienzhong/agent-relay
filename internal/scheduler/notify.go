@@ -54,6 +54,10 @@ const (
 	NoteRequeued    = "requeued"     // the background process restarted; the round runs again once
 	NoteWaitingSlot = "waiting_slot" // as many tasks as allowed are running; it starts when one ends
 	NoteReplyAgain  = "reply_again"  // 可以长按回复接着做 / 再发一次
+	// NoteOfflinePrefix + "<from ms>-<to ms>": the background was offline
+	// then (the Mac slept or it stopped) before this round's message; the
+	// first round after a gap says it (task.TakeOfflineGap).
+	NoteOfflinePrefix = "offline:"
 	// NoteSessionSummary is set by Sessions (task 18) on the first round of
 	// an imported session that could not be continued: 原会话没法直接续上，
 	// 已把最近几轮的内容带过去.
@@ -222,7 +226,7 @@ const (
 	// now Word ("" 不换); Reason "bad" when Word cannot stand in.
 	ReplyProxyModel ReplyKind = "proxy_model"
 	// ReplyNotice is a message of internal/ops in the notification chat
-	// (R10.2–R10.4: 恢复在线, missing dependencies and their recovery, the
+	// (R10.3–R10.4: 已上线, missing dependencies and their recovery, the
 	// daily status). Text is rendered by ops; ReplyTo is empty, so it goes
 	// out as a new message.
 	ReplyNotice ReplyKind = "notice"
@@ -233,7 +237,6 @@ const (
 
 // The kinds of ReplyNotice (Reply.Word), for the card's title and color.
 const (
-	NoticeOnline = "online" // 恢复在线 (R10.2)
 	// 代理断了 / 代理恢复了 (kiro-bridge): Choices are the stand-in models
 	// the 代理断了 notice offers as buttons.
 	NoticeProxyDown = "proxy_down"

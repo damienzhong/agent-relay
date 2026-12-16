@@ -299,8 +299,9 @@ func TestAlertWaitsForNotificationChat(t *testing.T) {
 }
 
 // The guard test of ops_state.heartbeat_at: a heartbeat gap of 6 minutes
-// gives one 恢复在线, one of 4 minutes none; after a restart the notice
-// counts the requeued rounds.
+// is kept in ops_state for the next task card and sends nothing, one of 4
+// minutes is not kept; a later gap replaces one not told yet; the 已上线
+// card of a restart counts the requeued rounds.
 func TestHeartbeatGap(t *testing.T) {
 	f := newFixture(t)
 	o := f.ops(0)
@@ -311,15 +312,33 @@ func TestHeartbeatGap(t *testing.T) {
 	}
 	f.clock.Advance(4 * time.Minute)
 	f.beat(o)
-	if texts := notOnline(f.rec.texts()); len(texts) != 0 {
-		t.Fatalf("notices after 4 minutes: %q", texts)
+	if got := f.str(`SELECT COALESCE(offline_from, '') FROM ops_state`); got != "" {
+		t.Fatalf("gap kept after 4 minutes: %s", got)
 	}
+	before := f.clock.Now()
 	f.clock.Advance(6 * time.Minute)
 	f.beat(o)
+	after := f.clock.Now()
 	f.clock.Advance(time.Minute)
 	f.beat(o)
-	if texts := notOnline(f.rec.texts()); len(texts) != 1 || texts[0] != "离线了约 **6 分钟**（12-07 08:57 → 12-07 09:03），可能是 Mac 睡眠或断网。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 0 个轮次。\n\n**过去 24 小时**：派活 0 次，做完 0 次" {
+	if texts := notOnline(f.rec.texts()); len(texts) != 0 {
 		t.Fatalf("notices %q", texts)
+	}
+	gap, ok, err := f.store.TakeOfflineGap(f.ctx)
+	if err != nil || !ok || !gap.From.Equal(before) || !gap.To.Equal(after) {
+		t.Fatalf("gap %+v %v %v, want %v → %v", gap, ok, err, before, after)
+	}
+	if _, ok, _ := f.store.TakeOfflineGap(f.ctx); ok {
+		t.Fatal("the gap was told twice")
+	}
+	// Two gaps before a task: the later one is kept.
+	f.clock.Advance(10 * time.Minute)
+	f.beat(o)
+	before = f.clock.Now()
+	f.clock.Advance(20 * time.Minute)
+	f.beat(o)
+	if gap, ok, _ := f.store.TakeOfflineGap(f.ctx); !ok || !gap.From.Equal(before) || gap.To.Sub(gap.From) != 20*time.Minute {
+		t.Fatalf("gap %+v %v", gap, ok)
 	}
 	// Stopped for 2 hours 5 minutes, restarted with 3 rounds requeued.
 	f.clock.Advance(125 * time.Minute)
@@ -327,8 +346,15 @@ func TestHeartbeatGap(t *testing.T) {
 	f.beat(o2)
 	f.clock.Advance(time.Minute)
 	f.beat(o2)
-	if texts := notOnline(f.rec.texts()); len(texts) != 2 || !strings.Contains(texts[1], "**2 小时 5 分钟**") || !strings.Contains(texts[1], "自动重新入队 3 个轮次") {
+	all := f.rec.texts()
+	if last := all[len(all)-1]; !strings.HasPrefix(last, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。\n后台停之前没做完的 3 个任务已重新排队，接着做。") {
+		t.Fatalf("started %q", last)
+	}
+	if texts := notOnline(all); len(texts) != 0 {
 		t.Fatalf("notices %q", texts)
+	}
+	if gap, ok, _ := f.store.TakeOfflineGap(f.ctx); !ok || gap.To.Sub(gap.From) != 125*time.Minute {
+		t.Fatalf("gap after the restart %+v %v", gap, ok)
 	}
 	if got := f.count(`SELECT heartbeat_at FROM ops_state`); int64(got) != f.clock.Now().UnixMilli() {
 		t.Fatalf("heartbeat_at %d", got)
@@ -498,7 +524,7 @@ func notOnline(ts []string) []string {
 }
 
 // The status lines (kiro-bridge's status card) in the daily status and
-// 恢复在线: the proxy, the model, Kiro IDE, the power, then the rest.
+// 已上线: the proxy, the model, Kiro IDE, the power, then the rest.
 func TestStatusFacts(t *testing.T) {
 	f := newFixture(t)
 	f.settings = Settings{NotifyBinding: 1, DailyStatus: true}

@@ -350,7 +350,7 @@ func (p pen) skipped(v *taskView) string {
 func (p pen) notes(v *taskView) string {
 	ls := make([]string, 0, len(v.Notes))
 	for _, n := range v.Notes {
-		if t := noteText(n); t != "" {
+		if t := noteTextAt(n, p.loc); t != "" {
 			ls = append(ls, p.d.grey(p.d.esc(t)))
 		}
 	}

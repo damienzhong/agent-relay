@@ -1,6 +1,6 @@
 // Package ops sends the background's run-state notices to the
 // notification chat (design「接单开关和运行状态通知」, R10.2–R10.4, R4.3):
-// the heartbeat and 恢复在线 after a gap, the dependency check every 10
+// the heartbeat (an offline gap is kept for the next task card), the dependency check every 10
 // minutes that pauses the affected lines with dependency_missing and
 // resumes them when the dependencies are back, and the optional daily
 // status. The intake switch is internal/task and the scheduler's (tasks 2,
@@ -74,7 +74,7 @@ type Config struct {
 	// them out.
 	Facts func(ctx context.Context) Facts
 	// Requeued is scheduler.Recovery.Requeued of this start: the rounds
-	// the restart put back in the queue, for the first 恢复在线.
+	// the restart put back in the queue, for the 已上线 card.
 	Requeued int
 	// Now is the clock (nil: time.Now); Location is where 9:00 is (nil:
 	// time.Local).
@@ -193,9 +193,11 @@ func (o *Ops) logf(format string, args ...any) {
 }
 
 // Beat writes ops_state.heartbeat_at. When the last one is more than 5
-// minutes old (the background stopped, or the Mac slept), the
-// notification chat first gets one 恢复在线 with the gap and, after a
-// restart, the rounds put back in the queue (R10.2).
+// minutes old (the background stopped, or the Mac slept), the gap goes
+// into ops_state.offline_from/offline_to instead of a card of its own: the
+// next task card the owner's message starts says it once (the owner,
+// 2026-12-16: 「不用提醒，在发任务的时候，提醒离线就好了」). A later gap
+// replaces one not told yet.
 func (o *Ops) Beat(ctx context.Context) error {
 	o.mu.Lock()
 	first := !o.started
@@ -207,6 +209,11 @@ func (o *Ops) Beat(ctx context.Context) error {
 		if err := tx.QueryRowContext(ctx, `SELECT heartbeat_at FROM ops_state WHERE id=1`).Scan(&last); err != nil {
 			return err
 		}
+		if last.Valid && now.Sub(time.UnixMilli(last.Int64)) > offlineAfter {
+			if _, err := tx.ExecContext(ctx, `UPDATE ops_state SET offline_from=?, offline_to=? WHERE id=1`, last.Int64, now.UnixMilli()); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE ops_state SET heartbeat_at=? WHERE id=1`, now.UnixMilli())
 		return err
 	})
@@ -214,14 +221,13 @@ func (o *Ops) Beat(ctx context.Context) error {
 		return err
 	}
 	if first { // every start says so (kiro-bridge 已上线)
-		o.send(ctx, scheduler.NoticeStarted, o.withStatus(ctx, now, "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。"))
+		text := "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。"
+		if n := o.cfg.Requeued; n > 0 {
+			text += fmt.Sprintf("\n后台停之前没做完的 %d 个任务已重新排队，接着做。", n)
+		}
+		o.send(ctx, scheduler.NoticeStarted, o.withStatus(ctx, now, text))
 	}
-	if !last.Valid {
-		o.proxyBeat(ctx, now)
-		return nil // the first start ever
-	}
-	gap := now.Sub(time.UnixMilli(last.Int64))
-	if gap <= offlineAfter {
+	if !last.Valid || now.Sub(time.UnixMilli(last.Int64)) <= offlineAfter {
 		o.proxyBeat(ctx, now)
 		return nil
 	}
@@ -232,14 +238,6 @@ func (o *Ops) Beat(ctx context.Context) error {
 		o.proxyDownSince = time.Time{}
 	}
 	o.mu.Unlock()
-	requeued := 0
-	if first {
-		requeued = o.cfg.Requeued
-	}
-	from := time.UnixMilli(last.Int64).In(o.loc).Format("01-02 15:04")
-	to := now.In(o.loc).Format("01-02 15:04")
-	o.send(ctx, scheduler.NoticeOnline, o.withStatus(ctx, now, fmt.Sprintf("离线了约 **%s**（%s → %s），可能是 Mac 睡眠或断网。\n这段时间里发的消息可能没收到，需要的话重发一次。\n自动重新入队 %d 个轮次。",
-		Duration(gap), from, to, requeued)))
 	return nil
 }
 
@@ -616,7 +614,7 @@ func (o *Ops) status(ctx context.Context, now time.Time, lines []line) (string, 
 	return b.String(), nil
 }
 
-// withStatus is text, a blank line and the status lines (恢复在线 and 已上
+// withStatus is text, a blank line and the status lines (the daily and 已上
 // 线, as kiro-bridge's); text alone when they cannot be read.
 func (o *Ops) withStatus(ctx context.Context, now time.Time, text string) string {
 	lines, err := o.lines(ctx)

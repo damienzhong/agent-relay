@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,7 +50,9 @@ var snapCases = []snapCase{
 		taskID, roundID, cardID := f.newTask(b, 12, 1, "kiro")
 		f.notify(scheduler.TaskCard{Chat: chatFor(b), CardID: cardID, TaskID: taskID, Number: 12, RoundID: roundID, Executor: task.Kiro,
 			Kind: task.KindPlain, State: scheduler.CardRunning, Steps: []string{"读了 3 份会议记录", "正在写周报"}, Stop: true,
-			Prompt: "把这周的会议记录整理成一页周报，\n按 *进展*、待办、风险 分三段", Elapsed: 70 * time.Second})
+			Prompt: "把这周的会议记录整理成一页周报，\n按 *进展*、待办、风险 分三段", Elapsed: 70 * time.Second,
+			Notes: []string{fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, time.Date(2026, 12, 16, 6, 53, 0, 0, time.UTC).UnixMilli(),
+				time.Date(2026, 12, 16, 7, 25, 0, 0, time.UTC).UnixMilli())}})
 		return lastCard(f, b)
 	}},
 	{"task-waiting", func(f *fixture, b int64) im.Card {

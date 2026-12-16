@@ -204,7 +204,13 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	case err != nil:
 		return err
 	}
-	h.s.newRound(ctx, h.chat, h.ev.MessageID, in.Prompt, out)
+	var notes []string
+	if gap, ok, err := h.s.store.TakeOfflineGap(ctx); err != nil {
+		h.s.logf("scheduler: offline gap: %v", err)
+	} else if ok {
+		notes = append(notes, fmt.Sprintf("%s%d-%d", NoteOfflinePrefix, gap.From.UnixMilli(), gap.To.UnixMilli()))
+	}
+	h.s.newRound(ctx, h.chat, h.ev.MessageID, in.Prompt, out, notes...)
 	if len(staged.Refused) > 0 {
 		h.reply(ctx, Reply{Kind: ReplyFilesNotReceived, Number: out.Number, Files: staged.Refused})
 	}
@@ -223,9 +229,9 @@ func (h handler) workspaceMoved(ctx context.Context) {
 	h.reply(ctx, r)
 }
 
-// newRound shows a round just accepted (正在做) or queued (排队中) and
-// starts it.
-func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, prompt string, out task.Intake) {
+// newRound shows a round just accepted (正在做) or queued (排队中), with
+// notes for the whole round (NoteOfflinePrefix), and starts it.
+func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, prompt string, out task.Intake, notes ...string) {
 	t, err := s.store.Task(ctx, out.TaskID)
 	if err != nil {
 		s.logf("scheduler: task %d: %v", out.TaskID, err)
@@ -236,13 +242,18 @@ func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, prompt str
 	if err != nil {
 		s.logf("scheduler: task card of #%d: %v", t.Number, err)
 	}
-	s.editRound(out.RoundID, func(m *roundMem) { m.cardID, m.replyTo = card, replyTo })
+	m := s.editRound(out.RoundID, func(m *roundMem) {
+		m.cardID, m.replyTo = card, replyTo
+		for _, n := range notes {
+			m.notes = addNote(m.notes, n)
+		}
+	})
 	state := CardRunning
 	if out.RoundState == task.RoundQueued {
 		state = CardQueued
 	}
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, ReplyTo: replyTo, TaskID: t.ID, Number: t.Number, RoundID: out.RoundID,
-		Executor: t.Executor, Kind: t.Kind, State: state, FollowUp: !out.NewTask, Prompt: prompt, Stop: state == CardRunning, Kept: true})
+		Executor: t.Executor, Kind: t.Kind, State: state, FollowUp: !out.NewTask, Prompt: prompt, Stop: state == CardRunning, Kept: true, Notes: m.notes})
 	s.startRun(out.RunID)
 }
 
