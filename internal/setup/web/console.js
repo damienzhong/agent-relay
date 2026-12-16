@@ -570,7 +570,7 @@
     const a = Object.assign({ kind: "okta" }, (w.accounts || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const kind = ed.kind || a.kind;
     const opts = (w.login_kinds || []).map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(KINDS[k] || k)}</option>`).join("");
-    let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号（可不填）", a.id, 'placeholder="不填就按名称起" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
+    let h = `<div class="card" id="wt-form"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号（可不填）", a.id, 'placeholder="不填就按名称起" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
     if (needsPassword(kind)) {
       const tf = ed.tf !== undefined ? ed.tf : a.two_factor || "";
       h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
@@ -593,7 +593,7 @@
   // importForm is 粘贴 curl 导入登录 for one site.
   function importForm(w, ed) {
     const s = (w.sites || []).find((x) => x.id === ed.id) || { name: ed.id, url: "" };
-    return `<div class="card"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl 导入登录</span></div>
+    return `<div class="card" id="wt-form"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl 导入登录</span></div>
       <div class="small">专用 Chrome 自己登录不上时（比如登录要 Touch ID），把你平时 Chrome 里的登录搬过来：</div>
       <ol class="small k-steps"><li>在平时的 Chrome 里打开 <span class="mono">${esc(s.url)}</span>，确认已经登录。</li><li>按 <b>F12</b>（或 ⌥⌘I）打开开发者工具，点「网络」，刷新一下页面。</li><li>在列表里右键第一个请求（名字通常是网址的最后一段），选「复制 → 以 cURL 格式复制」。</li><li>粘贴到下面。站点会跳到 Okta 登录的，再打开 Okta 的页面复制一条一起粘贴，站点的登录过期时能自动续上。</li></ol>
       <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>只取里面的 cookie 放进专用 Chrome，粘贴的内容用完就丢，不存、不进日志。导入后每 20 分钟在后台访问一次，让登录一直有效；过期了会在通知里提醒你重新粘贴。</small></div>
@@ -602,7 +602,7 @@
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
-    return `<div class="card"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
+    return `<div class="card" id="wt-form"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
       <div class="fld"><label for="wt-s-browser">用哪个 Chrome 访问</label><select id="wt-s-browser"><option value="" ${s.browser !== "everyday" ? "selected" : ""}>专用 Chrome（默认：在后台，能自动登录、能截图）</option><option value="everyday" ${s.browser === "everyday" ? "selected" : ""}>平时的 Chrome（用你已经登着的登录，Touch ID 也能用；会在你的 Chrome 里开标签页，不能截图）</option></select></div>
@@ -611,6 +611,12 @@
       ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+  // scrollToForm brings the just-opened edit/add form into view: the
+  // sites and accounts lists can be long, so the form (drawn after the
+  // list) would otherwise open below the fold.
+  function scrollToForm() {
+    requestAnimationFrame(() => { const e = document.getElementById("wt-form"); if (e) e.scrollIntoView({ block: "center", behavior: "smooth" }); });
+  }
   function wtClick(val0, act, render) {
     const i = val0.indexOf(":"), op = i < 0 ? val0 : val0.slice(0, i), id = i < 0 ? "" : val0.slice(i + 1);
     // save sends a form: what was typed stays in the form until it is
@@ -628,10 +634,10 @@
     };
     const send = (args, busy) => { if (busy) { K.wtBusy = busy; render(); } return act({ action: "wt", args }).finally(() => { K.wtBusy = ""; load(render); }); };
     switch (op) {
-      case "new-account": K.wtEdit = { type: "account" }; K.wtSaved = null; return render();
-      case "edit-account": K.wtEdit = { type: "account", id }; K.wtSaved = null; return render();
-      case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; return render();
-      case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; return render();
+      case "new-account": K.wtEdit = { type: "account" }; K.wtSaved = null; render(); return scrollToForm();
+      case "edit-account": K.wtEdit = { type: "account", id }; K.wtSaved = null; render(); return scrollToForm();
+      case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; render(); return scrollToForm();
+      case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; render(); return scrollToForm();
       case "show": return send({ op: "show_everyday", id }, "正在平时的 Chrome 里打开…");
       case "import": K.tab = "wt"; K.wtEdit = { type: "import", id }; K.wtSaved = null; render(); { const e = document.getElementById("wt-i-curl"); if (e) { e.scrollIntoView({ block: "center" }); e.focus(); } } return;
       case "save-import": {
