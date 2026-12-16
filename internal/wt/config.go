@@ -95,6 +95,13 @@ type Site struct {
 	// is the localStorage key; "" finds a JWT by itself.
 	TokenAuth bool   `json:"token_auth,omitempty"`
 	TokenKey  string `json:"token_key,omitempty"`
+	// TokenImported: a 粘贴 curl 导入登录 brought an Authorization token
+	// (not just cookies) that is replayed on every request (the value is in
+	// the secret file, tokenService, keyed by the site ID). For a dedicated
+	// Chrome site whose API authorizes by a bearer token: requests go over
+	// HTTP with the cookies and this token, no page is rendered. The token
+	// expires; the owner pastes a fresh curl when it does.
+	TokenImported bool `json:"token_imported,omitempty"`
 }
 
 // Config is the file.
@@ -216,8 +223,10 @@ func (s Site) Normalize() (Site, error) {
 	if s.Browser == BrowserEveryday {
 		// Keep-alive is for an imported-cookie login in the dedicated
 		// Chrome; the everyday Chrome's login is kept alive by the owner's
-		// own use, so it never runs the background keep-alive.
+		// own use, so it never runs the background keep-alive. An imported
+		// token is a dedicated-Chrome thing too.
 		s.Keep = false
+		s.TokenImported = false
 	}
 	if s.Check != "" && !strings.HasPrefix(s.Check, "/") {
 		s.Check = "/" + s.Check

@@ -520,7 +520,7 @@
       st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${short ? esc(short) + " · " : ""}${when(s.login.at)}</div>${ok || !s.login.text ? "" : fold(esc(s.login.text))}`;
     }
     if (s.browser === "everyday") return st + `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button><button class="b link" data-a="kwt:show:${esc(s.id)}">在平时的 Chrome 里打开</button></div>`;
-    if (s.imported) st += `<div class="small muted">登录是 ${when(s.imported)} 粘贴 curl 导入的${s.keep ? "，每 20 分钟在后台访问一次保持登录" : ""}</div>`;
+    if (s.imported) st += `<div class="small muted">${s.token_imported ? `登录令牌是 ${when(s.imported)} 粘贴 curl 导入的，调接口时带上（纯 HTTP，不开浏览器）；令牌过期要重新导入` : `登录是 ${when(s.imported)} 粘贴 curl 导入的${s.keep ? "，每 20 分钟在后台访问一次保持登录" : ""}`}</div>`;
     const login = s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : "";
     const imp = `<button class="b link" data-a="kwt:import:${esc(s.id)}">粘贴 curl 导入登录</button>`;
     const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${wantsImport(s) ? imp + login : login + imp}</div>`;
@@ -547,7 +547,7 @@
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
     // Sites by their account: one login of an account (one Okta) holds for
     // all its sites, so its row says how many hold and logs in once.
-    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}${s.token_auth ? " " + pill("单页应用令牌") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
+    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}${s.token_auth ? " " + pill("单页应用令牌") : ""}${s.token_imported ? " " + pill("导入令牌") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
     const groups = [];
     for (const s of sites) {
       let g = groups.find((x) => x.account === (s.account || ""));
@@ -610,7 +610,7 @@
     return `<div class="card" id="wt-form"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl 导入登录</span></div>
       <div class="small">专用 Chrome 自己登录不上时（比如登录要 Touch ID），把你平时 Chrome 里的登录搬过来：</div>
       <ol class="small k-steps"><li>在平时的 Chrome 里打开 <span class="mono">${esc(s.url)}</span>，确认已经登录。</li><li>按 <b>F12</b>（或 ⌥⌘I）打开开发者工具，点「网络」，刷新一下页面。</li><li>在列表里右键第一个请求（名字通常是网址的最后一段），选「复制 → 以 cURL 格式复制」。</li><li>粘贴到下面。站点会跳到 Okta 登录的，再打开 Okta 的页面复制一条一起粘贴，站点的登录过期时能自动续上。</li></ol>
-      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>只取里面的 cookie 放进专用 Chrome，粘贴的内容用完就丢，不存、不进日志。导入后每 20 分钟在后台访问一次，让登录一直有效；过期了会在通知里提醒你重新粘贴。</small></div>
+      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>取里面的 cookie 和 Authorization 令牌放进专用 Chrome，之后调这个站点的接口会带上；粘贴的原文用完就丢，不存、不进日志。cookie 会每 20 分钟在后台续一次；如果带的是令牌，令牌过期后会在通知里提醒你重新粘贴。</small></div>
       ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-import">导入并检查</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
   function siteForm(w, ed) {

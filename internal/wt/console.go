@@ -482,6 +482,9 @@ func (s *Service) saveSite(args map[string]string) error {
 			// What an import brought stays; 保持登录 is the form's.
 			was := c.Sites[idx]
 			st.Imported, st.KeepURLs, st.Keep = was.Imported, was.KeepURLs, was.Keep
+			if st.Browser != BrowserEveryday {
+				st.TokenImported = was.TokenImported
+			}
 			if v, ok := args["keep"]; ok {
 				st.Keep = v == "1"
 			}
@@ -496,6 +499,13 @@ func (s *Service) saveSite(args map[string]string) error {
 		s.mu.Lock()
 		delete(s.checks, old)
 		s.mu.Unlock()
+		if tok := s.siteToken(old); tok != "" {
+			_ = s.setSiteToken(st.ID, tok) // the imported token follows a rename
+		}
+		s.deleteSiteToken(old)
+	}
+	if st.Browser == BrowserEveryday {
+		s.deleteSiteToken(st.ID) // everyday reads the live token, not an imported one
 	}
 	return s.refreshSkill()
 }
@@ -516,6 +526,7 @@ func (s *Service) deleteSite(id string) error {
 	s.mu.Lock()
 	delete(s.checks, id)
 	s.mu.Unlock()
+	s.deleteSiteToken(id)
 	return s.refreshSkill()
 }
 
