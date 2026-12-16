@@ -184,8 +184,9 @@ func (appleChrome) Show(ctx context.Context, u string) error {
 
 // everydayPage is a tab the everyday Chrome opened for one command.
 type everydayPage struct {
-	c chromeTabs
-	t tabRef
+	c     chromeTabs
+	t     tabRef
+	token string // the SPA's bearer token (TokenAuth sites), "" none
 }
 
 // openEveryday opens u in the everyday Chrome and waits for it to load
@@ -228,6 +229,32 @@ func (s *Service) openEveryday(ctx context.Context, site Site, u *url.URL) (*eve
 
 func (p *everydayPage) close() { p.c.Close(p.t) }
 
+// tokenJS reads the SPA's bearer token from localStorage or sessionStorage
+// as JSON text (""): the value at a given key, or a JWT found by itself,
+// preferring keys that say access / token / auth. It looks at top-level
+// string values and one level into JSON objects (oidc stores keep the
+// token in an object).
+const tokenJS = `(() => { const key = %q;
+  const stores = []; try { stores.push(localStorage); } catch(e){} try { stores.push(sessionStorage); } catch(e){}
+  const isJwt = v => typeof v === 'string' && /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(v);
+  if (key) { for (const s of stores) { const v = s.getItem(key); if (v) { if (isJwt(v)) return v;
+    try { const o = JSON.parse(v); for (const k in o) if (isJwt(o[k])) return o[k]; } catch(e){} } } return ''; }
+  const rank = k => /access/i.test(k) ? 0 : /(^|[_.-])(id)_?token/i.test(k) ? 2 : /token|auth|jwt|bearer/i.test(k) ? 1 : 3;
+  let best = '', bestRank = 9;
+  const take = (name, val) => { if (isJwt(val)) { const r = rank(name); if (r < bestRank) { bestRank = r; best = val; } } };
+  for (const s of stores) { for (let i = 0; i < s.length; i++) { const k = s.key(i), v = s.getItem(k); take(k, v);
+    if (v && v[0] === '{') { try { const o = JSON.parse(v); for (const ik in o) take(ik, o[ik]); } catch(e){} } } }
+  return best; })()`
+
+// readToken reads the site's bearer token from the page (TokenAuth sites).
+func (p *everydayPage) readToken(ctx context.Context, key string) string {
+	var tok string
+	if err := p.evalJSON(ctx, fmt.Sprintf(tokenJS, key), &tok); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(tok)
+}
+
 // evalJSON runs js (which returns JSON text) and decodes it into out.
 func (p *everydayPage) evalJSON(ctx context.Context, js string, out any) error {
 	raw, err := p.c.Eval(ctx, p.t, js)
@@ -269,7 +296,15 @@ func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn f
 	if err := p.evalJSON(ctx, everydayStateJS, &st); err != nil {
 		return everydayFailure(err)
 	}
-	if need, why := loginNeeded(site, u, st.pageState); need {
+	if site.TokenAuth {
+		// A single-page app: the login is a token in localStorage, not the
+		// page opening. Logged in exactly when the token is there.
+		p.token = p.readToken(ctx, site.TokenKey)
+		if p.token == "" {
+			s.record(site, "login", "要在平时的 Chrome 里登录（没有找到登录令牌）")
+			return everydayLogin(site, "没有找到登录令牌")
+		}
+	} else if need, why := loginNeeded(site, u, st.pageState); need {
 		s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
 		return everydayLogin(site, why)
 	}
@@ -358,6 +393,11 @@ func (s *Service) everydayFetch(ctx context.Context, site Site, u *url.URL, meth
 		start = &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}
 	}
 	return s.everydayVisit(ctx, site, start, func(p *everydayPage, _ everydayState) (Reply, error) {
+		if site.TokenAuth && p.token != "" {
+			if _, ok := headerKey(headers, "Authorization"); !ok {
+				headers["Authorization"] = "Bearer " + p.token
+			}
+		}
 		id := strconv.FormatInt(time.Now().UnixNano(), 36)
 		args, _ := json.Marshal(map[string]any{"id": id, "url": u.String(), "method": method, "headers": headers, "body": req.Data, "max": maxBody})
 		if _, err := p.c.Eval(ctx, p.t, fmt.Sprintf(fetchJS, args)); err != nil {

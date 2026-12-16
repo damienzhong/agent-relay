@@ -89,6 +89,12 @@ type Site struct {
 	KeepURLs []string `json:"keep_urls,omitempty"`
 	// Browser is where it is read: BrowserDedicated or BrowserEveryday.
 	Browser string `json:"browser,omitempty"`
+	// TokenAuth: a single-page app whose login is a token in the browser's
+	// localStorage, sent as Authorization: Bearer, not a cookie. Only the
+	// everyday Chrome can read it (the owner is logged in there). TokenKey
+	// is the localStorage key; "" finds a JWT by itself.
+	TokenAuth bool   `json:"token_auth,omitempty"`
+	TokenKey  string `json:"token_key,omitempty"`
 }
 
 // Config is the file.
@@ -202,6 +208,10 @@ func (s Site) Normalize() (Site, error) {
 	}
 	if s.Browser != BrowserDedicated && s.Browser != BrowserEveryday {
 		return s, ErrInvalid{"要选专用 Chrome 或平时的 Chrome"}
+	}
+	s.TokenKey = strings.TrimSpace(s.TokenKey)
+	if !s.TokenAuth {
+		s.TokenKey = ""
 	}
 	if s.Check != "" && !strings.HasPrefix(s.Check, "/") {
 		s.Check = "/" + s.Check

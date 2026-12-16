@@ -117,7 +117,7 @@ a{color:var(--ac)}
 .dots{display:flex;gap:4px;padding:0 14px 10px}.dots i{flex:1;height:3px;border-radius:2px;background:#E3E6EB}.dots i.on{background:var(--req)}
 .mac .bt{display:flex;gap:6px;margin-top:8px}.mac .bt span{flex:1;background:#fff;border:1px solid #ccc;border-radius:5px;padding:2px}.mac .bt span.p{background:var(--ac);color:#fff;border-color:var(--ac)}
 /* additions of the live page (no inline styles: the CSP allows none) */
-.page{max-width:1280px;margin:24px auto;background:#fff;border-radius:12px;box-shadow:0 14px 40px #00000018,0 0 0 1px #00000010;overflow:hidden}
+.page{max-width:none;margin:0;background:#fff;border-radius:0;box-shadow:none;overflow:hidden}
 .col{display:flex;flex-direction:column;gap:16px}
 .muted{color:var(--mu)}.small{font-size:12.5px}
 .hidden{display:none}
@@ -151,7 +151,7 @@ a{color:var(--ac)}
 .folder .grow{flex:1}
 
 /* console (控制台) */
-.k-wrap{min-height:760px;display:flex;flex-direction:column;background:#fff}
+.k-wrap{min-height:100vh;display:flex;flex-direction:column;background:#fff}
 .k-hs{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mu);margin-left:8px}
 .k-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #1F9D5722;flex:none;display:inline-block}
 .k-dot.bad{background:var(--bad);box-shadow:0 0 0 4px #D23C3C22}.k-dot.off{background:#86909c;box-shadow:0 0 0 4px #86909c22}
