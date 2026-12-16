@@ -143,7 +143,7 @@ func everydayErr(stderr string, err error) error {
 	l := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(l, "javascript") && (strings.Contains(l, "apple event") || strings.Contains(l, "apple 事件") || strings.Contains(l, "applescript")):
-		return ErrEveryday{"平时的 Chrome 没打开「允许 Apple 事件中的 JavaScript」。这个开关每个 Chrome 个人资料各自独立，而 AgentRelay 可能在你任意一个 Chrome 窗口里开标签页——只勾一个个人资料不够。请在你常用的每个个人资料里都勾一次：切到那个个人资料的窗口，在菜单「显示 → 开发者」里勾上「允许 Apple 事件中的 JavaScript」，再回来点「检查」。" + rawHint(stderr)}
+		return ErrEveryday{"平时的 Chrome 没打开「允许 Apple 事件中的 JavaScript」。这个开关每个 Chrome 个人资料各自独立；AgentRelay 会优先用已经打开这个站点的那个窗口，没有就用最前面的窗口。如果你用了多个个人资料，往往是它落在了没登录、也没勾这个开关的那个个人资料上：请在登录这个站点的那个个人资料里保持它开着一个标签页，并在该窗口菜单「显示 → 开发者」里勾上「允许 Apple 事件中的 JavaScript」，再回来点「检查」。" + rawHint(stderr)}
 	case strings.Contains(l, "-1743") || strings.Contains(l, "not authorized") || strings.Contains(l, "不允许") || strings.Contains(l, "未获得授权"):
 		return ErrEveryday{"macOS 没允许 AgentRelay 控制 Google Chrome：打开「系统设置 → 隐私与安全性 → 自动化」，在 AgentRelay 下面勾上 Google Chrome"}
 	case strings.Contains(l, "-600") || strings.Contains(l, "isn’t running") || strings.Contains(l, "is not running"):
@@ -313,7 +313,7 @@ type everydayState struct {
 // everydayLogin is the reply when the site wants a login in the owner's
 // Chrome.
 func everydayLogin(site Site, why string) Reply {
-	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是主人平时的 Chrome：请主人在平时的 Chrome 里打开 " + site.URL + " 登录一下。"}
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是主人平时的 Chrome：请主人在平时的 Chrome 里打开 " + site.URL + " 登录一下。如果你用了多个 Chrome 个人资料，请在登录这个站点的那个个人资料里保持它开着一个标签页——AgentRelay 会优先用已经打开这个站点的窗口，这样才拿得到你那个个人资料里的登录。"}
 }
 
 // everydayRetry is how long everydayVisit waits between re-reads while a
