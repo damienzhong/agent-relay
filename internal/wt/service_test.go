@@ -453,3 +453,38 @@ func TestCheckAfterSave(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// With the owner's 完全权限 (Options.AllowWrite), a write to a non-prod
+// work site goes through without asking; a prod write is still confirmed.
+func TestFullAccessAllowsNonProdWrite(t *testing.T) {
+	needChrome(t)
+	srv := fakeSite(t)
+	s, _, audits := newService(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	asked := 0
+	s.cfg.Confirm = func(_ context.Context, _ Caller, _ Write) Verdict { asked++; return Verdict{OK: true} }
+	s.cfg.AllowWrite = func(_ Caller, w Write) bool { return w.Site.Env != EnvProd }
+	act(t, s, map[string]string{"op": "save_site", "id": "np", "name": "非生产", "url": srv.URL, "env": EnvNonProd})
+	act(t, s, map[string]string{"op": "save_site", "id": "pr", "name": "生产", "url": srv.URL, "env": EnvProd})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	if err := s.br.withPage(ctx, func(p *page, _ string) error { return p.navigate(ctx, srv.URL+"/login?ok=1") }); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "np", Path: "/api/save", Method: "POST", Data: "x=1"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"method":"POST"`) {
+		t.Fatalf("non-prod write: %+v", r)
+	}
+	if asked != 0 {
+		t.Fatalf("non-prod write asked the owner %d times", asked)
+	}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "pr", Path: "/api/save", Method: "POST", Data: "x=1"}, Caller{}); r.Code != ExitOK {
+		t.Fatalf("prod write: %+v", r)
+	}
+	if asked != 1 {
+		t.Fatalf("prod write should be confirmed once, asked=%d", asked)
+	}
+	got := strings.Join(*audits, "\n")
+	if !strings.Contains(got, "write_approved np POST /api/save") || !strings.Contains(got, "written np POST /api/save") {
+		t.Fatalf("audits lack the auto-approved non-prod write:\n%s", got)
+	}
+}

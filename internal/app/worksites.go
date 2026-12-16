@@ -28,9 +28,17 @@ import (
 type wtAsk struct {
 	sys   *System
 	queue *control.GUIQueue // nil: osascript
+	full  func() bool       // 完全权限 is on
 	logf  func(format string, args ...any)
 	mu    sync.Mutex
 	n     int64 // the alerts' keys
+}
+
+// allowWrite lets a write go without asking: with the owner's 完全权限, a
+// write to a non-prod work site goes through; a prod write is always
+// confirmed (the dialog treats prod as critical), full access or not.
+func (k *wtAsk) allowWrite(_ wt.Caller, w wt.Write) bool {
+	return k.full != nil && k.full() && w.Site.Env != wt.EnvProd
 }
 
 func (k *wtAsk) confirm(ctx context.Context, c wt.Caller, w wt.Write) wt.Verdict {
