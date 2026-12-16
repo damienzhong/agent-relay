@@ -1,0 +1,429 @@
+package wt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// 用平时的 Chrome: a site whose Browser is BrowserEveryday is read in the
+// owner's everyday Google Chrome, where they are logged in already (its
+// Touch ID passkeys work there), through AppleScript: a tab opened at the
+// end of a window of the profile that has the site open (else the front
+// window), the owner's active tab given back at once, the page read with
+// 「执行 JavaScript」, the tab closed. The owner turns on Chrome's 显示 →
+// 开发者 → 允许 Apple 事件中的 JavaScript once, and macOS asks once whether
+// AgentRelay may control Google Chrome. There is no automatic login and
+// no screenshot there: the owner logs in in their Chrome as usual.
+
+// Browsers of a site.
+const (
+	BrowserDedicated = ""         // AgentRelay's own Chrome (default)
+	BrowserEveryday  = "everyday" // the owner's everyday Chrome
+)
+
+// tabRef is a tab of the everyday Chrome.
+type tabRef struct{ window, tab int64 }
+
+// chromeTabs drives the everyday Chrome (appleChrome; tests fake it).
+type chromeTabs interface {
+	// Open adds a tab on url to a window whose tabs show host (else the
+	// front one; a new window when Chrome has none) without taking the
+	// owner's active tab.
+	Open(ctx context.Context, url, host string) (tabRef, error)
+	// Loading reports whether the tab is still loading.
+	Loading(ctx context.Context, t tabRef) (bool, error)
+	// Eval runs js in the tab and returns its value as text.
+	Eval(ctx context.Context, t tabRef, js string) (string, error)
+	Close(t tabRef)
+	// Show opens url in a new tab of the everyday Chrome and brings it to
+	// the front, for the owner.
+	Show(ctx context.Context, url string) error
+}
+
+// ErrEveryday is a failure of the everyday Chrome, for the owner.
+type ErrEveryday struct{ Text string }
+
+func (e ErrEveryday) Error() string { return e.Text }
+
+// appleChrome is chromeTabs through /usr/bin/osascript; values go in as
+// arguments, never into the script's text.
+type appleChrome struct{}
+
+const openScript = `on run argv
+	set u to item 1 of argv
+	set h to item 2 of argv
+	tell application "Google Chrome"
+		if (count of windows) = 0 then
+			set w to make new window
+			set t to active tab of w
+			set URL of t to u
+			return (id of w as text) & " " & (id of t as text)
+		end if
+		set w to missing value
+		if h is not "" then
+			repeat with x in windows
+				repeat with y in tabs of x
+					if (URL of y) contains h then
+						set w to x
+						exit repeat
+					end if
+				end repeat
+				if w is not missing value then exit repeat
+			end repeat
+		end if
+		if w is missing value then set w to front window
+		set keep to active tab index of w
+		set t to make new tab at end of tabs of w with properties {URL:u}
+		set active tab index of w to keep
+		return (id of w as text) & " " & (id of t as text)
+	end tell
+end run`
+
+const tabScript = `on run argv
+	set wid to (item 1 of argv) as integer
+	set tid to (item 2 of argv) as integer
+	set what to item 3 of argv
+	tell application "Google Chrome"
+		set t to tab id tid of window id wid
+		if what is "loading" then return loading of t
+		if what is "close" then
+			close t
+			return ""
+		end if
+		return execute t javascript (item 4 of argv)
+	end tell
+end run`
+
+const showScript = `on run argv
+	tell application "Google Chrome"
+		if (count of windows) = 0 then
+			make new window
+			set URL of active tab of front window to item 1 of argv
+		else
+			make new tab at end of tabs of front window with properties {URL:item 1 of argv}
+		end if
+		activate
+	end tell
+end run`
+
+func osascript(ctx context.Context, script string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-e", script}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", everydayErr(stderr.String(), err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// everydayErr says what went wrong in words.
+func everydayErr(stderr string, err error) error {
+	l := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(l, "javascript") && (strings.Contains(l, "apple event") || strings.Contains(l, "apple 事件") || strings.Contains(l, "applescript")):
+		return ErrEveryday{"平时的 Chrome 没打开「允许 Apple 事件中的 JavaScript」：在 Chrome 菜单「显示 → 开发者」里勾上它（每个 Chrome 个人资料各勾一次）"}
+	case strings.Contains(l, "-1743") || strings.Contains(l, "not authorized") || strings.Contains(l, "不允许") || strings.Contains(l, "未获得授权"):
+		return ErrEveryday{"macOS 没允许 AgentRelay 控制 Google Chrome：打开「系统设置 → 隐私与安全性 → 自动化」，在 AgentRelay 下面勾上 Google Chrome"}
+	case strings.Contains(l, "-600") || strings.Contains(l, "isn’t running") || strings.Contains(l, "is not running"):
+		return ErrEveryday{"平时的 Chrome 没在运行，打开它再试"}
+	case strings.Contains(l, "-1728") || strings.Contains(l, "can’t get") || strings.Contains(l, "can't get"):
+		return ErrEveryday{"AgentRelay 打开的标签页被关掉了"}
+	case strings.Contains(l, "-10814") || strings.Contains(l, "can’t find application") || strings.Contains(l, "can't find application"):
+		return ErrNoChrome
+	}
+	if s := strings.TrimSpace(stderr); s != "" {
+		return ErrEveryday{"平时的 Chrome 出错了：" + oneLine(s)}
+	}
+	return ErrEveryday{"平时的 Chrome 出错了：" + err.Error()}
+}
+
+func (appleChrome) Open(ctx context.Context, u, host string) (tabRef, error) {
+	out, err := osascript(ctx, openScript, u, host)
+	if err != nil {
+		return tabRef{}, err
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return tabRef{}, ErrEveryday{"平时的 Chrome 没告诉 AgentRelay 新标签页是哪个（" + out + "）"}
+	}
+	w, err1 := strconv.ParseInt(f[0], 10, 64)
+	t, err2 := strconv.ParseInt(f[1], 10, 64)
+	if err1 != nil || err2 != nil {
+		return tabRef{}, ErrEveryday{"平时的 Chrome 没告诉 AgentRelay 新标签页是哪个（" + out + "）"}
+	}
+	return tabRef{w, t}, nil
+}
+
+func (appleChrome) Loading(ctx context.Context, t tabRef) (bool, error) {
+	out, err := osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "loading")
+	return out == "true", err
+}
+
+func (appleChrome) Eval(ctx context.Context, t tabRef, js string) (string, error) {
+	return osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "eval", js)
+}
+
+func (appleChrome) Close(t tabRef) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = osascript(ctx, tabScript, strconv.FormatInt(t.window, 10), strconv.FormatInt(t.tab, 10), "close")
+}
+
+func (appleChrome) Show(ctx context.Context, u string) error {
+	_, err := osascript(ctx, showScript, u)
+	return err
+}
+
+// everydayPage is a tab the everyday Chrome opened for one command.
+type everydayPage struct {
+	c chromeTabs
+	t tabRef
+}
+
+// openEveryday opens u in the everyday Chrome and waits for it to load
+// (30 seconds at most), then settle.
+func (s *Service) openEveryday(ctx context.Context, site Site, u *url.URL) (*everydayPage, error) {
+	host := site.Host()
+	if h, _, err := splitHostPort(host); err == nil {
+		host = h
+	}
+	t, err := s.tabs.Open(ctx, u.String(), host)
+	if err != nil {
+		return nil, err
+	}
+	p := &everydayPage{c: s.tabs, t: t}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			p.close()
+			return nil, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		loading, err := s.tabs.Loading(ctx, t)
+		if err != nil {
+			p.close()
+			return nil, err
+		}
+		if !loading {
+			break
+		}
+	}
+	select {
+	case <-time.After(settle):
+	case <-ctx.Done():
+		p.close()
+		return nil, ctx.Err()
+	}
+	return p, nil
+}
+
+func (p *everydayPage) close() { p.c.Close(p.t) }
+
+// evalJSON runs js (which returns JSON text) and decodes it into out.
+func (p *everydayPage) evalJSON(ctx context.Context, js string, out any) error {
+	raw, err := p.c.Eval(ctx, p.t, js)
+	if err != nil {
+		return err
+	}
+	if raw == "" || raw == "missing value" {
+		return ErrEveryday{"平时的 Chrome 里的页面没有回结果（可能还在加载，或者页面不让运行脚本）"}
+	}
+	if err := json.Unmarshal([]byte(raw), out); err != nil {
+		return ErrEveryday{"平时的 Chrome 回的结果读不懂：" + oneLine(raw)}
+	}
+	return nil
+}
+
+// everydayStateJS is stateJS with the page's text, as JSON text.
+const everydayStateJS = `JSON.stringify({href: location.href, title: document.title, password: !!Array.from(document.querySelectorAll('input[type=password]')).find(e => e.offsetParent !== null), text: document.body ? document.body.innerText.slice(0, ` + "200000" + `) : ''})`
+
+type everydayState struct {
+	pageState
+	Text string `json:"text"`
+}
+
+// everydayLogin is the reply when the site wants a login in the owner's
+// Chrome.
+func everydayLogin(site Site, why string) Reply {
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是主人平时的 Chrome：请主人在平时的 Chrome 里打开 " + site.URL + " 登录一下。"}
+}
+
+// everydayVisit opens u in the everyday Chrome and runs fn on it when the
+// login holds; the site's state is recorded either way.
+func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn func(p *everydayPage, st everydayState) (Reply, error)) Reply {
+	p, err := s.openEveryday(ctx, site, u)
+	if err != nil {
+		return everydayFailure(err)
+	}
+	defer p.close()
+	var st everydayState
+	if err := p.evalJSON(ctx, everydayStateJS, &st); err != nil {
+		return everydayFailure(err)
+	}
+	if need, why := loginNeeded(site, u, st.pageState); need {
+		s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
+		return everydayLogin(site, why)
+	}
+	r, err := fn(p, st)
+	var gone needLogin
+	if errors.As(err, &gone) {
+		s.record(site, "login", "要在平时的 Chrome 里登录（"+gone.why+"）")
+		return everydayLogin(site, gone.why)
+	}
+	if err != nil {
+		return everydayFailure(err)
+	}
+	if r.Code == ExitOK {
+		s.record(site, "ok", "已登录（平时的 Chrome）")
+	}
+	return r
+}
+
+// needLogin: what the page fetched says the login does not hold.
+type needLogin struct{ why string }
+
+func (e needLogin) Error() string { return "wt: login needed: " + e.why }
+
+func everydayFailure(err error) Reply {
+	var e ErrEveryday
+	if errors.As(err, &e) {
+		return Reply{Code: ExitBrowser, Text: e.Text}
+	}
+	return failure(err)
+}
+
+func (s *Service) everydayText(ctx context.Context, site Site, u *url.URL) Reply {
+	return s.everydayVisit(ctx, site, u, func(_ *everydayPage, st everydayState) (Reply, error) {
+		text := st.Text
+		if r := []rune(text); len(r) >= maxText {
+			text = string(r[:maxText]) + "\n…（页面太长，后面没有取）"
+		}
+		return Reply{Text: "# " + st.Title + "\n" + st.Href + "\n\n" + text}, nil
+	})
+}
+
+// fetchJS starts a fetch in the page (with the page's cookies) and keeps
+// its result in window.__agentrelay[id]; resultJS reads it.
+const fetchJS = `(() => { const a = %s; window.__agentrelay = window.__agentrelay || {}; window.__agentrelay[a.id] = null;
+  const o = {method: a.method, headers: a.headers, credentials: 'include', redirect: 'follow'}; if (a.body !== '') o.body = a.body;
+  fetch(a.url, o).then(async r => { const t = await r.text(); window.__agentrelay[a.id] = {status: r.status, type: r.headers.get('content-type') || '',
+    url: r.url, body: t.slice(0, a.max + 1)}; }).catch(e => { window.__agentrelay[a.id] = {error: String(e)}; });
+  return 'started'; })()`
+
+const resultJS = `JSON.stringify((window.__agentrelay || {})[%q] || null)`
+
+type everydayFetched struct {
+	Status int    `json:"status"`
+	Type   string `json:"type"`
+	URL    string `json:"url"`
+	Body   string `json:"body"`
+	Error  string `json:"error"`
+}
+
+// everydayFetch sends the request from a tab of the everyday Chrome on
+// the site (its cookies, its origin): the site's own page first, then
+// fetch() in it.
+func (s *Service) everydayFetch(ctx context.Context, site Site, u *url.URL, method string, req Request) Reply {
+	headers := map[string]string{}
+	for _, h := range req.Headers {
+		k, v, ok := strings.Cut(h, ":")
+		if !ok || strings.TrimSpace(k) == "" {
+			return Reply{Code: ExitUsage, Text: "请求头要写成「名字: 值」：" + h}
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "Cookie") {
+			return Reply{Code: ExitRefused, Text: "不能自己带 Cookie，登录态由 wt 提供"}
+		}
+		headers[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	if req.Data != "" {
+		if _, ok := headerKey(headers, "Content-Type"); !ok {
+			ct := "application/x-www-form-urlencoded"
+			if t := strings.TrimSpace(req.Data); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+				ct = "application/json"
+			}
+			headers["Content-Type"] = ct
+		}
+	}
+	start, err := site.Resolve(site.Check)
+	if err != nil || start.Host != u.Host {
+		start = &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}
+	}
+	return s.everydayVisit(ctx, site, start, func(p *everydayPage, _ everydayState) (Reply, error) {
+		id := strconv.FormatInt(time.Now().UnixNano(), 36)
+		args, _ := json.Marshal(map[string]any{"id": id, "url": u.String(), "method": method, "headers": headers, "body": req.Data, "max": maxBody})
+		if _, err := p.c.Eval(ctx, p.t, fmt.Sprintf(fetchJS, args)); err != nil {
+			return Reply{}, err
+		}
+		deadline := time.Now().Add(60 * time.Second)
+		var f everydayFetched
+		for {
+			select {
+			case <-ctx.Done():
+				return Reply{}, ctx.Err()
+			case <-time.After(300 * time.Millisecond):
+			}
+			raw, err := p.c.Eval(ctx, p.t, fmt.Sprintf(resultJS, id))
+			if err != nil {
+				return Reply{}, err
+			}
+			if raw != "" && raw != "null" && raw != "missing value" {
+				if err := json.Unmarshal([]byte(raw), &f); err != nil {
+					return Reply{}, ErrEveryday{"平时的 Chrome 回的结果读不懂：" + oneLine(raw)}
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				return Reply{Code: ExitUnreachable, Text: "请求 60 秒没有回来（多半是没连 VPN 或内网 DNS）"}, nil
+			}
+		}
+		if f.Error != "" {
+			return Reply{Code: ExitUnreachable, Text: "请求没发出去：" + oneLine(f.Error) + "（站点的接口在别的域名上时，浏览器可能不让跨域；或者没连 VPN）"}, nil
+		}
+		ru, _ := url.Parse(f.URL)
+		why := ""
+		switch {
+		case ru != nil && ru.Host != "" && !site.Owns(ru.Host):
+			why = "跳到了 " + ru.Host
+		case f.Status == 401:
+			why = "接口回了 401"
+		case ru != nil && loginPage(ru, u):
+			why = "跳到了登录页 " + ru.Path
+		case !loginPage(u, nil) && passwordForm(f.Type, []byte(f.Body)):
+			why = "回来的是要输入密码的页面"
+		}
+		if why != "" {
+			return Reply{}, needLogin{why}
+		}
+		body, more := f.Body, ""
+		if len(body) > maxBody {
+			body, more = body[:maxBody], "\n…（内容太长，后面没有取）"
+		}
+		return Reply{Text: fmt.Sprintf("HTTP %d %s\n", f.Status, f.Type) + "\n" + body + more}, nil
+	})
+}
+
+func headerKey(h map[string]string, name string) (string, bool) {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+func splitHostPort(hostport string) (string, string, error) {
+	u := url.URL{Host: hostport}
+	if u.Port() == "" {
+		return hostport, "", errors.New("no port")
+	}
+	return u.Hostname(), u.Port(), nil
+}
