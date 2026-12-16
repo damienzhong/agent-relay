@@ -285,6 +285,20 @@ func everydayLogin(site Site, why string) Reply {
 	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是主人平时的 Chrome：请主人在平时的 Chrome 里打开 " + site.URL + " 登录一下。"}
 }
 
+// everydayRetry is how long everydayVisit waits between re-reads while a
+// fresh tab is still mid silent single-sign-on; a var for tests.
+var everydayRetry = time.Second
+
+// offSite reports whether the page is on a host the site does not own
+// (where a silent single-sign-on bounce would be, e.g. the Okta host).
+func offSite(site Site, st pageState) bool {
+	u, err := url.Parse(st.Href)
+	if err != nil {
+		return false
+	}
+	return !site.Owns(u.Host)
+}
+
 // everydayVisit opens u in the everyday Chrome and runs fn on it when the
 // login holds; the site's state is recorded either way.
 func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn func(p *everydayPage, st everydayState) (Reply, error)) Reply {
@@ -311,7 +325,7 @@ func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn f
 			select {
 			case <-ctx.Done():
 				return everydayFailure(ctx.Err())
-			case <-time.After(time.Second):
+			case <-time.After(everydayRetry):
 			}
 			p.token = p.readToken(ctx, site.TokenKey)
 			_ = p.evalJSON(ctx, everydayStateJS, &st)
@@ -322,9 +336,27 @@ func (s *Service) everydayVisit(ctx context.Context, site Site, u *url.URL, fn f
 				return everydayLogin(site, why)
 			}
 		}
-	} else if need, why := loginNeeded(site, u, st.pageState); need {
-		s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
-		return everydayLogin(site, why)
+	} else {
+		// A fresh tab may still be in a silent single-sign-on redirect
+		// (bounced to the Okta host and back) while the owner is in fact
+		// logged in. While the page is still off the site, re-read it a few
+		// times before concluding a login is wanted; a login page or a
+		// password form on the site itself is reported at once (no bounce
+		// to wait for).
+		need, why := loginNeeded(site, u, st.pageState)
+		for i := 0; need && offSite(site, st.pageState) && i < 5; i++ {
+			select {
+			case <-ctx.Done():
+				return everydayFailure(ctx.Err())
+			case <-time.After(everydayRetry):
+			}
+			_ = p.evalJSON(ctx, everydayStateJS, &st)
+			need, why = loginNeeded(site, u, st.pageState)
+		}
+		if need {
+			s.record(site, "login", "要在平时的 Chrome 里登录（"+why+"）")
+			return everydayLogin(site, why)
+		}
 	}
 	r, err := fn(p, st)
 	var gone needLogin

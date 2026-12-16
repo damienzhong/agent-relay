@@ -461,7 +461,9 @@ var KeepEvery = 20 * time.Minute
 
 // keepAlive visits every kept site every KeepEvery (its Okta or other
 // hosts first, then its check page), until ctx ends; a kept site whose
-// login ran out tells the owner once, like any check.
+// login ran out tells the owner once, like any check. A site read in the
+// owner's everyday Chrome is left out: its login lives in that Chrome and
+// is kept alive by the owner's own use, not by the dedicated Chrome.
 func (s *Service) keepAlive(ctx context.Context) {
 	t := time.NewTicker(KeepEvery)
 	defer t.Stop()
@@ -476,7 +478,7 @@ func (s *Service) keepAlive(ctx context.Context) {
 			continue
 		}
 		for _, site := range c.Sites {
-			if !site.Keep {
+			if !site.Keep || site.Browser == BrowserEveryday {
 				continue
 			}
 			for _, u := range site.KeepURLs {

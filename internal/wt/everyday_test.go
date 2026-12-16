@@ -408,3 +408,63 @@ func TestEverydayTokenByKey(t *testing.T) {
 		t.Fatalf("opaque token by key: %+v (auth %q)", r, gotAuth)
 	}
 }
+
+// ssoChrome is an everyday Chrome whose tab reports a sequence of hrefs on
+// successive page-state reads (the last repeats): a fresh tab mid silent
+// single-sign-on, bounced to the Okta host before it settles.
+type ssoChrome struct {
+	hrefs  []string
+	n      int
+	closed int
+}
+
+func (c *ssoChrome) Open(context.Context, string, string) (tabRef, error) {
+	return tabRef{window: 1, tab: 1}, nil
+}
+func (c *ssoChrome) Loading(context.Context, tabRef) (bool, error) { return false, nil }
+func (c *ssoChrome) Eval(_ context.Context, _ tabRef, js string) (string, error) {
+	if js == everydayStateJS {
+		h := c.hrefs[len(c.hrefs)-1]
+		if c.n < len(c.hrefs) {
+			h = c.hrefs[c.n]
+		}
+		c.n++
+		b, _ := json.Marshal(map[string]any{"href": h, "title": "", "password": false, "text": "ok"})
+		return string(b), nil
+	}
+	return "", errors.New("ssoChrome: unexpected script " + js)
+}
+func (c *ssoChrome) Close(tabRef) { c.closed++ }
+func (c *ssoChrome) Show(context.Context, string) error { return nil }
+
+// A non-token everyday site whose fresh tab is still bouncing through Okta
+// must not be judged "needs login": the check re-reads the page and, once
+// it settles back on the site, reports logged in. A page that stays on the
+// Okta host does report a login is needed.
+func TestEverydaySilentSSO(t *testing.T) {
+	settle = 10 * time.Millisecond
+	old := everydayRetry
+	everydayRetry = 10 * time.Millisecond
+	defer func() { everydayRetry = old }()
+	ctx := context.Background()
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	act(t, s, map[string]string{"op": "save_site", "id": "zadig", "name": "zadig",
+		"url": "https://zadig.example.com", "env": EnvNonProd, "browser": BrowserEveryday})
+
+	// Bounced to Okta twice, then settles back on the site: logged in.
+	s.tabs = &ssoChrome{hrefs: []string{
+		"https://okta.bct.host/app/sso/saml",
+		"https://okta.bct.host/app/sso/saml",
+		"https://zadig.example.com/v1/projects",
+	}}
+	if ch := s.check(ctx, mustSite(t, s, "zadig")); ch.State != "ok" {
+		t.Fatalf("silent SSO should settle to logged-in: %+v", ch)
+	}
+
+	// Stays on the Okta host: a login is needed.
+	s.tabs = &ssoChrome{hrefs: []string{"https://okta.bct.host/login"}}
+	if ch := s.check(ctx, mustSite(t, s, "zadig")); ch.State != "login" {
+		t.Fatalf("stuck on Okta should need login: %+v", ch)
+	}
+}
