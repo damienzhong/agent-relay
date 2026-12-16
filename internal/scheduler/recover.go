@@ -10,7 +10,7 @@ import (
 	"agentrelay/internal/task"
 )
 
-// Recovery is what Recover found, for the "恢复在线" notice (R10.2) and
+// Recovery is what Recover found, for the 已上线 card and
 // doctor.
 type Recovery struct {
 	Reaped        int // leftover executor processes stopped

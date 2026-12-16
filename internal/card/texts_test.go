@@ -112,7 +112,7 @@ func replyCases() []scheduler.Reply {
 		{Kind: scheduler.ReplyUnavailable, Word: "/list"},
 		{Kind: scheduler.ReplyFilesNotReceived, Number: 12, Files: []attachments.Refusal{{Name: "合同.pdf", Kind: "file", Reason: attachments.ReasonTooLarge}}},
 		{Kind: scheduler.ReplyWorkspaceMoved, Workspace: &repo}, {Kind: scheduler.ReplyWorkspaceMoved},
-		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeOnline, Text: "恢复在线：中断了 3 分钟，1 个轮次已自动重新入队"},
+		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeStarted, Text: "AgentRelay 已在这台 Mac 上线。发 /status 看现在的状态。\n后台停之前没做完的 1 个任务已重新排队，接着做。"},
 		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeMissing, Text: "依赖检查：kiro-cli 找不到。"},
 		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeRestored, Text: "依赖已恢复。"},
 		{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeDaily, Text: "每日状态：过去 24 小时 3 件事。"},
@@ -179,6 +179,23 @@ func TestStatusOnlyThisLine(t *testing.T) {
 		Workspace: &st.Workspace})
 	if strings.Contains(help, "AI") || !strings.Contains(help, "Kiro 直接在当前分支上改") {
 		t.Errorf("help:\n%s", help)
+	}
+}
+
+// The offline note says the gap in the card's time zone: the times alone
+// within a day, with the dates across days; a broken one is not shown.
+func TestOfflineNoteText(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	at := func(day, h, m int) int64 { return time.Date(2026, 12, day, h, m, 0, 0, loc).UnixMilli() }
+	for in, want := range map[string]string{
+		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(16, 6, 53), at(16, 7, 25)): "这台 Mac 06:53 → 07:25 离线了约 32 分钟（睡眠或后台停过），这段时间发的消息可能没收到，没回复的话重发一次。",
+		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(15, 22, 10), at(16, 9, 0)): "这台 Mac 12-15 22:10 → 12-16 09:00 离线了约 10 小时 50 分钟（睡眠或后台停过），这段时间发的消息可能没收到，没回复的话重发一次。",
+		scheduler.NoteOfflinePrefix + "x-1": "",
+		fmt.Sprintf("%s%d-%d", scheduler.NoteOfflinePrefix, at(16, 7, 25), at(16, 6, 53)): "",
+	} {
+		if got := noteTextAt(in, loc); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }
 

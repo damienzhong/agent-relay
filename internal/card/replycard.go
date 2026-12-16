@@ -50,7 +50,6 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 // noticeTitles are the titles and colors of the status notices (design
 // 「运行状态通知」), by Reply.Word.
 var noticeTitles = map[string][2]string{
-	scheduler.NoticeOnline:            {"恢复在线", replyWarn},
 	scheduler.NoticeMissing:           {"依赖程序不见了", replyError},
 	scheduler.NoticeRestored:          {"依赖已恢复", replyOK},
 	scheduler.NoticeDaily:             {"每日状态", replyInfo},

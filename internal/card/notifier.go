@@ -296,7 +296,7 @@ func (n *Notifier) Verify(ctx context.Context, v VerifyCard) (Delivery, error) {
 
 // Text sends a text message the scheduler does not know of: the welcome
 // text (Welcome, tasks 16 and 17) and the status notifications of task 19
-// (恢复在线, missing dependencies, the daily status). Like every reply it
+// (已上线, missing dependencies, the daily status). Like every reply it
 // is screened, paged and retried for a while; replyTo may be empty. It
 // returns at once.
 func (n *Notifier) Text(chat scheduler.Chat, replyTo, text string) {
