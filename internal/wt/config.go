@@ -55,6 +55,10 @@ type Account struct {
 	// LoginURL is where the login starts when the site does not send the
 	// browser there itself (an Okta organisation, say); "" none.
 	LoginURL string `json:"login_url,omitempty"`
+	// TwoFactor is what the automatic login does on a one-time code page:
+	// TwoFactorNone, TwoFactorAsk or TwoFactorTOTP (its secret is in the
+	// secret file, otpService).
+	TwoFactor string `json:"two_factor,omitempty"`
 }
 
 // Site is a work site the AI may reach.
@@ -157,6 +161,8 @@ func (a Account) Normalize() (Account, error) {
 		return a, ErrInvalid{"账号要有名称"}
 	case !contains(LoginKinds, a.Kind):
 		return a, ErrInvalid{"不认识的登录方式"}
+	case a.TwoFactor != TwoFactorNone && a.TwoFactor != TwoFactorAsk && a.TwoFactor != TwoFactorTOTP:
+		return a, ErrInvalid{"不认识的二次验证方式"}
 	}
 	if a.LoginURL != "" {
 		u, err := siteURL(withScheme(a.LoginURL))
@@ -166,7 +172,7 @@ func (a Account) Normalize() (Account, error) {
 		a.LoginURL = u.String()
 	}
 	if a.Kind == LoginManual || a.Kind == LoginNone {
-		a.Username = ""
+		a.Username, a.TwoFactor = "", TwoFactorNone
 	}
 	return a, nil
 }

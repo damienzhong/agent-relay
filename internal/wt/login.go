@@ -34,19 +34,27 @@ const probeJS = `(() => {
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const words = e => [e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label'), e.className].join(' ');
   const inputs = Array.from(document.querySelectorAll('input')).filter(vis);
-  const pw = inputs.find(e => e.type === 'password');
+  // A one-time code box (OTP, 验证码): marked so, and not taken for the
+  // account or the password.
+  const codeRe = /otp|totp|2fa|mfa|one-time|passcode|verif|token|验证码|动态码|动态口令|口令|安全码/i;
+  const pageCode = /验证码|otp|verification code|one-time|authenticator|two-factor|2fa|mfa|动态口令|安全码/i.test(document.body ? document.body.innerText : '');
+  const texty = inputs.filter(e => ['text', 'tel', 'number', '', 'password'].includes(e.type));
+  let code = inputs.find(e => e.autocomplete === 'one-time-code') || texty.find(e => codeRe.test(words(e)) && (e.type !== 'password' || pageCode));
+  if (!code && pageCode && texty.length === 1 && !inputs.find(e => e.type === 'password')) code = texty[0];
+  let pw = inputs.find(e => e.type === 'password' && e !== code);
   const userRe = /user|email|login|account|identifier|uname|uid|mail|账号|帐号|用户|邮箱/i;
-  let user = inputs.find(e => e.type === 'email' || ((e.type === 'text' || e.type === '' || e.type === 'tel') && userRe.test(words(e))));
-  if (!user && pw) user = inputs.find(e => (e.type === 'text' || e.type === '' || e.type === 'email') && e !== pw);
+  let user = inputs.find(e => e !== code && (e.type === 'email' || ((e.type === 'text' || e.type === '' || e.type === 'tel') && userRe.test(words(e)))));
+  if (!user && pw) user = inputs.find(e => (e.type === 'text' || e.type === '' || e.type === 'email') && e !== pw && e !== code);
   if (user) user.setAttribute('data-ar-login', 'user');
   if (pw) pw.setAttribute('data-ar-login', 'password');
+  if (code) code.setAttribute('data-ar-login', 'code');
   const rememberRe = /remember|keep me|stay signed|记住|保持登录|自动登录|下次自动/i;
   const remember = Array.from(document.querySelectorAll('input[type=checkbox]')).find(e => {
     const l = (e.labels && e.labels[0] ? e.labels[0].innerText : '') + ' ' + words(e) + ' ' + (e.parentElement ? e.parentElement.innerText : '');
     return rememberRe.test(l);
   });
   if (remember && !remember.checked) remember.setAttribute('data-ar-login', 'remember');
-  const field = pw || user;
+  const field = pw || user || code;
   const label = e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim();
   const clickable = Array.from(document.querySelectorAll('button, input[type=submit], input[type=button], a, [role=button]')).filter(vis);
   let submit = null;
@@ -72,7 +80,7 @@ const probeJS = `(() => {
   }
   const err = Array.from(document.querySelectorAll('[role=alert], .error, .errors, .alert, .o-form-error-container, [class*=error], [class*=Error]'))
     .filter(vis).map(e => e.innerText.trim()).filter(t => t && t.length < 300)[0] || '';
-  return {href: location.href, title: document.title, user: !!user, userValue: user ? user.value : '', password: !!pw,
+  return {href: location.href, title: document.title, user: !!user, userValue: user ? user.value : '', password: !!pw, code: !!code,
     remember: !!(remember && !remember.checked), submit: !!submit, sso: sso ? label(sso).slice(0, 60) : '', error: err,
     text: (document.body ? document.body.innerText : '').slice(0, 1500)};
 })()`
@@ -84,6 +92,7 @@ type loginProbe struct {
 	User      bool   `json:"user"`
 	UserValue string `json:"userValue"`
 	Password  bool   `json:"password"`
+	Code      bool   `json:"code"` // a one-time code box (OTP)
 	Remember  bool   `json:"remember"`
 	Submit    bool   `json:"submit"`
 	SSO       string `json:"sso"`
@@ -125,7 +134,7 @@ var fieldWait = 8 * time.Second
 // fieldWait at most, and returns the last probe.
 func (p *page) awaitField(ctx context.Context, kind string, pr loginProbe) (loginProbe, error) {
 	deadline := time.Now().Add(fieldWait)
-	for !pr.User && !pr.Password && time.Now().Before(deadline) {
+	for !pr.User && !pr.Password && !pr.Code && time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return pr, ctx.Err()
@@ -241,14 +250,19 @@ type ErrLoginStuck struct {
 	// login waits, like after a refused password, until the owner logs in
 	// or imports the login.
 	Passkey bool
+	// Later: stopped only because nobody may be asked now (a background
+	// check of an account that asks for its code); the next command tries
+	// again at once.
+	Later bool
 }
 
 func (e ErrLoginStuck) Error() string { return "wt: login stuck: " + e.Where }
 
 // login logs in to site with acct on p: it opens start (the site's check
 // page) and goes through the login pages until the browser is back on
-// the site without a password field.
-func (p *page) login(ctx context.Context, site Site, acct Account, password, start string) error {
+// the site without a password field. code gives the one-time code a code
+// page asks for ("" when the account has no 二次验证 set; nil: none).
+func (p *page) login(ctx context.Context, site Site, acct Account, password, start string, code func(ctx context.Context, where string) (string, error)) error {
 	if err := p.navigate(ctx, start); err != nil {
 		return err
 	}
@@ -263,6 +277,7 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 		_ = p.call(ctx, "Page.bringToFront", nil, nil)
 	}
 	triedURL, sentUser, sentPassword := false, false, false
+	sentCode := 0
 	ssoClicks := 0
 	upgrades := 0
 	for step := 0; step < loginSteps; step++ {
@@ -317,6 +332,31 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 				return err
 			}
 			sentPassword = true
+		case pr.Code:
+			if sentCode >= 2 {
+				msg := "验证码提交了两次，还是回到要验证码的页面（" + where + "）"
+				if pr.Error != "" {
+					msg += "，页面提示：" + oneLine(pr.Error)
+				}
+				return ErrLoginStuck{Where: msg}
+			}
+			c := ""
+			if code != nil {
+				var err error
+				if c, err = code(ctx, where); err != nil {
+					return err
+				}
+			}
+			if c == "" {
+				return ErrLoginStuck{Where: "登录服务要填 OTP 验证码（停在了 " + where + "）。在控制台编辑这个站点的账号，「二次验证」选「用密钥自动算」或「每次问我要验证码」，就能自动登录"}
+			}
+			if err := p.fill(ctx, "code", c); err != nil {
+				return err
+			}
+			if err := p.submit(ctx, pr); err != nil {
+				return err
+			}
+			sentCode++
 		case pr.User:
 			if sentUser && strings.EqualFold(strings.TrimSpace(pr.UserValue), acct.Username) && pr.Error != "" {
 				return ErrLoginStuck{Where: "填了账号以后页面提示：" + oneLine(pr.Error) + "（" + where + "）"}
@@ -476,8 +516,20 @@ func (s *Service) relogin(ctx context.Context, site Site) (tried bool, shot stri
 		return true, "", rerr
 	}
 	s.logf("wt: logging in to %s with account %s", site.ID, acct.ID)
+	code := func(ctx context.Context, where string) (string, error) {
+		switch acct.TwoFactor {
+		case TwoFactorTOTP:
+			return s.totpNow(ctx, acct.ID)
+		case TwoFactorAsk:
+			if !canAsk(ctx) {
+				return "", ErrLoginStuck{Later: true, Where: "登录服务要 OTP 验证码（停在了 " + where + "）。后台检查时不问你要，等 AI 下次用到这个站点时再问"}
+			}
+			return s.askCode(ctx, site, where)
+		}
+		return "", nil
+	}
 	err = s.br.withPage(ctx, func(p *page, _ string) error {
-		lerr := p.login(ctx, site, acct, pw, start.String())
+		lerr := p.login(ctx, site, acct, pw, start.String(), code)
 		if lerr == nil {
 			return nil
 		}
@@ -486,9 +538,12 @@ func (s *Service) relogin(ctx context.Context, site Site) (tried bool, shot stri
 		}
 		return lerr
 	})
+	var stuck ErrLoginStuck
 	if err != nil {
 		s.logf("wt: login to %s: %v", site.ID, err)
-		s.failed(acct.ID, err)
+		if !errors.As(err, &stuck) || !stuck.Later {
+			s.failed(acct.ID, err)
+		}
 	}
 	return true, shot, err
 }

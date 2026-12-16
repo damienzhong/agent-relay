@@ -233,7 +233,7 @@ func replyText(r scheduler.Reply) string {
 		return usage(ch, r.Word)
 	case scheduler.ReplyNewNext:
 		return "好，下一条消息开一个新任务。"
-	case scheduler.ReplyWorkSiteWrite:
+	case scheduler.ReplyWorkSiteWrite, scheduler.ReplyWorkSiteCode:
 		return r.Text
 	case scheduler.ReplyWorkspaces:
 		if len(r.Workspaces) == 0 {

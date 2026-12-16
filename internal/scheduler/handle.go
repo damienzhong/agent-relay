@@ -32,6 +32,12 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	h := handler{s: s, chat: chat, ev: ev}
 	switch a.Kind {
 	case router.Message:
+		if f := h.s.cfg.WorkSiteCodeWanted; f != nil && len(h.ev.Attachments) == 0 && a.Number == 0 && f(a.Text) && h.s.cfg.WorkSiteCode != nil {
+			if ok, err := h.once(ctx); !ok {
+				return err
+			}
+			return h.reply(ctx, Reply{Kind: ReplyWorkSiteCode, Text: h.s.cfg.WorkSiteCode(ctx, a.Text)})
+		}
 		if done, err := h.looseDecide(ctx, a); done || err != nil {
 			return err
 		}
