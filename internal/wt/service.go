@@ -210,6 +210,7 @@ type Check struct {
 // that matches.
 var shorts = []struct{ has, short string }{
 	{"登录窗口开着", "等你在登录窗口里登录好"},
+	{"专用 Chrome 用不了你平时 Chrome 里登记的 Touch ID", "要 Touch ID，这里用不了：粘贴 curl 导入登录"},
 	{"安全密钥或 Touch ID", "要你用 Touch ID 或安全密钥验证一次"},
 	{"在手机上确认", "要你在手机上确认一次"},
 	{"手机上的验证码", "要你填一次验证码"},
@@ -469,7 +470,16 @@ func passwordForm(contentType string, b []byte) bool {
 }
 
 func loginReply(site Site, why string) Reply {
-	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。请主人在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"}
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。请主人在 AgentRelay 控制台「工作站点」里" + loginHow(site) + "。"}
+}
+
+// loginHow is how the owner gets the site logged in again: an imported
+// login is imported again.
+func loginHow(site Site) string {
+	if site.Imported != 0 {
+		return "给这个站点重新「粘贴 curl 导入登录」（在平时的 Chrome 里打开它，复制一条请求的 cURL）"
+	}
+	return "点这个站点的「在电脑上登录一次」"
 }
 
 // record keeps the site's login state as the last access found it, and
@@ -487,8 +497,11 @@ func (s *Service) record(site Site, state, text string) {
 	}
 	s.mu.Unlock()
 	if tell && s.cfg.Notify != nil {
-		msg := "工作站点「" + site.Name + "」（" + site.ID + "）的登录失效了：" + text +
-			"。AI 用到它时会拿不到内容。请在电脑上打开 AgentRelay 控制台「工作站点」，点这个站点的「在电脑上登录一次」。"
+		how := "请在电脑上打开 AgentRelay 控制台「工作站点」，" + loginHow(site) + "。"
+		if strings.Contains(text, PasskeyHelp) {
+			how = ""
+		}
+		msg := "工作站点「" + site.Name + "」（" + site.ID + "）的登录失效了：" + text + "。AI 用到它时会拿不到内容。" + how
 		go s.cfg.Notify(context.Background(), msg)
 	}
 }

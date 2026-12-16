@@ -75,6 +75,14 @@ type Site struct {
 	ReadPOST []string `json:"read_post,omitempty"`
 	// Hosts are more hosts of the site (an API on another subdomain).
 	Hosts []string `json:"hosts,omitempty"`
+	// Imported is when the owner last pasted curls for it (粘贴 curl 导入
+	// 登录, ms); 0 never.
+	Imported int64 `json:"imported,omitempty"`
+	// Keep: visited in the background every KeepEvery so its login does
+	// not run out for being idle (on with an import); KeepURLs are the
+	// other hosts an import brought (its Okta), visited first.
+	Keep     bool     `json:"keep,omitempty"`
+	KeepURLs []string `json:"keep_urls,omitempty"`
 }
 
 // Config is the file.

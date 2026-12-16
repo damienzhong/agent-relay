@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -203,7 +204,9 @@ func TestSecondStepIsNamed(t *testing.T) {
 			w.Write([]byte(`<html><head><title>osl - 登录</title></head><body><form method="post" action="/verify">
 				<input type="text" name="identifier" autocomplete="username"><input type="password" name="pw"><input type="submit" value="登录"></form></body></html>`))
 		})
+		var verifies atomic.Int32
 		mux.HandleFunc("/verify", func(w http.ResponseWriter, r *http.Request) {
+			verifies.Add(1)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write([]byte(`<html><head><title>osl - 登录</title></head><body>` + body + `</body></html>`))
 		})
@@ -218,9 +221,29 @@ func TestSecondStepIsNamed(t *testing.T) {
 		act(t, s, map[string]string{"op": "save_site", "id": "zadig", "name": "Zadig", "url": site.URL, "env": EnvNonProd, "account": "okta"})
 		act(t, s, map[string]string{"op": "enable", "value": "1"})
 		r := s.Do(ctx, Request{Cmd: "text", Site: "zadig"}, Caller{})
-		if r.Code != ExitLogin || !strings.Contains(r.Text, "提交密码以后") || !strings.Contains(r.Text, want[kind]) ||
-			!strings.Contains(r.Text, "「osl - 登录」") || !strings.Contains(r.Text, "在电脑上登录一次") {
+		how := "在电脑上登录一次"
+		if kind == "webauthn" {
+			// The dedicated Chrome has no passkey: the curl import, and no
+			// automatic login again until the owner did something.
+			how = "粘贴 curl 导入登录"
+		} else if !strings.Contains(r.Text, "提交密码以后") {
 			t.Errorf("%s: %+v", kind, r)
+		}
+		if r.Code != ExitLogin || !strings.Contains(r.Text, want[kind]) || !strings.Contains(r.Text, "「osl - 登录」") || !strings.Contains(r.Text, how) {
+			t.Errorf("%s: %+v", kind, r)
+		}
+		if kind == "webauthn" {
+			n := verifies.Load()
+			s.mu.Lock()
+			s.fails["okta"] = loginFailure{at: time.Now().Add(-time.Hour), err: s.fails["okta"].err} // past retryAfter
+			s.mu.Unlock()
+			r2 := s.Do(ctx, Request{Cmd: "text", Site: "zadig"}, Caller{})
+			if verifies.Load() != n || r2.Code != ExitLogin || !strings.Contains(r2.Text, "粘贴 curl 导入登录") {
+				t.Errorf("tried again after a passkey page: %d logins, %+v", verifies.Load()-n, r2)
+			}
+			if l := s.View(ctx).Sites[0].Login; l == nil || l.Short != "要 Touch ID，这里用不了：粘贴 curl 导入登录" {
+				t.Errorf("console short %+v", l)
+			}
 		}
 		if kind != "webauthn" && strings.Contains(r.Text, "Touch ID 验证") {
 			t.Errorf("%s says Touch ID: %s", kind, r.Text)

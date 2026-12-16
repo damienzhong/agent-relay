@@ -235,6 +235,12 @@ func (p *page) changed(ctx context.Context, before loginProbe, kind string) {
 type ErrLoginStuck struct {
 	Where    string
 	Password bool
+	// Passkey: the login service wants a passkey (Touch ID, a security
+	// key). The dedicated Chrome has none (the owner's is in the profile of
+	// their everyday Chrome), so trying again cannot help: the automatic
+	// login waits, like after a refused password, until the owner logs in
+	// or imports the login.
+	Passkey bool
 }
 
 func (e ErrLoginStuck) Error() string { return "wt: login stuck: " + e.Where }
@@ -325,6 +331,8 @@ func (p *page) login(ctx context.Context, site Site, acct Account, password, sta
 				return err
 			}
 			sentUser = true
+		case passkeyPage(pr):
+			return ErrLoginStuck{Passkey: true, Where: "登录服务要用安全密钥或 Touch ID 验证（停在了 " + where + "）。" + PasskeyHelp}
 		case pr.SSO != "" && ssoClicks < 3:
 			if err := p.click(ctx, "sso"); err != nil {
 				return err
@@ -367,6 +375,16 @@ var secondSteps = []struct {
 	{regexp.MustCompile(`(?i)okta verify|推送|push|在手机上确认|在手机上批准|approve`), "，登录服务要在手机上确认（例如 Okta Verify 推送）"},
 	{regexp.MustCompile(`(?i)验证码|动态口令|一次性密码|verification code|one-time|enter (the )?code|authenticator app|google authenticator`),
 		"，登录服务要填手机上的验证码"},
+}
+
+// PasskeyHelp is what to do when the login wants a passkey.
+const PasskeyHelp = "专用 Chrome 用不了你平时 Chrome 里登记的 Touch ID，自动登录先不再试。在控制台「工作站点」这个站点上点「粘贴 curl 导入登录」，把平时 Chrome 里这个站点的一条请求（以 cURL 格式复制）粘贴进去"
+
+// passkeyPage reports whether the page asks for a passkey (secondSteps'
+// first).
+func passkeyPage(pr loginProbe) bool {
+	re := secondSteps[0].re
+	return re.MatchString(pr.Text) || re.MatchString(pr.Title)
 }
 
 // secondStep says what the page after the password asks for.
@@ -505,7 +523,7 @@ func (s *Service) lastFail(account string) (error, bool) {
 		return nil, false
 	}
 	var stuck ErrLoginStuck
-	if errors.As(f.err, &stuck) && stuck.Password {
+	if errors.As(f.err, &stuck) && (stuck.Password || stuck.Passkey) {
 		return f.err, true
 	}
 	if time.Since(f.at) < retryAfter {
@@ -533,8 +551,11 @@ func reloginReply(site Site, shot string, err error) Reply {
 	default:
 		why = failure(err).Text
 	}
-	r := Reply{Code: ExitLogin, File: shot, Text: "站点 " + site.ID + " 的登录失效了，自动重新登录没成功：" + why +
-		"。请主人在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"}
+	how := "。请主人在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"
+	if stuck.Passkey {
+		how = "。请主人照这个做。"
+	}
+	r := Reply{Code: ExitLogin, File: shot, Text: "站点 " + site.ID + " 的登录失效了，自动重新登录没成功：" + why + how}
 	if shot != "" {
 		r.Text += "\n登录页的截图：" + shot
 	}
