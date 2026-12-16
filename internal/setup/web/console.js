@@ -400,6 +400,10 @@
 
   // ---- modal and toast
   function modal() {
+    if (K.wtEdit && K.wtEdit.type === "site") {
+      const w = K.data && K.data.wt;
+      return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" id="wt-form">${siteForm(w || {}, K.wtEdit)}</div></div>`;
+    }
     const m = K.modal;
     if (m && m.allow) return `<div class="k-modal-bg"><div class="k-modal"><h4>「${esc(m.title)}」改成直接做？</h4><p>打开以后，所有文件夹里的这类事 AI 直接做，不再发确认卡片，从下一轮开始。AI 做过的事照样记在「记录」里。</p><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">改成直接做</button></div></div></div>`;
     if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后（只对 Kiro 生效，Codex 照旧）：</p><ul><li>AI 不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
@@ -552,8 +556,7 @@
     h += savedNote("site");
     if (K.wtBusy) h += `<div class="small muted k-saved">${esc(K.wtBusy)}</div>`;
     if (ed && ed.type === "import") h += importForm(w, ed);
-    if (ed && ed.type === "site") h += siteForm(w, ed);
-    else if (!ed || ed.type !== "import") h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? (sites.some((s) => s.checking) || K.wtChecking ? `<button class="b" disabled>正在检查…</button>` : `<button class="b" data-a="kwt:check-all">全部检查一遍</button>`) : ""}</div>`;
+    else h += `<div class="row"><button class="b" data-a="kwt:new-site">添加站点</button>${sites.length ? (sites.some((s) => s.checking) || K.wtChecking ? `<button class="b" disabled>正在检查…</button>` : `<button class="b" data-a="kwt:check-all">全部检查一遍</button>`) : ""}</div>`;
     h += `</div>`;
     const defs = w.egress_defaults || [], blocked = w.egress_blocked || [];
     h += `<h3>手机任务能连的网站</h3><div class="card"><div class="k-sw-row"><div class="grow"><b>手机任务只能连名单里的网站</b><span>免得 AI 被网页里的话骗着把查到的数据发出去。别的网站一律拒绝，记在「记录」里。电脑上的 Kiro IDE 不受影响。</span>${fold("手机上派的任务联网都经过 AgentRelay，只放行一直放行的网站（AI 服务、Lark、GitHub、常用的包仓库）、任务所在仓库的远端和你在下面加的网站。登记的工作站点也不能直连，要用 <code>agentrelay wt</code>。改了以后，下一轮任务开始生效。")}</div><input type="checkbox" class="k-sw" data-c="kwt-egress" ${w.egress ? "checked" : ""}></div>`;
@@ -604,15 +607,15 @@
     // Checkboxes: the server sends booleans, a redrawn draft sends "1"/"0".
     const on = (v) => v === true || v === "1";
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
-    return `<div class="card" id="wt-form"><div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
+    return `<div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
       <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
       <div class="fld"><label for="wt-s-browser">用哪个 Chrome 访问</label><select id="wt-s-browser"><option value="" ${s.browser !== "everyday" ? "selected" : ""}>专用 Chrome（默认：在后台，能自动登录、能截图）</option><option value="everyday" ${s.browser === "everyday" ? "selected" : ""}>平时的 Chrome（用你已经登着的登录，Touch ID 也能用；会在你的 Chrome 里开标签页，不能截图）</option></select></div>
-      <label class="k-chk"><input type="checkbox" id="wt-s-token" data-c="kwt-token" ${on(s.token_auth) ? "checked" : ""}> 单页应用：登录态是浏览器 localStorage 里的令牌（接口用 <span class="mono" style="white-space:nowrap">Authorization: Bearer</span> 带上，不是 cookie）。只在「平时的 Chrome」下有用：AI 会自动取出令牌带上，登录检查也看令牌在不在。</label>
+      <label class="k-chk"><input type="checkbox" id="wt-s-token" data-c="kwt-token" ${on(s.token_auth) ? "checked" : ""}> 单页应用：登录态是浏览器 localStorage 里的令牌（接口靠 Authorization 头带上，不是 cookie）。只在「平时的 Chrome」下有用：AI 会自动取出令牌带上，登录检查也看令牌在不在。</label>
       ${on(s.token_auth) ? fld("wt-s-tokenkey", "令牌在 localStorage 里的键名（可不填，自动找 JWT）", s.token_key, 'class="mono" placeholder="不填就自动找 eyJ… 开头的那串"') : ""}
       <label class="k-chk"><input type="checkbox" id="wt-s-keep" ${on(s.keep) ? "checked" : ""}> 保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）</label>
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
-      ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-site">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
+      ${formErr(ed)}<div class="row" style="justify-content:flex-end"><button class="b" data-a="kwt:cancel">取消</button><button class="b pri" data-a="kwt:save-site">保存</button></div>`;
   }
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
   // scrollToForm brings the just-opened edit/add form into view: the
@@ -640,8 +643,8 @@
     switch (op) {
       case "new-account": K.wtEdit = { type: "account" }; K.wtSaved = null; render(); return scrollToForm();
       case "edit-account": K.wtEdit = { type: "account", id }; K.wtSaved = null; render(); return scrollToForm();
-      case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; render(); return scrollToForm();
-      case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; render(); return scrollToForm();
+      case "new-site": K.wtEdit = { type: "site" }; K.wtSaved = null; return render();
+      case "edit-site": K.wtEdit = { type: "site", id }; K.wtSaved = null; return render();
       case "show": return send({ op: "show_everyday", id }, "正在平时的 Chrome 里打开…");
       case "import": K.tab = "wt"; K.wtEdit = { type: "import", id }; K.wtSaved = null; render(); { const e = document.getElementById("wt-i-curl"); if (e) { e.scrollIntoView({ block: "center" }); e.focus(); } } return;
       case "save-import": {
