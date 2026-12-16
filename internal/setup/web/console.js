@@ -141,6 +141,9 @@
         <pre class="mono k-req">${esc(x.summary.split("\n").slice(1).join("\n"))}</pre>
         <div class="row"><button class="b" data-a="kwt:write:${x.id}:approve">允许</button><button class="b pri" data-a="kwt:write:${x.id}:decline">不允许</button><span class="small muted">电脑上的确认框和手机上的卡片也能点，只认第一次；10 分钟没人点按不允许处理。</span></div></div>`);
     }
+    for (const x of (w && w.codes) || []) {
+      out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」自动登录要 OTP 验证码</b><span class="small muted"> · ${waited(x.since)} · 也可以在 Lark 里直接回复数字</span></span><input id="wt-code-${x.id}" class="mono k-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="验证码"><button class="b pri" data-a="kwt:code:${x.id}">提交</button></div></div>`);
+    }
     if (w.enabled) for (const x of w.sites || []) {
       if (!x.login || x.login.state !== "login") continue;
       const imp = wantsImport(x);
@@ -442,7 +445,7 @@
     const slot = document.querySelector(".k-act-slot");
     if (slot) slot.innerHTML = activityBar();
     const todoSlot = document.querySelector(".k-todo-slot");
-    if (todoSlot) todoSlot.innerHTML = todo(K.view);
+    if (todoSlot && !todoSlot.contains(document.activeElement)) todoSlot.innerHTML = todo(K.view);
   }
   // errBox is an error: its first sentence (what happened, what to do),
   // and what comes after it (addresses, the original error) folded.
@@ -518,7 +521,7 @@
     const ed = K.wtEdit;
     h += `<h3>账号</h3><div class="card"><div class="small muted">一个账号可以给好几个站点用。存了密码的账号，登录失效时会自动重新登录。</div>${fold("密码存在 AgentRelay 的密钥文件里（和聊天工具的凭据一样），页面上不显示。Okta、Google、LDAP 和其他表单登录的账号会用这里的用户名和密码自动重新登录：同一个账号同时只登录一次，密码不对不会反复试，免得账号被锁。登录不上（比如要手机验证码）会在聊天里提醒你，这时点站点的「在电脑上登录一次」。AgentRelay 每 4 小时自动检查一遍各站点的登录。")}`;
     const accs = w.accounts || [];
-    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr class="${K.wtSaved && K.wtSaved.type === "account" && K.wtSaved.id === a.id ? "k-new" : ""}"><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没存密码，不能自动登录", "wa")) : "—"}</td><td>${a.sites} 个</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-account:${esc(a.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
+    h += accs.length ? `<table class="k-t"><tr><th>名称</th><th>登录方式</th><th>用户名</th><th>密码</th><th>二次验证</th><th>站点</th><th></th></tr>${accs.map((a) => `<tr class="${K.wtSaved && K.wtSaved.type === "account" && K.wtSaved.id === a.id ? "k-new" : ""}"><td><b>${esc(a.name)}</b><div class="small muted mono">${esc(a.id)}</div></td><td>${esc(KINDS[a.kind] || a.kind)}</td><td>${esc(a.username || "—")}</td><td>${needsPassword(a.kind) ? (a.has_password ? pill("已保存", "ok") : pill("没存密码，不能自动登录", "wa")) : "—"}</td><td>${!needsPassword(a.kind) ? "—" : a.two_factor === "totp" ? (a.has_otp ? pill("用密钥自动算", "ok") : pill("没存 OTP 密钥", "wa")) : a.two_factor === "ask" ? pill("每次问我要") : `<span class="small muted">不处理</span>`}</td><td>${a.sites} 个</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-account:${esc(a.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-account:${esc(a.id)}">删除</button></div></td></tr>`).join("")}</table>` : `<div class="small muted">还没有账号。</div>`;
     h += savedNote("account");
     if (ed && ed.type === "account") h += accountForm(w, ed);
     else h += `<div class="row"><button class="b" data-a="kwt:new-account">添加账号</button></div>`;
@@ -565,7 +568,13 @@
     const kind = ed.kind || a.kind;
     const opts = (w.login_kinds || []).map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(KINDS[k] || k)}</option>`).join("");
     let h = `<div class="card"><div class="ct"><span>${ed.id ? "编辑账号" : "添加账号"}</span></div><div class="fld-row">${fld("wt-a-name", "名称", a.name, 'placeholder="例如：公司 Okta"')}${fld("wt-a-id", "代号（可不填）", a.id, 'placeholder="不填就按名称起" class="mono"')}<div class="fld"><label for="wt-a-kind">登录方式</label><select id="wt-a-kind" data-c="kwt-kind">${opts}</select></div></div>`;
-    if (needsPassword(kind)) h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
+    if (needsPassword(kind)) {
+      const tf = ed.tf !== undefined ? ed.tf : a.two_factor || "";
+      h += `<div class="fld-row">${fld("wt-a-user", "用户名", a.username, 'autocomplete="off"')}${fld("wt-a-pass", "密码", a.password || "", `type="password" autocomplete="new-password" placeholder="${a.has_password ? "已保存，不改就留空" : ""}"`)}${fld("wt-a-login", "登录地址（可不填）", a.login_url, 'placeholder="站点自己会跳过去时不用填"')}</div>`;
+      h += `<div class="fld-row"><div class="fld"><label for="wt-a-2fa">二次验证（提交密码后要 OTP 验证码时）</label><select id="wt-a-2fa" data-c="kwt-2fa"><option value="" ${tf === "" ? "selected" : ""}>不处理（停下来提醒我）</option><option value="ask" ${tf === "ask" ? "selected" : ""}>每次问我要验证码（发到通知私聊和「等你处理」）</option><option value="totp" ${tf === "totp" ? "selected" : ""}>用密钥自动算（不用我动手）</option></select></div>${tf === "totp" ? fld("wt-a-otp", "OTP 密钥", a.otp || "", `type="password" autocomplete="off" class="mono" placeholder="${a.has_otp ? "已保存，不改就留空" : "粘贴 otpauth://totp/… 链接，或 secret 那串字母数字"}"`) : ""}</div>`;
+      if (tf === "totp") h += `<div class="small muted">密钥在绑定验证器时的二维码里：二维码内容是 <span class="mono">otpauth://totp/…?secret=…</span>，粘贴整条或只粘贴 secret 都行。和密码一样存在 AgentRelay 的密钥文件里，页面上不显示；AgentRelay 用它算出和手机验证器 App 一样的 6 位码。</div>`;
+      else if (tf === "ask") h += `<div class="small muted">AI 用到站点、需要重新登录时，在通知私聊里问你要验证码：直接回复数字，或者在电脑上的「概览 → 等你处理」里填，3 分钟内有效。后台定时检查时不问你。</div>`;
+    }
     else h += `<div class="small muted">${kind === "manual" ? "这种账号不存密码：登录失效时，点站点的「在电脑上登录一次」，在弹出的 Chrome 里自己登录（适合要两步验证的站点）。" : "站点不需要登录。"}</div>`;
     return h + `${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-account">保存</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
@@ -635,7 +644,7 @@
       case "cancel": K.wtEdit = null; K.wtSaved = null; return render();
       case "save-account": {
         const ed = K.wtEdit || {};
-        const draft = { id: val("wt-a-id"), name: val("wt-a-name"), kind: val("wt-a-kind"), username: val("wt-a-user"), password: val("wt-a-pass"), login_url: val("wt-a-login") };
+        const draft = { id: val("wt-a-id"), name: val("wt-a-name"), kind: val("wt-a-kind"), username: val("wt-a-user"), password: val("wt-a-pass"), login_url: val("wt-a-login"), two_factor: val("wt-a-2fa"), otp: val("wt-a-otp") };
         return save(ed, draft, Object.assign({ op: "save_account", old_id: ed.id || "" }, draft));
       }
       case "save-site": {
@@ -651,6 +660,7 @@
       case "login": return send({ op: "login", id }, "正在打开专用 Chrome…");
       case "login-done": return send({ op: "login_done" });
       case "write": { const [n, dec] = id.split(":"); return send({ op: "decide_write", id: n, value: dec }); }
+      case "code": return send({ op: "answer_code", id, code: val("wt-code-" + id) });
       case "allow-host": return send({ op: "allow_host", host: id });
       case "replace-skill": if (confirm("把 " + (K.data.wt.skill_path || "这个 skill") + " 所在的文件夹挪进废纸篓，换成 AgentRelay 写的，并打开工作站点？想恢复时从废纸篓拖回来。")) send({ op: "replace_skill" }); return;
       case "save-egress": return send({ op: "save_egress", value: (K.data && K.data.wt && K.data.wt.egress) ? "1" : "0", allow: val("wt-e-allow") });
@@ -721,6 +731,12 @@
     if (el.dataset.c === "kwt-kind") {
       // Keep what was typed, show the fields of the chosen kind.
       K.wtEdit = Object.assign({}, K.wtEdit, { kind: el.value, draft: { name: val("wt-a-name"), id: val("wt-a-id"), username: val("wt-a-user"), login_url: val("wt-a-login") } });
+      render();
+      return true;
+    }
+    if (el.dataset.c === "kwt-2fa") {
+      // Keep what was typed, show the secret box for 用密钥自动算.
+      K.wtEdit = Object.assign({}, K.wtEdit, { tf: el.value, draft: { name: val("wt-a-name"), id: val("wt-a-id"), kind: val("wt-a-kind"), username: val("wt-a-user"), password: val("wt-a-pass"), login_url: val("wt-a-login") } });
       render();
       return true;
     }

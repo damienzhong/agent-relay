@@ -241,6 +241,7 @@ a{color:var(--ac)}
 .k-saved{margin:8px 0}.k-t tr.k-new td{background:var(--okl)}
 .k-chk{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;margin:4px 0 10px}.k-chk input{margin-top:3px}
 .k-steps{margin:6px 0 10px;padding-left:20px;line-height:1.7}
+.k-code{width:120px;border:1px solid #CDD2DA;border-radius:8px;padding:7px 10px;font-size:15px;letter-spacing:2px}
 /* A control whose request runs (app.js begin/marks): spinner, no second click; ✓ for a moment after; an error right beside it. */
 .is-busy{cursor:progress!important}
 button.is-busy:disabled,.b.is-busy:disabled{opacity:.8}

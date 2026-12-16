@@ -170,6 +170,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.WT, err = wt.New(wt.Options{DataDir: appData, Home: home, Executable: d.Executable, Secrets: secrets,
 		Proxy: proxy, Logf: logf, Confirm: ask.confirm, AskPhone: ask.askPhone, TellPhone: ask.tellPhone,
 		Notify: sys.wtNotify, CheckEvery: 4 * time.Hour,
+		AskCode: func(ctx context.Context, text string) {
+			if sys.Ops != nil {
+				sys.Ops.Notice(ctx, scheduler.NoticeWorkSiteCode, text)
+			}
+		},
 		Audit: func(ctx context.Context, target, decision, from string) {
 			if err := store.AppendAudit(ctx, task.AuditEvent{Type: "wt_access", Target: target, Decision: decision, DecisionSource: from}); err != nil {
 				logf("wt: audit: %v", err)
@@ -314,7 +319,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return sys.WT.DecideWrite(id, approve, "phone")
 		},
-		PushProxy: &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
+		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
+		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
+		PushProxy:          &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
 		AppData: appData, KiroHome: filepath.Join(appData, "kiro-home"), KiroIDEHome: filepath.Join(appData, "kiro-home-ide"), AppBundle: bundle, Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, Git: sys.Git,
 		Proxy:      proxy,
 		ProxyState: proxyWatch.State,

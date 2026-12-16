@@ -165,6 +165,10 @@ type Options struct {
 	// TellPhone says in the notification chat how a write asked there
 	// ended when it was not answered there.
 	TellPhone func(ctx context.Context, text string)
+	// AskCode asks the owner in the notification chat for a site's
+	// one-time code (the reply comes back through AnswerCode); nil: only
+	// the console's 等你处理.
+	AskCode func(ctx context.Context, text string)
 	// Notify tells the owner in the notification chat that a site's login
 	// is gone (once until it holds again); nil: no notice.
 	Notify func(ctx context.Context, text string)
@@ -192,8 +196,11 @@ type Service struct {
 	// writes are the writes from this Mac waiting for the owner (asked.go).
 	writes    map[int64]*pendingWrite
 	lastWrite int64
-	bg        context.Context
-	stop      context.CancelFunc
+	// codes are the logins waiting for the owner's one-time code (otp.go).
+	codes    map[int64]*codeAsk
+	lastCode int64
+	bg       context.Context
+	stop     context.CancelFunc
 }
 
 // Check is the last login check of a site.
@@ -335,7 +342,7 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 			return r
 		}
 	}
-	rctx, cancel := context.WithTimeout(ctx, ReadWait)
+	rctx, cancel := context.WithTimeout(withAsk(ctx), ReadWait+CodeWait)
 	defer cancel()
 	var r Reply
 	switch req.Cmd {

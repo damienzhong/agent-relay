@@ -233,6 +233,9 @@ const (
 	// ReplyWorkSiteWrite: the answer to 允许 / 不允许 on a work site write
 	// from this Mac; Text says what happened.
 	ReplyWorkSiteWrite ReplyKind = "wt_write"
+	// ReplyWorkSiteCode: the owner's message was the one-time code a work
+	// site login waited for; Text says what happened.
+	ReplyWorkSiteCode ReplyKind = "wt_code"
 )
 
 // The kinds of ReplyNotice (Reply.Word), for the card's title and color.
@@ -254,6 +257,9 @@ const (
 	// NoticeWorkSiteLogin: a work site's login is gone and did not renew
 	// by itself (internal/wt).
 	NoticeWorkSiteLogin = "wt_login"
+	// NoticeWorkSiteCode: a work site's automatic login waits for the
+	// owner's one-time code (the reply is the code, WorkSiteCode).
+	NoticeWorkSiteCode = "wt_code"
 	// NoticeWorkSiteWrite: the AI in the IDE wants to write on a work
 	// site (…Prod: a production one); Number is what 允许 and 不允许
 	// answer (WorkSiteWrite). NoticeWorkSiteWriteDone: how one ended when

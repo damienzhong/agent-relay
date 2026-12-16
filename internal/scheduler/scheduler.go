@@ -121,7 +121,12 @@ type Config struct {
 	// WorkSiteWrite answers a work site write from this Mac (允许 / 不允许
 	// in the notification chat) and says what happened; nil: there are none.
 	WorkSiteWrite func(ctx context.Context, id int64, approve bool) string
-	Attachments   Attachments // nil: files are neither received nor sent, the reply goes out as it is
+	// WorkSiteCodeWanted reports whether the owner's message is the
+	// one-time code a work site login waits for; WorkSiteCode gives it
+	// there and says what happened. Nil: no login ever waits for one.
+	WorkSiteCodeWanted func(text string) bool
+	WorkSiteCode       func(ctx context.Context, text string) string
+	Attachments        Attachments // nil: files are neither received nor sent, the reply goes out as it is
 
 	// AppData is the application data directory (its real path). Inboxes
 	// live under it.

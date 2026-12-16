@@ -2,6 +2,7 @@ package wt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -34,12 +35,15 @@ type View struct {
 	// Writes are the writes from this Mac waiting for the owner (the
 	// console's 等你处理 answers them too).
 	Writes []PendingWrite `json:"writes"`
+	// Codes are the logins waiting for the owner's one-time code.
+	Codes []PendingCode `json:"codes"`
 }
 
 // AccountView is an account without its password.
 type AccountView struct {
 	Account
 	HasPassword bool `json:"has_password"`
+	HasOTP      bool `json:"has_otp"`
 	Sites       int  `json:"sites"` // how many sites use it
 }
 
@@ -62,6 +66,7 @@ func (s *Service) View(ctx context.Context) View {
 	v.Egress, v.EgressAllow, v.EgressDefaults = !c.EgressOff, c.EgressAllow, egress.Defaults
 	v.EgressBlocked = s.recentBlocked(c.EgressAllow)
 	v.Writes = s.Writes()
+	v.Codes = s.Codes()
 	used := map[string]int{}
 	for _, st := range c.Sites {
 		used[st.Account]++
@@ -72,6 +77,7 @@ func (s *Service) View(ctx context.Context) View {
 			if p, err := s.cfg.Secrets.Get(secretService, a.ID); err == nil && p != "" {
 				av.HasPassword = true
 			}
+			_, av.HasOTP = s.otpOf(a.ID)
 		}
 		v.Accounts = append(v.Accounts, av)
 	}
@@ -150,6 +156,26 @@ func (s *Service) checkNow(ids ...string) int {
 	return len(sites)
 }
 
+// checkAsking checks site in the background, allowed to ask the owner
+// for a code (the console's 检查 of an account that asks).
+func (s *Service) checkAsking(site Site) {
+	s.mu.Lock()
+	if s.checking[site.ID] {
+		s.mu.Unlock()
+		return
+	}
+	s.checking[site.ID] = true
+	s.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(withAsk(s.bg), ReadWait+CodeWait)
+		s.check(ctx, site)
+		cancel()
+		s.mu.Lock()
+		delete(s.checking, site.ID)
+		s.mu.Unlock()
+	}()
+}
+
 // Action is a change on the page: args["op"] says which.
 func (s *Service) Action(ctx context.Context, args map[string]string) (string, error) {
 	switch args["op"] {
@@ -201,6 +227,12 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		st, _ := s.st.get().Site(id)
 		s.checkSoon(id)
 		return "已保存站点「" + st.Name + "」（代号 " + id + "），正在后台检查它的登录", nil
+	case "answer_code": // the code in the console's 等你处理
+		id, err := strconv.ParseInt(args["id"], 10, 64)
+		if err != nil {
+			return "", ErrInvalid{"这个登录已经不等验证码了"}
+		}
+		return s.answerCode(id, args["code"])
 	case "delete_site":
 		return "站点已删除", s.deleteSite(args["id"])
 	case "import_curl":
@@ -212,7 +244,13 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 			if !ok {
 				return "", ErrInvalid{"没有这个站点"}
 			}
-			ch := s.check(ctx, site)
+			// An account that asks for its code: in the background, so the
+			// owner can answer in 等你处理 meanwhile.
+			if a, ok := c.Account(site.Account); ok && a.TwoFactor == TwoFactorAsk {
+				s.checkAsking(site)
+				return "正在后台检查「" + site.Name + "」；要验证码时会在通知私聊和「概览 → 等你处理」里问你", nil
+			}
+			ch := s.check(withAsk(ctx), site)
 			return site.Name + "：" + ch.Text, nil
 		}
 		// Every site, in the background: one by one they can take
@@ -299,9 +337,23 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 
 func (s *Service) saveAccount(args map[string]string) error {
 	a, err := Account{ID: args["id"], Name: args["name"], Kind: args["kind"], Username: args["username"],
-		LoginURL: args["login_url"]}.Normalize()
+		LoginURL: args["login_url"], TwoFactor: args["two_factor"]}.Normalize()
 	if err != nil {
 		return err
+	}
+	var otp *otpConfig
+	if a.TwoFactor == TwoFactorTOTP {
+		if raw := strings.TrimSpace(args["otp"]); raw != "" {
+			c, err := ParseOTP(raw)
+			if err != nil {
+				return err
+			}
+			otp = &c
+		} else if _, ok := s.otpOf(strings.TrimSpace(args["old_id"])); !ok {
+			if _, ok := s.otpOf(a.ID); !ok {
+				return ErrInvalid{"二次验证选了「用密钥自动算」：要粘贴 OTP 密钥（二维码里的 otpauth://totp/… 链接，或者其中的 secret）"}
+			}
+		}
 	}
 	old := strings.TrimSpace(args["old_id"])
 	err = s.st.update(func(c *Config) error {
@@ -336,12 +388,23 @@ func (s *Service) saveAccount(args map[string]string) error {
 		return nil
 	}
 	if old != "" && old != a.ID {
-		if p, err := s.cfg.Secrets.Get(secretService, old); err == nil && p != "" {
-			if err := s.cfg.Secrets.Set(secretService, a.ID, p); err != nil {
-				return err
+		for _, svc := range []string{secretService, otpService} {
+			if p, err := s.cfg.Secrets.Get(svc, old); err == nil && p != "" {
+				if err := s.cfg.Secrets.Set(svc, a.ID, p); err != nil {
+					return err
+				}
 			}
+			_ = s.cfg.Secrets.Delete(svc, old)
 		}
-		_ = s.cfg.Secrets.Delete(secretService, old)
+	}
+	switch {
+	case a.TwoFactor != TwoFactorTOTP:
+		_ = s.cfg.Secrets.Delete(otpService, a.ID)
+	case otp != nil:
+		b, _ := json.Marshal(otp)
+		if err := s.cfg.Secrets.Set(otpService, a.ID, string(b)); err != nil {
+			return err
+		}
 	}
 	switch {
 	case a.Kind == LoginManual || a.Kind == LoginNone:
@@ -372,6 +435,7 @@ func (s *Service) deleteAccount(id string) error {
 	})
 	if err == nil && s.cfg.Secrets != nil {
 		_ = s.cfg.Secrets.Delete(secretService, id)
+		_ = s.cfg.Secrets.Delete(otpService, id)
 	}
 	return err
 }
