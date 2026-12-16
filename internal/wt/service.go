@@ -220,6 +220,7 @@ var shorts = []struct{ has, short string }{
 	{"登录窗口开着", "等你在登录窗口里登录好"},
 	{"专用 Chrome 用不了你平时 Chrome 里登记的 Touch ID", "要 Touch ID，这里用不了：粘贴 curl 导入登录"},
 	{"要在平时的 Chrome 里登录", "在平时的 Chrome 里登录一下"},
+	{"导入的令牌失效", "令牌过期了，重新粘贴 curl 导入登录"},
 	{"允许 Apple 事件中的 JavaScript", "要在 Chrome 里打开「允许 Apple 事件中的 JavaScript」"},
 	{"隐私与安全性 → 自动化", "要在系统设置里允许 AgentRelay 控制 Chrome"},
 	{"平时的 Chrome 没在运行", "平时的 Chrome 没开"},
@@ -358,6 +359,10 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用的是主人平时的 Chrome，那里截不了图；用 text 读页面的文字"}
 	case site.Browser == BrowserEveryday:
 		r = s.everydayFetch(rctx, site, u, method, req)
+	case site.TokenImported && req.Cmd == "shot":
+		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用导入的令牌调接口读数据，这里截不了图；用 text 或 fetch 读它的接口"}
+	case site.TokenImported:
+		r = s.fetch(rctx, site, u, method, req)
 	case req.Cmd == "text":
 		r = s.text(rctx, site, u)
 	case req.Cmd == "shot":
@@ -589,6 +594,9 @@ func (s *Service) visit(ctx context.Context, site Site, u *url.URL, fn func(p *p
 
 // canRelogin reports whether the site's account logs in by itself.
 func (s *Service) canRelogin(site Site) bool {
+	if site.TokenImported {
+		return false // an imported token can only be refreshed by a new paste
+	}
 	_, _, ok := s.autoAccount(s.st.get(), site)
 	return ok
 }
@@ -674,6 +682,22 @@ func (s *Service) fetch(ctx context.Context, site Site, u *url.URL, method strin
 	}
 }
 
+// tokenCheck probes an imported-token site over HTTP (its cookies and the
+// imported Authorization token), with no page rendered, so an Okta SSO
+// redirect does not get in the way: the login holds when the request comes
+// back from the site itself (not 401, not sent off to a login page).
+func (s *Service) tokenCheck(ctx context.Context, site Site, u *url.URL) Reply {
+	r, why := s.fetchOnce(ctx, site, u, "GET", Request{})
+	if why != "" {
+		s.record(site, "login", "导入的令牌失效了（"+why+"），重新粘贴 curl 导入登录")
+		return loginReply(site, why)
+	}
+	if r.Code == ExitOK {
+		s.record(site, "ok", "已登录（导入的令牌）")
+	}
+	return r
+}
+
 // fetchOnce sends the request; why is set when the login does not hold.
 func (s *Service) fetchOnce(ctx context.Context, site Site, u *url.URL, method string, req Request) (Reply, string) {
 	var cookies []*http.Cookie
@@ -714,6 +738,11 @@ func (s *Service) fetchOnce(ctx context.Context, site Site, u *url.URL, method s
 	}
 	if ua != "" {
 		hr.Header.Set("User-Agent", ua)
+	}
+	if site.TokenImported && hr.Header.Get("Authorization") == "" {
+		if tok := s.siteToken(site.ID); tok != "" {
+			hr.Header.Set("Authorization", tok)
+		}
 	}
 	for _, c := range cookies {
 		hr.AddCookie(c)
@@ -828,6 +857,8 @@ func (s *Service) check(ctx context.Context, site Site) Check {
 	var r Reply
 	if site.Browser == BrowserEveryday {
 		r = s.everydayVisit(ctx, site, u, func(*everydayPage, everydayState) (Reply, error) { return Reply{}, nil })
+	} else if site.TokenImported {
+		r = s.tokenCheck(ctx, site, u)
 	} else {
 		r = s.visit(ctx, site, u, func(*page, pageState) (Reply, error) { return Reply{}, nil })
 	}

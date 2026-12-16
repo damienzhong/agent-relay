@@ -27,7 +27,7 @@ curl "https://okta.corp.example/api/v1/sessions/me" -H "Cookie: sid=okta1; DT=de
 		t.Fatalf("%v %+v", err, cs)
 	}
 	a, b := cs[0], cs[1]
-	if a.URL.String() != "https://zadig.corp.example/api/v1/projects?x=1" || a.Token ||
+	if a.URL.String() != "https://zadig.corp.example/api/v1/projects?x=1" || a.Auth != "" ||
 		a.UserAgent != "Mozilla/5.0 (Macintosh) Chrome/159.0.0.0 Safari/537.36" {
 		t.Fatalf("first %+v", a)
 	}
@@ -35,7 +35,7 @@ curl "https://okta.corp.example/api/v1/sessions/me" -H "Cookie: sid=okta1; DT=de
 	if len(a.Cookies) != 3 || a.Cookies[0] != want[0] || a.Cookies[1] != want[1] || a.Cookies[2] != want[2] {
 		t.Fatalf("cookies %+v", a.Cookies)
 	}
-	if b.URL.Host != "okta.corp.example" || !b.Token || len(b.Cookies) != 2 || b.Cookies[0] != (CurlCookie{"sid", "okta1"}) {
+	if b.URL.Host != "okta.corp.example" || b.Auth != "Bearer xyz" || len(b.Cookies) != 2 || b.Cookies[0] != (CurlCookie{"sid", "okta1"}) {
 		t.Fatalf("second %+v", b)
 	}
 	cmd := "curl ^\"https://a.example/x?a=1^&b=2^\" ^\n  -H ^\"cookie: k=v; j=^%^7B^\" ^\n  --data-raw ^\"^{^\\^\"a^\\^\":1^}^\""
@@ -99,10 +99,6 @@ func TestImportCurl(t *testing.T) {
 		!strings.Contains(err.Error(), "没有 cookie") {
 		t.Fatalf("no cookie: %v", err)
 	}
-	if _, err := s.Action(ctx, map[string]string{"op": "import_curl", "id": "intra", "curl": "curl '" + srv.URL + "/api/x' -H 'authorization: Bearer t'"}); err == nil ||
-		!strings.Contains(err.Error(), "令牌") {
-		t.Fatalf("token only: %v", err)
-	}
 	paste := "curl '" + srv.URL + "/api/x' -b 'session=good; theme=dark'\ncurl '" + okta.URL + "/api/v1/sessions/me' -H 'cookie: sid=okta1'"
 	msg := act(t, s, map[string]string{"op": "import_curl", "id": "intra", "curl": paste})
 	if !strings.Contains(msg, "已导入 3 个 cookie") || !strings.Contains(msg, "已登录") {
@@ -138,5 +134,68 @@ func TestImportCurl(t *testing.T) {
 	// Lost again: the owner hears to import again, not to log in.
 	if r := loginReply(site, "跳到了登录页"); !strings.Contains(r.Text, "重新「粘贴 curl 导入登录」") {
 		t.Fatalf("reply %s", r.Text)
+	}
+}
+
+// A curl that carries an Authorization token imports the token (not just
+// cookies) for a dedicated site: requests then replay it over HTTP (no
+// page rendered, so a site that redirects its pages to Okta still works),
+// the check probes with it, and once the token is gone the login is wanted
+// again — with word to paste a fresh curl.
+func TestImportTokenCurl(t *testing.T) {
+	ctx := context.Background()
+	const tok = "Bearer eyJhbG.payload.sig"
+	var gotAuth string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/me", func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if gotAuth != tok {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"user":"me"}`))
+	})
+	// The page always bounces to a login (an SSO redirect): proves the
+	// token path never renders it.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/login", http.StatusFound) })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "save_account", "id": "okta", "name": "Okta", "kind": LoginManual})
+	act(t, s, map[string]string{"op": "save_site", "id": "zadig", "name": "zadig", "url": srv.URL, "env": EnvNonProd, "account": "okta", "check": "/api/me"})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+
+	msg := act(t, s, map[string]string{"op": "import_curl", "id": "zadig", "curl": "curl '" + srv.URL + "/api/me' -b 'sid=x' -H 'authorization: " + tok + "'"})
+	if !strings.Contains(msg, "令牌") || !strings.Contains(msg, "能用") {
+		t.Fatalf("import: %s", msg)
+	}
+	site, _ := s.st.get().Site("zadig")
+	if !site.TokenImported || site.Keep {
+		t.Fatalf("site %+v", site)
+	}
+	if s.siteToken("zadig") != tok {
+		t.Fatalf("token not stored: %q", s.siteToken("zadig"))
+	}
+	if ch := s.check(ctx, site); ch.State != "ok" {
+		t.Fatalf("check %+v", ch)
+	}
+	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "zadig", Path: "/api/me"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, `"user":"me"`) {
+		t.Fatalf("fetch %+v (auth %q)", r, gotAuth)
+	}
+	if gotAuth != tok {
+		t.Fatalf("token not replayed: %q", gotAuth)
+	}
+	// A shot is not possible on a token site.
+	if r := s.Do(ctx, Request{Cmd: "shot", Site: "zadig"}, Caller{}); r.Code != ExitUsage {
+		t.Fatalf("shot %+v", r)
+	}
+	// The token is gone (expired): the login is wanted, with word to paste
+	// a fresh curl.
+	s.deleteSiteToken("zadig")
+	r := s.Do(ctx, Request{Cmd: "fetch", Site: "zadig", Path: "/api/me"}, Caller{})
+	if r.Code != ExitLogin || !strings.Contains(r.Text, "粘贴 curl 导入登录") {
+		t.Fatalf("expired %+v", r)
 	}
 }
