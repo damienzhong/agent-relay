@@ -314,6 +314,14 @@ type readiness struct {
 	// Recent marks the installed helper the owner used last on this Mac
 	// (sessionDirs); the first screen selects it among the ready ones.
 	Recent bool `json:"recent,omitempty"`
+	// The console's 「AI 助手」: Verified, one of its profiles passed the
+	// real run, so 「/codex 内容」 can use it without a line of its own;
+	// Verifying, its 试跑 runs now; VerifyResult the last 试跑; InLine, a
+	// line runs it.
+	Verified     bool    `json:"verified,omitempty"`
+	Verifying    bool    `json:"verifying,omitempty"`
+	VerifyResult *Result `json:"verify_result,omitempty"`
+	InLine       bool    `json:"in_line,omitempty"`
 }
 
 // readyState detects exec and checks its login.

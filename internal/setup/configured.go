@@ -242,12 +242,70 @@ func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, er
 			}
 		}
 		r.Ready = r.Found != nil && r.Found.Verified && r.LoggedIn
+		_ = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM executor_profile WHERE executor=? AND git_run_check='passed')`, ex).
+			Scan(&r.Verified)
+		for _, l := range lines {
+			r.InLine = r.InLine || l.Executor == ex
+		}
+		r.Verifying = s.isRunning(execVerifyKey(ex))
+		if res, ok := s.lastResult(execVerifyKey(ex)); ok {
+			res = withFixes(res, ex)
+			r.VerifyResult = &res
+		}
+		c.Busy = c.Busy || r.Verifying
 		c.Executors = append(c.Executors, r)
 	}
 	if s.isRunning(stepAI) {
 		c.Busy = true
 	}
 	return c, nil
+}
+
+// execVerifyKey is the record of an executor's 试跑 from the console's
+// 「AI 助手」 (verifyExecutor).
+func execVerifyKey(ex string) string { return "verify-executor/" + ex }
+
+// verifyExecutor is 「试跑一次」 on the console's 「AI 助手」: the real-run
+// verification of an executor no line runs, so 「/codex 内容」 in a chat
+// can use it (task.Store.Submit picks its verified profile). No line
+// changes.
+func (s *Service) verifyExecutor(ctx context.Context, ex string) error {
+	if !validExecutor(ex) {
+		return ErrWorkspace{"没有这个 AI 助手"}
+	}
+	if s.isRunning(execVerifyKey(ex)) {
+		return nil
+	}
+	d, ok := s.lastDetection(ex)
+	if !ok {
+		d = s.Detect(ctx, ex)
+	}
+	b := d.Best()
+	if b == nil || !b.Verified {
+		return ErrWorkspace{"先装好 " + displayName(ex)}
+	}
+	if l := s.CheckLogin(ctx, ex, b.RealPath); !l.LoggedIn {
+		s.rememberLogin(ex, b.RealPath, l)
+		return ErrWorkspace{"先登录 " + displayName(ex)}
+	}
+	if kinds, err := s.runKinds(ctx); err != nil {
+		return err
+	} else if len(kinds) == 0 {
+		return ErrWorkspace{"先添加一个文件夹，再试跑"}
+	}
+	pid, err := s.ensureProfile(ctx, ex, b.RealPath, b.Version)
+	if err != nil {
+		return err
+	}
+	_ = s.setLoginState(ctx, pid, true)
+	_ = s.forget(execVerifyKey(ex))
+	s.goCheck(execVerifyKey(ex), func(ctx context.Context) {
+		results, _ := s.verifyAll(ctx, pid, true)
+		r := combineKinds(results)
+		r.At = s.nowMs()
+		_ = s.record(execVerifyKey(ex), r)
+	})
+	return nil
 }
 
 // switchExecutor is 「换成 …」 on a line: a draft with the same binding and

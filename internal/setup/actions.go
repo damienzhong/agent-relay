@@ -486,6 +486,8 @@ func (s *Service) lineAction(ctx context.Context, args map[string]string) error 
 	case "verify":
 		s.verifyMissing(id)
 		return nil
+	case "verify_executor":
+		return s.verifyExecutor(ctx, args["executor"])
 	case "detect":
 		return s.Check(stepAI)
 	}
