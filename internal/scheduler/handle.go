@@ -61,6 +61,10 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 			if done, err := h.looseDecide(ctx, router.Action{Kind: router.Message, Text: a.Word}); done || err != nil {
 				return err
 			}
+			// It waits for none: the word goes to the current task as a message.
+			if c, err := h.s.store.Chat(ctx, h.chat.BindingID); err == nil && c.CurrentTaskID != 0 {
+				return h.message(ctx, router.Action{Kind: router.Message, TaskID: c.CurrentTaskID, Text: a.Word}, false)
+			}
 		}
 		return h.replyOnce(ctx, Reply{Kind: ReplyUsage, Word: a.Word})
 	case router.Decide:
