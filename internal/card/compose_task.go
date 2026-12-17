@@ -199,12 +199,15 @@ func (p pen) running(v *taskView) im.Card {
 }
 
 // footer is the small print under a task card, as kiro-bridge wrote it:
-// 完全权限 when on; the time; the model with its effort and why it was
+// the AI tool that runs the task; 完全权限 when on; the time; the model with its effort and why it was
 // chosen; for Kiro the credits; the context usage. A result card adds the
 // account's credits, the workspace and when it ended. The session title is
 // not repeated here: the card's title shows it.
 func (p pen) footer(v *taskView) string {
 	var parts []string
+	if name := execName(v.Executor); name != "" {
+		parts = append(parts, name)
+	}
 	if v.Full {
 		parts = append(parts, "完全权限")
 	}

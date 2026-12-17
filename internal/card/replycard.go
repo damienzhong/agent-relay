@@ -34,6 +34,8 @@ var replyTitles = map[scheduler.ReplyKind][2]string{
 	scheduler.ReplyKindUnverified:    {"还没试跑验证", replyWarn},
 	scheduler.ReplyWorkspaceRemoved:  {"文件夹已移除", replyError},
 	scheduler.ReplyNoWorkspace:       {"还没有文件夹", replyWarn},
+	scheduler.ReplyNoWorkspaceFor:    {"这个文件夹还没加", replyWarn},
+	scheduler.ReplyExecutorLogin:     {"要重新登录", replyWarn},
 	scheduler.ReplyNotFound:          {"没找到", replyError},
 	scheduler.ReplyStopped:           {"已停下", replyQuiet},
 	scheduler.ReplyStopAll:           {"中止", replyQuiet},
@@ -213,6 +215,9 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 		var ts []string
 		for _, t := range st.Tasks {
 			s := fmt.Sprintf("&#35;%d %s", t.Number, roundStates[t.State])
+			if name := execName(string(t.Executor)); name != "" {
+				s = fmt.Sprintf("&#35;%d（%s）%s", t.Number, e(name), roundStates[t.State])
+			}
 			if t.Queued > 0 {
 				s += fmt.Sprintf("，后面排着 %d 条", t.Queued)
 			}

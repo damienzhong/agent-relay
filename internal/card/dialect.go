@@ -135,6 +135,8 @@ func execName(e string) string {
 		return "Kiro"
 	case "codex":
 		return "Codex"
+	case "claude":
+		return "Claude Code"
 	}
 	return e
 }

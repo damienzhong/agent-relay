@@ -206,6 +206,8 @@ const (
 	ReplyKindUnverified    ReplyKind = "kind_unverified"    // Workspace, Executor: verify this kind in the setup page first
 	ReplyWorkspaceRemoved  ReplyKind = "workspace_removed"  // Number: the task's workspace was removed; use /new
 	ReplyNoWorkspace       ReplyKind = "no_workspace"       // no workspace to start a task in
+	ReplyNoWorkspaceFor    ReplyKind = "no_workspace_for"   // Executor, Text: the current folder; /codex 内容 and Codex has no workspace there
+	ReplyExecutorLogin     ReplyKind = "executor_login"     // Executor: /codex 内容 and Codex is logged out
 	ReplyNotFound          ReplyKind = "not_found"          // Number: no such task in this chat
 	ReplyStopped           ReplyKind = "stopped"            // Number, CancelledQueued, Running
 	ReplyStopAll           ReplyKind = "stop_all"           // Count: the tasks /stop stopped (0: none was running or queued)

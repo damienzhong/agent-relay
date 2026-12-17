@@ -47,6 +47,13 @@ var (
 	ErrWorkspaceRemoved = errors.New("task: workspace removed")
 	// ErrNoWorkspace: the chat has no current workspace to start a task in.
 	ErrNoWorkspace = errors.New("task: no workspace")
+	// ErrNoWorkspaceFor: a task asked for another executor than the
+	// line's (/codex 内容) and that executor has no live workspace on the
+	// chat's current folder. Intake.Executor and Intake.Folder say which.
+	ErrNoWorkspaceFor = errors.New("task: the executor has no workspace for this folder")
+	// ErrExecutorLogin: the executor asked for is logged out (its profile's
+	// last login check failed). Intake.Executor says which.
+	ErrExecutorLogin = errors.New("task: the executor is logged out")
 )
 
 // Results recorded on inbound_event.result.

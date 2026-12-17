@@ -63,6 +63,7 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 	lines = append(lines,
 		"· 发出后没出卡片：Mac 没开或没联网",
 		"· /new：下一条消息开一个新任务；/new 内容：直接开",
+		"· 换个助手做：发「/codex 内容」「/claude 内容」「/kiro 内容」开一个新任务，之后接着说的话还是它做；"+defaultWho(exec),
 		"· /ws：看有哪些文件夹；/ws 编号：换一个文件夹",
 		"· /status：看现在在做什么",
 		"· /list：看电脑上最近的会话；/use 编号：在手机上接着做",
@@ -70,6 +71,15 @@ func help(ch im.ID, ws *task.WorkspaceInfo, exec task.Executor) string {
 		"· /stop：停下这个聊天里所有在做和排队的事",
 	)
 	return strings.Join(lines, "\n")
+}
+
+// defaultWho ends the help's line on the AI tools: who does a message
+// without a prefix.
+func defaultWho(exec task.Executor) string {
+	if exec == "" {
+		return "不写就用现在的"
+	}
+	return "不写就是 " + execName(string(exec))
 }
 
 func kindName(kind string) string {
@@ -124,6 +134,8 @@ func usage(ch im.ID, word string) string {
 		return "要接着某个任务做，发「#编号 内容」，例如「#12 再加一段下周计划」。"
 	case "/use":
 		return "先发 /list，再 /use 列表里的编号。"
+	case "/codex", "/claude", "/kiro":
+		return "在 " + word + " 后面写上要做的事，例如「" + word + " 把首页标题改成中文」，就用 " + execName(strings.TrimPrefix(word, "/")) + " 开一个新任务。"
 	}
 	return "这个指令要写上编号，例如「" + word + " #12」。"
 }
@@ -192,6 +204,9 @@ func status(st *task.Status, ch im.ID) string {
 		var ts []string
 		for _, t := range st.Tasks {
 			s := fmt.Sprintf("#%d %s", t.Number, roundStates[t.State])
+			if name := execName(string(t.Executor)); name != "" {
+				s = fmt.Sprintf("#%d（%s）%s", t.Number, name, roundStates[t.State])
+			}
 			if t.Queued > 0 {
 				s += fmt.Sprintf("，后面排着 %d 条", t.Queued)
 			}
@@ -290,6 +305,15 @@ func replyText(r scheduler.Reply) string {
 		return fmt.Sprintf("#%d 所在的文件夹已经从 AgentRelay 里移除了，不能再接着做。发「/new 内容」在现在的文件夹开一个新任务。", n)
 	case scheduler.ReplyNoWorkspace:
 		return "还没有可用的文件夹。回到电脑后" + appmode.Open() + "，在引导页添加一个。"
+	case scheduler.ReplyNoWorkspaceFor:
+		name := execName(string(r.Executor))
+		if r.Text == "" {
+			return name + " 还没有添加文件夹，这条先不做。回到电脑后" + appmode.Open() + "，给 " + name + " 添加一个文件夹。"
+		}
+		return name + " 还没有添加「" + r.Text + "」这个文件夹，这条先不做。回到电脑后" + appmode.Open() + "，给 " + name + " 也添加这个文件夹；或者不写前缀，用现在的 AI 助手做。"
+	case scheduler.ReplyExecutorLogin:
+		name := execName(string(r.Executor))
+		return name + " 的登录过期了，这条先不做。回到电脑后在终端里重新登录 " + name + "，再发一次。"
 	case scheduler.ReplyNotFound:
 		if n == 0 {
 			return "没找到你说的任务。发 /status 看看现在在做的任务。"
