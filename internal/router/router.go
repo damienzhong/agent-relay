@@ -81,7 +81,10 @@ type Action struct {
 	Source     string // SourceButton or SourceReply
 	Word       string // Usage: the word sent alone ("#" for a lone "#n")
 	// Text is the prompt (Message, NewTask, IDEReply) or the /ws argument.
-	Text     string
+	Text string
+	// Executor is the AI tool a NewTask asks for ("/codex 内容": codex,
+	// claude, kiro); "" is the line's.
+	Executor string
 	Arg      int    // UseSession: the /list number
 	Session  string // IDEReply: the IDE session; UseSession: the session of a /list button
 	VerifyID string
@@ -236,7 +239,7 @@ func directive(text string) bool {
 // command parses a "/" command; ok is false for text that is not one. The
 // command word is compared ignoring case and a trailing full stop or
 // exclamation mark ("/Status。"); so are the arguments of /ws and /use,
-// but not the content of /new.
+// but not the content of /new, /codex, /claude and /kiro.
 func command(text string, files bool) (Action, bool) {
 	name, arg := text, ""
 	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
@@ -255,6 +258,11 @@ func command(text string, files bool) (Action, bool) {
 			return Action{Kind: NewNext}, true
 		}
 		return Action{Kind: NewTask, Text: arg}, true
+	case "/codex", "/claude", "/kiro":
+		if arg == "" && !files {
+			return Action{Kind: Usage, Word: strings.ToLower(name)}, true
+		}
+		return Action{Kind: NewTask, Text: arg, Executor: strings.TrimPrefix(strings.ToLower(name), "/")}, true
 	case "/ws":
 		if arg == "" {
 			return Action{Kind: Workspaces}, true

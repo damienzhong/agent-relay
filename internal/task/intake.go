@@ -29,6 +29,11 @@ type MessageInput struct {
 	TaskID int64
 	// ForceNew is "/new 内容": open a new task with this message.
 	ForceNew bool
+	// Executor is "/codex 内容", "/claude 内容", "/kiro 内容": open a new
+	// task (as ForceNew) run by this executor, on its workspace of the
+	// chat's current folder. "" is the line's executor; a follow-up always
+	// keeps its task's executor.
+	Executor Executor
 }
 
 // Intake is the outcome of a message. When Duplicate is set the event was
@@ -45,6 +50,11 @@ type Intake struct {
 	RoundState  string // RoundAccepted or RoundQueued
 	RunID       int64  // pending run of an accepted round; 0 when queued
 	PauseReason string // with ErrLinePaused
+	// Executor is the executor of the new task, or the one asked for with
+	// ErrKindUnverified, ErrNoWorkspaceFor and ErrExecutorLogin.
+	Executor Executor
+	// Folder is the chat's current folder (its name) with ErrNoWorkspaceFor.
+	Folder string
 	// WorkspaceMoved: the chat's current workspace was removed before this
 	// message and the chat moved to the first remaining one; this
 	// message's reply says so (once: the mark is consumed here).
@@ -102,11 +112,26 @@ func submitTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, n
 
 func routeTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, chat chatState, now int64) (Intake, error, error) {
 	ln, refusal, err := intakeGate(ctx, tx, in.BindingID)
-	if err != nil || refusal != nil {
+	if err != nil {
 		return Intake{Result: ResultRefused, PauseReason: ln.pauseReason}, refusal, err
 	}
+	if in.Executor != "" {
+		lineExec, err := lineExecutor(ctx, tx, in.BindingID)
+		if err != nil {
+			return Intake{}, nil, err
+		}
+		if in.Executor == lineExec {
+			in.Executor = "" // the line's own: as /new
+		} else if errors.Is(refusal, ErrLinePaused) && executorPause(ln) {
+			refusal = nil // what is paused is the line's executor, not this one
+		}
+		in.ForceNew = true
+	}
+	if refusal != nil {
+		return Intake{Result: ResultRefused, PauseReason: ln.pauseReason}, refusal, nil
+	}
 	switch {
-	case in.TaskID != 0:
+	case in.TaskID != 0 && in.Executor == "":
 		return followUpTx(ctx, tx, eventID, in, in.TaskID, now)
 	case chat.newTaskNext || in.ForceNew || chat.currentTaskID == 0:
 		return newTaskTx(ctx, tx, eventID, in, chat, ln, now)
@@ -115,7 +140,24 @@ func routeTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, ch
 	}
 }
 
+// executorPause reports whether the line is paused for its own executor
+// (its login, version or config), so a new task of another executor may
+// still start. Follow-ups keep waiting for the line, as before.
+func executorPause(ln line) bool {
+	if ln.id == 0 {
+		return false
+	}
+	switch ln.pauseReason {
+	case PauseLoginExpired, PauseVersionUnverified, PauseConfigCheckFailed:
+		return true
+	}
+	return false
+}
+
 func newTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, chat chatState, ln line, now int64) (Intake, error, error) {
+	if in.Executor != "" {
+		return otherExecutorTaskTx(ctx, tx, eventID, in, chat, now)
+	}
 	if chat.workspaceID == 0 {
 		return Intake{Result: ResultRejected}, ErrNoWorkspace, nil
 	}
@@ -140,7 +182,70 @@ func newTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, 
 	}
 	out, err := createTask(ctx, tx, taskSpec{bindingID: in.BindingID, ws: ws, exec: exec, configVersion: cfgVersion,
 		source: sourceMessage, eventID: eventID, prompt: in.Prompt, attachments: in.Attachments, withRound: true}, now)
-	out.Result = ResultCreated
+	out.Result, out.Executor = ResultCreated, exec
+	return out, nil, err
+}
+
+// primaryPath is the SQL for the real path of workspace w's primary folder
+// (its live folder with the lowest ordinal).
+const primaryPath = `(SELECT r.real_path FROM workspace_root r WHERE r.workspace_id = w.id AND r.removed_at IS NULL
+	ORDER BY r.ordinal LIMIT 1)`
+
+// otherExecutorTaskTx opens a new task run by in.Executor, not the line's
+// executor: on that executor's live workspace whose primary folder is the
+// chat's current folder (the first live one of it when the chat has none),
+// with its newest profile that passed the real-run verification. The
+// chat's current workspace stays; the new task becomes the current task,
+// so the messages after it go on with the same executor.
+func otherExecutorTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, chat chatState, now int64) (Intake, error, error) {
+	refused := Intake{Result: ResultRefused, Executor: in.Executor, WorkspaceID: chat.workspaceID}
+	var wsID sql.NullInt64
+	var err error
+	if chat.workspaceID == 0 {
+		err = tx.QueryRowContext(ctx, `SELECT `+firstWorkspaceOf("?"), string(in.Executor)).Scan(&wsID)
+	} else {
+		var name, path sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT w.name, `+primaryPath+` FROM workspace w WHERE w.id=?`, chat.workspaceID).
+			Scan(&name, &path); err != nil {
+			return Intake{}, nil, notFound(err)
+		}
+		refused.Folder = name.String
+		err = tx.QueryRowContext(ctx, `SELECT MIN(w.id) FROM workspace w WHERE w.removed_at IS NULL AND w.executor=?
+			AND `+primaryPath+` = ?`, string(in.Executor), path.String).Scan(&wsID)
+	}
+	if err != nil {
+		return Intake{}, nil, err
+	}
+	if !wsID.Valid {
+		refused.Result = ResultRejected
+		return refused, ErrNoWorkspaceFor, nil
+	}
+	ws, err := loadWorkspace(ctx, tx, wsID.Int64)
+	if err != nil {
+		return Intake{}, nil, err
+	}
+	var version int64
+	var login string
+	err = tx.QueryRowContext(ctx, `SELECT config_version, login_state FROM executor_profile
+		WHERE executor=? AND git_run_check='passed' ORDER BY (login_state='passed') DESC, id DESC LIMIT 1`,
+		string(in.Executor)).Scan(&version, &login)
+	if errors.Is(err, sql.ErrNoRows) {
+		return refused, ErrKindUnverified, nil
+	}
+	if err != nil {
+		return Intake{}, nil, err
+	}
+	if login == "failed" {
+		return refused, ErrExecutorLogin, nil
+	}
+	if chat.newTaskNext {
+		if err := consumeNewTaskFlag(ctx, tx, in.BindingID, now); err != nil {
+			return Intake{}, nil, err
+		}
+	}
+	out, err := createTask(ctx, tx, taskSpec{bindingID: in.BindingID, ws: ws, exec: in.Executor, configVersion: version,
+		source: sourceMessage, eventID: eventID, prompt: in.Prompt, attachments: in.Attachments, withRound: true}, now)
+	out.Result, out.Executor = ResultCreated, in.Executor
 	return out, nil, err
 }
 

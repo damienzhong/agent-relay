@@ -152,7 +152,8 @@ func (h handler) target(ctx context.Context, number int64) (task.TaskInfo, bool,
 // message is a new task or a follow-up (design「入站路由」, last rows, and
 // /new 内容): the intake switch and the line are checked by Submit.
 func (h handler) message(ctx context.Context, a router.Action, forceNew bool) error {
-	in := task.MessageInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, Prompt: a.Text, TaskID: a.TaskID, ForceNew: forceNew}
+	in := task.MessageInput{DedupKey: h.ev.DedupKey, BindingID: h.chat.BindingID, Prompt: a.Text, TaskID: a.TaskID, ForceNew: forceNew,
+		Executor: task.Executor(a.Executor)}
 	if a.Number != 0 {
 		t, ok, err := h.target(ctx, a.Number)
 		if !ok {
@@ -193,7 +194,9 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 		if w, err := h.s.store.Workspace(ctx, out.WorkspaceID); err == nil {
 			r.Workspace = &w
 		}
-		if line, err := h.s.store.Status(ctx, h.chat.BindingID); err == nil {
+		if out.Executor != "" {
+			r.Executor = out.Executor
+		} else if line, err := h.s.store.Status(ctx, h.chat.BindingID); err == nil {
 			for _, l := range line.Lines {
 				if l.Channel == string(h.chat.Channel) {
 					r.Executor = l.Executor
@@ -201,6 +204,10 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 			}
 		}
 		return h.reply(ctx, r)
+	case errors.Is(err, task.ErrNoWorkspaceFor):
+		return h.reply(ctx, Reply{Kind: ReplyNoWorkspaceFor, Executor: out.Executor, Text: out.Folder})
+	case errors.Is(err, task.ErrExecutorLogin):
+		return h.reply(ctx, Reply{Kind: ReplyExecutorLogin, Executor: out.Executor})
 	case errors.Is(err, task.ErrWorkspaceRemoved):
 		return h.reply(ctx, Reply{Kind: ReplyWorkspaceRemoved, Number: out.Number})
 	case errors.Is(err, task.ErrNoWorkspace):

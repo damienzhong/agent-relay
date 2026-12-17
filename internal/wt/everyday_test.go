@@ -434,7 +434,7 @@ func (c *ssoChrome) Eval(_ context.Context, _ tabRef, js string) (string, error)
 	}
 	return "", errors.New("ssoChrome: unexpected script " + js)
 }
-func (c *ssoChrome) Close(tabRef) { c.closed++ }
+func (c *ssoChrome) Close(tabRef)                       { c.closed++ }
 func (c *ssoChrome) Show(context.Context, string) error { return nil }
 
 // A non-token everyday site whose fresh tab is still bouncing through Okta

@@ -81,9 +81,10 @@ func (c Configs) Valid(p PendingCheck) bool {
 
 // TaskStatus is one task in /status.
 type TaskStatus struct {
-	Number int64
-	State  string // the active round's state (accepted, running, waiting_approval), or queued
-	Queued int    // queued rounds behind it
+	Number   int64
+	Executor Executor
+	State    string // the active round's state (accepted, running, waiting_approval), or queued
+	Queued   int    // queued rounds behind it
 }
 
 // LineStatus is one line in /status.
@@ -122,7 +123,7 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 			return out, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.number,
+	rows, err := s.db.QueryContext(ctx, `SELECT t.number, t.executor,
 		COALESCE((SELECT state FROM round WHERE task_id=t.id AND state IN `+activeRound+`), 'queued'),
 		(SELECT COUNT(*) FROM round WHERE task_id=t.id AND state='queued')
 		FROM task t WHERE t.binding_id=? AND EXISTS (SELECT 1 FROM round r WHERE r.task_id=t.id
@@ -132,7 +133,7 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 	}
 	for rows.Next() {
 		var ts TaskStatus
-		if err := rows.Scan(&ts.Number, &ts.State, &ts.Queued); err != nil {
+		if err := rows.Scan(&ts.Number, &ts.Executor, &ts.State, &ts.Queued); err != nil {
 			rows.Close()
 			return out, err
 		}
