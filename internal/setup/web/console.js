@@ -288,7 +288,7 @@
   function conn(v) {
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
-    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.missingCards(c) + proxyCard() + modelChoice(c);
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.othersCard(c) + C.missingCards(c) + proxyCard() + modelChoice(c);
     h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code");
     return h + more() + C.moreCard(c);
   }
