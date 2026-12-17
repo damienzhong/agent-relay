@@ -26,6 +26,7 @@ import (
 const (
 	BrowserDedicated = ""         // AgentRelay's own Chrome (default)
 	BrowserEveryday  = "everyday" // the owner's everyday Chrome
+	BrowserCurl      = "curl"     // 粘贴 curl（不开浏览器）: the pasted request over HTTP (curlsite.go)
 )
 
 // tabRef is a tab of the everyday Chrome.
