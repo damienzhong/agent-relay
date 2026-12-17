@@ -87,7 +87,8 @@ type Site struct {
 	// other hosts an import brought (its Okta), visited first.
 	Keep     bool     `json:"keep,omitempty"`
 	KeepURLs []string `json:"keep_urls,omitempty"`
-	// Browser is where it is read: BrowserDedicated or BrowserEveryday.
+	// Browser is where it is read: BrowserDedicated, BrowserEveryday or
+	// BrowserCurl (no browser: the pasted request over HTTP).
 	Browser string `json:"browser,omitempty"`
 	// TokenAuth: a single-page app whose login is a token in the browser's
 	// localStorage, sent as Authorization: Bearer, not a cookie. Only the
@@ -95,12 +96,9 @@ type Site struct {
 	// is the localStorage key; "" finds a JWT by itself.
 	TokenAuth bool   `json:"token_auth,omitempty"`
 	TokenKey  string `json:"token_key,omitempty"`
-	// TokenImported: a 粘贴 curl 导入登录 brought an Authorization token
-	// (not just cookies) that is replayed on every request (the value is in
-	// the secret file, tokenService, keyed by the site ID). For a dedicated
-	// Chrome site whose API authorizes by a bearer token: requests go over
-	// HTTP with the cookies and this token, no page is rendered. The token
-	// expires; the owner pastes a fresh curl when it does.
+	// TokenImported is read only: a dedicated site whose 粘贴 curl 导入登录
+	// kept an Authorization token (tokenService) before 粘贴 curl（不开浏览
+	// 器）; migrateTokenSites makes it a BrowserCurl site.
 	TokenImported bool `json:"token_imported,omitempty"`
 }
 
@@ -213,8 +211,8 @@ func (s Site) Normalize() (Site, error) {
 	if s.Env != EnvProd && s.Env != EnvNonProd {
 		return s, ErrInvalid{"环境要选生产或非生产"}
 	}
-	if s.Browser != BrowserDedicated && s.Browser != BrowserEveryday {
-		return s, ErrInvalid{"要选专用 Chrome 或平时的 Chrome"}
+	if s.Browser != BrowserDedicated && s.Browser != BrowserEveryday && s.Browser != BrowserCurl {
+		return s, ErrInvalid{"要选专用 Chrome、平时的 Chrome 或粘贴 curl（不开浏览器）"}
 	}
 	s.TokenKey = strings.TrimSpace(s.TokenKey)
 	if !s.TokenAuth {
@@ -227,6 +225,11 @@ func (s Site) Normalize() (Site, error) {
 		// token is a dedicated-Chrome thing too.
 		s.Keep = false
 		s.TokenImported = false
+	}
+	if s.Browser == BrowserCurl {
+		// The pasted request is the login: no account logs in by itself,
+		// and the token is in it (no localStorage to read).
+		s.Account, s.TokenAuth, s.TokenKey, s.TokenImported = "", false, "", false
 	}
 	if s.Check != "" && !strings.HasPrefix(s.Check, "/") {
 		s.Check = "/" + s.Check

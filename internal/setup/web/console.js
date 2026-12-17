@@ -148,6 +148,7 @@
       if (!x.login || x.login.state !== "login") continue;
       const imp = wantsImport(x);
       if (x.browser === "everyday") { out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」要登录</b><span class="small muted"> · 它用的是你平时的 Chrome</span></span><button class="b pri" data-a="kwt:show:${esc(x.id)}">在平时的 Chrome 里打开</button></div></div>`); continue; }
+      if (x.browser === "curl") { out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」${x.imported ? "要重新粘贴 curl" : "还没粘贴 curl"}</b><span class="small muted"> · ${x.imported ? esc((x.login && x.login.short) || "保存的 curl 用不了了") : "粘贴一条它的请求，AI 才能访问它"}</span></span><button class="b pri" data-a="kwt:import:${esc(x.id)}">粘贴 curl</button></div></div>`); continue; }
       out.push(`<div class="card k-todo"><div class="row"><span class="grow"><b>「${esc(x.name)}」要登录</b><span class="small muted"> · ${imp ? esc(x.login.short || "") : "AI 用到它时拿不到内容"}</span></span>${imp ? `<button class="b pri" data-a="kwt:import:${esc(x.id)}">粘贴 curl 导入登录</button>` : `<button class="b pri" data-a="kwt:login:${esc(x.id)}">在电脑上登录一次</button>`}</div></div>`);
     }
     for (const l of (v && v.configured && v.configured.lines) || []) {
@@ -520,7 +521,11 @@
       st = `${pill(word, ok ? "ok" : "wa")}<div class="small muted">${short ? esc(short) + " · " : ""}${when(s.login.at)}</div>${ok || !s.login.text ? "" : fold(esc(s.login.text))}`;
     }
     if (s.browser === "everyday") return st + `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button><button class="b link" data-a="kwt:show:${esc(s.id)}">在平时的 Chrome 里打开</button></div>`;
-    if (s.imported) st += `<div class="small muted">${s.token_imported ? `登录令牌是 ${when(s.imported)} 粘贴 curl 导入的，调接口时带上（纯 HTTP，不开浏览器）；令牌过期要重新导入` : `登录是 ${when(s.imported)} 粘贴 curl 导入的${s.keep ? "，每 20 分钟在后台访问一次保持登录" : ""}`}</div>`;
+    if (s.browser === "curl") {
+      if (s.imported) st += `<div class="small muted">用 ${when(s.imported)} 粘贴的 curl 发请求，不开浏览器${s.keep ? "；每 20 分钟用它请求一次保持登录" : ""}</div>`;
+      return st + `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id || !s.imported ? "disabled" : ""}>检查</button><button class="b link" data-a="kwt:import:${esc(s.id)}">${s.imported ? "重新粘贴 curl" : "粘贴 curl"}</button></div>`;
+    }
+    if (s.imported) st += `<div class="small muted">登录是 ${when(s.imported)} 粘贴 curl 导入的${s.keep ? "，每 20 分钟在后台访问一次保持登录" : ""}</div>`;
     const login = s.account || (s.login && s.login.state === "login") ? `<button class="b link" data-a="kwt:login:${esc(s.id)}">在电脑上登录一次</button>` : "";
     const imp = `<button class="b link" data-a="kwt:import:${esc(s.id)}">粘贴 curl 导入登录</button>`;
     const acts = `<div class="k-acts"><button class="b link" data-a="kwt:check:${esc(s.id)}" ${s.checking || K.wtChecking === s.id ? "disabled" : ""}>检查</button>${wantsImport(s) ? imp + login : login + imp}</div>`;
@@ -547,14 +552,17 @@
     const accName = (id) => { const a = accs.find((x) => x.id === id); return a ? a.name : id ? id : "不用登录"; };
     // Sites by their account: one login of an account (one Okta) holds for
     // all its sites, so its row says how many hold and logs in once.
-    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}${s.token_auth ? " " + pill("单页应用令牌") : ""}${s.token_imported ? " " + pill("导入令牌") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
+    const row = (s) => `<tr class="${K.wtSaved && K.wtSaved.type === "site" && K.wtSaved.id === s.id ? "k-new" : ""}"><td><b>${esc(s.name)}</b> ${s.env === "prod" ? pill("生产", "bad") : pill("非生产")}${s.browser === "everyday" ? " " + pill("平时的 Chrome", "ac") : ""}${s.browser === "curl" ? " " + pill("粘贴 curl", "ac") : ""}${s.token_auth ? " " + pill("单页应用令牌") : ""}<div class="small muted mono">${esc(s.id)}</div></td><td class="mono small">${esc(s.url)}</td><td>${loginCell(s)}</td><td><div class="k-acts"><button class="b link" data-a="kwt:edit-site:${esc(s.id)}">编辑</button><button class="b link k-danger" data-a="kwt:del-site:${esc(s.id)}">删除</button></div></td></tr>`;
     const groups = [];
     for (const s of sites) {
-      let g = groups.find((x) => x.account === (s.account || ""));
-      if (!g) groups.push((g = { account: s.account || "", sites: [] }));
+      // 粘贴 curl sites have no account: the pasted request is the login.
+      const key = s.browser === "curl" ? "\u0000curl" : s.account || "";
+      let g = groups.find((x) => x.account === key);
+      if (!g) groups.push((g = { account: key, sites: [] }));
       g.sites.push(s);
     }
     const head = (g) => {
+      if (g.account === "\u0000curl") return `<tr class="k-grp"><td colspan="4"><div class="row"><b>粘贴 curl</b><span class="small muted">不开浏览器，用你粘贴的请求访问；失效了在那一行重新粘贴</span></div></td></tr>`;
       const a = accs.find((x) => x.id === g.account);
       const ok = g.sites.filter((s) => s.login && s.login.state === "ok").length;
       const need = g.sites.filter((s) => s.login && s.login.state === "login");
@@ -607,24 +615,30 @@
   // importForm is 粘贴 curl 导入登录 for one site.
   function importForm(w, ed) {
     const s = (w.sites || []).find((x) => x.id === ed.id) || { name: ed.id, url: "" };
+    const cv = s.browser === "curl";
+    if (cv) return `<div class="card" id="wt-form"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl</span></div>
+      <div class="small">把你平时 Chrome 里这个站点的一条请求整条存下来，之后 AI 访问这个站点都用它发请求，不开浏览器：</div>
+      <ol class="small k-steps"><li>在平时的 Chrome 里打开 <span class="mono">${esc(s.url)}</span>，确认已经登录。</li><li>按 <b>F12</b>（或 ⌥⌘I）打开开发者工具，点「网络」，刷新一下页面；只看接口请求时点上面的「Fetch/XHR」。</li><li>右键一个这个站点的接口请求，选「复制 → 以 cURL 格式复制」。选 AI 要调的那类接口最稳：它带着接口要的令牌和请求头。</li><li>粘贴到下面。</li></ol>
+      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>cookie、Authorization 令牌和其他请求头（比如 CSRF、站点自己的头）都存进 AgentRelay 的密钥文件，不显示、不进日志；粘贴的原文用完就丢。再粘贴一次会整条换掉。</small></div>
+      ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-import">保存并检查</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
     return `<div class="card" id="wt-form"><div class="ct"><span>给「${esc(s.name)}」粘贴 curl 导入登录</span></div>
       <div class="small">专用 Chrome 自己登录不上时（比如登录要 Touch ID），把你平时 Chrome 里的登录搬过来：</div>
       <ol class="small k-steps"><li>在平时的 Chrome 里打开 <span class="mono">${esc(s.url)}</span>，确认已经登录。</li><li>按 <b>F12</b>（或 ⌥⌘I）打开开发者工具，点「网络」，刷新一下页面。</li><li>在列表里右键第一个请求（名字通常是网址的最后一段），选「复制 → 以 cURL 格式复制」。</li><li>粘贴到下面。站点会跳到 Okta 登录的，再打开 Okta 的页面复制一条一起粘贴，站点的登录过期时能自动续上。</li></ol>
-      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>取里面的 cookie 和 Authorization 令牌放进专用 Chrome，之后调这个站点的接口会带上；粘贴的原文用完就丢，不存、不进日志。cookie 会每 20 分钟在后台续一次；如果带的是令牌，令牌过期后会在通知里提醒你重新粘贴。</small></div>
+      <div class="fld"><textarea id="wt-i-curl" class="mono k-ta" rows="7" placeholder="curl 'https://…' -H '…' -b '…'"></textarea><small>只取里面的 cookie 放进专用 Chrome，粘贴的内容用完就丢，不存、不进日志。导入后每 20 分钟在后台访问一次，让登录一直有效；过期了会在通知里提醒你重新粘贴。接口要 Authorization 令牌时，把站点改成「粘贴 curl（不开浏览器）」。</small></div>
       ${formErr(ed)}<div class="row"><button class="b pri" data-a="kwt:save-import">导入并检查</button><button class="b" data-a="kwt:cancel">取消</button></div></div>`;
   }
   function siteForm(w, ed) {
     const s = Object.assign({ env: "nonprod" }, (w.sites || []).find((x) => x.id === ed.id) || {}, ed.draft || {});
     // Checkboxes: the server sends booleans, a redrawn draft sends "1"/"0".
     const on = (v) => v === true || v === "1";
-    const ev = s.browser === "everyday";
+    const ev = s.browser === "everyday", cv = s.browser === "curl";
     const accs = `<option value="">不用登录</option>` + (w.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === s.account ? "selected" : ""}>${esc(a.name)}</option>`).join("");
     return `<div class="ct"><span>${ed.id ? "编辑站点" : "添加站点"}</span></div><div class="fld-row">${fld("wt-s-name", "名称", s.name, 'placeholder="例如：日志 QA"')}${fld("wt-s-id", "代号（AI 用它来指这个站点，可不填）", s.id, 'placeholder="不填就按名称或地址起" class="mono"')}</div>
-      <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div><div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div></div>
+      <div class="fld-row">${fld("wt-s-url", "地址", s.url, 'placeholder="https://…" class="mono"')}<div class="fld"><label for="wt-s-env">环境</label><select id="wt-s-env"><option value="nonprod" ${s.env !== "prod" ? "selected" : ""}>非生产</option><option value="prod" ${s.env === "prod" ? "selected" : ""}>生产</option></select></div>${cv ? `<div class="fld"><label>账号</label><div class="small muted">用粘贴的 curl 访问时不用账号：登录信息就在 curl 里。</div></div>` : `<div class="fld"><label for="wt-s-acc">账号</label><select id="wt-s-acc">${accs}</select></div>`}</div>
       <div class="fld-row">${fld("wt-s-check", "检查登录用的路径（可不填）", s.check, 'placeholder="不填就打开首页" class="mono"')}${fld("wt-s-hosts", "其他域名（可不填）", listText(s.hosts), 'placeholder="接口在别的子域名时填，逗号隔开" class="mono"')}</div>
-      <div class="fld"><label for="wt-s-browser">用哪个 Chrome 访问</label><select id="wt-s-browser" data-c="kwt-browser"><option value="" ${s.browser !== "everyday" ? "selected" : ""}>专用 Chrome（默认：在后台，能自动登录、能截图）</option><option value="everyday" ${s.browser === "everyday" ? "selected" : ""}>平时的 Chrome（用你已经登着的登录，Touch ID 也能用；会在你的 Chrome 里开标签页，不能截图）</option></select></div>
+      <div class="fld"><label for="wt-s-browser">怎么访问</label><select id="wt-s-browser" data-c="kwt-browser"><option value="" ${s.browser !== "everyday" ? "selected" : ""}>专用 Chrome（默认：在后台，能自动登录、能截图）</option><option value="everyday" ${s.browser === "everyday" ? "selected" : ""}>平时的 Chrome（用你已经登着的登录，Touch ID 也能用；会在你的 Chrome 里开标签页，不能截图）</option><option value="curl" ${cv ? "selected" : ""}>粘贴 curl（不开浏览器：保存你粘贴的请求，之后都用它发请求；不能截图）</option></select>${cv ? `<small>保存后粘贴一条这个站点的请求：cookie、令牌和其他请求头都存下来，AI 访问这个站点时每次都带上。服务器发回的新 cookie 也会存回去；要重新登录时提醒你再粘贴一次。</small>` : ""}</div>
       ${ev ? `<label class="k-chk"><input type="checkbox" id="wt-s-token" data-c="kwt-token" ${on(s.token_auth) ? "checked" : ""}> 单页应用：登录态是浏览器 localStorage 里的令牌（接口靠 Authorization 头带上，不是 cookie）。AI 会自动取出令牌带上，登录检查也看令牌在不在。</label>
-      ${on(s.token_auth) ? fld("wt-s-tokenkey", "令牌在 localStorage 里的键名（可不填，自动找 JWT）", s.token_key, 'class="mono" placeholder="不填就自动找 eyJ… 开头的那串"') : ""}` : `<label class="k-chk"><input type="checkbox" id="wt-s-keep" ${on(s.keep) ? "checked" : ""}> 保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）</label>`}
+      ${on(s.token_auth) ? fld("wt-s-tokenkey", "令牌在 localStorage 里的键名（可不填，自动找 JWT）", s.token_key, 'class="mono" placeholder="不填就自动找 eyJ… 开头的那串"') : ""}` : `<label class="k-chk"><input type="checkbox" id="wt-s-keep" ${on(s.keep) ? "checked" : ""}> ${cv ? "保持登录：每 20 分钟用保存的 curl 请求一次，免得登录因为闲置过期（粘贴后自动打开）" : "保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）"}</label>`}
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
       ${formErr(ed)}<div class="row" style="justify-content:flex-end"><button class="b" data-a="kwt:cancel">取消</button><button class="b pri" data-a="kwt:save-site">保存</button></div>`;
   }

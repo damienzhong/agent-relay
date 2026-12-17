@@ -31,6 +31,10 @@ type Curl struct {
 	// Auth is the request's Authorization header, "" none (a login kept as
 	// a token, which cookies alone do not bring over).
 	Auth string
+	// Headers are the request's headers but Cookie, in their order and
+	// spelling (-A and -e as User-Agent and Referer): what a 粘贴 curl（不开
+	// 浏览器） site sends again with each request (curlKeep picks).
+	Headers [][2]string
 }
 
 // CurlCookie is one cookie of a curl's Cookie header.
@@ -128,6 +132,9 @@ func curlOf(flags [][2]string, bare []string) (Curl, error) {
 			cookies = append(cookies, f[1])
 		case "-A", "--user-agent":
 			c.UserAgent = f[1]
+			c.Headers = append(c.Headers, [2]string{"User-Agent", f[1]})
+		case "-e", "--referer":
+			c.Headers = append(c.Headers, [2]string{"Referer", f[1]})
 		case "-H", "--header":
 			k, v, ok := strings.Cut(f[1], ":")
 			if !ok {
@@ -136,10 +143,14 @@ func curlOf(flags [][2]string, bare []string) (Curl, error) {
 			switch strings.ToLower(strings.TrimSpace(k)) {
 			case "cookie":
 				cookies = append(cookies, strings.TrimSpace(v))
+				continue
 			case "user-agent":
 				c.UserAgent = strings.TrimSpace(v)
 			case "authorization":
 				c.Auth = strings.TrimSpace(v)
+			}
+			if name := strings.TrimSpace(k); name != "" {
+				c.Headers = append(c.Headers, [2]string{name, strings.TrimSpace(v)})
 			}
 		}
 	}
@@ -380,33 +391,30 @@ func (b *Browser) SetCookies(ctx context.Context, cookies []map[string]any) (int
 	return n, nil
 }
 
-// importCurl takes the owner's pasted curls for site: their cookies go
-// into the dedicated Chrome, the hosts that are not the site's are kept
-// alive with it, and the site is checked at once.
+// importCurl takes the owner's pasted curls for site. A 粘贴 curl（不开浏览
+// 器） site keeps the whole request (importCurlSite); for the dedicated
+// Chrome their cookies go into it, the hosts that are not the site's are
+// kept alive with it, and the site is checked at once.
 func (s *Service) importCurl(ctx context.Context, id, text string) (string, error) {
 	site, ok := s.st.get().Site(id)
 	if !ok {
 		return "", ErrInvalid{"没有这个站点"}
 	}
 	if site.Browser == BrowserEveryday {
-		return "", ErrInvalid{"站点「" + site.Name + "」用的是「平时的 Chrome」。粘贴 curl 导入登录只给「专用 Chrome」用——导入的 cookie 放进专用 Chrome，平时的 Chrome 用不到它。请先编辑这个站点，把「用哪个 Chrome 访问」改成「专用 Chrome」再导入。"}
+		return "", ErrInvalid{"站点「" + site.Name + "」用的是「平时的 Chrome」，用不上粘贴的 curl。要用粘贴的 curl 访问它，先编辑这个站点，把「怎么访问」改成「粘贴 curl（不开浏览器）」再粘贴。"}
 	}
 	curls, err := ParseCurls(text)
 	if err != nil {
 		return "", err
 	}
+	if site.Browser == BrowserCurl {
+		return s.importCurlSite(ctx, site, curls)
+	}
 	var params []map[string]any
 	var hosts, others []string
-	var token, anyToken string
+	token := false
 	for _, c := range curls {
-		if c.Auth != "" {
-			if anyToken == "" {
-				anyToken = c.Auth
-			}
-			if token == "" && site.Owns(strings.ToLower(c.URL.Host)) {
-				token = c.Auth // prefer the site's own request's token
-			}
-		}
+		token = token || c.Auth != ""
 		if len(c.Cookies) == 0 {
 			continue
 		}
@@ -419,23 +427,15 @@ func (s *Service) importCurl(ctx context.Context, id, text string) (string, erro
 			others = append(others, c.URL.Scheme+"://"+h)
 		}
 	}
-	if token == "" {
-		token = anyToken
-	}
-	if len(params) == 0 && token == "" {
-		return "", ErrInvalid{"这条 curl 里既没有 cookie 也没有 Authorization 令牌：换一个站点自己的请求再复制（例如打开页面时的第一个请求），不要选图片、字体这类别的网站的请求"}
-	}
-	n := 0
-	if len(params) > 0 {
-		var err error
-		if n, err = s.br.SetCookies(ctx, params); err != nil {
-			return "", ErrInvalid{failure(err).Text}
+	if len(params) == 0 {
+		if token {
+			return "", ErrInvalid{"这条 curl 里没有 cookie，只有 Authorization 令牌：专用 Chrome 用不上令牌。编辑这个站点，把「怎么访问」改成「粘贴 curl（不开浏览器）」再粘贴，之后每次请求都带上它"}
 		}
+		return "", ErrInvalid{"这条 curl 里没有 cookie：换一个站点自己的请求再复制（例如打开页面时的第一个请求），不要选图片、字体这类别的网站的请求"}
 	}
-	if token != "" {
-		if err := s.setSiteToken(site.ID, token); err != nil {
-			return "", ErrInvalid{"令牌没能存下来：" + err.Error()}
-		}
+	n, err := s.br.SetCookies(ctx, params)
+	if err != nil {
+		return "", ErrInvalid{failure(err).Text}
 	}
 	now := time.Now().UnixMilli()
 	if err := s.st.update(func(c *Config) error {
@@ -443,19 +443,10 @@ func (s *Service) importCurl(ctx context.Context, id, text string) (string, erro
 			if c.Sites[i].ID != site.ID {
 				continue
 			}
-			c.Sites[i].Imported = now
-			if token != "" {
-				// A bearer token can't be kept alive by visiting (only a
-				// fresh Okta login mints a new one), so no keep-alive; the
-				// token is replayed on each request over HTTP.
-				c.Sites[i].TokenImported = true
-				c.Sites[i].Keep = false
-			} else {
-				c.Sites[i].Keep = true
-				for _, o := range others {
-					if !contains(c.Sites[i].KeepURLs, o) {
-						c.Sites[i].KeepURLs = append(c.Sites[i].KeepURLs, o)
-					}
+			c.Sites[i].Imported, c.Sites[i].Keep = now, true
+			for _, o := range others {
+				if !contains(c.Sites[i].KeepURLs, o) {
+					c.Sites[i].KeepURLs = append(c.Sites[i].KeepURLs, o)
 				}
 			}
 		}
@@ -467,44 +458,25 @@ func (s *Service) importCurl(ctx context.Context, id, text string) (string, erro
 	s.mu.Lock()
 	delete(s.alerted, site.ID)
 	s.mu.Unlock()
-	s.logf("wt: imported %d cookies (token=%v) for %s (%s)", n, token != "", site.ID, strings.Join(hosts, ", "))
+	s.logf("wt: imported %d cookies for %s (%s)", n, site.ID, strings.Join(hosts, ", "))
 	site, _ = s.st.get().Site(site.ID)
 	ch := s.check(ctx, site)
-	if token != "" {
-		var b strings.Builder
-		b.WriteString("已导入登录令牌")
-		if n > 0 {
-			fmt.Fprintf(&b, "和 %d 个 cookie", n)
-		}
-		b.WriteString("。")
-		if ch.State == "ok" {
-			b.WriteString("检查了一下：能用。之后 AI 调这个站点的接口会带上这个令牌（纯 HTTP 请求，不开浏览器）。")
-		} else {
-			b.WriteString("检查了一下还不行：" + ch.Text + "。换一条这个站点自己的接口请求再复制试试。")
-		}
-		b.WriteString("令牌会过期，过期后回到这里重新粘贴一次 curl 导入就行。")
-		return b.String(), nil
-	}
 	msg := fmt.Sprintf("已导入 %d 个 cookie（%s）。", n, strings.Join(hosts, "、"))
 	if ch.State == "ok" {
 		msg += "检查了一下：已登录。之后每 " + strconv.Itoa(int(KeepEvery.Minutes())) + " 分钟在后台访问一次，让登录一直有效"
 	} else {
 		msg += "检查了一下，还是没登录上：" + ch.Text + "。换一条这个站点自己的请求再复制试试；它跳到 Okta 登录时，把 Okta 页面的请求也复制一条一起粘贴"
 	}
+	if token {
+		msg += "。另外，这条 curl 带着 Authorization 令牌，专用 Chrome 用不上它：如果站点的接口要它，把「怎么访问」改成「粘贴 curl（不开浏览器）」再粘贴"
+	}
 	return msg, nil
 }
 
-// tokenService is the secret file's service of sites' imported bearer
-// tokens (TokenImported), keyed by the site ID.
+// tokenService is the secret file's service of the Authorization tokens
+// 粘贴 curl 导入登录 kept for dedicated sites before 粘贴 curl（不开浏览器）
+// (token_imported), keyed by the site ID; migrateTokenSites moves them.
 const tokenService = "agentrelay-wt-token"
-
-// setSiteToken keeps the site's imported Authorization header value.
-func (s *Service) setSiteToken(id, value string) error {
-	if s.cfg.Secrets == nil {
-		return errors.New("没有密钥存储")
-	}
-	return s.cfg.Secrets.Set(tokenService, id, value)
-}
 
 // siteToken is the site's imported Authorization header value ("" none).
 func (s *Service) siteToken(id string) string {
@@ -548,7 +520,16 @@ func (s *Service) keepAlive(ctx context.Context) {
 			continue
 		}
 		for _, site := range c.Sites {
-			if !site.Keep || site.Browser == BrowserEveryday || site.TokenImported {
+			if !site.Keep || site.Browser == BrowserEveryday {
+				continue
+			}
+			if site.Browser == BrowserCurl { // over HTTP with its pasted curl
+				cctx, cancel := context.WithTimeout(ctx, ReadWait)
+				s.check(cctx, site)
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
 				continue
 			}
 			for _, u := range site.KeepURLs {

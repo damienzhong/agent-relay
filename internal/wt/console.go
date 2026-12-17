@@ -273,6 +273,9 @@ func (s *Service) Action(ctx context.Context, args map[string]string) (string, e
 		if !ok {
 			return "", ErrInvalid{"没有这个站点"}
 		}
+		if site.Browser == BrowserCurl {
+			return "", ErrInvalid{"这个站点用粘贴的 curl 访问，不开浏览器，也不用在电脑上登录：登录失效了就给它重新粘贴一条 curl"}
+		}
 		u, err := site.Resolve(site.Check)
 		if err != nil {
 			return "", err
@@ -461,6 +464,7 @@ func (s *Service) saveSite(args map[string]string) error {
 	}
 	st.Keep = args["keep"] == "1"
 	old := strings.TrimSpace(args["old_id"])
+	var prev Site
 	err = s.st.update(func(c *Config) error {
 		if st.Account != "" {
 			if _, ok := c.Account(st.Account); !ok {
@@ -479,16 +483,18 @@ func (s *Service) saveSite(args map[string]string) error {
 		if idx < 0 {
 			c.Sites = append(c.Sites, st)
 		} else {
-			// What an import brought stays; 保持登录 is the form's.
+			// What an import brought stays; 保持登录 is the form's. Another
+			// way to reach the site keeps nothing of the old one's login.
 			was := c.Sites[idx]
 			st.Imported, st.KeepURLs, st.Keep = was.Imported, was.KeepURLs, was.Keep
-			if st.Browser != BrowserEveryday {
-				st.TokenImported = was.TokenImported
+			if was.Browser != st.Browser {
+				st.Imported, st.KeepURLs = 0, nil
 			}
 			if v, ok := args["keep"]; ok {
 				st.Keep = v == "1"
 			}
 			c.Sites[idx] = st
+			prev = was
 		}
 		return nil
 	})
@@ -499,13 +505,13 @@ func (s *Service) saveSite(args map[string]string) error {
 		s.mu.Lock()
 		delete(s.checks, old)
 		s.mu.Unlock()
-		if tok := s.siteToken(old); tok != "" {
-			_ = s.setSiteToken(st.ID, tok) // the imported token follows a rename
+		if p, ok := s.curlProfileOf(old); ok && st.Browser == BrowserCurl {
+			_ = s.saveCurlProfile(st.ID, p) // the pasted curl follows a rename
 		}
-		s.deleteSiteToken(old)
+		s.deleteCurlProfile(old)
 	}
-	if st.Browser == BrowserEveryday {
-		s.deleteSiteToken(st.ID) // everyday reads the live token, not an imported one
+	if prev.Browser == BrowserCurl && st.Browser != BrowserCurl {
+		s.deleteCurlProfile(st.ID) // not read that way any more
 	}
 	return s.refreshSkill()
 }
@@ -526,6 +532,7 @@ func (s *Service) deleteSite(id string) error {
 	s.mu.Lock()
 	delete(s.checks, id)
 	s.mu.Unlock()
+	s.deleteCurlProfile(id)
 	s.deleteSiteToken(id)
 	return s.refreshSkill()
 }
