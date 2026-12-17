@@ -86,6 +86,43 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
   }
   // The parts the console's 「连接」 and 「通知」 tabs are made of; they keep
   // the actions of the old 「已配置」 view.
+  // othersCard is 「其他 AI 助手」: the helpers no line runs, each usable in a
+  // chat with its prefix (/codex 内容) once installed, logged in, tried once
+  // and given a folder.
+  function othersCard(c) {
+    const others = (c.executors || []).filter((e) => !e.in_line);
+    if (!others.length) return "";
+    const def = ((c.lines || [])[0] || {}).executor_name || "线路上的助手";
+    const rows = others.map((e) => {
+      const word = "/" + e.executor;
+      const folders = (c.workspaces || []).filter((w) => w.executor === e.executor).length;
+      let st, act = "", note = "";
+      if (e.verifying) {
+        st = pill("正在试跑…", "wa");
+        note = "要一两分钟，会真的跑一个小任务。";
+      } else if (!e.found) {
+        st = pill("没装");
+        act = btn("安装并登录", { action: "flow", value: "setup_executor", args: { executor: e.executor } }, "link");
+      } else if (!e.logged_in) {
+        st = pill("没登录", "bad");
+        act = btn("去登录", { action: "flow", value: "setup_executor", args: { executor: e.executor } }, "link");
+      } else if (!e.verified) {
+        st = pill("还没试跑", "wa");
+        act = btn("试跑一次", { action: "line", args: { op: "verify_executor", executor: e.executor } }, "pri");
+        note = "试跑通过后才能在聊天里叫它。";
+      } else if (!folders) {
+        st = pill("还没有文件夹", "wa");
+        note = `在下面「${esc(e.name)} 的工作区」里加上你要它干活的文件夹（和 ${esc(def)} 用同一个就行）。`;
+      } else {
+        st = pill("能用", "ok");
+        note = `在聊天里发「${word} 要做的事」就用它开一个新任务，之后接着说的话还是它做。`;
+      }
+      if (e.verified && !e.verifying) act += btn("再试跑一次", { action: "line", args: { op: "verify_executor", executor: e.executor } }, "link");
+      const fail = e.verify_result && (e.verify_result.items || []).some((i) => i.status === "fail") ? itemsHTML(e.verify_result) : "";
+      return `<div class="ws"><div class="grow"><b>${esc(e.name)}</b> ${st}${note ? `<div class="small muted">${note}</div>` : ""}${fail}</div>${act}</div>`;
+    }).join("");
+    return `<div class="card"><div class="ct"><span>其他 AI 助手</span></div><div class="small muted">聊天里不写前缀时由 ${esc(def)} 做；消息开头写 /codex、/claude、/kiro，就换成对应的助手开一个新任务，几个助手可以同时干活。</div>${rows}</div>`;
+  }
   function missingCards(c) {
     return (c.missing || []).map((m) => `<div class="card"><div class="ct"><span>${esc(m.name)} 还没在${esc(m.label)}上试跑过</span>${btn(m.running ? "正在试跑…" : "试跑一次", { action: "line", args: { op: "verify", id: String(m.profile) } }, "pri")}</div><div class="small muted">试跑通过之前，${esc(m.label)}上的任务不会接。</div>${itemsHTML(m.result)}</div>`).join("");
   }
@@ -139,5 +176,5 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     return `<div class="card"><div class="ct"><span>继续配置</span></div><div class="row">${(c.add_channels || []).map((ch) => btn("再连一个" + ch.name, { action: "flow", value: "add_channel", args: { channel: ch.id } })).join("")}${btn("重新检测这台 Mac 上的 AI 助手", { action: "line", args: { op: "detect" } }, "link")}</div></div>`;
   }
 
-  window.ARC = { btn, itemsHTML, line, workspaces, missingCards, modelCard, notifyChatCard, featuresCard, moreCard };
+  window.ARC = { btn, itemsHTML, line, workspaces, othersCard, missingCards, modelCard, notifyChatCard, featuresCard, moreCard };
 })();
