@@ -195,6 +195,18 @@ func (s *Service) curlSend(ctx context.Context, site Site, p curlProfile, method
 	for _, h := range extra {
 		hr.Header.Add(h[0], h[1])
 	}
+	// A Django site's CSRF header comes from the cookie as it is now, over
+	// a stale one in the paste; the AI's own header wins.
+	own := false
+	for _, h := range extra {
+		own = own || strings.EqualFold(h[0], csrfHeader)
+	}
+	if !own {
+		if ck := jar.Cookies(u); len(ck) > 0 {
+			hr.Header.Del(csrfHeader)
+			addCSRF(hr.Header, method, u, ck)
+		}
+	}
 	if body != "" && hr.Header.Get("Content-Type") == "" {
 		ct := "application/x-www-form-urlencoded"
 		if t := strings.TrimSpace(body); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
