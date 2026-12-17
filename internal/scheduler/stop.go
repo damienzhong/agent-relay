@@ -28,6 +28,11 @@ func (h handler) decide(ctx context.Context, a router.Action) error {
 			return err
 		}
 		if pending == 0 {
+			if taskID != 0 && a.Source != router.SourceButton {
+				// The task waits for no confirmation: a lone 同意 / 不同意 is
+				// what the owner says to it, so it goes on as a follow-up.
+				return h.message(ctx, router.Action{Kind: router.Message, TaskID: taskID, Text: decisionWord(a)}, false)
+			}
 			number := a.Number
 			if t, err := h.s.store.Task(ctx, taskID); err == nil {
 				number = t.Number
@@ -61,6 +66,17 @@ func (h handler) decide(ctx context.Context, a router.Action) error {
 		return h.reply(ctx, Reply{Kind: ReplyAlreadyDecided, Number: info.Number, Decision: d.State, Source: d.Source})
 	}
 	return nil
+}
+
+// decisionWord is the word of a typed decision, as the follow-up's prompt.
+func decisionWord(a router.Action) string {
+	if a.Word != "" {
+		return a.Word
+	}
+	if a.Approve {
+		return "同意"
+	}
+	return "不同意"
 }
 
 // looseDecide reads a message to a task that waits for a confirmation
