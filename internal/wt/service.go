@@ -506,13 +506,119 @@ func loginPage(u, asked *url.URL) bool {
 	return loginPathRE.MatchString(u.Path) && (asked == nil || !loginPathRE.MatchString(asked.Path))
 }
 
-// passwordForm reports whether an HTML body has a password field.
+var (
+	htmlSkip     = regexp.MustCompile(`(?is)<(script|style|noscript|template)\b.*?</(script|style|noscript|template)\s*>|<!--.*?-->`)
+	htmlTagOpen  = regexp.MustCompile(`(?s)<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>`)
+	htmlAttr     = regexp.MustCompile(`(?is)([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?`)
+	hiddenStyle  = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden`)
+	hiddenClass  = map[string]bool{"modal": true, "hidden": true, "hide": true, "d-none": true, "is-hidden": true}
+	voidElements = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true, "input": true,
+		"link": true, "meta": true, "source": true, "track": true, "wbr": true}
+)
+
+// attrs are the attributes of a tag's text (names in lower case).
+func attrs(tag string) map[string]string {
+	out := map[string]string{}
+	for _, m := range htmlAttr.FindAllStringSubmatch(tag, -1) {
+		v := m[2] + m[3] + m[4]
+		out[strings.ToLower(m[1])] = v
+	}
+	return out
+}
+
+// hiddenTag reports whether an element's own attributes hide it and what
+// is inside: a hidden attribute, display:none, or a class a page's CSS
+// hides (Bootstrap's modal, hidden, d-none).
+func hiddenTag(a map[string]string) bool {
+	if _, ok := a["hidden"]; ok {
+		return true
+	}
+	if hiddenStyle.MatchString(a["style"]) {
+		return true
+	}
+	for _, c := range strings.Fields(strings.ToLower(a["class"])) {
+		if hiddenClass[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// passwordForm reports whether an HTML body shows a password field. A
+// field inside something the page keeps hidden does not count: Archery
+// and other Django admin pages carry a hidden "enter your password"
+// dialog in every page.
 func passwordForm(contentType string, b []byte) bool {
 	if !strings.Contains(strings.ToLower(contentType), "html") {
 		return false
 	}
-	l := bytes.ToLower(b)
-	return bytes.Contains(l, []byte(`type="password"`)) || bytes.Contains(l, []byte(`type='password'`)) || bytes.Contains(l, []byte(`type=password`))
+	s := htmlSkip.ReplaceAllString(string(b), "")
+	var open []struct {
+		name   string
+		hidden bool
+	}
+	hidden := 0
+	for _, m := range htmlTagOpen.FindAllStringSubmatch(s, -1) {
+		name := strings.ToLower(m[2])
+		if m[1] == "/" {
+			for i := len(open) - 1; i >= 0; i-- {
+				if open[i].name == name {
+					for _, o := range open[i:] {
+						if o.hidden {
+							hidden--
+						}
+					}
+					open = open[:i]
+					break
+				}
+			}
+			continue
+		}
+		a := attrs(m[3])
+		if name == "input" {
+			if hidden == 0 && strings.EqualFold(strings.TrimSpace(a["type"]), "password") && !hiddenTag(a) {
+				return true
+			}
+			continue
+		}
+		if voidElements[name] || strings.HasSuffix(strings.TrimSpace(m[3]), "/") {
+			continue
+		}
+		h := hiddenTag(a)
+		open = append(open, struct {
+			name   string
+			hidden bool
+		}{name, h})
+		if h {
+			hidden++
+		}
+	}
+	return false
+}
+
+// Django's CSRF check: an unsafe request carries the csrftoken cookie's
+// value in this header (and, on https, a Referer of the site itself).
+const (
+	csrfCookie = "csrftoken"
+	csrfHeader = "X-CSRFToken"
+)
+
+// addCSRF sets the CSRF header of a Django site on an unsafe request from
+// the csrftoken cookie; a site without that cookie is left alone.
+func addCSRF(h http.Header, method string, u *url.URL, cookies []*http.Cookie) {
+	switch strings.ToUpper(method) {
+	case "GET", "HEAD", "OPTIONS", "TRACE":
+		return
+	}
+	for _, c := range cookies {
+		if c.Name == csrfCookie && c.Value != "" {
+			h.Set(csrfHeader, c.Value)
+			if h.Get("Referer") == "" {
+				h.Set("Referer", u.Scheme+"://"+u.Host+"/")
+			}
+			return
+		}
+	}
 }
 
 func loginReply(site Site, why string) Reply {
@@ -746,6 +852,9 @@ func (s *Service) fetchOnce(ctx context.Context, site Site, u *url.URL, method s
 	}
 	for _, c := range cookies {
 		hr.AddCookie(c)
+	}
+	if hr.Header.Get(csrfHeader) == "" {
+		addCSRF(hr.Header, method, u, cookies)
 	}
 	var left string
 	client := &http.Client{Timeout: 60 * time.Second, Transport: s.transport(ctx),

@@ -184,3 +184,120 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
+
+// archeryPage is what a Django admin such as Archery sends for every page:
+// a hidden "enter your password" dialog is part of its layout.
+const archeryPage = `<html><head><title>SQL查询</title><script>var s = '<input type="password">'</script></head><body>
+<div class="content">SQL查询页</div>
+<!-- <input type="password"> -->
+<div class="modal fade" id="passwd-auth" tabindex="-1"><div class="modal-dialog"><div class="form-group">
+<input type="password" class="form-control" id="passwd" placeholder="确认密码" required></div></div></div>
+<p>after</p></body></html>`
+
+func TestPasswordForm(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"archery page with a hidden dialog", archeryPage, false},
+		{"login form", `<form method="post"><input type="text" name="u"><input type="password" name="p"></form>`, true},
+		{"login form after a closed hidden block", `<div class="modal"><p>x</div><form><input type=password></form>`, true},
+		{"quoted attributes", `<form><input name='p' TYPE = 'password'></form>`, true},
+		{"display none", `<div style="display: none"><input type="password"></div>`, false},
+		{"hidden attribute", `<div hidden><input type="password"></div>`, false},
+		{"no field", `<form><input type="text"></form>`, false},
+	} {
+		if got := passwordForm("text/html; charset=utf-8", []byte(c.body)); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+	if passwordForm("application/json", []byte(`<input type="password">`)) {
+		t.Error("a JSON body was read as a form")
+	}
+}
+
+// A Django site: its pages carry a hidden password dialog, and its POST
+// API wants the csrftoken cookie's value in X-CSRFToken. wt reads the
+// pages and sends the header by itself, over a stale one in the paste,
+// unless the AI gave its own.
+func TestCurlSiteDjango(t *testing.T) {
+	ctx := context.Background()
+	var mu sync.Mutex
+	var sent http.Header
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sqlquery/", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie("sessionid"); err != nil || c.Value != "s1" {
+			http.Redirect(w, r, "/login/", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(archeryPage))
+	})
+	mux.HandleFunc("/query/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sent = r.Header.Clone()
+		mu.Unlock()
+		c, err := r.Cookie("csrftoken")
+		if err != nil || r.Header.Get("X-CSRFToken") != c.Value || r.Header.Get("Referer") == "" {
+			http.Error(w, "CSRF verification failed", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":0,"rows":[[1]]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s, _, _ := newService(t)
+	act(t, s, map[string]string{"op": "save_site", "id": "db", "name": "StableDB", "url": srv.URL, "env": EnvNonProd,
+		"browser": BrowserCurl, "check": "/sqlquery/"})
+	act(t, s, map[string]string{"op": "enable", "value": "1"})
+	if err := s.st.update(func(c *Config) error { c.Sites[0].ReadPOST = []string{"/query/"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	paste := "curl '" + srv.URL + "/sqlquery/' -H 'x-csrftoken: stale' -b 'sessionid=s1; csrftoken=tok123'"
+	if msg := act(t, s, map[string]string{"op": "import_curl", "id": "db", "curl": paste}); !strings.Contains(msg, "能用") {
+		t.Fatalf("import: %s", msg)
+	}
+	if r := s.Do(ctx, Request{Cmd: "text", Site: "db", Path: "/sqlquery/"}, Caller{}); r.Code != ExitOK || !strings.Contains(r.Text, "SQL查询页") {
+		t.Fatalf("page read as a login: %+v", r)
+	}
+	r := s.Do(ctx, Request{Cmd: "fetch", Site: "db", Method: "POST", Path: "/query/", Data: "sql_content=select 1"}, Caller{})
+	if r.Code != ExitOK || !strings.Contains(r.Text, `"rows"`) {
+		t.Fatalf("POST %+v", r)
+	}
+	mu.Lock()
+	h := sent
+	mu.Unlock()
+	if h.Get("X-CSRFToken") != "tok123" || !strings.HasPrefix(h.Get("Referer"), srv.URL) {
+		t.Fatalf("headers sent %v", h)
+	}
+	// The AI's own header is kept.
+	r = s.Do(ctx, Request{Cmd: "fetch", Site: "db", Method: "POST", Path: "/query/", Data: "x=1", Headers: []string{"X-CSRFToken: mine"}}, Caller{})
+	if !strings.Contains(r.Text, "HTTP 403") {
+		t.Fatalf("own header %+v", r)
+	}
+	mu.Lock()
+	got := sent.Get("X-CSRFToken")
+	mu.Unlock()
+	if got != "mine" {
+		t.Fatalf("own header sent as %q", got)
+	}
+}
+
+func TestAddCSRF(t *testing.T) {
+	u := mustURL(t, "https://db.example.com/query/")
+	ck := []*http.Cookie{{Name: "sid", Value: "a"}, {Name: "csrftoken", Value: "t"}}
+	h := http.Header{}
+	addCSRF(h, "GET", u, ck)
+	if len(h) != 0 {
+		t.Fatalf("GET got %v", h)
+	}
+	addCSRF(h, "POST", u, ck[:1])
+	if len(h) != 0 {
+		t.Fatalf("no csrftoken cookie, got %v", h)
+	}
+	addCSRF(h, "post", u, ck)
+	if h.Get("X-CSRFToken") != "t" || h.Get("Referer") != "https://db.example.com/" {
+		t.Fatalf("POST got %v", h)
+	}
+}

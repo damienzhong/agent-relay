@@ -431,6 +431,8 @@ func (s *Service) everydayText(ctx context.Context, site Site, u *url.URL) Reply
 // fetchJS starts a fetch in the page (with the page's cookies) and keeps
 // its result in window.__agentrelay[id]; resultJS reads it.
 const fetchJS = `(() => { const a = %s; window.__agentrelay = window.__agentrelay || {}; window.__agentrelay[a.id] = null;
+  if (!/^(GET|HEAD|OPTIONS|TRACE)$/i.test(a.method) && !Object.keys(a.headers).some(k => k.toLowerCase() === 'x-csrftoken')) {
+    const m = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/); if (m) a.headers['X-CSRFToken'] = decodeURIComponent(m[1]); }
   const o = {method: a.method, headers: a.headers, credentials: 'include', redirect: 'follow'}; if (a.body !== '') o.body = a.body;
   fetch(a.url, o).then(async r => { const t = await r.text(); window.__agentrelay[a.id] = {status: r.status, type: r.headers.get('content-type') || '',
     url: r.url, body: t.slice(0, a.max + 1)}; }).catch(e => { window.__agentrelay[a.id] = {error: String(e)}; });
