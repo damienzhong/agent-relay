@@ -34,11 +34,10 @@ type wtAsk struct {
 	n     int64 // the alerts' keys
 }
 
-// allowWrite lets a write go without asking: with the owner's 完全权限, a
-// write to a non-prod work site goes through; a prod write is always
-// confirmed (the dialog treats prod as critical), full access or not.
-func (k *wtAsk) allowWrite(_ wt.Caller, w wt.Write) bool {
-	return k.full != nil && k.full() && w.Site.Env != wt.EnvProd
+// allowWrite lets a write go without asking: with the owner's 完全权限
+// every work site write goes through, prod ones too, as in the IDE.
+func (k *wtAsk) allowWrite(_ wt.Caller, _ wt.Write) bool {
+	return k.full != nil && k.full()
 }
 
 func (k *wtAsk) confirm(ctx context.Context, c wt.Caller, w wt.Write) wt.Verdict {
@@ -198,14 +197,13 @@ var browserProfiles = []string{
 }
 
 // directHosts are the work sites' hosts the AI may reach directly (with a
-// cookie the owner gave it), not only through agentrelay wt: the non-prod
-// sites' while the owner's 完全权限 is on; prod sites stay behind wt, which
-// asks about every write.
+// cookie the owner gave it), not only through agentrelay wt: all of them
+// while the owner's 完全权限 is on, as in the IDE.
 func (sys *System) directHosts() []string {
 	if sys.fullAccess == nil || !sys.fullAccess() {
 		return nil
 	}
-	return sys.WT.NonProdHosts()
+	return sys.WT.Hosts()
 }
 
 // workSitesPolicy is policy.WorkSites of the moment: nil while 工作站点
@@ -236,8 +234,8 @@ func (sys *System) workSitesPolicy(appData, home, bundle string) *policy.WorkSit
 // recorded once per run (egress_blocked).
 func (sys *System) wtEgress(ctx context.Context, r scheduler.EgressRun) (netproxy.Settings, func(), bool, error) {
 	on, extra := sys.WT.Egress()
-	if !on {
-		return netproxy.Settings{}, nil, false, nil
+	if !on || sys.fullAccess != nil && sys.fullAccess() {
+		return netproxy.Settings{}, nil, false, nil // 完全权限: no outbound limit, as in the IDE
 	}
 	allow := append(append(append(append([]string(nil), egress.Defaults...), extra...), r.Hosts...), sys.directHosts()...)
 	p, err := egress.Start(egress.Run{Allow: allow, Upstream: r.Upstream, Logf: sys.logf,

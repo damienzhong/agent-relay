@@ -128,11 +128,11 @@ func (s *Scheduler) judgeAction(ctx context.Context, rs *runState, req executor.
 		}
 		d = rs.policy.OnBranch(d, branch)
 	}
-	if rs.full && !(d.Level == policy.Deny && d.Rule == policy.RuleWorkSites) {
+	if rs.full {
 		// 完全权限: the owner chose to run the AI like on their own
-		// terminal. Everything is accepted (pushes are the AI's own); the
-		// level the rules would have given is kept in the audit record.
-		// Going around 工作站点 is refused all the same.
+		// terminal, as in the IDE. Everything is accepted (pushes are the
+		// AI's own, 工作站点 too); the level the rules would have given is
+		// kept in the audit record.
 		s.auditJudged(db, rs, d, JudgedFullAccess, sourceFullAccess)
 		return executor.Judgement{Verdict: executor.Accept}
 	}

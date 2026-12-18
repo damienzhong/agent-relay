@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
 
@@ -41,8 +42,8 @@ func TestFullAccessKiro(t *testing.T) {
 	checkf(t, a.RoundID == r2, "no approval after turning it off: %+v", a)
 }
 
-// Codex keeps its rules with 完全权限 on.
-func TestFullAccessNotForCodex(t *testing.T) {
+// Codex gets 完全权限 too: what it asks about is accepted at once.
+func TestFullAccessCodex(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)
 	f.s.cfg.Options = func() Options { return Options{FullAccess: true} }
 	f.exec[task.Codex].then(ask(command("cat ~/.ssh/id_ed25519")))
@@ -51,8 +52,8 @@ func TestFullAccessNotForCodex(t *testing.T) {
 	r := f.lastRound(chatA)
 	f.waitRound(r, task.RoundDone)
 	js := l.judgements()
-	checkf(t, !l.req.FullAccess && len(js) == 1 && js[0].Verdict == executor.Decline, "codex %+v %+v", l.req, js)
-	checkf(t, !f.endCard(r).FullAccess, "card %+v", f.endCard(r))
+	checkf(t, l.req.FullAccess && len(js) == 1 && js[0].Verdict == executor.Accept, "codex %+v %+v", l.req, js)
+	checkf(t, f.endCard(r).FullAccess, "card %+v", f.endCard(r))
 }
 
 // A Kiro push waiting for its approval across a restart: the approval is
@@ -77,4 +78,18 @@ func TestKiroPushApprovedAfterRestart(t *testing.T) {
 	f.waitRound(r, task.RoundDone)
 	checkf(t, remoteRefs(f)["refs/heads/feature"] != "", "remote refs %v", remoteRefs(f))
 	checkf(t, f.count(`SELECT COUNT(*) FROM approval WHERE round_id=?`, r) == 1, "asked again")
+}
+
+// With 完全权限 going around 工作站点 is accepted too, as in the IDE: the
+// AI's own curl to a registered site with a cookie the owner gave it.
+func TestFullAccessWorkSites(t *testing.T) {
+	f := newFixture(t, "lark", task.Kiro)
+	f.s.cfg.Options = func() Options { return Options{FullAccess: true} }
+	f.s.cfg.WorkSites = func() *policy.WorkSites { return &policy.WorkSites{Hosts: []string{"stabledb.corp.example"}} }
+	f.exec[task.Kiro].then(ask(command("curl -b 'sid=1' https://stabledb.corp.example/query/")))
+	f.send(f.text(chatA, "查一下"))
+	l := f.started(task.Kiro)
+	f.waitRound(f.lastRound(chatA), task.RoundDone)
+	js := l.judgements()
+	checkf(t, len(js) == 1 && js[0].Verdict == executor.Accept, "judgements %+v", js)
 }

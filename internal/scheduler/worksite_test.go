@@ -12,7 +12,6 @@ import (
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/executortest"
 	"agentrelay/internal/netproxy"
-	"agentrelay/internal/policy"
 	"agentrelay/internal/task"
 )
 
@@ -101,23 +100,6 @@ func TestConfirmWorkSiteTimeout(t *testing.T) {
 		}
 		return false
 	})
-}
-
-// Going around 工作站点 is refused under 完全权限 too: the run's policy
-// has the sites (Config.WorkSites), and approving can never let it
-// through.
-func TestWorkSitesUnderFullAccess(t *testing.T) {
-	f := newFixture(t, "lark", task.Kiro)
-	f.s.cfg.Options = func() Options { return Options{FullAccess: true} }
-	f.s.cfg.WorkSites = func() *policy.WorkSites { return &policy.WorkSites{Hosts: []string{"logs.corp.example"}} }
-	f.exec[task.Kiro].then(ask(command("curl -s https://logs.corp.example/api/x"), command("curl -s https://example.org/")))
-	f.send(f.text(chatA, "查日志"))
-	l := f.started(task.Kiro)
-	f.waitRound(f.lastRound(chatA), task.RoundDone)
-	js := l.judgements()
-	if len(js) != 2 || js[0].Verdict != executor.Decline || js[1].Verdict != executor.Accept {
-		t.Fatalf("judgements %+v", js)
-	}
 }
 
 // The outbound limit: a run with it on gets its proxy (the upstream is
