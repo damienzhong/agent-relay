@@ -8,6 +8,8 @@
 // every call of those tools ask and run Bash in Claude Code's sandbox. Each
 // can_use_tool request becomes a policy.Action for Callbacks.Judge, one at
 // a time in arrival order; the run waits for the owner like Codex does.
+// Under 完全权限 (Request.FullAccess) the sandbox is off and --restricted
+// is left out; every call still asks, and the scheduler accepts it.
 //
 // The permission protocol is not in `claude --help`: only the versions in
 // the accepted range run (Accepts), and each run checks the session's

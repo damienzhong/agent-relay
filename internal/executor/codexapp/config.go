@@ -67,12 +67,17 @@ type layout struct {
 	home      string
 	dataDir   string
 	tmp       string
+	// full is the owner's 完全权限 (executor.Request.FullAccess): the
+	// thread runs with sandbox danger-full-access, like Codex on the
+	// owner's own terminal. The approval policy stays untrusted, so every
+	// action is still judged (and accepted) and audited.
+	full bool
 }
 
 func newLayout(req executor.Request) (layout, error) {
 	l := layout{
 		kind: req.Kind, task: req.Task, workspace: req.Workspace, inbox: req.Inbox,
-		home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir,
+		home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir, full: req.FullAccess,
 	}
 	need := map[string]string{"Workspace": l.workspace, "Env.Home": l.home, "Env.DataDir": l.dataDir}
 	if l.kind != executor.WorkspaceGit && l.kind != executor.WorkspacePlain {
@@ -361,19 +366,31 @@ type threadStarted struct {
 
 // checkSandbox compares the sandbox a thread got with the profile: Codex
 // derives workspaceWrite from default_permissions, and the writable roots
-// are the profile's write entries without the workspace.
+// are the profile's write entries without the workspace. Under 完全权限
+// the thread asked for danger-full-access, which replaces the profile:
+// app-server answers dangerFullAccess and no active profile (codex-cli
+// 0.178.0-alpha.5).
 func checkSandbox(ts threadStarted, l layout) []string {
 	var bad []string
-	if ts.Sandbox.Type != "workspaceWrite" {
-		bad = append(bad, "sandbox.type")
-	}
-	roots := append([]string(nil), ts.Sandbox.WritableRoots...)
-	sort.Strings(roots)
-	if strings.Join(roots, "\x00") != strings.Join(l.writableRoots(), "\x00") {
-		bad = append(bad, "sandbox.writableRoots")
-	}
-	if !ts.Sandbox.NetworkAccess {
-		bad = append(bad, "sandbox.networkAccess")
+	if l.full {
+		if ts.Sandbox.Type != "dangerFullAccess" {
+			bad = append(bad, "sandbox.type")
+		}
+	} else {
+		if ts.Sandbox.Type != "workspaceWrite" {
+			bad = append(bad, "sandbox.type")
+		}
+		roots := append([]string(nil), ts.Sandbox.WritableRoots...)
+		sort.Strings(roots)
+		if strings.Join(roots, "\x00") != strings.Join(l.writableRoots(), "\x00") {
+			bad = append(bad, "sandbox.writableRoots")
+		}
+		if !ts.Sandbox.NetworkAccess {
+			bad = append(bad, "sandbox.networkAccess")
+		}
+		if ts.ActivePermissionProfile == nil || ts.ActivePermissionProfile.ID != ProfileName {
+			bad = append(bad, "activePermissionProfile")
+		}
 	}
 	var policy string
 	if json.Unmarshal(ts.ApprovalPolicy, &policy) != nil || policy != "untrusted" {
@@ -381,9 +398,6 @@ func checkSandbox(ts threadStarted, l layout) []string {
 	}
 	if ts.ApprovalsReviewer != "user" {
 		bad = append(bad, "approvalsReviewer")
-	}
-	if ts.ActivePermissionProfile == nil || ts.ActivePermissionProfile.ID != ProfileName {
-		bad = append(bad, "activePermissionProfile")
 	}
 	if ts.Cwd != l.workspace {
 		bad = append(bad, "cwd")

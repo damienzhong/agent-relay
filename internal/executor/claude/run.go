@@ -297,7 +297,7 @@ func (r *run) onLine(l line, raw []byte) {
 				r.fail(CodeProtocol)
 				return
 			}
-			if bad := checkInit(in); len(bad) > 0 {
+			if bad := checkInit(in, r.l.full); len(bad) > 0 {
 				r.e.logf("claude: init differs from the settings: %s", strings.Join(bad, ", "))
 				r.fail(CodeConfig)
 				return
@@ -348,14 +348,16 @@ func (r *run) onLine(l line, raw []byte) {
 }
 
 // checkInit compares the session's init with what the settings ask for.
-func checkInit(in initLine) []string {
+// Under 完全权限 (full) the sandbox is off on purpose, so its state is
+// not checked.
+func checkInit(in initLine, full bool) []string {
 	var bad []string
 	tools := append([]string(nil), in.Tools...)
 	sort.Strings(tools)
 	if strings.Join(tools, ",") != strings.Join(Tools, ",") {
 		bad = append(bad, "tools")
 	}
-	if !in.SandboxEnabled {
+	if !full && !in.SandboxEnabled {
 		bad = append(bad, "sandbox_enabled")
 	}
 	if in.PermissionMode != "default" {

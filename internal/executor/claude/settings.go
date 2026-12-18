@@ -36,10 +36,15 @@ type layout struct {
 	home      string
 	dataDir   string
 	tmp       string
+	// full is the owner's 完全权限 (executor.Request.FullAccess): no
+	// sandbox and no --restricted, like Claude Code on the owner's own
+	// terminal. Every tool call still asks, so each one is judged (and
+	// accepted) and audited.
+	full bool
 }
 
 func newLayout(req executor.Request) (layout, error) {
-	l := layout{workspace: req.Workspace, inbox: req.Inbox, home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir}
+	l := layout{workspace: req.Workspace, inbox: req.Inbox, home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir, full: req.FullAccess}
 	if req.Kind != executor.WorkspaceGit && req.Kind != executor.WorkspacePlain {
 		return layout{}, fmt.Errorf("claude: workspace kind %q", req.Kind)
 	}
@@ -69,6 +74,8 @@ func newLayout(req executor.Request) (layout, error) {
 // excepted) and writes the workspace (its executor and git configuration
 // excepted), the build caches and $TMPDIR. Hooks are off. /tmp stays
 // writable: Claude Code keeps its own state there (/tmp/claude-<uid>).
+// Under 完全权限 the sandbox is off (enabled false, which also wins over a
+// project's settings); the ask rules stay.
 func (l layout) settings() string {
 	denyRead := []string{l.dataDir}
 	for _, c := range CredentialPaths {
@@ -87,17 +94,21 @@ func (l layout) settings() string {
 		allowRead = append(allowRead, l.inbox)
 		denyWrite = append(denyWrite, l.inbox)
 	}
-	s := map[string]any{
-		"permissions":     map[string]any{"ask": Tools, "defaultMode": "default"},
-		"disableAllHooks": true,
-		"sandbox": map[string]any{
+	sandbox := map[string]any{"enabled": false}
+	if !l.full {
+		sandbox = map[string]any{
 			"enabled":                  true,
 			"allowUnsandboxedCommands": false,
 			"filesystem": map[string]any{
 				"denyRead": denyRead, "allowRead": allowRead,
 				"allowWrite": allowWrite, "denyWrite": denyWrite,
 			},
-		},
+		}
+	}
+	s := map[string]any{
+		"permissions":     map[string]any{"ask": Tools, "defaultMode": "default"},
+		"disableAllHooks": true,
+		"sandbox":         sandbox,
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -112,7 +123,13 @@ func (l layout) args(req executor.Request) []string {
 	a := []string{"-p",
 		"--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-prompt-tool", "stdio", "--permission-mode", "default",
-		"--restricted", "--tools", strings.Join(Tools, ","), "--strict-mcp-config", "--disable-slash-commands",
+	}
+	if !l.full {
+		// The file tools stay in the working directories; 完全权限 lets
+		// them reach the whole Mac, as the owner's own Claude Code does.
+		a = append(a, "--restricted")
+	}
+	a = append(a, "--tools", strings.Join(Tools, ","), "--strict-mcp-config", "--disable-slash-commands",
 		// Only the project's settings and CLAUDE.md: the owner's ~/.claude
 		// settings (plugins, env, apiKeyHelper) stay out. --settings wins
 		// over the project's: its ask rules, the permission mode and the
@@ -120,7 +137,7 @@ func (l layout) args(req executor.Request) []string {
 		"--setting-sources", "project",
 		"--settings", l.settings(),
 		"--append-system-prompt", executor.FileReturnInstructions,
-	}
+	)
 	if l.inbox != "" {
 		a = append(a, "--add-dir", l.inbox)
 	}

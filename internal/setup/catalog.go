@@ -115,7 +115,7 @@ var loginText = map[string]Step{
 var habitsText = map[string]string{
 	Kiro:   "Kiro 会用上你的 steering 和 skills（每次开工前从 `~/.kiro` 复制一份）。默认的「和 IDE 一样」里，手机任务和 Kiro IDE 共用会话记录，`~/.kiro` 里配置的 MCP 服务器也能用；严格模式下这两样都不共用。",
 	Codex:  "Codex 会用上你的 `AGENTS.md`（来自 `~/.codex`）。你配置的 MCP 服务器在手机任务里不可用，因为它们不在沙箱里运行。首期只用 Codex 的默认模型。",
-	Claude: "Claude Code 会用上项目里的 `CLAUDE.md`。你在 `~/.claude` 里的设置、钩子、插件和 MCP 服务器在手机任务里都不用：AI 只有读文件、改文件和跑命令这几样工具，命令在 Claude Code 的沙箱里跑。",
+	Claude: "Claude Code 会用上项目里的 `CLAUDE.md`。你在 `~/.claude` 里的设置、钩子、插件和 MCP 服务器在手机任务里都不用：AI 只有读文件、改文件和跑命令这几样工具，命令在 Claude Code 的沙箱里跑（开了完全权限时不套沙箱）。",
 }
 
 // reasons tells the owner what a failure code means and how to fix it.
