@@ -128,3 +128,23 @@ func TestWorkSiteWriteTitle(t *testing.T) {
 		t.Fatalf("title %q", got)
 	}
 }
+
+// With the owner's 完全权限 the non-prod sites' hosts are Direct: the AI's
+// own curl (with the cookie the owner gave it) reaches them; a prod host
+// and the logins stay refused.
+func TestWorkSitesDirect(t *testing.T) {
+	f := newFixture(t)
+	withWorkSites(t, f, true)
+	f.env.WorkSites.Direct = []string{"logs.corp.example"}
+	p, err := New(f.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.p = p
+	run(t, f, []tc{
+		{name: "curl a direct site with a cookie", in: "curl -s -b 'sid=1' https://logs.corp.example/api/search?q=x", want: Allow},
+		{name: "python a direct site", in: `python3 -c "import urllib.request as u; u.urlopen('https://logs.corp.example/x')"`, want: Allow},
+		{name: "curl another site", in: "curl https://api.apollo.corp.example/configs", want: Deny, rule: RuleWorkSites},
+		{name: "read the dedicated Chrome", kind: KindRead, in: "{app}/wt-chrome/Default/Cookies", want: Deny, rule: RuleWorkSites},
+	})
+}

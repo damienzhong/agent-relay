@@ -197,6 +197,17 @@ var browserProfiles = []string{
 	"Library/Containers/com.apple.Safari/Data/Library/Cookies",
 }
 
+// directHosts are the work sites' hosts the AI may reach directly (with a
+// cookie the owner gave it), not only through agentrelay wt: the non-prod
+// sites' while the owner's 完全权限 is on; prod sites stay behind wt, which
+// asks about every write.
+func (sys *System) directHosts() []string {
+	if sys.fullAccess == nil || !sys.fullAccess() {
+		return nil
+	}
+	return sys.WT.NonProdHosts()
+}
+
 // workSitesPolicy is policy.WorkSites of the moment: nil while 工作站点
 // is off.
 func (sys *System) workSitesPolicy(appData, home, bundle string) *policy.WorkSites {
@@ -205,7 +216,7 @@ func (sys *System) workSitesPolicy(appData, home, bundle string) *policy.WorkSit
 		return nil
 	}
 	on, _ := sys.WT.Egress()
-	ws := &policy.WorkSites{Hosts: hosts, Egress: on,
+	ws := &policy.WorkSites{Hosts: hosts, Egress: on, Direct: sys.directHosts(),
 		Secrets: []string{sys.WT.ProfileDir(), filepath.Join(appData, secret.FileName)},
 		Guarded: []string{filepath.Join(appData, wt.ConfigFile), sys.WT.SkillDir(), DatabasePath(appData),
 			DatabasePath(appData) + "-wal", DatabasePath(appData) + "-shm", filepath.Join(appData, "kiro-home"),
@@ -228,7 +239,7 @@ func (sys *System) wtEgress(ctx context.Context, r scheduler.EgressRun) (netprox
 	if !on {
 		return netproxy.Settings{}, nil, false, nil
 	}
-	allow := append(append(append([]string(nil), egress.Defaults...), extra...), r.Hosts...)
+	allow := append(append(append(append([]string(nil), egress.Defaults...), extra...), r.Hosts...), sys.directHosts()...)
 	p, err := egress.Start(egress.Run{Allow: allow, Upstream: r.Upstream, Logf: sys.logf,
 		Blocked: func(host string) {
 			sys.WT.Blocked(host, r.Task)

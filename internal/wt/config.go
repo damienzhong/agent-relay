@@ -426,7 +426,16 @@ func clone(c Config) Config {
 // sites' extra hosts included, loopback addresses left out) when 工作站点
 // is on; nil when it is off. The policy refuses network tools that name
 // them (policy.WorkSites).
-func (s *Service) Hosts() []string {
+func (s *Service) Hosts() []string { return s.hostsOf(func(Site) bool { return true }) }
+
+// NonProdHosts are the hosts of the registered non-prod sites, as Hosts:
+// with the owner's 完全权限 the AI may reach them directly (the owner's own
+// cookie in a curl), not only through agentrelay wt.
+func (s *Service) NonProdHosts() []string {
+	return s.hostsOf(func(st Site) bool { return st.Env != EnvProd })
+}
+
+func (s *Service) hostsOf(keep func(Site) bool) []string {
 	c := s.st.get()
 	if !c.Enabled {
 		return nil
@@ -449,6 +458,9 @@ func (s *Service) Hosts() []string {
 		out = append(out, h)
 	}
 	for _, st := range c.Sites {
+		if !keep(st) {
+			continue
+		}
 		add(st.Host())
 		for _, h := range st.Hosts {
 			add(h)

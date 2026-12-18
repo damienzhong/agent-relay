@@ -97,9 +97,11 @@ type System struct {
 	Recovery scheduler.Recovery
 	Git      string
 
-	deps    Deps
-	logf    func(format string, args ...any)
-	closers []func()
+	deps Deps
+	// fullAccess reports the owner's 完全权限 (directHosts).
+	fullAccess func() bool
+	logf       func(format string, args ...any)
+	closers    []func()
 }
 
 // Build implements Options.Build.
@@ -163,7 +165,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
-	ask := &wtAsk{sys: sys, logf: logf, full: func() bool { return settings().FullAccess }}
+	sys.fullAccess = func() bool { return settings().FullAccess }
+	ask := &wtAsk{sys: sys, logf: logf, full: sys.fullAccess}
 	if _, inBundle := AppBundle(d.Executable); inBundle && !a.Dev {
 		ask.queue = d.GUI
 	}
