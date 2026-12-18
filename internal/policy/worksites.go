@@ -32,7 +32,7 @@ type WorkSites struct {
 	// around them are refused.
 	Egress bool
 	// Direct are hosts of Hosts the AI may name in a network tool all the
-	// same: the non-prod sites while the owner's 完全权限 is on.
+	// same: every site's while the owner's 完全权限 is on.
 	Direct []string
 }
 

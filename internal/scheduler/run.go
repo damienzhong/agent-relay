@@ -218,7 +218,7 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		}
 		return
 	}
-	req.FullAccess = info.Task.Executor == task.Kiro && s.options().FullAccess
+	req.FullAccess = s.options().FullAccess // every executor: like the owner at the Mac
 	req.Loose = info.Task.Executor == task.Kiro && s.options().Loose
 	rs.full = req.FullAccess
 	s.editRound(info.RoundID, func(m *roundMem) { m.full = req.FullAccess })
