@@ -31,6 +31,9 @@ type WorkSites struct {
 	// (internal/egress); commands that turn the proxy variables off or go
 	// around them are refused.
 	Egress bool
+	// Direct are hosts of Hosts the AI may name in a network tool all the
+	// same: the non-prod sites while the owner's 完全权限 is on.
+	Direct []string
 }
 
 // proxyBypass are the usual ways around the proxy variables: assigning,
@@ -130,7 +133,7 @@ func (e *eval) workSiteHosts(prog string, rest []arg) {
 		if !a.lit {
 			continue
 		}
-		if h := mentionedHost(a.s, ws.Hosts); h != "" {
+		if h := mentionedHost(a.s, ws.Hosts); h != "" && !contains(ws.Direct, h) {
 			e.hit(Deny, RuleWorkSites, prog+" "+h)
 			return
 		}
