@@ -39,6 +39,9 @@ type approval struct {
 	req      executor.ActionRequest
 	// outside: a file change that writes outside the writable range.
 	outside bool
+	// perms is what a permissions request asks for, granted as is when
+	// the run has 完全权限 and the scheduler accepted it.
+	perms json.RawMessage
 
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -274,7 +277,8 @@ func fileChanges(changes []fileChange) []executor.FileChange {
 }
 
 // permissionsRequest is a request for more sandbox permissions; policy
-// denies every one (deny.sandbox-bypass).
+// denies every one (deny.sandbox-bypass). Under 完全权限 the scheduler
+// accepts it and the request is granted.
 func permissionsRequest(p permissionsParams, raw json.RawMessage) executor.ActionRequest {
 	a := policy.Action{Executor: "codex", Kind: policy.KindPermission, Cwd: p.Cwd, RawTool: "permissions"}
 	if fs := p.Permissions.FileSystem; fs != nil {

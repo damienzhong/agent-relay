@@ -236,7 +236,7 @@
     if (!d) return `<div class="small muted">正在读取…</div>`;
     const g = d.global;
     const mode = g.full_access ? "full" : g.strict ? "strict" : "ide";
-    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。只对 Kiro 生效，Codex 一直在自己的沙箱里。</p>`;
+    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。「和 IDE 一样」「严格模式」只对 Kiro 生效，Codex、Claude Code 在这两档下都在自己的沙箱里；开了完全权限，Kiro、Codex、Claude Code 都不套沙箱，和你自己在 Mac 上用 IDE 一样。</p>`;
     const opt = (id, title, text) => `<button class="k-mode ${mode === id ? "on" : ""}" data-a="kmode:${id}"><b>${title}</b><span>${text}</span></button>`;
     h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
     if (g.managed && mode !== "strict") h += `<div class="pend"><b>这台电脑由公司管理，建议用严格模式。</b> 公司电脑上一般有工作数据和公司的安全软件；严格模式下 AI 的命令在沙箱里运行、只能改选的文件夹，要紧的事都先问你。<div class="row"><button class="b pri" data-a="kmode:strict">换成严格模式</button><span class="small muted">不换也照常能用；随时可以在这里换回来。</span></div></div>`;
@@ -418,7 +418,7 @@
     }
     const m = K.modal;
     if (m && m.allow) return `<div class="k-modal-bg"><div class="k-modal"><h4>「${esc(m.title)}」改成直接做？</h4><p>打开以后，所有文件夹里的这类事 AI 直接做，不再发确认卡片，从下一轮开始。AI 做过的事照样记在「记录」里。</p><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">改成直接做</button></div></div></div>`;
-    if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后，和你自己在 Mac 上用 IDE 一样：</p><ul><li>Kiro 不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息；Codex、Claude Code 要你确认的动作也直接放行</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>工作站点的写操作（生产也一样）不再问你，AI 也可以带你给的 cookie 直接请求这些站点；手机任务不再限制能连的网站</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
+    if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后，和你自己在 Mac 上用 IDE 一样：</p><ul><li>Kiro、Codex、Claude Code 都不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>工作站点的写操作（生产也一样）不再问你，AI 也可以带你给的 cookie 直接请求这些站点；手机任务不再限制能连的网站</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
     if (!m) return "";
     return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
   }

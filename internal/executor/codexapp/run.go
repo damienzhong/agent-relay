@@ -273,13 +273,17 @@ func (r *run) open(ctx context.Context, bin string, mcp []string) (configCheck, 
 
 // startThread starts the task's thread, or resumes it, and checks its
 // sandbox. Neither request carries sandbox: it would override the
-// permission profile (verification/task-1-v3.md).
+// permission profile (verification/task-1-v3.md). Under 完全权限 both
+// carry sandbox danger-full-access for exactly that reason.
 func (r *run) startThread(ctx context.Context) (string, error) {
 	resume := r.req.SessionID != ""
 	method := "thread/start"
 	params := map[string]any{
 		"cwd": r.l.workspace, "approvalPolicy": "untrusted", "approvalsReviewer": "user",
 		"developerInstructions": executor.FileReturnInstructions,
+	}
+	if r.l.full {
+		params["sandbox"] = "danger-full-access"
 	}
 	if resume {
 		method = "thread/resume"

@@ -78,10 +78,13 @@ type Request struct {
 	// such file in Workspace is in it with its current content
 	// (internal/kiroconfig). Codex ignores it.
 	TrustedConfig map[string]string
-	// FullAccess is the owner's 「完全权限」 (Kiro only): kiro-cli runs
-	// without its sandbox and without AgentRelay's path rules, like on the
-	// owner's own terminal. The guard hook stays: every action is still
-	// reported and audited, and the scheduler accepts it.
+	// FullAccess is the owner's 「完全权限」, for every executor: it runs
+	// like on the owner's own terminal. kiro-cli runs without its sandbox
+	// and without AgentRelay's path rules; Codex's thread gets sandbox
+	// danger-full-access; Claude Code runs with its sandbox off and
+	// without --restricted. Actions are still reported (guard hook,
+	// approval requests, can_use_tool) and audited, and the scheduler
+	// accepts them.
 	FullAccess bool
 	// Loose is 「和 IDE 一样」 (Kiro only), the owner's default: kiro-cli
 	// runs without its sandbox and AgentRelay's path rules, like the

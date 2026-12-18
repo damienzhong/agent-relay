@@ -8,7 +8,9 @@
 // must show a login. The workspace's own .codex/ applies as when the owner
 // runs Codex there; the profile keeps the AI from writing it. Each approval request becomes a policy.Action
 // for Callbacks.Judge; requests wait in arrival order while one is with
-// the owner.
+// the owner. Under 完全权限 (Request.FullAccess) the thread runs with
+// sandbox danger-full-access instead of the profile; approvals still come
+// to Callbacks.Judge, which accepts them.
 //
 // Protocol names and fields come from `codex app-server generate-ts` of
 // codex-cli 0.174.0, behaviour from verification/task-1-v3.md,

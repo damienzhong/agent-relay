@@ -64,7 +64,8 @@ func (r *run) newApproval(m message) (*approval, error) {
 		changes := r.changes[itemKey(p.ThreadID, p.ItemID)]
 		r.mu.Unlock()
 		a.req = fileChangeRequest(p, changes, r.l.workspace)
-		a.outside = len(changes) == 0 || outsideWritable(r.entries, changes, r.l.workspace)
+		// Under 完全权限 there is no writable range: every path is open.
+		a.outside = !r.l.full && (len(changes) == 0 || outsideWritable(r.entries, changes, r.l.workspace))
 	case methodPermissions:
 		var p permissionsParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -72,6 +73,12 @@ func (r *run) newApproval(m message) (*approval, error) {
 		}
 		a.threadID, a.turnID, a.itemID = p.ThreadID, p.TurnID, p.ItemID
 		a.req = permissionsRequest(p, m.Params)
+		var whole struct {
+			Permissions json.RawMessage `json:"permissions"`
+		}
+		if json.Unmarshal(m.Params, &whole) == nil && string(whole.Permissions) != "null" {
+			a.perms = whole.Permissions
+		}
 	}
 	a.req.RequestID = string(a.id)
 	a.ctx, a.cancel = context.WithCancel(r.judgeCtx)
@@ -125,6 +132,11 @@ func (r *run) answer(a *approval, j executor.Judgement) {
 		r.steer(a, msg)
 	}
 	if a.method == methodPermissions {
+		if r.l.full && verdict == executor.Accept && len(a.perms) > 0 {
+			// 完全权限: what was asked for, for this turn.
+			_ = r.c.reply(a.id, map[string]any{"permissions": a.perms, "scope": "turn"})
+			return
+		}
 		// Never grant anything: an empty profile for this turn.
 		_ = r.c.reply(a.id, map[string]any{"permissions": map[string]any{}, "scope": "turn"})
 		return

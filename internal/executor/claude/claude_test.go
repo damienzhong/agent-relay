@@ -424,3 +424,78 @@ func TestNetworkBlocked(t *testing.T) {
 		}
 	}
 }
+
+// 完全权限: the sandbox is off and --restricted is left out; the ask rules,
+// the permission mode and the stdio permission tool stay, so every call is
+// still judged. Without it the sandbox and --restricted are there
+// (TestSettings).
+func TestSettingsFullAccess(t *testing.T) {
+	req := request(t)
+	req.FullAccess = true
+	l, err := newLayout(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct {
+			Ask []string `json:"ask"`
+		} `json:"permissions"`
+		Sandbox map[string]any `json:"sandbox"`
+	}
+	if err := json.Unmarshal([]byte(l.settings()), &s); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(s.Permissions.Ask, ",") != "Bash,Edit,Read,Write" || len(s.Sandbox) != 1 || s.Sandbox["enabled"] != false {
+		t.Fatalf("settings %+v", s)
+	}
+	args := l.args(req)
+	joined := strings.Join(args, " ")
+	for _, a := range args {
+		if a == "--restricted" {
+			t.Error("--restricted under 完全权限")
+		}
+	}
+	for _, want := range []string{"--permission-prompt-tool stdio", "--permission-mode default", "--tools Bash,Edit,Read,Write", "--add-dir " + req.Inbox} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args lack %q", want)
+		}
+	}
+}
+
+// Under 完全权限 an init without the sandbox is what was asked for: the
+// run goes on and its calls are judged. The other checks still hold.
+func TestRunFullAccessWithoutSandbox(t *testing.T) {
+	init := map[string]any{}
+	for k, v := range initOK {
+		init[k] = v
+	}
+	init["sandbox_enabled"] = false
+	steps := []step{
+		{Out: init},
+		{Out: canUse("1", "Bash", map[string]any{"command": "cat ~/Library/x"})},
+		{Expect: "control_response"},
+		{Out: map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "done", "session_id": "sess-1"}},
+	}
+	f := newFake(t, steps, MinVersion, "true")
+	req := request(t)
+	req.FullAccess = true
+	judged := 0
+	res, err := (&Executor{Bin: f.bin}).Run(context.Background(), req, executor.Callbacks{
+		Judge: func(context.Context, executor.ActionRequest) executor.Judgement {
+			judged++
+			return executor.Judgement{Verdict: executor.Accept}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != executor.Succeeded || judged != 1 {
+		t.Fatalf("result %+v, judged %d", res, judged)
+	}
+	if strings.Contains(f.lines(t)[0], `"--restricted"`) {
+		t.Error("--restricted under 完全权限")
+	}
+
+	if bad := checkInit(initLine{Tools: []string{"Bash", "Read", "Edit", "Write"}, PermissionMode: "bypassPermissions"}, true); strings.Join(bad, ",") != "permissionMode" {
+		t.Errorf("checkInit %v", bad)
+	}
+}
