@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -30,31 +31,35 @@ const FlowAcceptance = 1
 const activeSQL = "('draft','review','ready','waiting','pending','paused')"
 
 type Work struct {
-	ID           int64      `json:"id"`
-	Code         string     `json:"code"`
-	TeamID       int64      `json:"team"`
-	ModuleID     int64      `json:"module"`
-	Module       string     `json:"module_name"`
-	Title        string     `json:"title"`
-	Source       string     `json:"source"`
-	SourceFile   string     `json:"source_file"`
-	SourceSHA    string     `json:"source_sha"`
-	Version      string     `json:"version"`
-	VersionKind  string     `json:"version_kind"`
-	VersionCheck string     `json:"version_check"`
-	Basis        string     `json:"basis"`
-	Round        int        `json:"round"`
-	Flow         int        `json:"flow"`
-	Deliverables []string   `json:"deliverables"`
-	State        string     `json:"state"`
-	PausedFrom   string     `json:"paused_from"`
-	Reason       string     `json:"reason"`
-	Revision     int64      `json:"revision"`
-	Created      int64      `json:"created"`
-	Updated      int64      `json:"updated"`
-	Step         *Step      `json:"step"`
-	Events       []Event    `json:"events,omitempty"`
-	Artifacts    []Artifact `json:"artifacts,omitempty"`
+	ID           int64    `json:"id"`
+	Code         string   `json:"code"`
+	TeamID       int64    `json:"team"`
+	ModuleID     int64    `json:"module"`
+	Module       string   `json:"module_name"`
+	Title        string   `json:"title"`
+	Source       string   `json:"source"`
+	SourceFile   string   `json:"source_file"`
+	SourceSHA    string   `json:"source_sha"`
+	Version      string   `json:"version"`
+	VersionKind  string   `json:"version_kind"`
+	VersionCheck string   `json:"version_check"`
+	Basis        string   `json:"basis"`
+	Round        int      `json:"round"`
+	Flow         int      `json:"flow"`
+	Deliverables []string `json:"deliverables"`
+	State        string   `json:"state"`
+	PausedFrom   string   `json:"paused_from"`
+	Reason       string   `json:"reason"`
+	Revision     int64    `json:"revision"`
+	Created      int64    `json:"created"`
+	Updated      int64    `json:"updated"`
+	Step         *Step    `json:"step"`
+	// Replaces is the cancelled task of the same acceptance this one
+	// sends again (0 when none).
+	Replaces int64 `json:"replaces"`
+	// Events and Artifacts are always lists in a detail (empty for a draft).
+	Events    []Event    `json:"events"`
+	Artifacts []Artifact `json:"artifacts"`
 	// Detail only: where the package and report live, and the text to copy.
 	Handoff     string `json:"handoff,omitempty"`
 	Package     string `json:"package,omitempty"`
@@ -161,8 +166,19 @@ func Dedupe(teamID, moduleID int64, source, version, basis string, round int) st
 	return hex.EncodeToString(sum[:])
 }
 
+// oneLine turns line breaks, tabs and other control characters into
+// spaces: a field is one line of the package, never a heading of its own.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
+
 func (in *Intake) clean() error {
-	in.Title, in.Source, in.Basis = strings.TrimSpace(in.Title), strings.TrimSpace(in.Source), strings.TrimSpace(in.Basis)
+	in.Title, in.Source, in.Basis = strings.TrimSpace(in.Title), oneLine(in.Source), oneLine(in.Basis)
 	in.Version = strings.ToLower(strings.TrimSpace(in.Version))
 	if !label(in.Title) {
 		return Invalid("请填写任务名称，最多 64 个字。")
@@ -184,7 +200,7 @@ func (in *Intake) clean() error {
 	}
 	var items []string
 	for _, d := range in.Deliverables {
-		if d = strings.TrimSpace(d); d != "" {
+		if d = oneLine(d); d != "" {
 			if utf8.RuneCountInString(d) > 200 {
 				return Invalid("每项交付物最多 200 个字。")
 			}
@@ -236,6 +252,16 @@ func drift(snap Member, now *Member) string {
 // Create records a task and, unless it is a draft, publishes the package.
 // The same acceptance again opens the original task (existing=true).
 func Create(ctx context.Context, db *sql.DB, env Env, in Intake, read func() (string, []byte, string, error)) (int64, bool, error) {
+	if !requestRE.MatchString(in.Request) {
+		return 0, false, Invalid("请求无效，请刷新页面后重试。")
+	}
+	// A repeated request opens what it created, whatever changed since.
+	var seen int64
+	if err := db.QueryRowContext(ctx, "SELECT task_id FROM team_event WHERE source_event=?", in.Request).Scan(&seen); err == nil {
+		return seen, true, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
 	if err := in.clean(); err != nil {
 		return 0, false, err
 	}
@@ -269,9 +295,14 @@ func Create(ctx context.Context, db *sql.DB, env Env, in Intake, read func() (st
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return 0, false, err
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=?", key).Scan(&id); err == nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=? AND state<>'cancelled'", key).Scan(&id); err == nil {
 		return id, true, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	// A cancelled acceptance may be sent again; the new task names it.
+	var replaces int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM team_task WHERE dedupe=? AND state='cancelled'", key).Scan(&replaces); err != nil {
 		return 0, false, err
 	}
 	a, err := memberIn(ctx, tx, in.TeamID, in.ModuleID, in.MemberID)
@@ -293,13 +324,17 @@ func Create(ctx context.Context, db *sql.DB, env Env, in Intake, read func() (st
 		state = "draft"
 	}
 	now := env.now()
-	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,state,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, rel, sum, in.Version, kind, check, in.Basis, in.Round, FlowAcceptance, string(items), key, state, now, now)
+	var prev any
+	if replaces != 0 {
+		prev = replaces
+	}
+	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, rel, sum, in.Version, kind, check, in.Basis, in.Round, FlowAcceptance, string(items), key, prev, state, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			tx.Rollback()
 			// Another request created the same acceptance first.
-			if e := db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=?", key).Scan(&id); e == nil {
+			if e := db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=? AND state<>'cancelled'", key).Scan(&id); e == nil {
 				return id, true, nil
 			}
 		}
@@ -312,6 +347,9 @@ func Create(ctx context.Context, db *sql.DB, env Env, in Intake, read func() (st
 	}
 	step, _ := r.LastInsertId()
 	text := "接收送验单 " + rel + "，送验版本 " + short(in.Version) + "，第 " + fmt.Sprint(in.Round) + " 轮，验收人「" + a.Name + "」。"
+	if replaces != 0 {
+		text += "同一版本的 " + Code(replaces) + " 已取消，这是重新送验。"
+	}
 	if in.Draft {
 		text = "存为草稿：" + text
 	}
@@ -597,7 +635,7 @@ func instruction(w *Work, handoff string) string {
 }
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
- t.basis,t.round,t.flow,t.deliverables,t.state,t.paused_from,t.reason,t.revision,t.created_at,t.updated_at,
+ t.basis,t.round,t.flow,t.deliverables,t.state,t.paused_from,t.reason,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
  s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
  FROM team_task t JOIN team_step s ON s.task_id=t.id LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
@@ -608,7 +646,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var a Attempt
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
-		&w.Basis, &w.Round, &w.Flow, &items, &w.State, &w.PausedFrom, &w.Reason, &w.Revision, &w.Created, &w.Updated,
+		&w.Basis, &w.Round, &w.Flow, &items, &w.State, &w.PausedFrom, &w.Reason, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
 		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
 		return nil, err
 	}
@@ -704,16 +742,31 @@ type Action struct {
 	FromFile bool   `json:"from_file"` // read the report from the task folder
 }
 
-var verdicts = []string{"需要产品决策", "退回", "通过"}
+// verdicts are the only conclusions a report may state, as the whole value.
+var verdicts = []string{"通过", "退回", "需要产品决策"}
+
+// bare strips Markdown emphasis, code marks and surrounding spaces and
+// closing punctuation from a header value.
+func bare(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if r == '*' || r == '`' || r == '_' {
+			return -1
+		}
+		return r
+	}, v)
+	return strings.TrimRight(strings.TrimSpace(v), "。.！!；;")
+}
 
 // reportCheck reads the header of a report and lists what does not match.
+// The conclusion must be exactly one of verdicts: 「不通过」「通过但需退回」
+// and the like are refused, never read as a pass.
 func reportCheck(w *Work, text string) (string, []string) {
 	fields := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if m := fieldRE.FindStringSubmatch(line); m != nil {
-			k := strings.TrimSpace(m[1])
+			k := bare(m[1])
 			if _, seen := fields[k]; !seen {
-				fields[k] = strings.Trim(strings.TrimSpace(m[2]), "`*")
+				fields[k] = bare(m[2])
 			}
 		}
 	}
@@ -723,23 +776,23 @@ func reportCheck(w *Work, text string) (string, []string) {
 		{"验收人", w.Step.Member.Name}, {"送验版本", w.Version},
 	}
 	for _, f := range want {
-		got, ok := fields[f.key]
+		got := fields[f.key]
+		words := strings.Fields(got)
 		switch {
-		case !ok || got == "":
+		case len(words) == 0:
 			bad = append(bad, "缺少「"+f.key+"」")
-		case !strings.EqualFold(strings.Fields(got)[0], f.value) && !strings.EqualFold(got, f.value):
+		case !strings.EqualFold(words[0], f.value) && !strings.EqualFold(got, f.value):
 			bad = append(bad, "「"+f.key+"」是 "+clip(got, 80)+"，应为 "+f.value)
 		}
 	}
 	verdict := ""
 	for _, v := range verdicts {
-		if c := fields["结论"]; c != "" && strings.Contains(c, v) && !strings.Contains(c, "/") {
+		if fields["结论"] == v {
 			verdict = v
-			break
 		}
 	}
 	if verdict == "" {
-		bad = append(bad, "「结论」要写通过、退回或需要产品决策中的一个")
+		bad = append(bad, "「结论」只能写「通过」「退回」「需要产品决策」中的一个，不要加别的字")
 	}
 	return verdict, bad
 }
@@ -748,6 +801,17 @@ func reportCheck(w *Work, text string) (string, []string) {
 func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error {
 	if !requestRE.MatchString(a.Request) {
 		return Invalid("请求无效，请刷新页面后重试。")
+	}
+	// A repeated request succeeds without doing anything again, even after
+	// the task moved on.
+	var seen int64
+	if err := db.QueryRowContext(ctx, "SELECT task_id FROM team_event WHERE source_event=?", a.Request).Scan(&seen); err == nil {
+		if seen != a.Task {
+			return Invalid("请求无效，请刷新页面后重试。")
+		}
+		return nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	w, err := load(ctx, db, a.Task)
 	if err != nil {
@@ -801,7 +865,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		return err
 	}
 	defer tx.Rollback()
-	var seen int64
+	// Again under the write lock: a concurrent copy of this request.
 	if err := tx.QueryRowContext(ctx, "SELECT task_id FROM team_event WHERE source_event=?", a.Request).Scan(&seen); err == nil {
 		return nil
 	} else if !errors.Is(err, sql.ErrNoRows) {

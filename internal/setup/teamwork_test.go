@@ -145,3 +145,49 @@ func TestTeamWorkConsole(t *testing.T) {
 		t.Fatal("detail pointed into a folder that no longer qualifies")
 	}
 }
+
+// F1, F9: a draft (no files yet) opens with empty lists the page can map;
+// a path with a NUL is a 400 the owner can act on.
+func TestTeamWorkDraftDetailAndBadPath(t *testing.T) {
+	f, p, project := teamFixture(t)
+	handoff := filepath.Join(f.root, ".kiro-out", "demo-handoff")
+	mustDir(t, handoff)
+	note := fmt.Sprintf("# 草稿\n\n- PR：#7\n- Head SHA：%s\n- 验收依据：设计稿 v1\n- 轮次：第 1 轮\n\n## 交付物\n\n- 接口\n", synthWorkCommit)
+	if err := os.WriteFile(filepath.Join(handoff, "draft.md"), []byte(note), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	post := func(body any, want int) []byte {
+		t.Helper()
+		r, b := p.do("POST", teamWorkAPI, body)
+		if r.StatusCode != want {
+			t.Fatalf("status=%d want=%d body=%s", r.StatusCode, want, b)
+		}
+		return b
+	}
+	if r, b := p.do("POST", teamAPI, team.Change{Action: "create", Name: "草稿团队", ModuleName: "模块", Project: project, Handoff: handoff}); r.StatusCode != 200 {
+		t.Fatalf("%s", b)
+	}
+	ts, _ := team.List(t.Context(), f.db)
+	tm := ts[0]
+	qa := team.Member{Name: "独立验收", Role: "qa", Deliverable: "报告", Prompt: "复核", Tool: "kiro"}
+	if r, b := p.do("POST", teamAPI, team.Change{Action: "save", TeamID: tm.ID, ModuleID: tm.Modules[0].ID, Revision: tm.Revision, Member: qa}); r.StatusCode != 200 {
+		t.Fatalf("%s", b)
+	}
+	ts, _ = team.List(t.Context(), f.db)
+	qa = ts[0].Modules[0].Members[0]
+	post(map[string]any{"op": "preview", "team": tm.ID, "module": tm.Modules[0].ID, "file": "dra\x00ft.md"}, 400)
+	var pv workPreview
+	_ = json.Unmarshal(post(map[string]any{"op": "preview", "team": tm.ID, "module": tm.Modules[0].ID, "file": "draft.md"}, 200), &pv)
+	in := team.Intake{MemberID: qa.ID, File: pv.File, SHA: pv.SHA, Title: pv.Note.Title, Source: pv.Note.Source, Version: pv.Note.Version,
+		Basis: pv.Note.Basis, Round: pv.Note.Round, Deliverables: pv.Note.Deliverables, Draft: true, Request: "page-draft-0001"}
+	var out struct{ ID int64 }
+	_ = json.Unmarshal(post(map[string]any{"op": "create", "team": tm.ID, "module": tm.Modules[0].ID, "intake": in}, 200), &out)
+	r, b := p.do("GET", fmt.Sprintf("%s?team=%d&task=%d", teamWorkAPI, tm.ID, out.ID), nil)
+	var raw map[string]json.RawMessage
+	if r.StatusCode != 200 || json.Unmarshal(b, &raw) != nil {
+		t.Fatalf("detail %s", b)
+	}
+	if string(raw["artifacts"]) != "[]" || !strings.HasPrefix(string(raw["events"]), "[{") || string(raw["state"]) != `"draft"` {
+		t.Fatalf("draft detail lists: artifacts=%s events=%.40s state=%s", raw["artifacts"], raw["events"], raw["state"])
+	}
+}

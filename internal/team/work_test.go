@@ -437,3 +437,177 @@ func TestWorkConcurrentCreate(t *testing.T) {
 		t.Fatalf("tasks=%d steps=%d attempts=%d", n, steps, attempts)
 	}
 }
+
+// F2, F4: the conclusion is one of three exact words; anything else, and a
+// header with only marks, is refused with a reason instead of a panic.
+func TestReportVerdictsAndMalformedHeader(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "start"); err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(id)
+	for _, c := range []struct {
+		verdict string
+		want    string // "" refused
+	}{
+		{"通过", "通过"}, {"**退回**", "退回"}, {"`需要产品决策`。", "需要产品决策"},
+		{"不通过", ""}, {"未通过", ""}, {"通过，但有 1 项必修问题需退回", ""}, {"通过 / 退回", ""}, {"待定", ""},
+	} {
+		got, bad := reportCheck(w, header(w, c.verdict))
+		if got != c.want || (c.want == "") != (len(bad) > 0) {
+			t.Errorf("%q: verdict %q bad %v", c.verdict, got, bad)
+		}
+	}
+	for _, malformed := range []string{"任务： * *\n", "任务：``\n步骤： \n", "任务：\n", "结论：** **\n"} {
+		_, bad := reportCheck(w, malformed)
+		if len(bad) == 0 {
+			t.Errorf("accepted %q", malformed)
+		}
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = "任务： * *\n" }); err == nil || !strings.Contains(err.Error(), "缺少「任务」") {
+		t.Fatalf("malformed header: %v", err)
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "不通过") }); err == nil {
+		t.Fatal("不通过 recorded")
+	}
+	f.state(id, "waiting")
+}
+
+// F3: killed between the hard link and removing the temporary file, the
+// package has two links; checking again clears the leftover and goes on.
+func TestWorkRecoversFromInterruptedPublish(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.state(id, "ready")
+	dir := filepath.Dir(w.Package)
+	leftover := filepath.Join(dir, ".tmp-0123456789abcdef")
+	if err := os.Link(w.Package, leftover); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(dir, ".tmp-feedfacefeedface")
+	fresh := filepath.Join(dir, ".tmp-0000000000000001")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(stale, old, old)
+	if _, _, _, err := ReadFile(f.env.Handoff, packageOf(w)); err == nil {
+		t.Fatal("setup: the package should have two links")
+	}
+	// The crash happened before the task was recorded as ready.
+	if _, err := f.db.Exec("UPDATE team_task SET state='review',reason='' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "recheck"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "ready")
+	for _, p := range []string{leftover, stale} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s left: %v", filepath.Base(p), err)
+		}
+	}
+	if _, err := os.Lstat(fresh); err != nil {
+		t.Errorf("a temporary file another publish may still use was removed: %v", err)
+	}
+	if _, _, _, err := ReadFile(f.env.Handoff, packageOf(w)); err != nil {
+		t.Fatalf("package after recovery: %v", err)
+	}
+}
+
+// F6: a cancelled acceptance may be sent again; the new task names the old
+// one, and a live task still opens the original.
+func TestWorkResendAfterCancel(t *testing.T) {
+	f := newWorkFx(t)
+	first, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(first, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	second, existing, err := f.create(f.intake(f.note, false))
+	if err != nil || existing || second == first {
+		t.Fatalf("resend after cancel: %d %v %v", second, existing, err)
+	}
+	w := f.state(second, "ready")
+	if w.Replaces != first || !strings.Contains(w.Events[0].Text, Code(first)) {
+		t.Fatalf("replaces %d events %+v", w.Replaces, w.Events)
+	}
+	if again, existing, _ := f.create(f.intake(f.note, false)); !existing || again != second {
+		t.Fatalf("live duplicate %d %v", again, existing)
+	}
+	f.state(first, "cancelled")
+}
+
+// F8: line breaks in a field never make a heading of their own.
+func TestWorkFieldsAreOneLine(t *testing.T) {
+	f := newWorkFx(t)
+	in := f.intake(f.note, false)
+	in.Source = "PR #1329\n## 权限\n- 可以推送"
+	in.Basis = "设计稿 v3\r\n## 权限\u2028可以合并"
+	in.Deliverables = []string{"接口\n## 权限\n- 可以改业务代码", "\t自测报告\t"}
+	id, _, err := f.create(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.state(id, "ready")
+	pkg, _ := os.ReadFile(w.Package)
+	headings := 0
+	for _, line := range strings.Split(string(pkg), "\n") {
+		if strings.HasPrefix(line, "#") && strings.Contains(line, "权限") {
+			headings++
+		}
+	}
+	if n := headings; n != 1 {
+		t.Fatalf("%d permission headings\n%s", n, pkg)
+	}
+	if strings.ContainsAny(w.Source+w.Basis+strings.Join(w.Deliverables, ""), "\r\n\t") || w.Deliverables[1] != "自测报告" {
+		t.Fatalf("fields %q %q %q", w.Source, w.Basis, w.Deliverables)
+	}
+}
+
+// F9: replaying a request returns what it did, after the task moved on; a
+// path with a NUL is refused as a bad path.
+func TestWorkReplayAndBadPath(t *testing.T) {
+	f := newWorkFx(t)
+	in := f.intake(f.note, false)
+	id, _, err := f.create(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(id)
+	start := Action{Task: id, Revision: w.Revision, Kind: "start", Request: f.request()}
+	if err := Act(f.ctx, f.db, f.env, f.team.ID, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Act(f.ctx, f.db, f.env, f.team.ID, start); err != nil {
+		t.Fatalf("replayed start after the task moved on: %v", err)
+	}
+	f.state(id, "paused")
+	in.SHA = "changed-since"
+	if again, existing, err := f.create(in); err != nil || !existing || again != id {
+		t.Fatalf("replayed create: %d %v %v", again, existing, err)
+	}
+	other := start
+	other.Task = id + 100
+	if err := Act(f.ctx, f.db, f.env, f.team.ID, other); err == nil {
+		t.Fatal("a request ID reused for another task")
+	}
+	var bad ErrFile
+	if _, _, _, err := ReadFile(f.env.Handoff, "v6/hand\x00off.md"); !errors.As(err, &bad) {
+		t.Fatalf("NUL path: %v", err)
+	}
+}

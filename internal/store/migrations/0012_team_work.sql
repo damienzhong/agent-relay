@@ -17,7 +17,9 @@ CREATE TABLE team_task (
     round INTEGER NOT NULL CHECK (round BETWEEN 1 AND 999),
     flow INTEGER NOT NULL,
     deliverables TEXT NOT NULL,
-    dedupe TEXT NOT NULL UNIQUE,
+    dedupe TEXT NOT NULL,
+    -- The cancelled task of the same acceptance this one sends again.
+    replaces INTEGER,
     state TEXT NOT NULL CHECK (state IN ('draft', 'review', 'ready', 'waiting', 'pending', 'paused', 'cancelled', 'closed')),
     paused_from TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT '',
@@ -26,6 +28,8 @@ CREATE TABLE team_task (
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX team_task_team ON team_task(team_id, id);
+-- One live task per acceptance; a cancelled one may be sent again.
+CREATE UNIQUE INDEX team_task_dedupe ON team_task(dedupe) WHERE state <> 'cancelled';
 CREATE TABLE team_step (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id INTEGER NOT NULL REFERENCES team_task(id),

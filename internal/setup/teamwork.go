@@ -39,16 +39,19 @@ type workCheck struct {
 }
 
 type workPreview struct {
-	File       string        `json:"file"`
-	SHA        string        `json:"sha256"`
-	Size       int           `json:"size"`
-	Note       team.Note     `json:"note"`
-	Local      bool          `json:"local"`
-	Members    []team.Member `json:"members"`
-	Duplicate  *team.Work    `json:"duplicate,omitempty"`
-	Checks     []workCheck   `json:"checks"`
-	Handoff    string        `json:"handoff"`
-	VersionTip string        `json:"version_tip"`
+	File      string        `json:"file"`
+	SHA       string        `json:"sha256"`
+	Size      int           `json:"size"`
+	Note      team.Note     `json:"note"`
+	Local     bool          `json:"local"`
+	Members   []team.Member `json:"members"`
+	Duplicate *team.Work    `json:"duplicate,omitempty"`
+	// Cancelled is the latest cancelled task of this acceptance (0 none):
+	// creating again makes a new task that names it.
+	Cancelled  int64       `json:"cancelled"`
+	Checks     []workCheck `json:"checks"`
+	Handoff    string      `json:"handoff"`
+	VersionTip string      `json:"version_tip"`
 }
 
 func (s *Server) teamWork(w http.ResponseWriter, r *http.Request) {
@@ -293,16 +296,21 @@ func (s *Service) workPreview(ctx context.Context, t teamRow, env team.Env, req 
 		if v == "" || (len(v) != 40 && len(v) != 64) {
 			v = "sha256:" + sum
 		}
-		var id int64
-		if err := s.db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=?", team.Dedupe(t.ID, req.Module, p.Note.Source, v, p.Note.Basis, p.Note.Round)).Scan(&id); err == nil {
+		key := team.Dedupe(t.ID, req.Module, p.Note.Source, v, p.Note.Basis, p.Note.Round)
+		var id, cancelled int64
+		if err := s.db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=? AND state<>'cancelled'", key).Scan(&id); err == nil {
 			if d, err := team.GetWork(ctx, s.db, t.ID, id, ""); err == nil {
-				d.Events, d.Artifacts = nil, nil
+				d.Events, d.Artifacts = []team.Event{}, []team.Artifact{}
 				p.Duplicate = d
 			}
 		}
+		_ = s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM team_task WHERE dedupe=? AND state='cancelled'", key).Scan(&cancelled)
+		p.Cancelled = cancelled
 	}
 	if p.Duplicate != nil {
 		p.Checks = append(p.Checks, workCheck{"重复送验", false, "这个版本已送验过：" + p.Duplicate.Code})
+	} else if p.Cancelled != 0 {
+		p.Checks = append(p.Checks, workCheck{"重复送验", true, "之前的 " + team.Code(p.Cancelled) + " 已取消，确认后新建任务"})
 	} else {
 		p.Checks = append(p.Checks, workCheck{"重复送验", true, "未发现"})
 	}

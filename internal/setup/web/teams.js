@@ -254,7 +254,10 @@
   const states = { draft: ["草稿", ""], review: ["待核对", "wa"], ready: ["待在 IDE 开始", "ac"], waiting: ["等待报告", "ac"],
     pending: ["待处理", "wa"], paused: ["已暂停", "wa"], cancelled: ["已取消", ""], closed: ["已结束", "ok"] };
   const statePill = w => pill(states[w.state][0], states[w.state][1]);
-  const nextStep = w => ({ draft: "确认草稿后生成验收任务包", review: w.reason || "核对输入、成员和交接目录", ready: "复制交接指令，在 IDE 里由验收成员开始",
+  // A task left in 待核对 with no reason: the check did not finish (for
+  // example AgentRelay stopped in between).
+  const unfinished = "核对没有完成，可能是 AgentRelay 中途停过。请点「重新核对」，已发布的文件会核对后沿用。";
+  const nextStep = w => ({ draft: "确认草稿后生成验收任务包", review: w.reason || unfinished, ready: "复制交接指令，在 IDE 里由验收成员开始",
     waiting: "验收成员写好报告后，回填并核对", pending: w.reason || "核对验收报告，决定下一步", paused: w.reason || "恢复前会重新核对",
     cancelled: "已取消，迟到的结果只记入历史", closed: "已结束" })[w.state];
   const shortV = v => (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
@@ -262,6 +265,10 @@
   const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const finput = (key, label, value, max = 200, hint = "") => `<label>${label}<input data-wf="${key}" value="${esc(value ?? "")}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
   const memberLine = a => tools[a.tool] + " · " + (a.model || "默认模型") + (a.effort ? " · " + a.effort : "") + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
+  // permBox is the reviewer's permissions, as the package states them.
+  const permBox = (report) => box("权限", pair("验收依据、送验单快照", "只读") + pair("验收报告", "只写这一份") +
+    (report ? `<small>${esc(report)}</small>` : "") + pair("业务代码", "禁止修改") + pair("推送、合并、批准设计", "禁止") +
+    `<small>写在任务包里，由验收成员在 IDE 里遵守。AgentRelay 这一版不启动 AI，手动执行时也不能强制控制用量。</small>`);
   const handoffWarn = () => !team.handoff ? `<div class="tm-tip warn" role="alert">还没有设置交接目录。协作任务要在项目之外的专用交接目录里读送验单、写任务包。 ${btn("edit","去团队设置","link")}</div>` :
     team.handoff_problem ? `<div class="tm-tip warn" role="alert">交接目录「${esc(team.handoff)}」不再符合要求：${esc(team.handoff_problem)}已暂停读写，原有文件不会搬动。 ${btn("edit","去团队设置","link")}</div>` : "";
 
@@ -323,7 +330,7 @@
       tip("确认后只创建这一件任务，并在交接目录里生成验收任务包。你复制交接指令，在 IDE 里由验收成员开始；AgentRelay 不会自动启动 AI。") +
       `<small>验收成员先读验收依据、写检查清单，再看研发自测材料。报告由你回填，AgentRelay 核对任务、尝试、验收人和版本。</small>`);
     return head(team.name + "　/　协作任务", "新建协作任务", btn("workBack", "返回协作任务")) + handoffWarn() +
-      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", "独立验收 · 手动交接") + start + file)}${fields}</div><aside>${checks}${next}</aside></div>` +
+      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", "独立验收 · 手动交接") + start + file)}${fields}</div><aside>${checks}${next}${permBox("")}</aside></div>` +
       near() + foot("只接收这一份送验单，其他历史文件保持原状。", btn("workBack", "取消") + btn("wdraft", "存为草稿", "", !pv || !!dupe) + btn("wcreate", "确认创建验收任务", "pri", !pv || !!dupe));
   }
 
@@ -335,7 +342,7 @@
     const stepper = `<div class="tm-steps">${labels.map((l, i) => `<div class="${i < done ? "done" : i === done ? "current" : ""}"><i>${i < done ? "✓" : i + 1}</i>${l}</div>`).join("")}</div>`;
     let todo = "";
     if (w.state === "draft") todo = `<p>草稿还没有生成任务包。</p>` + btn("wact:confirm", "确认并生成任务包", "pri");
-    if (w.state === "review") todo = (w.reason ? tip(w.reason, "warn") : "<p>正在核对…</p>") + btn("wact:recheck", "重新核对", "pri");
+    if (w.state === "review") todo = tip(w.reason || unfinished, "warn") + btn("wact:recheck", "重新核对", "pri");
     if (w.state === "ready" || w.state === "waiting") {
       todo = `<label>交接指令 · 发给「${esc(a.name)}」<textarea id="tm-instruction" rows="10" readonly>${esc(w.instruction)}</textarea></label>
         <div class="tm-row">${btn("wcopy", "复制交接指令", w.state === "ready" ? "pri" : "")}${w.state === "ready" ? btn("wact:start", "我已在 IDE 开始") : ""}</div>
@@ -353,16 +360,17 @@
       `<div class="tm-row">${btn("wact:resume", "恢复", "pri")}</div><small>恢复前会重新核对验收成员、模型和交接目录。</small>`;
     if (w.state === "cancelled") todo = `<p>任务已取消。之后送回的报告只记入历史。</p>` + (att ? btn("wreport:file", "把迟到的报告记入历史", "link") : "");
     if (w.state === "closed") todo = `<p>任务已结束。</p>`;
-    const timeline = `<ol class="tm-log">${w.events.map(e => `<li><time>${esc(when(e.at))}</time><span>${esc(e.text)}</span></li>`).join("")}</ol>`;
-    const files = w.artifacts.map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: "手动回填" }[f.origin])}</b></div>`).join("");
+    const timeline = `<ol class="tm-log">${(w.events || []).map(e => `<li><time>${esc(when(e.at))}</time><span>${esc(e.text)}</span></li>`).join("")}</ol>`;
+    const files = (w.artifacts || []).map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: "手动回填" }[f.origin])}</b></div>`).join("");
     const live = !["cancelled", "closed"].includes(w.state);
     const actions = (["review", "ready", "waiting"].includes(w.state) ? btn("wact:pause", "暂停") : "") + (live ? btn("wact:cancel", "取消任务", "k-danger") : "") + btn("wrefresh", "刷新") + btn("workBack", "返回协作任务");
     return head(team.name + "　/　协作任务　/　" + w.code, w.code + " · " + w.title, actions) + handoffWarn() + stepper +
       `<div class="tm-split"><div>${box("需要我做什么", near() + todo, statePill(w))}${box("协作记录", timeline)}</div><aside>` +
       box("谁负责", person(a, "独立验收 · " + memberLine(a)) + pair("模块", w.module_name || "已删除的模块") + pair("工作项", w.source) +
+        (w.replaces ? `<div class="tm-line tm-pair"><span>重新送验</span><b>取代已取消的 ${btn("workOpen:" + w.replaces, "T-" + w.replaces, "link")}</b></div>` : "") +
         `<div class="tm-line tm-pair"><span>输入版本</span><b title="${esc(w.version)}">${esc(shortV(w.version))} · ${esc(w.version_kind === "digest" ? "内容摘要" : w.version_check === "local" ? "本地已找到，远端待核对" : "版本待核对")}</b></div>` +
         pair("验收依据", w.basis) + pair("轮次", "第 " + w.round + " 轮") + pair("尝试", att ? "A-" + att.id + "（第 " + att.n + " 次 · 手动）" : "未生成") + pair("当前状态", states[w.state][0]) + pair("下一步", nextStep(w))) +
-      box("交付物", w.deliverables.map(d => `<div>· ${esc(d)}</div>`).join("")) + box("文件", files || "<small>还没有文件。</small>") + `</aside></div>`;
+      permBox(w.report) + box("交付物", (w.deliverables || []).map(d => `<div>· ${esc(d)}</div>`).join("")) + box("文件", files || "<small>还没有文件。</small>") + `</aside></div>`;
   }
 
   async function workAct(id, kind, extra = {}) {
@@ -453,15 +461,21 @@
       case "wreport": return workAct(id, "report", val === "file" ? { from_file: true } : { text: reportText });
       case "wcopy": {
         const text = work.instruction;
+        let refused = false;
+        // The page is drawn again when perform ends, so the instruction is
+        // selected after that, or the selection would be lost.
         return perform("wcopy", async () => {
           try { await navigator.clipboard.writeText(text); }
           catch (e) {
-            document.getElementById("tm-instruction")?.select();
+            refused = true;
             throw new Error("浏览器没有允许复制。指令已选中，请按 ⌘C 复制。");
           }
           await wpost({ op: "act", action: { task: work.id, revision: work.revision, kind: "copy", request: rid() } });
           await loadWork(work.id);
           note = "已复制交接指令。复制不算派发：请在 IDE 里打开验收成员的会话，粘贴后由你发出。";
+        }).then(() => {
+          const box = refused && document.getElementById("tm-instruction");
+          if (box) { box.focus(); box.select(); }
         });
       }
       case "cancel": reset(); break;

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+	"unicode"
 )
 
 // MaxInput bounds a handoff note or a report read from the handoff folder.
@@ -103,6 +105,9 @@ func local(root, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", ErrFile("请填写文件在交接目录里的位置。")
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return r == 0 || unicode.IsControl(r) }) >= 0 {
+		return "", ErrFile("文件位置里有不能用的字符，请重新填写。")
 	}
 	if filepath.IsAbs(name) {
 		rel, err := filepath.Rel(root, filepath.Clean(name))
@@ -203,6 +208,53 @@ func ReadFile(root, name string) (string, []byte, string, error) {
 	return rel, b, digest(b), nil
 }
 
+// tempPrefix names Publish's temporary files.
+const tempPrefix = ".tmp-"
+
+// staleTemp is how old an unlinked temporary file must be before sweep
+// removes it: a live Publish in the same folder finishes long before.
+const staleTemp = 10 * time.Minute
+
+// sweep removes what an interrupted Publish left in dir: a temporary file
+// still hard-linked to a published file (killed between the link and the
+// removal, which leaves the published file with two links), or an old
+// temporary file that was never linked. Only regular files named like
+// Publish's are touched, never through a link.
+func sweep(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var published []os.FileInfo
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), tempPrefix) && e.Type().IsRegular() {
+			if fi, err := os.Lstat(filepath.Join(dir, e.Name())); err == nil {
+				published = append(published, fi)
+			}
+		}
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), tempPrefix) || !e.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		linked := false
+		for _, p := range published {
+			if os.SameFile(fi, p) {
+				linked = true
+				break
+			}
+		}
+		if linked || time.Since(fi.ModTime()) > staleTemp {
+			_ = os.Remove(path)
+		}
+	}
+}
+
 // Publish writes data at rel inside root without replacing anything: a
 // temporary file in the same folder is written, synced and hard-linked to
 // the name. An existing file with the same content counts as published
@@ -216,6 +268,7 @@ func Publish(root, rel string, data []byte) (string, bool, error) {
 		return "", false, err
 	}
 	path := filepath.Join(root, rel)
+	sweep(filepath.Dir(path))
 	sum := digest(data)
 	check := func() (bool, error) {
 		fi, err := os.Lstat(path)
@@ -244,7 +297,7 @@ func Publish(root, rel string, data []byte) (string, bool, error) {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", false, err
 	}
-	tmp := filepath.Join(filepath.Dir(path), ".tmp-"+hex.EncodeToString(nonce[:]))
+	tmp := filepath.Join(filepath.Dir(path), tempPrefix+hex.EncodeToString(nonce[:]))
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", false, err
