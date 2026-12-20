@@ -68,6 +68,7 @@ type KiroSession struct {
 	WorkspacePaths []string
 	Updated        time.Time // messages.jsonl's modification time, else session.json's
 	Model          string    // session.json's modelId: the model the session runs on, "" when unknown
+	Status         string    // unknown unless explicitly present in session.json
 	Effort         string    // session.json's effortLevel, "" when unknown
 	// Step: a workflow step's session (_meta.kiro.workflow), which Kiro
 	// IDE lists under its workflow, not among the sessions.
@@ -163,6 +164,7 @@ func readSession(dir string) (KiroSession, error) {
 		return KiroSession{}, err
 	}
 	var meta struct {
+		Status         string   `json:"status"`
 		Title          string   `json:"title"`
 		WorkspacePaths []string `json:"workspacePaths"`
 		ModelID        string   `json:"modelId"`
@@ -176,7 +178,7 @@ func readSession(dir string) (KiroSession, error) {
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return KiroSession{}, fmt.Errorf("idesessions: %s: %w", sessionFile, err)
 	}
-	s := KiroSession{ID: filepath.Base(dir), Dir: dir, Title: strings.TrimSpace(meta.Title), Updated: fi.ModTime(),
+	s := KiroSession{Status: meta.Status, ID: filepath.Base(dir), Dir: dir, Title: strings.TrimSpace(meta.Title), Updated: fi.ModTime(),
 		Model: strings.TrimSpace(meta.ModelID), Effort: strings.TrimSpace(meta.EffortLevel)}
 	for _, p := range meta.WorkspacePaths {
 		if filepath.IsAbs(p) {
