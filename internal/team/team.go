@@ -1,0 +1,282 @@
+// Package team manages local AI team configuration. It has no executor,
+// scheduler, approval or model client. Empty Session reserves a new private
+// session for the member's first task, never the tool's "latest" session.
+package team
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type Team struct {
+	ID       int64    `json:"id"`
+	Revision int64    `json:"revision"`
+	Name     string   `json:"name"`
+	Project  string   `json:"project"`
+	Handoff  string   `json:"handoff"`
+	Modules  []Module `json:"modules"`
+}
+
+type Module struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Members []Member `json:"members"`
+}
+
+type Member struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Deliverable string `json:"deliverable"`
+	Prompt      string `json:"prompt"`
+	Tool        string `json:"tool"`
+	Session     string `json:"session"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort"`
+	// Whole Kiro credits or tokens for other tools. Zero means unset.
+	PerTask int `json:"per_task"`
+	Daily   int `json:"daily"`
+}
+
+// WriteArea is a logical destination inside an isolated workspace. Callers
+// must still enforce filesystem isolation. Neither prompts nor clients can
+// supply arbitrary paths or grant push/merge privileges.
+func WriteArea(role string) string {
+	switch role {
+	case "product":
+		return "design"
+	case "dev":
+		return "implementation"
+	case "qa":
+		return "reports"
+	case "custom":
+		return "deliverables"
+	}
+	return ""
+}
+
+type Change struct {
+	Action     string   `json:"action"`
+	TeamID     int64    `json:"team"`
+	Revision   int64    `json:"revision"`
+	ModuleID   int64    `json:"module"`
+	Name       string   `json:"name"`
+	Project    string   `json:"project"`
+	Handoff    string   `json:"handoff"`
+	ModuleName string   `json:"module_name"`
+	Members    []Member `json:"members"`
+	Member     Member   `json:"member"`
+}
+
+type Invalid string
+
+func (e Invalid) Error() string { return string(e) }
+
+const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
+
+// CheckBinding rechecks external state on save, under the same write
+// transaction as the unique session reservation. It must not launch a CLI.
+type CheckBinding func(context.Context, *sql.Tx, string, Member) error
+
+func List(ctx context.Context, db *sql.DB) ([]Team, error) {
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,
+ COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
+ COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
+ COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
+ FROM ai_team t LEFT JOIN team_module m ON m.team_id=t.id LEFT JOIN team_member a ON a.module_id=m.id
+ ORDER BY t.id,m.id,a.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Team{}
+	for rows.Next() {
+		var t Team
+		var m Module
+		var a Member
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+			return nil, err
+		}
+		if len(result) == 0 || result[len(result)-1].ID != t.ID {
+			result = append(result, t)
+		}
+		if m.ID == 0 {
+			continue
+		}
+		last := &result[len(result)-1]
+		i := len(last.Modules) - 1
+		if i < 0 || last.Modules[i].ID != m.ID {
+			m.Members = []Member{}
+			last.Modules = append(last.Modules, m)
+			i++
+		}
+		if a.ID != 0 {
+			last.Modules[i].Members = append(last.Modules[i].Members, a)
+		}
+	}
+	return result, rows.Err()
+}
+
+func label(s string) bool {
+	return s != "" && utf8.RuneCountInString(s) <= 64 && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+// Apply modifies one team at its expected revision. The first module and
+// template members commit atomically. IDs are never reused after removal.
+func Apply(ctx context.Context, db *sql.DB, c Change, check CheckBinding) (int64, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	c.Name = strings.TrimSpace(c.Name)
+	c.ModuleName = strings.TrimSpace(c.ModuleName)
+	err = apply(ctx, tx, &c, check)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			if strings.Contains(err.Error(), "session_id") {
+				return 0, Invalid("会话已被其他成员绑定，请换一个会话。")
+			}
+			return 0, Invalid("名称已被使用，请换一个名称。")
+		}
+		return 0, err
+	}
+	return c.TeamID, tx.Commit()
+}
+
+func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error {
+	if (c.Action == "create" || c.Action == "edit") && !label(c.Name) {
+		return Invalid("请填写团队名称，最多 64 个字。")
+	}
+	exec := func(q string, args ...any) error {
+		r, err := tx.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return Conflict
+		}
+		return nil
+	}
+	if c.Action == "create" {
+		if c.Project == "" {
+			return Invalid("请选择项目目录。")
+		}
+		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff) VALUES(?,?,?)", c.Name, c.Project, c.Handoff)
+		if err != nil {
+			return err
+		}
+		if c.TeamID, err = r.LastInsertId(); err != nil {
+			return err
+		}
+	} else {
+		if err := exec("UPDATE ai_team SET revision=revision+1 WHERE id=? AND revision=?", c.TeamID, c.Revision); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT project FROM ai_team WHERE id=?", c.TeamID).Scan(&c.Project); err != nil {
+			return err
+		}
+	}
+	switch c.Action {
+	case "edit":
+		return exec("UPDATE ai_team SET name=?,handoff=? WHERE id=?", c.Name, c.Handoff, c.TeamID)
+	case "delete":
+		return exec("DELETE FROM ai_team WHERE id=?", c.TeamID)
+	case "create", "addModule", "renameModule":
+		if !label(c.ModuleName) {
+			return Invalid("请填写模块名称，最多 64 个字。")
+		}
+		if c.Action == "renameModule" {
+			return exec("UPDATE team_module SET name=? WHERE id=? AND team_id=?", c.ModuleName, c.ModuleID, c.TeamID)
+		}
+		r, err := tx.ExecContext(ctx, "INSERT INTO team_module(team_id,name) VALUES(?,?)", c.TeamID, c.ModuleName)
+		if err != nil {
+			return err
+		}
+		if c.ModuleID, err = r.LastInsertId(); err != nil {
+			return err
+		}
+		for _, a := range c.Members {
+			if a.ID != 0 || a.Session != "" {
+				return Invalid("模板只能创建新的专属会话。")
+			}
+			if err := save(ctx, tx, c.Project, c.ModuleID, a, check); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "deleteModule":
+		return exec(`DELETE FROM team_module WHERE id=? AND team_id=? AND
+   EXISTS(SELECT 1 FROM team_module WHERE team_id=? AND id<>?)`, c.ModuleID, c.TeamID, c.TeamID, c.ModuleID)
+	case "save", "remove":
+		var found bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_module WHERE id=? AND team_id=?)", c.ModuleID, c.TeamID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return Conflict
+		}
+		if c.Action == "remove" {
+			return exec("DELETE FROM team_member WHERE id=? AND module_id=?", c.Member.ID, c.ModuleID)
+		}
+		return save(ctx, tx, c.Project, c.ModuleID, c.Member, check)
+	}
+	return Invalid("无法识别这项操作。")
+}
+
+func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Member, check CheckBinding) error {
+	a.Name = strings.TrimSpace(a.Name)
+	a.Prompt = strings.TrimSpace(a.Prompt)
+	a.Deliverable = strings.TrimSpace(a.Deliverable)
+	if !label(a.Name) || WriteArea(a.Role) == "" {
+		return Invalid("请检查角色和成员名称，名称最多 64 个字。")
+	}
+	if a.Prompt == "" || utf8.RuneCountInString(a.Prompt) > 4000 || a.Deliverable == "" || utf8.RuneCountInString(a.Deliverable) > 200 {
+		return Invalid("请填写交付物和角色提示词，分别不超过 200 和 4000 个字。")
+	}
+	if a.PerTask < 0 || a.Daily < 0 || a.PerTask > 1000000000 || a.Daily > 1000000000 || (a.Daily > 0 && a.PerTask > a.Daily) {
+		return Invalid("预算请填非负整数，单任务上限不能超过每日上限。")
+	}
+	if a.Tool != "kiro" && a.Tool != "codex" && a.Tool != "claude" {
+		return Invalid("请重新选择 AI 工具。")
+	}
+	if a.Tool != "kiro" && (a.Session != "" || a.Effort != "") || a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
+		return Invalid("所选工具不支持这项会话或模型设置。")
+	}
+	if a.Session != "" && a.ID > 0 {
+		var changed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM team_member
+          WHERE id=? AND module_id=? AND session_id=? AND role<>?)`, a.ID, module, a.Session, a.Role).Scan(&changed); err != nil {
+			return err
+		}
+		if changed {
+			return Invalid("更换角色模板时请使用独立会话，避免沿用原角色的上下文。")
+		}
+	}
+	if check == nil {
+		return errors.New("team: missing binding check")
+	}
+	if err := check(ctx, tx, project, a); err != nil {
+		return err
+	}
+	args := []any{a.Name, a.Role, a.Deliverable, a.Prompt, a.Tool, a.Session, a.Model, a.Effort, a.PerTask, a.Daily, module}
+	if a.ID == 0 {
+		_, err := tx.ExecContext(ctx, `INSERT INTO team_member(name,role,deliverable,prompt,tool,session_id,model,effort,per_task,daily,module_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, args...)
+		return err
+	}
+	r, err := tx.ExecContext(ctx, `UPDATE team_member SET name=?,role=?,deliverable=?,prompt=?,tool=?,session_id=?,model=?,effort=?,per_task=?,daily=? WHERE module_id=? AND id=?`, append(args, a.ID)...)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err == nil && n != 1 {
+		return Conflict
+	}
+	return err
+}

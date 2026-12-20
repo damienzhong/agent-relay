@@ -1,0 +1,268 @@
+package setup
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"agentrelay/internal/idesessions"
+	"agentrelay/internal/team"
+)
+
+type candidate struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+	Updated int64  `json:"updated"`
+	Block   string `json:"block"`
+	Owner   int64  `json:"owner"`
+}
+
+func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var out any
+	var err error
+	switch r.Method {
+	case http.MethodGet:
+		if r.URL.Query().Has("sessions") {
+			out, err = s.svc.teamSessions(ctx, r.URL.Query().Get("sessions"))
+		} else {
+			out, err = team.List(ctx, s.svc.db)
+		}
+	case http.MethodPost:
+		var c team.Change
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
+			writeJSON(w, 400, map[string]string{"error": "请检查配置字段和输入长度。"})
+			return
+		}
+		var id int64
+		id, err = s.svc.changeTeam(ctx, c)
+		out = map[string]int64{"id": id}
+	}
+	if err == nil {
+		writeJSON(w, 200, out)
+		return
+	}
+	var bad team.Invalid
+	if errors.As(err, &bad) {
+		code := 400
+		if bad == team.Conflict {
+			code = 409
+		}
+		writeJSON(w, code, map[string]string{"error": string(bad)})
+		return
+	}
+	s.svc.logf("teams: %v", err)
+	writeJSON(w, 500, map[string]string{"error": "无法完成操作，请检查目录和本机存储后重试。"})
+}
+
+type teamReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// Only a live folder admitted through the existing workspace flow is a
+// project. Recording a handoff location does not grant any filesystem rights.
+func teamProject(ctx context.Context, q teamReader, path, tool string) error {
+	if !filepath.IsAbs(path) {
+		return team.Invalid("请从已配置的项目目录中选择。")
+	}
+	var ok bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_root r JOIN workspace w ON r.workspace_id=w.id
+ WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND r.real_path=? AND (?='' OR w.executor=?))`, path, tool, tool).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return team.Invalid("请先在「连接」中为所选工具添加这个项目目录。")
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || path != real {
+		return team.Invalid("项目目录已移动，请在「连接」里重新核对。")
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return team.Invalid("找不到项目目录，请检查后重试。")
+	}
+	return nil
+}
+
+// Check the resolved path, including macOS aliases such as /etc -> /private/etc.
+// Match whole path components so a folder named /usr-project is not a system root.
+func systemHandoff(path string) bool {
+	path = strings.ToLower(path)
+	switch path {
+	case "/", "/users", "/private", "/private/var", "/private/tmp", "/var", "/tmp", "/volumes":
+		return true
+	}
+	for _, root := range []string{"/etc", "/private/etc", "/usr", "/system", "/library", "/bin", "/sbin", "/dev", "/applications", "/private/var/db", "/private/var/root", "/private/var/log"} {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) teamHandoff(ctx context.Context, c team.Change) (string, error) {
+	h := strings.TrimSpace(c.Handoff)
+	if h == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(h, "~/") {
+		h = filepath.Join(s.cfg.Home, h[2:])
+	}
+	if !filepath.IsAbs(h) {
+		return "", team.Invalid("交接目录请填写完整路径，或留空。")
+	}
+	real, err := filepath.EvalSymlinks(h)
+	if err != nil {
+		return "", team.Invalid("找不到交接目录，请填写已有文件夹的路径，或留空。")
+	}
+	fi, err := os.Stat(real)
+	if err != nil || !fi.IsDir() {
+		return "", team.Invalid("请填写已有文件夹的路径，或留空。")
+	}
+	if systemHandoff(real) {
+		return "", team.Invalid("交接目录不能使用系统目录，请另选文件夹或留空。")
+	}
+	// The project is immutable. Edits never take its path from the browser.
+	project := c.Project
+	if c.Action == "edit" {
+		err = s.db.QueryRowContext(ctx, "SELECT project FROM ai_team WHERE id=?", c.TeamID).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", team.Conflict
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	for _, path := range []string{s.cfg.Home, project} {
+		info, e := os.Stat(path)
+		if real == path || (e == nil && os.SameFile(fi, info)) {
+			return "", team.Invalid("交接目录不能是个人主目录或项目目录本身，请另选文件夹或留空。")
+		}
+	}
+	return real, nil
+}
+
+func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) {
+	if c.Action == "create" || c.Action == "edit" {
+		h, err := s.teamHandoff(ctx, c)
+		if err != nil {
+			return 0, err
+		}
+		c.Handoff = h
+	}
+	if c.Action == "create" {
+		if err := teamProject(ctx, s.db, c.Project, ""); err != nil {
+			return 0, err
+		}
+	}
+	return team.Apply(ctx, s.db, c, s.checkBinding)
+}
+
+func (s *Service) kiroSessions() idesessions.KiroStore {
+	return idesessions.KiroStore{Root: filepath.Join(s.cfg.Home, ".kiro", "sessions")}
+}
+
+func (s *Service) teamSessions(ctx context.Context, path string) ([]candidate, error) {
+	if err := teamProject(ctx, s.db, path, Kiro); err != nil {
+		return nil, err
+	}
+	k := s.kiroSessions()
+	sessions, err := k.ProjectSessions(path)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT session_id,id FROM team_member WHERE session_id<>''
+ UNION ALL SELECT session_id,-1 FROM task WHERE executor='kiro' AND session_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	owners := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		// An ordinary task's session stays blocked even if a member row
+		// also names it; row order of the union is not defined.
+		if owners[id] >= 0 {
+			owners[id] = n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	result := []candidate{}
+	for _, a := range sessions {
+		c := candidate{ID: a.ID, Title: a.Title, Model: a.Model, Effort: a.Effort, Updated: a.Updated.UnixMilli(), Owner: owners[a.ID]}
+		if !k.AvailableForTeam(a, s.now()) {
+			c.Block = "正在使用或状态待确认"
+		}
+		if c.Owner < 0 {
+			c.Block = "已关联普通任务"
+		}
+		result = append(result, c)
+	}
+	return result, nil
+}
+
+func (s *Service) checkBinding(ctx context.Context, tx *sql.Tx, project string, m team.Member) error {
+	if err := teamProject(ctx, tx, project, ""); err != nil {
+		return err
+	}
+	if m.Model != "" && !modelIDRE.MatchString(m.Model) {
+		return team.Invalid("模型 ID 格式有误，请重新选择。")
+	}
+	if m.Tool != Kiro {
+		return nil
+	}
+	if m.Effort != "" && !slices.Contains(Efforts, m.Effort) {
+		return team.Invalid("请重新选择思考强度。")
+	}
+	if m.Model != "" {
+		var profile int64
+		err := tx.QueryRowContext(ctx, `SELECT e.id FROM executor_profile e JOIN setup_profile p ON p.executor_profile_id=e.id
+  WHERE p.effective=1 AND e.executor='kiro' AND e.login_state='passed' ORDER BY p.binding_id LIMIT 1`).Scan(&profile)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		s.mu.Lock()
+		models := s.models[strconv.FormatInt(profile, 10)]
+		s.mu.Unlock()
+		if profile == 0 || !slices.ContainsFunc(models, func(v Model) bool { return v.ID == m.Model }) {
+			return team.Invalid("当前 Kiro 模型列表里找不到该模型，请刷新后重选。")
+		}
+	}
+	if m.Session == "" {
+		return nil
+	}
+	if err := teamProject(ctx, tx, project, Kiro); err != nil {
+		return err
+	}
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task WHERE executor='kiro' AND session_id=?)`, m.Session).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		return team.Invalid("该会话已关联普通任务，请换一个会话。")
+	}
+	k := s.kiroSessions()
+	a, err := k.ProjectSession(project, m.Session)
+	if err == nil && k.AvailableForTeam(a, s.now()) {
+		return nil
+	}
+	return team.Invalid("会话不存在、正在使用或状态无法确认。请刷新会话或选择专属会话。")
+}

@@ -8,7 +8,7 @@
   const { esc, req, pill } = W;
   const K = { tab: "home", data: null, audit: null, filter: "all", folder: 0, modal: null, toast: "", loading: false };
 
-  const TABS = [["home", "概览"], ["tasks", "任务"], ["perm", "权限"], ["conn", "连接"], ["wt", "工作站点"], ["notify", "通知"], ["log", "记录"], ["help", "帮助"]];
+  const TABS = [["home", "概览"], ["tasks", "任务"], ["teams", "AI 团队"], ["perm", "权限"], ["conn", "连接"], ["wt", "工作站点"], ["notify", "通知"], ["log", "记录"], ["help", "帮助"]];
 
   // ---- formatting
   const pad = (n) => String(n).padStart(2, "0");
@@ -86,7 +86,7 @@
   }
   function nav() {
     const n = K.data ? K.data.counts.pending : 0;
-    return `<nav class="k-nav">${TABS.map(([k, t], i) => `${i === 2 || i === 6 ? '<div class="k-sep"></div>' : ""}<button class="${K.tab === k ? "on" : ""}" data-a="ktab:${k}">${t}${k === "tasks" && n ? `<span class="k-bd">${n}</span>` : ""}</button>`).join("")}</nav>`;
+    return `<nav class="k-nav">${TABS.map(([k, t], i) => `${k === "perm" || k === "log" ? '<div class="k-sep"></div>' : ""}<button class="${K.tab === k ? "on" : ""}" data-a="ktab:${k}">${t}${k === "tasks" && n ? `<span class="k-bd">${n}</span>` : ""}</button>`).join("")}</nav>`;
   }
 
   // ---- shared blocks
@@ -494,7 +494,7 @@
   function page(v, error) {
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
-    const body = { home, tasks, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
+    const body = { home, tasks, teams: window.ARTeams.page, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
     return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
   }
 
@@ -713,7 +713,7 @@
   // ---- events; act posts /api/action and re-renders, render redraws.
   function click(k, val, act, render) {
     switch (k) {
-      case "ktab": K.tab = val; K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kallow": {
