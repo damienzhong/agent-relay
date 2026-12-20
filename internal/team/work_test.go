@@ -1,0 +1,439 @@
+package team
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentrelay/internal/store"
+)
+
+type workFx struct {
+	t       *testing.T
+	ctx     context.Context
+	db      *sql.DB
+	env     Env
+	team    Team
+	qa, dev Member
+	note    string
+	n       int
+}
+
+const synthCommit = "18bd8a0c0ffee0000000000000000000000000aa"
+
+func newWorkFx(t *testing.T) *workFx {
+	t.Helper()
+	root := realTemp(t)
+	home := filepath.Join(root, "home")
+	project := filepath.Join(home, "workspace", "demo-app")
+	handoff := filepath.Join(home, "workspace", ".kiro-out", "demo-handoff")
+	mkdirs(t, project, handoff, filepath.Join(root, "data"))
+	db, err := store.Open(filepath.Join(root, "work.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	f := &workFx{t: t, ctx: context.Background(), db: db}
+	clock := time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local)
+	f.env = Env{Handoff: handoff, Places: Places{Home: home, Project: project, Data: filepath.Join(root, "data")}, Now: func() time.Time { return clock }}
+	qa := Member{Name: "独立验收", Role: "qa", Tool: "kiro", Deliverable: "验收报告", Prompt: "独立复核", Model: "synthetic-model"}
+	dev := Member{Name: "服务端研发", Role: "dev", Tool: "codex", Deliverable: "实现", Prompt: "实现"}
+	if _, err := Apply(f.ctx, db, Change{Action: "create", Name: "合成团队", Project: project, Handoff: handoff, ModuleName: "账本 06", Members: []Member{dev, qa}}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+	f.reload()
+	f.note = f.writeNote("v6/handoff.md", synthCommit, 1)
+	return f
+}
+
+func (f *workFx) ok(context.Context, *sql.Tx, string, Member) error { return nil }
+
+func (f *workFx) reload() {
+	f.t.Helper()
+	ts, err := List(f.ctx, f.db)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.team = ts[0]
+	for _, a := range f.team.Modules[0].Members {
+		if a.Role == "qa" {
+			f.qa = a
+		} else {
+			f.dev = a
+		}
+	}
+}
+
+func (f *workFx) writeNote(rel, version string, round int) string {
+	f.t.Helper()
+	text := fmt.Sprintf("# 账本 06 · 查询与筛选\n\n- PR：#1329\n- Head SHA：%s\n- 验收依据：已批准的设计稿 v3\n- 轮次：第 %d 轮\n\n## 交付物\n\n- 服务端筛选接口\n- 自测报告\n\n研发聊天记录：DEV_CHAT_DO_NOT_COPY\n", version, round)
+	path := filepath.Join(f.env.Handoff, rel)
+	mkdirs(f.t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	return rel
+}
+
+func (f *workFx) request() string {
+	f.n++
+	return fmt.Sprintf("req-%08d", f.n)
+}
+
+func (f *workFx) intake(file string, draft bool) Intake {
+	f.t.Helper()
+	_, b, sum, err := ReadFile(f.env.Handoff, file)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	n := ParseNote(string(b))
+	return Intake{TeamID: f.team.ID, ModuleID: f.team.Modules[0].ID, MemberID: f.qa.ID, File: file, SHA: sum, Title: n.Title, Source: n.Source,
+		Version: n.Version, Basis: n.Basis, Round: n.Round, Deliverables: n.Deliverables, Draft: draft, Request: f.request()}
+}
+
+func (f *workFx) create(in Intake) (int64, bool, error) {
+	return Create(f.ctx, f.db, f.env, in, func() (string, []byte, string, error) { return ReadFile(f.env.Handoff, in.File) })
+}
+
+func (f *workFx) get(id int64) *Work {
+	f.t.Helper()
+	w, err := GetWork(f.ctx, f.db, f.team.ID, id, f.env.Handoff)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return w
+}
+
+func (f *workFx) act(id int64, kind string, mod ...func(*Action)) error {
+	w := f.get(id)
+	a := Action{Task: id, Revision: w.Revision, Kind: kind, Request: f.request()}
+	for _, m := range mod {
+		m(&a)
+	}
+	return Act(f.ctx, f.db, f.env, f.team.ID, a)
+}
+
+func (f *workFx) state(id int64, want string) *Work {
+	f.t.Helper()
+	w := f.get(id)
+	if w.State != want {
+		f.t.Fatalf("state %s, want %s (reason %q, events %+v)", w.State, want, w.Reason, w.Events)
+	}
+	return w
+}
+
+func header(w *Work, verdict string) string {
+	return fmt.Sprintf("# 验收报告\n\n任务：%s\n步骤：S-%d\n尝试：A-%d\n验收人：%s\n送验版本：%s\n结论：%s\n\n- [x] 检查项\n", w.Code, w.Step.ID, w.Step.Attempt.ID, w.Step.Member.Name, w.Version, verdict)
+}
+
+func TestWorkAcceptanceFlow(t *testing.T) {
+	f := newWorkFx(t)
+	before, _ := os.ReadFile(filepath.Join(f.env.Handoff, f.note))
+	in := f.intake(f.note, false)
+	id, existing, err := f.create(in)
+	if err != nil || existing {
+		t.Fatal(err, existing)
+	}
+	w := f.state(id, "ready")
+	if w.VersionKind != "commit" || w.VersionCheck != "pending" || w.Step.Kind != "acceptance" || w.Step.MemberID != f.qa.ID || w.Step.Attempt.State != "prepared" {
+		t.Fatalf("task %+v step %+v", w, w.Step)
+	}
+	if after, _ := os.ReadFile(filepath.Join(f.env.Handoff, f.note)); string(after) != string(before) {
+		t.Fatal("the original note changed")
+	}
+	pkg, err := os.ReadFile(w.Package)
+	if err != nil || !strings.Contains(string(pkg), synthCommit) || !strings.Contains(string(pkg), "复制指令不等于已派发") || strings.Contains(string(pkg), "DEV_CHAT_DO_NOT_COPY") {
+		t.Fatalf("package %v\n%s", err, pkg)
+	}
+	if strings.Index(string(pkg), "先读验收依据") > strings.Index(string(pkg), "研发的送验材料") {
+		t.Fatal("dev material before the acceptance basis")
+	}
+	if len(w.Artifacts) != 2 || w.Instruction == "" || !strings.Contains(w.Instruction, w.Package) || !strings.Contains(w.Instruction, w.Report) {
+		t.Fatalf("artifacts %+v instruction %q", w.Artifacts, w.Instruction)
+	}
+	// The same acceptance again opens the original: a new click, the same
+	// click, another file name with the same content.
+	again := f.intake(f.note, false)
+	if id2, existing, err := f.create(again); err != nil || !existing || id2 != id {
+		t.Fatalf("duplicate %d %v %v", id2, existing, err)
+	}
+	if id2, existing, _ := f.create(in); !existing || id2 != id {
+		t.Fatal("repeated request")
+	}
+	copyFile := f.writeNote("copy/handoff-renamed.md", synthCommit, 1)
+	if id2, existing, _ := f.create(f.intake(copyFile, false)); !existing || id2 != id {
+		t.Fatal("renamed file made a second task")
+	}
+	stale := f.intake(f.note, false)
+	stale.SHA = strings.Repeat("0", 64)
+	stale.Round = 9
+	if _, _, err := f.create(stale); err == nil {
+		t.Fatal("accepted a note changed after preview")
+	}
+
+	if err := f.act(id, "copy"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "ready") // copying is not a dispatch
+	if err := f.act(id, "start", func(a *Action) { a.Revision-- }); !errors.Is(err, Conflict) {
+		t.Fatalf("stale revision: %v", err)
+	}
+	req := f.request()
+	rev := f.get(id).Revision
+	for i := 0; i < 2; i++ {
+		if err := Act(f.ctx, f.db, f.env, f.team.ID, Action{Task: id, Revision: rev, Kind: "start", Request: req}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = f.state(id, "waiting")
+	if w.Revision != rev+1 || w.Step.Attempt.State != "started" {
+		t.Fatalf("start applied twice or not at all: %+v", w)
+	}
+	// A report for another attempt or version is refused and changes nothing.
+	wrong := strings.Replace(header(w, "通过"), fmt.Sprintf("A-%d", w.Step.Attempt.ID), "A-999", 1)
+	if err := f.act(id, "report", func(a *Action) { a.Text = wrong }); err == nil || !strings.Contains(err.Error(), "尝试") {
+		t.Fatalf("wrong attempt: %v", err)
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = strings.Replace(header(w, "通过"), synthCommit, "0000000", 1) }); err == nil {
+		t.Fatal("wrong version accepted")
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "通过 / 退回") }); err == nil {
+		t.Fatal("template verdict accepted")
+	}
+	f.state(id, "waiting")
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "退回") }); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "pending")
+	if !strings.Contains(w.Reason, "退回") || !strings.Contains(w.Reason, "手动回填") || w.Instruction != "" {
+		t.Fatalf("pending %+v", w)
+	}
+	if b, err := os.ReadFile(w.Report); err != nil || !strings.Contains(string(b), "结论：退回") {
+		t.Fatalf("report file %v", err)
+	}
+	last := w.Artifacts[len(w.Artifacts)-1]
+	if last.Kind != "report" || last.Origin != "manual" || last.Late {
+		t.Fatalf("report artifact %+v", last)
+	}
+	if err := f.act(id, "start"); err == nil {
+		t.Fatal("started a pending task")
+	}
+	if err := f.act(id, "close"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "closed")
+	var runs int
+	_ = f.db.QueryRow("SELECT COUNT(*) FROM task").Scan(&runs)
+	if runs != 0 {
+		t.Fatal("an ordinary task was created")
+	}
+}
+
+func TestWorkDraftRetryPauseCancel(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, err := f.create(f.intake(f.note, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.state(id, "draft")
+	if w.Step.Attempt != nil || w.Instruction != "" {
+		t.Fatal("a draft got a package")
+	}
+	if err := f.act(id, "start"); err == nil {
+		t.Fatal("started a draft")
+	}
+	if err := f.act(id, "confirm"); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "ready")
+	first := w.Step.Attempt.ID
+	if err := f.act(id, "start"); err != nil {
+		t.Fatal(err)
+	}
+	// Retrying adds an attempt to the same step; the old attempt's report
+	// no longer counts.
+	if err := f.act(id, "retry"); err != nil {
+		t.Fatal(err)
+	}
+	w2 := f.state(id, "ready")
+	if w2.Step.ID != w.Step.ID || w2.Step.Attempt.ID == first || w2.Step.Attempt.N != 2 {
+		t.Fatalf("retry %+v", w2.Step)
+	}
+	var steps int
+	_ = f.db.QueryRow("SELECT COUNT(*) FROM team_step WHERE task_id=?", id).Scan(&steps)
+	if steps != 1 {
+		t.Fatal("retry made a second step")
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "通过") }); err == nil {
+		t.Fatal("the abandoned attempt's report counted")
+	}
+	// Pause blocks the next step; resume checks again.
+	if err := f.act(id, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "paused")
+	if err := f.act(id, "start"); err == nil {
+		t.Fatal("started a paused task")
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w2, "通过") }); err == nil {
+		t.Fatal("report while paused")
+	}
+	if err := f.act(id, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "ready")
+	// Removing the reviewer, the module or the team is refused while the
+	// task is active.
+	for _, c := range []Change{
+		{Action: "remove", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID, Member: Member{ID: f.qa.ID}},
+		{Action: "deleteModule", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID},
+		{Action: "delete", TeamID: f.team.ID, Revision: f.team.Revision},
+	} {
+		if _, err := Apply(f.ctx, f.db, c, f.ok); err == nil || !strings.Contains(err.Error(), Code(id)) {
+			t.Fatalf("%s: %v", c.Action, err)
+		}
+	}
+	// Changing the reviewer's model pauses the task; resuming is refused
+	// until the snapshot and the configuration agree again.
+	changed := f.qa
+	changed.Model = "other-model"
+	if _, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID, Member: changed}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "paused")
+	if !strings.Contains(w.Reason, "模型") {
+		t.Fatalf("reason %q", w.Reason)
+	}
+	if err := f.act(id, "resume"); err == nil {
+		t.Fatal("resumed on a stale snapshot")
+	}
+	f.reload()
+	restore := changed
+	restore.Model = "synthetic-model"
+	if _, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID, Member: restore}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "ready")
+	if err := f.act(id, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "cancelled")
+	// A late report is kept for the record and changes nothing.
+	if err := os.WriteFile(filepath.Join(f.env.Handoff, reportOf(w)), []byte(header(w, "通过")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "report", func(a *Action) { a.FromFile = true }); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "cancelled")
+	last := w.Artifacts[len(w.Artifacts)-1]
+	if last.Kind != "report" || !last.Late || w.Events[len(w.Events)-1].Kind != "late_report" {
+		t.Fatalf("late %+v %+v", last, w.Events)
+	}
+	f.reload()
+	if _, err := Apply(f.ctx, f.db, Change{Action: "remove", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID, Member: Member{ID: f.qa.ID}}, f.ok); err != nil {
+		t.Fatalf("remove after cancel: %v", err)
+	}
+	if got := f.get(id); got.Step.Member.Name != "独立验收" {
+		t.Fatal("history lost the member snapshot")
+	}
+}
+
+func TestWorkRefusals(t *testing.T) {
+	f := newWorkFx(t)
+	in := f.intake(f.note, false)
+	in.MemberID = f.dev.ID
+	if _, _, err := f.create(in); err == nil {
+		t.Fatal("a developer accepted its own work")
+	}
+	in = f.intake(f.note, false)
+	in.Version = "18bd8a0"
+	if _, _, err := f.create(in); err == nil {
+		t.Fatal("short commit accepted")
+	}
+	// No commit: the note's content digest is the version.
+	in = f.intake(f.note, false)
+	in.Version = ""
+	id, _, err := f.create(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.state(id, "ready"); w.VersionKind != "digest" || w.Version != "sha256:"+in.SHA {
+		t.Fatalf("digest version %+v", w)
+	}
+	// A model that is no longer offered pauses before the package.
+	f.env.Member = func(context.Context, Member) string { return "验收成员的模型不在当前列表里。" }
+	in = f.intake(f.writeNote("r2.md", synthCommit, 2), false)
+	if _, _, err := f.create(in); err == nil {
+		t.Fatal("created with an unavailable model")
+	}
+	f.env.Member = nil
+	id2, _, err := f.create(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env.Member = func(context.Context, Member) string { return "验收成员的模型不在当前列表里。" }
+	if err := f.act(id2, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.state(id2, "paused"); !strings.Contains(w.Reason, "模型") {
+		t.Fatalf("reason %q", w.Reason)
+	}
+	f.env.Member = nil
+	// A handoff folder swapped for a link is refused before any read.
+	in = f.intake(f.writeNote("r3.md", synthCommit, 3), false)
+	moved := f.env.Handoff + "-moved"
+	if err := os.Rename(f.env.Handoff, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, f.env.Handoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.create(in); err == nil || !strings.Contains(err.Error(), "链接") {
+		t.Fatal("read through a swapped folder")
+	}
+	if err := f.act(id2, "resume"); err == nil || !strings.Contains(err.Error(), "链接") {
+		t.Fatalf("resume through a swapped folder: %v", err)
+	}
+}
+
+func TestWorkConcurrentCreate(t *testing.T) {
+	f := newWorkFx(t)
+	var wg sync.WaitGroup
+	ids := make([]int64, 4)
+	errs := make([]error, 4)
+	ins := make([]Intake, 4)
+	for i := range ins {
+		ins[i] = f.intake(f.note, false)
+	}
+	for i := range ins {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); ids[i], _, errs[i] = f.create(ins[i]) }(i)
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("%v %v", ids, errs)
+		}
+	}
+	var n, steps, attempts int
+	_ = f.db.QueryRow("SELECT COUNT(*) FROM team_task").Scan(&n)
+	_ = f.db.QueryRow("SELECT COUNT(*) FROM team_step").Scan(&steps)
+	_ = f.db.QueryRow("SELECT COUNT(*) FROM team_attempt").Scan(&attempts)
+	if n != 1 || steps != 1 || attempts != 1 {
+		t.Fatalf("tasks=%d steps=%d attempts=%d", n, steps, attempts)
+	}
+}

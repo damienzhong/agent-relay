@@ -230,6 +230,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == "/api/console/teams":
 		s.teams(w, r)
 		return
+	case r.URL.Path == teamWorkAPI:
+		s.teamWork(w, r)
+		return
 	case r.URL.Path == "/api/console" && r.Method == http.MethodGet:
 		v, err := s.svc.Console(ctx)
 		if err != nil {

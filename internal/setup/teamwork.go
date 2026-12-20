@@ -1,0 +1,310 @@
+package setup
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentrelay/internal/gitrepo"
+	"agentrelay/internal/team"
+)
+
+// Collaboration tasks (AI 团队 → 协作任务). Everything here is local: files
+// in the team's handoff folder, SQLite, and read-only git calls. No AI is
+// started, woken or called, and no model is chosen.
+
+const teamWorkAPI = "/api/console/teams/work"
+
+type workRequest struct {
+	Op     string       `json:"op"`
+	Team   int64        `json:"team"`
+	Module int64        `json:"module"`
+	File   string       `json:"file"`
+	Intake *team.Intake `json:"intake"`
+	Action *team.Action `json:"action"`
+}
+
+type workCheck struct {
+	Label string `json:"label"`
+	OK    bool   `json:"ok"`
+	Text  string `json:"text"`
+}
+
+type workPreview struct {
+	File       string        `json:"file"`
+	SHA        string        `json:"sha256"`
+	Size       int           `json:"size"`
+	Note       team.Note     `json:"note"`
+	Local      bool          `json:"local"`
+	Members    []team.Member `json:"members"`
+	Duplicate  *team.Work    `json:"duplicate,omitempty"`
+	Checks     []workCheck   `json:"checks"`
+	Handoff    string        `json:"handoff"`
+	VersionTip string        `json:"version_tip"`
+}
+
+func (s *Server) teamWork(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var out any
+	var err error
+	switch r.Method {
+	case http.MethodGet:
+		q := r.URL.Query()
+		tid, _ := strconv.ParseInt(q.Get("team"), 10, 64)
+		if q.Has("task") {
+			id, _ := strconv.ParseInt(q.Get("task"), 10, 64)
+			out, err = s.svc.workDetail(ctx, tid, id)
+		} else {
+			out, err = s.svc.workList(ctx, tid)
+		}
+	case http.MethodPost:
+		var req workRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, team.MaxInput+(64<<10)))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+			writeJSON(w, 400, map[string]string{"error": "请检查填写的内容和长度。"})
+			return
+		}
+		out, err = s.svc.workPost(ctx, req)
+	}
+	s.teamAnswer(w, out, err)
+}
+
+// teamAnswer writes a result, a refusal the owner can act on, or a short
+// message with the cause in the log.
+func (s *Server) teamAnswer(w http.ResponseWriter, out any, err error) {
+	if err == nil {
+		writeJSON(w, 200, out)
+		return
+	}
+	var bad team.Invalid
+	if errors.As(err, &bad) {
+		code := 400
+		if bad == team.Conflict {
+			code = 409
+		}
+		writeJSON(w, code, map[string]string{"error": string(bad)})
+		return
+	}
+	var file team.ErrFile
+	if errors.As(err, &file) {
+		writeJSON(w, 400, map[string]string{"error": string(file)})
+		return
+	}
+	s.svc.logf("teams: %v", err)
+	writeJSON(w, 500, map[string]string{"error": "无法完成操作，请检查目录和本机存储后重试。"})
+}
+
+type teamRow struct {
+	ID               int64
+	Project, Handoff string
+}
+
+func (s *Service) teamRow(ctx context.Context, id int64) (teamRow, error) {
+	t := teamRow{ID: id}
+	err := s.db.QueryRowContext(ctx, "SELECT project,handoff FROM ai_team WHERE id=?", id).Scan(&t.Project, &t.Handoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, team.Invalid("找不到这个团队，请刷新。")
+	}
+	return t, err
+}
+
+// places are what a handoff folder of a project keeps out of.
+func (s *Service) places(project string) team.Places {
+	home := s.cfg.Home
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	return team.Places{Home: home, Project: project, Data: s.cfg.DataDir}
+}
+
+func (s *Service) workEnv(t teamRow) team.Env {
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem}
+}
+
+// memberProblem is a member's live configuration check: a Kiro model
+// missing from the account's current model list. An unknown list is not
+// a refusal. It reads caches only and never starts a CLI.
+func (s *Service) memberProblem(ctx context.Context, m team.Member) string {
+	if m.Tool != Kiro || m.Model == "" {
+		return ""
+	}
+	var profile int64
+	_ = s.db.QueryRowContext(ctx, `SELECT e.id FROM executor_profile e JOIN setup_profile p ON p.executor_profile_id=e.id
+  WHERE p.effective=1 AND e.executor='kiro' AND e.login_state='passed' ORDER BY p.binding_id LIMIT 1`).Scan(&profile)
+	s.mu.Lock()
+	models := s.models[strconv.FormatInt(profile, 10)]
+	s.mu.Unlock()
+	if len(models) > 0 && !slices.ContainsFunc(models, func(v Model) bool { return v.ID == m.Model }) {
+		return "验收成员的模型「" + m.Model + "」不在当前 Kiro 模型列表里，请在成员配置里重选模型。"
+	}
+	return ""
+}
+
+// commit resolves a version in the project's own repository: a short
+// commit becomes the full one when unique. found is false when the project
+// is not a git repository or does not have it; the remote is never asked.
+func (s *Service) commit(ctx context.Context, project, v string) (string, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" || len(v) < 7 || strings.Trim(v, "0123456789abcdef") != "" {
+		return v, false
+	}
+	git, ok := s.findGit(ctx)
+	if !ok {
+		return v, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := gitrepo.Repo{Dir: project, Git: git}.Output(ctx, "rev-parse", "--verify", "--quiet", v+"^{commit}")
+	if err != nil || len(out) != 40 || !strings.HasPrefix(out, v) {
+		return v, false
+	}
+	return out, true
+}
+
+func (s *Service) workList(ctx context.Context, tid int64) (any, error) {
+	if _, err := s.teamRow(ctx, tid); err != nil {
+		return nil, err
+	}
+	return team.ListWork(ctx, s.db, tid)
+}
+
+func (s *Service) workDetail(ctx context.Context, tid, id int64) (any, error) {
+	t, err := s.teamRow(ctx, tid)
+	if err != nil {
+		return nil, err
+	}
+	handoff := t.Handoff
+	if team.HandoffProblem(handoff, s.places(t.Project)) != "" {
+		handoff = "" // no paths into a folder that no longer qualifies
+	}
+	return team.GetWork(ctx, s.db, tid, id, handoff)
+}
+
+func (s *Service) qaMembers(ctx context.Context, tid, mid int64) ([]team.Member, error) {
+	teams, err := team.List(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	out := []team.Member{}
+	for _, t := range teams {
+		for _, m := range t.Modules {
+			if t.ID == tid && m.ID == mid {
+				for _, a := range m.Members {
+					if a.Role == "qa" {
+						out = append(out, a)
+					}
+				}
+				return out, nil
+			}
+		}
+	}
+	return nil, team.Invalid("找不到这个模块，请刷新。")
+}
+
+func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
+	t, err := s.teamRow(ctx, req.Team)
+	if err != nil {
+		return nil, err
+	}
+	env := s.workEnv(t)
+	switch req.Op {
+	case "preview":
+		return s.workPreview(ctx, t, env, req)
+	case "create":
+		if req.Intake == nil {
+			return nil, team.Invalid("请先读取并核对送验单。")
+		}
+		in := *req.Intake
+		in.TeamID, in.ModuleID = t.ID, req.Module
+		if _, err := s.qaMembers(ctx, t.ID, req.Module); err != nil {
+			return nil, err
+		}
+		if in.Version != "" {
+			full, ok := s.commit(ctx, t.Project, in.Version)
+			in.Version, in.Local = full, ok
+		}
+		id, existing, err := team.Create(ctx, s.db, env, in, func() (string, []byte, string, error) { return team.ReadFile(t.Handoff, in.File) })
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": id, "existing": existing}, nil
+	case "act":
+		if req.Action == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		if err := team.Act(ctx, s.db, env, t.ID, *req.Action); err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": req.Action.Task}, nil
+	}
+	return nil, team.Invalid("无法识别这项操作。")
+}
+
+// workPreview reads the chosen note (only that file, never the folder)
+// and lists what the owner must confirm. It writes nothing.
+func (s *Service) workPreview(ctx context.Context, t teamRow, env team.Env, req workRequest) (any, error) {
+	if err := env.Folder(); err != nil {
+		return nil, err
+	}
+	members, err := s.qaMembers(ctx, t.ID, req.Module)
+	if err != nil {
+		return nil, err
+	}
+	rel, b, sum, err := team.ReadFile(t.Handoff, req.File)
+	if err != nil {
+		return nil, err
+	}
+	p := workPreview{File: rel, SHA: sum, Size: len(b), Note: team.ParseNote(string(b)), Members: members, Handoff: t.Handoff}
+	if p.Note.Version != "" {
+		full, ok := s.commit(ctx, t.Project, p.Note.Version)
+		switch {
+		case ok && full != p.Note.Version:
+			p.Note.Version, p.VersionTip = full, "已从项目的本地仓库补全完整提交号，远端版本待核对。"
+			p.Note.Missing = slices.DeleteFunc(p.Note.Missing, func(v string) bool { return v == "送验版本" })
+		case ok:
+			p.VersionTip = "本地仓库已找到这个提交，远端版本待核对。"
+		case len(p.Note.Version) != 40 && len(p.Note.Version) != 64:
+			p.VersionTip = "送验单里只有短提交号，本地仓库也找不到完整的。请补全 40 位提交号，或留空改用送验单内容摘要。"
+		default:
+			p.VersionTip = "版本待核对：本地仓库里没有找到这个提交。"
+		}
+		p.Local = ok
+	} else {
+		p.VersionTip = "送验单没有写提交号。可以手动填写，或留空改用送验单内容摘要作为版本。"
+	}
+	p.Checks = append(p.Checks, workCheck{"交接目录", true, "项目外的专用目录"},
+		workCheck{"送验单", true, "只读读取，原文件保持原状"})
+	if len(members) == 0 {
+		p.Checks = append(p.Checks, workCheck{"独立验收成员", false, "这个模块还没有独立验收成员"})
+	} else {
+		p.Checks = append(p.Checks, workCheck{"独立验收成员", true, strconv.Itoa(len(members)) + " 位可选"})
+	}
+	if p.Note.Source != "" && p.Note.Round > 0 && p.Note.Basis != "" {
+		v := p.Note.Version
+		if v == "" || (len(v) != 40 && len(v) != 64) {
+			v = "sha256:" + sum
+		}
+		var id int64
+		if err := s.db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=?", team.Dedupe(t.ID, req.Module, p.Note.Source, v, p.Note.Basis, p.Note.Round)).Scan(&id); err == nil {
+			if d, err := team.GetWork(ctx, s.db, t.ID, id, ""); err == nil {
+				d.Events, d.Artifacts = nil, nil
+				p.Duplicate = d
+			}
+		}
+	}
+	if p.Duplicate != nil {
+		p.Checks = append(p.Checks, workCheck{"重复送验", false, "这个版本已送验过：" + p.Duplicate.Code})
+	} else {
+		p.Checks = append(p.Checks, workCheck{"重复送验", true, "未发现"})
+	}
+	return p, nil
+}
