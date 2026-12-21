@@ -1,11 +1,13 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"agentrelay/internal/team"
@@ -189,5 +191,89 @@ func TestTeamWorkDraftDetailAndBadPath(t *testing.T) {
 	}
 	if string(raw["artifacts"]) != "[]" || !strings.HasPrefix(string(raw["events"]), "[{") || string(raw["state"]) != `"draft"` {
 		t.Fatalf("draft detail lists: artifacts=%s events=%.40s state=%s", raw["artifacts"], raw["events"], raw["state"])
+	}
+}
+
+// fakeRunner records what the console told the team runner.
+type fakeRunner struct {
+	mu     sync.Mutex
+	wakes  int
+	stops  []int64
+	runsIt bool
+}
+
+func (r *fakeRunner) Wake() { r.mu.Lock(); r.wakes++; r.mu.Unlock() }
+func (r *fakeRunner) Stop(id int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stops = append(r.stops, id)
+	return r.runsIt
+}
+func (r *fakeRunner) Running(int64) bool { return false }
+
+// The console wakes the team runner after a task became ready and after
+// the owner's 再试一次; 停止 goes to the runner, and a dispatch no process
+// here runs becomes 待核对 instead of 执行中 forever.
+func TestTeamWorkWakesRunner(t *testing.T) {
+	f, p, project := teamFixture(t)
+	runner := &fakeRunner{}
+	f.svc.SetTeamRunner(runner)
+	handoff := filepath.Join(f.root, ".kiro-out", "demo-handoff")
+	mustDir(t, filepath.Join(handoff, "v6"))
+	note := fmt.Sprintf("# 账本 06\n\n- PR：#1329\n- Head SHA：%s\n- 验收依据：设计稿 v3\n- 轮次：第 1 轮\n\n## 交付物\n\n- 接口\n", synthWorkCommit)
+	os.WriteFile(filepath.Join(handoff, "v6", "handoff.md"), []byte(note), 0o600)
+	do := func(path string, body any) []byte {
+		t.Helper()
+		r, b := p.do("POST", path, body)
+		if r.StatusCode != 200 {
+			t.Fatalf("%s %d %s", path, r.StatusCode, b)
+		}
+		return b
+	}
+	do(teamAPI, team.Change{Action: "create", Name: "demo-app 研发", ModuleName: "账本 06", Project: project, Handoff: handoff})
+	var ts []team.Team
+	_, b := p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	do(teamAPI, team.Change{Action: "save", TeamID: ts[0].ID, ModuleID: ts[0].Modules[0].ID, Revision: ts[0].Revision,
+		Member: team.Member{Name: "独立验收", Role: "qa", Deliverable: "验收报告", Prompt: "独立复核", Tool: "kiro"}})
+	_, b = p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	tm, mod := ts[0], ts[0].Modules[0]
+	var pv workPreview
+	json.Unmarshal(do(teamWorkAPI, map[string]any{"op": "preview", "team": tm.ID, "module": mod.ID, "file": "v6/handoff.md"}), &pv)
+	in := team.Intake{MemberID: mod.Members[0].ID, File: pv.File, SHA: pv.SHA, Title: "账本 06", Source: pv.Note.Source, Version: pv.Note.Version,
+		Basis: pv.Note.Basis, Round: 1, Deliverables: pv.Note.Deliverables, Request: "wake-create-0001"}
+	var created map[string]any
+	json.Unmarshal(do(teamWorkAPI, map[string]any{"op": "create", "team": tm.ID, "module": mod.ID, "intake": in}), &created)
+	id := int64(created["id"].(float64))
+	if runner.wakes != 1 {
+		t.Fatalf("wakes after create %d", runner.wakes)
+	}
+	// Running according to the database, but not in this process.
+	env, err := f.svc.TeamEnv(context.Background(), tm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, problem, err := team.Prepare(context.Background(), f.db, env, id, 0)
+	if err != nil || problem != "" {
+		t.Fatal(err, problem)
+	}
+	if _, busy, err := team.Claim(context.Background(), f.db, env, job, team.Plan{Tool: "kiro", WriteDir: project}); err != nil || busy != "" {
+		t.Fatal(err, busy)
+	}
+	w, _ := team.GetWork(context.Background(), f.db, tm.ID, id, "")
+	do(teamWorkAPI, map[string]any{"op": "act", "team": tm.ID, "action": team.Action{Task: id, Revision: w.Revision, Kind: "stop", Request: "wake-stop-0001"}})
+	if len(runner.stops) != 1 || runner.stops[0] != id {
+		t.Fatalf("stops %v", runner.stops)
+	}
+	if w, _ = team.GetWork(context.Background(), f.db, tm.ID, id, ""); w.State != "unclear" || w.Run.State != "unclear" {
+		t.Fatalf("lost dispatch: %s %+v", w.State, w.Run)
+	}
+	do(teamWorkAPI, map[string]any{"op": "act", "team": tm.ID, "action": team.Action{Task: id, Revision: w.Revision, Kind: "retry", Request: "wake-retry-0001"}})
+	if runner.wakes != 2 {
+		t.Fatalf("wakes after retry %d", runner.wakes)
+	}
+	if f.count("SELECT COUNT(*) FROM task") != 0 {
+		t.Fatal("an ordinary task was made")
 	}
 }

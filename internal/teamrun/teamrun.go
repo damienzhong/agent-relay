@@ -1,0 +1,616 @@
+// Package teamrun starts AI team collaboration tasks by itself (P2.2): a
+// task in 自动开始 is dispatched into its member's own session with the
+// member's tool (Kiro through the Kiro executor in the shared ~/.kiro,
+// Codex through codexapp, Claude Code through the claude executor), with
+// the team's own permissions, model and budget. It never reads the owner's
+// 完全权限, never chooses a model and never changes the member's tool.
+//
+// It is event driven: Wake after a task became ready, after an owner's
+// action and after a dispatch ended. Nothing is polled; no model is called
+// for an idle, waiting, paused or exhausted task.
+package teamrun
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/claude"
+	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/netproxy"
+	"agentrelay/internal/policy"
+	"agentrelay/internal/team"
+)
+
+// Limit is how long one dispatch may run before it is stopped.
+const Limit = 2 * time.Hour
+
+// Config connects the runner to the rest of AgentRelay.
+type Config struct {
+	DB        *sql.DB
+	Executors *executor.Registry
+	// Env is a team's task environment: handoff folder, the places it
+	// keeps out of, the clock and the member check.
+	Env func(ctx context.Context, teamID int64) (team.Env, error)
+	// KiroSession reports whether Kiro session id is a session of project
+	// (nil skips the check).
+	KiroSession func(project, id string) bool
+	// The owner and the app, for the executor's environment and the
+	// team's policy.
+	Home, User, TmpDir, Lang, AppData, AppBundle string
+	// Proxy is the proxy the CLI gets (the one typed in 「网络代理」, else
+	// the system proxy); nil is none.
+	Proxy func(context.Context) netproxy.Settings
+	// Notice posts a line to the owner's notification chat (the phone);
+	// nil posts nothing.
+	Notice func(ctx context.Context, text string)
+	Logf   func(format string, args ...any)
+	Now    func() time.Time
+	// Limit replaces the Limit; RetryAfter is the wait before an
+	// automatic retry of a dispatch not sent (tests make them short).
+	Limit, RetryAfter time.Duration
+}
+
+// Runner dispatches the tasks. It is safe for concurrent use.
+type Runner struct {
+	cfg  Config
+	wake chan struct{}
+
+	mu      sync.Mutex
+	running map[int64]*live // by task
+	closed  bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+}
+
+type live struct {
+	cancel context.CancelFunc
+	run    int64
+}
+
+func New(cfg Config) *Runner {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Logf == nil {
+		cfg.Logf = func(string, ...any) {}
+	}
+	if cfg.Limit == 0 {
+		cfg.Limit = Limit
+	}
+	if cfg.RetryAfter == 0 {
+		cfg.RetryAfter = 15 * time.Second
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, ctx: ctx, cancel: cancel}
+}
+
+// Start recovers what a previous process left (a dispatch not yet sent
+// goes back to 自动开始, one sent is 待核对) and starts the event loop.
+func (r *Runner) Start(ctx context.Context) error {
+	retried, unclear, err := team.Recover(ctx, r.cfg.DB, r.cfg.Now())
+	if err != nil {
+		return err
+	}
+	if retried+unclear > 0 {
+		r.cfg.Logf("teamrun: recovered %d not sent, %d unclear", retried, unclear)
+	}
+	r.wg.Add(1)
+	go r.loop()
+	r.Wake()
+	return nil
+}
+
+// Wake makes the loop look for tasks that may start. It never blocks.
+func (r *Runner) Wake() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Stop interrupts task's dispatch at once; false when none runs here.
+func (r *Runner) Stop(task int64) bool {
+	r.mu.Lock()
+	l := r.running[task]
+	r.mu.Unlock()
+	if l == nil {
+		return false
+	}
+	l.cancel()
+	return true
+}
+
+// Running reports whether task's dispatch runs in this process.
+func (r *Runner) Running(task int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running[task] != nil
+}
+
+// Close stops every dispatch (they become 待核对) and waits for them.
+func (r *Runner) Close() {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.cancel()
+	r.wg.Wait()
+}
+
+func (r *Runner) loop() {
+	defer r.wg.Done()
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-r.wake:
+		}
+		r.pass()
+	}
+}
+
+// pass starts every task that may start now, each in its own goroutine.
+func (r *Runner) pass() {
+	ids, err := team.Ready(r.ctx, r.cfg.DB)
+	if err != nil {
+		r.cfg.Logf("teamrun: ready tasks: %v", err)
+		return
+	}
+	for _, id := range ids {
+		r.mu.Lock()
+		busy := r.running[id] != nil || r.closed
+		if !busy {
+			ctx, cancel := context.WithCancel(r.ctx)
+			r.running[id] = &live{cancel: cancel}
+			r.wg.Add(1)
+			go func(id int64) {
+				defer r.wg.Done()
+				defer func() {
+					cancel()
+					r.mu.Lock()
+					delete(r.running, id)
+					r.mu.Unlock()
+				}()
+				if r.start(ctx, id) {
+					r.Wake() // a session or folder is free again
+				}
+			}(id)
+		}
+		r.mu.Unlock()
+	}
+}
+
+// workspace is the project as the member's tool has it admitted.
+type workspace struct {
+	kind, branch, path string
+}
+
+func (r *Runner) workspaceOf(ctx context.Context, tool, project string) (workspace, string) {
+	var w workspace
+	err := r.cfg.DB.QueryRowContext(ctx, `SELECT r.kind,COALESCE(r.default_branch,''),r.login_path FROM workspace_root r JOIN workspace w ON r.workspace_id=w.id
+ WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND r.real_path=? AND w.executor=? ORDER BY r.id LIMIT 1`, project, tool).Scan(&w.kind, &w.branch, &w.path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return w, "这个项目目录还没有加到 " + toolName(tool) + " 里。请先在「连接」里为 " + toolName(tool) + " 添加它，再点「再试一次」。"
+	}
+	if err != nil {
+		return w, "读不到项目目录的配置，请稍后再试。"
+	}
+	if real, err := filepath.EvalSymlinks(project); err != nil || real != project {
+		return w, "项目目录不在了或已移动，请在「连接」里重新核对。"
+	}
+	return w, ""
+}
+
+// connected says what to do when the member's tool is not ready to run.
+func (r *Runner) connected(ctx context.Context, tool string) string {
+	if _, ok := r.cfg.Executors.Get(executor.ID(tool)); !ok {
+		return "这台电脑上的 AgentRelay 不支持 " + toolName(tool) + "。"
+	}
+	var ok bool
+	if err := r.cfg.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed')", tool).Scan(&ok); err != nil || !ok {
+		return toolName(tool) + " 还没有连上。请先在「连接」里完成 " + toolName(tool) + " 的安装和登录检查，再点「再试一次」。"
+	}
+	return ""
+}
+
+func toolName(t string) string {
+	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[t]
+}
+
+func dayStart(t time.Time) int64 {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location()).UnixMilli()
+}
+
+// start dispatches task id once (and again, at most team.MaxAutoRetries
+// times, when it was confirmed not sent for a passing reason). It reports
+// whether a dispatch was recorded (a session or folder was held).
+func (r *Runner) start(ctx context.Context, id int64) bool {
+	db := r.cfg.DB
+	tid, err := team.TeamOf(ctx, db, id)
+	if err != nil {
+		return false
+	}
+	env, err := r.cfg.Env(ctx, tid)
+	if err != nil {
+		r.cfg.Logf("teamrun: env of team %d: %v", tid, err)
+		return false
+	}
+	held := false
+	auto := false
+	for try := 0; ; try++ {
+		job, problem, err := team.Prepare(ctx, db, env, id, dayStart(r.cfg.Now()))
+		if err != nil {
+			r.cfg.Logf("teamrun: prepare %s: %v", team.Code(id), err)
+			return held
+		}
+		if job == nil {
+			return held // no longer 自动开始
+		}
+		if job.Work.Run != nil && job.Work.Run.State == "not_sent" && job.Work.Run.Error == "restart" {
+			auto = true
+		}
+		var ws workspace
+		if problem == "" {
+			problem = r.connected(ctx, job.Member.Tool)
+		}
+		if problem == "" {
+			ws, problem = r.workspaceOf(ctx, job.Member.Tool, job.Project)
+		}
+		if problem == "" && job.Member.Tool == "kiro" && job.Session != "" && r.cfg.KiroSession != nil && !r.cfg.KiroSession(job.Project, job.Session) {
+			if job.Own {
+				// The session AgentRelay made is gone: make a new one.
+				_ = team.ForgetOwn(ctx, db, job.Member.ID, job.Session)
+				job.Session = ""
+			} else {
+				problem = "成员绑定的 Kiro 会话不在这个项目里了。请在成员配置里重新选择会话，或改用专属会话。"
+			}
+		}
+		if problem != "" {
+			r.block(ctx, env, job, problem, true)
+			return held
+		}
+		out := r.dispatch(ctx, env, job, ws, auto)
+		held = held || out.claimed
+		if out.retry && try >= team.MaxAutoRetries {
+			r.block(ctx, env, job, fmt.Sprintf("已自动重试 %d 次，仍然没有发出去：%s。", team.MaxAutoRetries, out.reason), true)
+			return held
+		}
+		if !out.retry || ctx.Err() != nil {
+			return held
+		}
+		auto = true
+		select {
+		case <-ctx.Done():
+			return held
+		case <-time.After(r.cfg.RetryAfter):
+		}
+	}
+}
+
+func (r *Runner) block(ctx context.Context, env team.Env, job *team.Job, reason string, hold bool) {
+	changed, err := team.Block(ctx, r.cfg.DB, env, job.Work.ID, reason, hold)
+	if err != nil {
+		r.cfg.Logf("teamrun: block %s: %v", job.Work.Code, err)
+		return
+	}
+	if changed && hold {
+		r.notice(ctx, "AI 团队 · "+job.Work.Code+" 没有自动开始\n"+job.Work.Title+"\n"+reason+"\n回到电脑后在「AI 团队 → 协作任务」里处理。")
+	}
+}
+
+func (r *Runner) notice(ctx context.Context, text string) {
+	if r.cfg.Notice != nil {
+		r.cfg.Notice(context.WithoutCancel(ctx), text)
+	}
+}
+
+type outcome struct {
+	claimed bool
+	retry   bool // confirmed not sent, for a reason that may pass
+	reason  string
+}
+
+// dispatch records one dispatch and runs it.
+func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws workspace, auto bool) outcome {
+	db := r.cfg.DB
+	m := job.Member
+	plan := team.Plan{Tool: m.Tool, Session: job.Session, WriteDir: job.Project, Auto: auto}
+	run, busy, err := team.Claim(ctx, db, env, job, plan)
+	if err != nil {
+		r.cfg.Logf("teamrun: claim %s: %v", job.Work.Code, err)
+		return outcome{}
+	}
+	if busy != "" {
+		// Queued: the run holding it wakes the loop when it ends.
+		r.block(ctx, env, job, busy+" 正在用同一个会话或项目目录，它做完后自动开始。", false)
+		return outcome{}
+	}
+	if run == 0 {
+		return outcome{} // the task changed meanwhile
+	}
+	r.mu.Lock()
+	if l := r.running[job.Work.ID]; l != nil {
+		l.run = run
+	}
+	r.mu.Unlock()
+	ex, _ := r.cfg.Executors.Get(executor.ID(m.Tool))
+	inbox := filepath.Join(r.cfg.AppData, "inbox", "team-"+strconv.FormatInt(job.Work.ID, 10))
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备任务目录："+err.Error(), true)
+		return outcome{claimed: true}
+	}
+	pol, err := policy.New(policy.Env{Home: r.cfg.Home, AppDataDir: r.cfg.AppData, AppBundle: r.cfg.AppBundle, TempDir: r.cfg.TmpDir,
+		CacheDir: executor.CacheDir(r.cfg.AppData), WorkspaceKind: policy.WorkspaceKind(ws.kind), Workspace: job.Project,
+		DefaultBranch: ws.branch, Inbox: inbox, Loose: m.Tool == "kiro"})
+	if err != nil {
+		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
+		return outcome{claimed: true}
+	}
+	j := &judge{pol: pol, report: job.Report, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	var proxy netproxy.Settings
+	if r.cfg.Proxy != nil {
+		proxy = r.cfg.Proxy(ctx)
+	}
+	req := executor.Request{
+		Task: team.RunBase + job.Work.ID, Run: team.RunBase + run, Workspace: job.Project, Kind: executor.WorkspaceKind(ws.kind),
+		Inbox: inbox, SessionID: job.Session, Prompt: job.Prompt,
+		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
+			DataDir: r.cfg.AppData, Proxy: proxy},
+		Model: m.Model, Effort: m.Effort,
+		// The team's own rules: never the owner's 完全权限. Kiro continues
+		// the member's session in the shared ~/.kiro, which only 「和 IDE
+		// 一样」 runs do; the judge below keeps it to the package's rules.
+		FullAccess: false, Loose: m.Tool == "kiro", ModelCheck: m.Tool == "kiro",
+	}
+	rctx, cancel := context.WithTimeout(ctx, r.cfg.Limit)
+	defer cancel()
+	var sentMu sync.Mutex
+	sent := false
+	var lastWrite time.Time
+	var lastStep string
+	cb := executor.Callbacks{
+		Started: func(pid int, at time.Time) error {
+			if err := team.Sent(context.WithoutCancel(ctx), db, run, pid, at); err != nil {
+				return err
+			}
+			sentMu.Lock()
+			sent = true
+			sentMu.Unlock()
+			r.started(ctx, job, at)
+			return nil
+		},
+		Step: func(s executor.Step) {
+			sentMu.Lock()
+			lastStep = strings.TrimSpace(s.Text)
+			sentMu.Unlock()
+		},
+		Output: func() {
+			now := r.cfg.Now()
+			sentMu.Lock()
+			skip := now.Sub(lastWrite) < 5*time.Second
+			if !skip {
+				lastWrite = now
+			}
+			step := lastStep
+			sentMu.Unlock()
+			if !skip {
+				_ = team.Activity(context.WithoutCancel(ctx), db, run, now, step)
+			}
+		},
+		Judge: j.decide,
+		Session: func(sid string) {
+			if sid != job.Session {
+				_ = team.SetSession(context.WithoutCancel(ctx), db, run, sid, job.Own)
+			}
+		},
+	}
+	res, runErr := ex.Run(rctx, req, cb)
+	sentMu.Lock()
+	wasSent := sent
+	sentMu.Unlock()
+	if res.SessionID != "" && res.SessionID != job.Session {
+		_ = team.SetSession(context.WithoutCancel(ctx), db, run, res.SessionID, job.Own)
+	}
+	bg := context.WithoutCancel(ctx)
+	_, stopNow, _ := team.Flags(bg, db, run)
+	if !wasSent {
+		// Nothing reached the CLI: confirmed not sent.
+		code, reason, hold, retry := notSentReason(res, runErr, m)
+		if stopNow || ctx.Err() != nil {
+			code, hold, retry = "stopped", true, false
+		}
+		if retry && job.Own && code == kiro.ErrResumeFailed { // codexapp.CodeResume and claude.CodeResume are the same
+			_ = team.ForgetOwn(bg, db, m.ID, job.Session)
+		}
+		if stopNow {
+			reason = "你停止了这次派发，它还没有发出去"
+		}
+		if res.TookFromIDE && res.GaveBack {
+			reason += "。会话已还给 IDE"
+		} else if res.TookFromIDE {
+			reason += "。会话没能还给 IDE：回到 IDE 在这个会话里发一句话即可恢复（先关掉标签再从会话列表打开）"
+		}
+		r.notSent(bg, env, job, run, code, reason, hold)
+		return outcome{claimed: true, retry: retry && !hold, reason: reason}
+	}
+	// It was sent. kiro-cli refusing the session or failing to load it at
+	// its start is still not sent: the prompt never reached the model.
+	if runErr == nil && res.Outcome == executor.Failed && (res.ErrorCode == kiro.ErrSessionInIDE || res.ErrorCode == kiro.ErrResumeFailed) {
+		code, reason, hold, retry := notSentReason(res, nil, m)
+		if retry && job.Own {
+			_ = team.ForgetOwn(bg, db, m.ID, job.Session)
+		}
+		r.notSent(bg, env, job, run, code, reason, hold)
+		return outcome{claimed: true, retry: retry && !hold, reason: reason}
+	}
+	e := team.Ending{Reply: res.Reply, Credits: res.Credits, Code: res.ErrorCode, TookIDE: res.TookFromIDE, GaveBack: res.GaveBack}
+	switch {
+	case runErr != nil:
+		e.Kind, e.Reason, e.Code = "unclear", "AgentRelay 和 "+toolName(m.Tool)+" 的连接中途断了", "run_error"
+	case res.Outcome == executor.Succeeded:
+		e.Kind = "done"
+	case res.Outcome == executor.Cancelled && stopNow:
+		e.Kind = "stopped"
+	case res.Outcome == executor.Cancelled && errors.Is(rctx.Err(), context.DeadlineExceeded):
+		e.Kind, e.Reason = "failed", fmt.Sprintf("超过 %s 还没做完，已停下", durationText(r.cfg.Limit))
+	case res.Outcome == executor.Cancelled:
+		e.Kind, e.Reason = "unclear", "AgentRelay 退出时这一轮还没做完，已停下"
+	case res.Outcome == executor.Interrupted:
+		e.Kind, e.Reason = "unclear", "没能确认 "+toolName(m.Tool)+" 的进程已经停下"
+	case res.Outcome == executor.Failed:
+		e.Kind, e.Reason = "failed", failReason(res.ErrorCode, m.Tool)
+	default:
+		e.Kind, e.Reason = "unclear", "这一轮停在了等确认的状态"
+	}
+	out, err := team.End(bg, db, env, run, e)
+	if err != nil {
+		r.cfg.Logf("teamrun: end %s: %v", job.Work.Code, err)
+		return outcome{claimed: true}
+	}
+	r.ended(bg, job, out, e, j.refused)
+	return outcome{claimed: true}
+}
+
+func (r *Runner) notSent(ctx context.Context, env team.Env, job *team.Job, run int64, code, reason string, hold bool) {
+	if err := team.NotSent(ctx, r.cfg.DB, env, run, code, reason, hold); err != nil {
+		r.cfg.Logf("teamrun: not sent %s: %v", job.Work.Code, err)
+		return
+	}
+	if hold {
+		r.notice(ctx, "AI 团队 · "+job.Work.Code+" 没有开始\n"+job.Work.Title+"\n"+reason+"\n回到电脑后在「AI 团队 → 协作任务」里处理。")
+	}
+}
+
+func (r *Runner) started(ctx context.Context, job *team.Job, at time.Time) {
+	m := job.Member
+	where := "新的专属会话"
+	if job.Session != "" {
+		where = "会话 " + job.Session
+	}
+	model := m.Model
+	if model == "" {
+		model = "默认模型"
+	}
+	text := "AI 团队 · " + job.Work.Code + " 开始了\n" + job.Work.Title +
+		"\n**谁在做**：" + m.Name + "（" + toolName(m.Tool) + " · " + model + "）" +
+		"\n**在哪个会话**：" + where +
+		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
+	if m.Tool == "kiro" {
+		text += "\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
+	}
+	r.notice(ctx, text)
+}
+
+func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int) {
+	head := map[string]string{"pending": "做完了", "waiting": "做完了，报告待回填", "paused": "停下了", "unclear": "结果待核对"}[out.State]
+	if head == "" {
+		head = "结束了"
+	}
+	text := "AI 团队 · " + job.Work.Code + " " + head + "\n" + job.Work.Title + "\n" + out.Text
+	if e.Credits > 0 {
+		text += "\n**已用额度**：" + strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(e.Credits, 'f', 2, 64), "0"), ".")
+	}
+	if refused > 0 {
+		text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
+	}
+	r.notice(ctx, text)
+}
+
+func durationText(d time.Duration) string {
+	if d >= time.Hour && d%time.Hour == 0 {
+		return fmt.Sprintf("%d 小时", d/time.Hour)
+	}
+	return fmt.Sprintf("%d 分钟", d/time.Minute)
+}
+
+// notSentReason maps a run that never reached the CLI: the everyday reason,
+// whether it waits for the owner (hold) and whether it may be tried again
+// by itself (retry: a passing problem).
+func notSentReason(res executor.Result, runErr error, m team.Member) (code, reason string, hold, retry bool) {
+	tool := toolName(m.Tool)
+	if runErr != nil {
+		return "start_failed", tool + " 没能启动", false, true
+	}
+	code = res.ErrorCode
+	switch code {
+	case kiro.ErrSessionInIDE:
+		return code, "会话忙，稍后再试：这个会话在 Kiro IDE 里正在生成，或被别的程序占用。AgentRelay 等到超时也没有接手，没有打断它。等它停下后点「再试一次」", true, false
+	case kiro.ErrInvalidModel:
+		model := m.Model
+		if model == "" {
+			model = "默认模型"
+		}
+		return code, "「" + model + "」不在 Kiro 账号现在的模型列表里（不走代理时列表里没有 Claude 模型），会话没有动过。请检查网络代理，或在成员配置里换一个模型", true, false
+	case kiro.ErrModelList:
+		return code, "读不到 Kiro 的模型列表，可能是网络或代理没连上。会话没有动过", false, true
+	case kiro.ErrResumeFailed: // the same code as codexapp.CodeResume and claude.CodeResume
+		if m.Session == "" {
+			return code, "原来的专属会话接不上了，改用新的专属会话", false, true
+		}
+		return code, "成员绑定的会话接不上了。请在成员配置里重新选择会话，或改用专属会话", true, false
+	case kiro.ErrConnectionReset:
+		return code, "和 Kiro 服务的连接断了", false, true
+	}
+	if res.Outcome == executor.Cancelled {
+		return "cancelled", "派发在开始前被取消了", true, false
+	}
+	if res.NeedsOwner != "" {
+		return code, ownerText(res.NeedsOwner, tool), true, false
+	}
+	if t := failReason(code, m.Tool); t != "" {
+		return code, t, true, false
+	}
+	return code, tool + " 没能开始", true, false
+}
+
+func ownerText(o executor.OwnerReason, tool string) string {
+	switch o {
+	case executor.LoginExpired:
+		return tool + " 的登录失效了，请在「连接」里重新登录"
+	case executor.VersionUnverified:
+		return tool + " 的版本变了，还没经过 AgentRelay 验证，请在「连接」里重新检查"
+	case executor.GuardSelfcheckFailed:
+		return tool + " 的安全检查（钩子自检）没通过，请在「连接」里重新检查"
+	case executor.ConfigCheckFailed:
+		return tool + " 的配置检查没通过，请在「连接」里重新检查"
+	case executor.DependencyMissing:
+		return "找不到 " + tool + " 了，可能被删除或被安全软件隔离"
+	}
+	return tool + " 现在用不了"
+}
+
+// failReason is the everyday reason of an executor error code.
+func failReason(code, tool string) string {
+	if t := kiro.Reason(code); t != "" && tool == "kiro" {
+		return t
+	}
+	switch code {
+	case codexapp.CodeUsageLimit: // claude.CodeUsageLimit too
+		return toolName(tool) + " 的用量到上限了"
+	case codexapp.CodeTurnFailed: // claude.CodeTurnFailed too
+		return toolName(tool) + " 这一轮失败了"
+	case codexapp.CodeExited, claude.CodeExited:
+		return toolName(tool) + " 中途退出了"
+	case codexapp.CodeProtocol: // claude.CodeProtocol too
+		return toolName(tool) + " 的回应不对"
+	case codexapp.CodeTurnInterrupted:
+		return "Codex 自己中断了这一轮"
+	case claude.CodeNetwork:
+		return "Claude Code 连不上网络"
+	}
+	if code == "" {
+		return toolName(tool) + " 这一轮没有正常结束"
+	}
+	return toolName(tool) + " 运行出错（" + code + "）"
+}

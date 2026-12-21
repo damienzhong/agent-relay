@@ -93,6 +93,12 @@ type Request struct {
 	// Env.Loose). Off is 严格模式: the sandbox, the path rules, and the
 	// folder's hook and MCP files only once the owner let them.
 	Loose bool
+	// ModelCheck (Kiro, AI team dispatches): before the session is touched,
+	// the account's model list is read with the run's environment (its
+	// proxy too) and the run does not start when Model, or a default model,
+	// is not in it. A session continued without it would get an empty
+	// failed turn and the status failed.
+	ModelCheck bool
 }
 
 // Step is a redacted progress step, for example "在跑 go test".
@@ -324,6 +330,12 @@ type Result struct {
 	// turn/steer failed). The scheduler adds them to the task's next
 	// prompt.
 	Undelivered []string
+	// TookFromIDE (Kiro): the run took the session from the Kiro IDE (it
+	// removed the IDE's lease). GaveBack: the run ended before kiro-cli
+	// started and the lease went back to the IDE; otherwise the IDE loads
+	// the session again on its next message.
+	TookFromIDE bool
+	GaveBack    bool
 }
 
 // Executor is implemented by every coding assistant CLI adapter.

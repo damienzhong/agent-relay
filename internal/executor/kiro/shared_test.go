@@ -253,3 +253,104 @@ func TestLooseSharesSteeringAndSkills(t *testing.T) {
 		t.Error("strict mode followed the linked skill")
 	}
 }
+
+// The IDE's lease a takeover removed goes back when kiro-cli never ran (a
+// stop during the wait): written as it was, only while nobody holds the
+// session and the IDE runs.
+func TestTakeoverGivesBack(t *testing.T) {
+	takeoverWait, idleWait, idlePoll = 5*time.Second, 200*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { takeoverWait, idleWait, idlePoll = 35*time.Second, 90*time.Second, 3*time.Second })
+	home := t.TempDir()
+	id := "sess_11111111-2222-3333-4444-666666666666"
+	dir := filepath.Join(home, "sessions", "abc", id)
+	writeJSON(t, filepath.Join(dir, "session.json"), map[string]any{"id": id, "status": "idle"})
+	leaseFile := filepath.Join(home, "session-leases", id+".lease")
+	writeJSON(t, leaseFile, map[string]any{"pid": os.Getpid(), "clientName": ideClient})
+	before, _ := os.ReadFile(leaseFile)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			if _, err := os.Stat(leaseFile); err != nil {
+				cancel() // stopped while waiting for the IDE to let go
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	code, back := takeoverBack(ctx, home, id, nil)
+	if code != ErrSessionInIDE || back == nil {
+		t.Fatalf("cancelled takeover: %q %v", code, back)
+	}
+	if !back.give() {
+		t.Fatal("not given back")
+	}
+	if after, _ := os.ReadFile(leaseFile); string(after) != string(before) || holder(home, id) != ideClient {
+		t.Fatalf("lease after giving back: %s", after)
+	}
+	// Someone holds it now: not overwritten.
+	if back.give() {
+		t.Fatal("given back over a lease")
+	}
+	// The IDE is gone: nothing to give back to.
+	os.Remove(leaseFile)
+	gone := &handback{file: leaseFile, lease: before, pid: 999999}
+	if gone.give() {
+		t.Fatal("given back to a dead IDE")
+	}
+	var none *handback
+	if none.give() {
+		t.Fatal("nil handback")
+	}
+}
+
+// ModelCheck (AI team dispatches): a model the account cannot use stops the
+// run before the IDE's session is touched (E0: otherwise an empty failed
+// turn and the status failed), and the list is read with the run's proxy.
+func TestModelCheckBeforeTakeover(t *testing.T) {
+	e := newEnv(t, executor.WorkspaceGit)
+	ide := filepath.Join(e.appData, "kiro-home-ide")
+	e.exe.IDEHome = ide
+	owner := filepath.Join(e.home, ".kiro")
+	id := "sess_11111111-2222-3333-4444-777777777777"
+	sess := filepath.Join(owner, "sessions", hashDir(e.ws), id)
+	writeJSON(t, filepath.Join(sess, "session.json"), map[string]any{"id": id, "status": "idle", "modelId": "ide-model"})
+	leaseFile := filepath.Join(owner, "session-leases", id+".lease")
+	writeJSON(t, leaseFile, map[string]any{"pid": os.Getpid(), "clientName": ideClient})
+	e.req.Loose, e.req.ModelCheck, e.req.SessionID, e.req.Model = true, true, id, "claude-sonnet-4.5"
+	e.req.Env.Proxy.HTTPS = "127.0.0.1:7890"
+	for _, home := range []string{e.kiroHome, ide} {
+		os.MkdirAll(home, 0o700)
+		e.script(fakeScript{Stream: "stream-success.jsonl", Models: []string{"auto", "deepseek-v3"}})
+		if home == ide {
+			b, _ := os.ReadFile(filepath.Join(e.kiroHome, "fake.json"))
+			os.WriteFile(filepath.Join(ide, "fake.json"), b, 0o600)
+		}
+	}
+	r := e.run().Result
+	if r.Outcome != executor.Failed || r.ErrorCode != ErrInvalidModel || r.TookFromIDE {
+		t.Fatalf("result %+v", r)
+	}
+	if holder(owner, id) != ideClient {
+		t.Fatal("the IDE's lease was touched")
+	}
+	var listed bool
+	for _, rec := range readRecords(t, e.log) {
+		if len(rec.Args) > 1 && rec.Args[1] == "--list-models" {
+			listed = true
+			if !strings.Contains(strings.Join(rec.Env, "\n"), "HTTPS_PROXY=http://127.0.0.1:7890") {
+				t.Fatalf("model list without the proxy: %v", rec.Env)
+			}
+		}
+		if len(rec.Args) > 0 && rec.Args[0] == "chat" && rec.Prompt != "" {
+			t.Fatal("kiro-cli ran the prompt")
+		}
+	}
+	if !listed {
+		t.Fatal("the model list was not read")
+	}
+	// The list cannot be read (the proxy is down): nothing starts either.
+	e.script(fakeScript{Stream: "stream-success.jsonl", ModelsExit: 1})
+	if r := e.run().Result; r.ErrorCode != ErrModelList || holder(owner, id) != ideClient {
+		t.Fatalf("list failed: %+v", r)
+	}
+}

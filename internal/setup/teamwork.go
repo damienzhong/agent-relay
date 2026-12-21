@@ -19,9 +19,46 @@ import (
 
 // Collaboration tasks (AI 团队 → 协作任务). Everything here is local: files
 // in the team's handoff folder, SQLite, and read-only git calls. No AI is
-// started, woken or called, and no model is chosen.
+// started here and no model is chosen: a task in 自动开始 is dispatched by
+// the team runner (internal/teamrun), woken after the actions below.
 
 const teamWorkAPI = "/api/console/teams/work"
+
+// TeamRunner is the team runner as the console uses it.
+type TeamRunner interface {
+	Wake()
+	Stop(task int64) bool
+	Running(task int64) bool
+}
+
+// SetTeamRunner connects the team runner (built after the service).
+func (s *Service) SetTeamRunner(r TeamRunner) {
+	s.mu.Lock()
+	s.teamRunner = r
+	s.mu.Unlock()
+}
+
+func (s *Service) runner() TeamRunner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.teamRunner
+}
+
+// TeamEnv is a team's task environment, for the team runner.
+func (s *Service) TeamEnv(ctx context.Context, id int64) (team.Env, error) {
+	t, err := s.teamRow(ctx, id)
+	if err != nil {
+		return team.Env{}, err
+	}
+	return s.workEnv(t), nil
+}
+
+// KiroSession reports whether id is a Kiro session of project (the team
+// runner's check before it continues one).
+func (s *Service) KiroSession(project, id string) bool {
+	_, err := s.kiroSessions().ProjectSession(project, id)
+	return err == nil
+}
 
 type workRequest struct {
 	Op     string       `json:"op"`
@@ -239,6 +276,9 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if r := s.runner(); r != nil && !existing {
+			r.Wake()
+		}
 		return map[string]any{"id": id, "existing": existing}, nil
 	case "act":
 		if req.Action == nil {
@@ -247,9 +287,36 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 		if err := team.Act(ctx, s.db, env, t.ID, *req.Action); err != nil {
 			return nil, err
 		}
+		s.afterAct(ctx, env, t.ID, req.Action.Task, req.Action.Kind)
 		return map[string]int64{"id": req.Action.Task}, nil
 	}
 	return nil, team.Invalid("无法识别这项操作。")
+}
+
+// afterAct tells the team runner: an action that may make the task start
+// wakes it; 停止 and 取消 interrupt a dispatch. A dispatch the database
+// still holds but no process here runs (lost) is recorded as 待核对.
+func (s *Service) afterAct(ctx context.Context, env team.Env, tid, task int64, kind string) {
+	r := s.runner()
+	switch kind {
+	case "confirm", "recheck", "resume", "dispatch", "retry":
+		if r != nil {
+			r.Wake()
+		}
+	case "stop", "cancel":
+		if r != nil && r.Stop(task) {
+			return
+		}
+		w, err := team.GetWork(ctx, s.db, tid, task, "")
+		if err != nil {
+			return
+		}
+		if w.Run != nil && (w.Run.State == "recorded" || w.Run.State == "sent") {
+			if _, err := team.End(ctx, s.db, env, w.Run.ID, team.Ending{Kind: "unclear", Code: "lost", Reason: "AgentRelay 里已经没有这次执行的进程"}); err != nil {
+				s.logf("teams: lost run %d: %v", w.Run.ID, err)
+			}
+		}
+	}
 }
 
 // workPreview reads the chosen note (only that file, never the folder)

@@ -58,6 +58,7 @@
 .tm td:first-child{width:25%}
 .tm td:last-child,.tm th:last-child{text-align:right;white-space:nowrap}
 .tm td:nth-child(3){max-width:210px}
+.tm-table td:nth-child(4){white-space:nowrap}
 .tm tbody tr:hover{background:#fafcff}
 .tm-table p{padding:26px;text-align:center}
 .tm-pair{color:var(--mu);font-size:13.5px;align-items:baseline}
@@ -70,6 +71,9 @@
 .tm-choice:hover:not(:disabled),.tm-choice.selected{border-color:var(--ac);background:#f1f5ff}
 .tm-choice.selected i{background:var(--ac);border-color:var(--ac);box-shadow:inset 0 0 0 3px white}
 .tm-options .tm-choice{flex:1;padding:10px;min-width:120px}
+.tm-fallback{border:1px solid var(--ln);border-radius:10px;padding:10px 14px;display:grid;gap:10px}
+.tm-fallback summary{cursor:pointer;font-size:13.5px;font-weight:550;color:#465975}
+.tm-fallback[open] summary{margin-bottom:4px}
 #tm-sessions{display:grid;gap:10px;max-height:340px;overflow:auto;padding:3px}
 @media(max-width:1110px){.tm-split{grid-template-columns:1fr}.tm table{min-width:720px}.tm-steps{flex-wrap:wrap}}
 @media(max-width:650px){.tm-log li{grid-template-columns:1fr}.tm-file{flex-wrap:wrap}.tm-grid{grid-template-columns:1fr}.tm-steps>div:not(:last-child){flex:auto}.tm-steps>div:not(:last-child):after{display:none}.tm .tm-row select{max-width:150px}.tm section{padding:14px}.tm footer small{flex-basis:100%}}

@@ -278,6 +278,30 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 	if a.Tool != "kiro" && a.Tool != "codex" && a.Tool != "claude" {
 		return Invalid("请重新选择 AI 工具。")
 	}
+	// A report names its reviewer with the marks around it taken off
+	// (bare): 「_qa_」 and 「qa」 in one module could not be told apart.
+	if bare(a.Name) == "" {
+		return Invalid("成员名称不能只有符号，请换一个名字。")
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM team_member WHERE module_id=? AND id<>?", module, a.ID)
+	if err != nil {
+		return err
+	}
+	var clash string
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			rows.Close()
+			return err
+		}
+		if !strings.EqualFold(other, a.Name) && strings.EqualFold(bare(other), bare(a.Name)) {
+			clash = other
+		}
+	}
+	rows.Close()
+	if clash != "" {
+		return Invalid("这个模块里已有成员「" + clash + "」，去掉两端的 _、* 等符号后和「" + a.Name + "」同名，报告里分不清是谁。请换一个名字。")
+	}
 	if a.Tool != "kiro" && (a.Session != "" || a.Effort != "") || a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
 		return Invalid("所选工具不支持这项会话或模型设置。")
 	}
@@ -302,7 +326,10 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 		_, err := tx.ExecContext(ctx, `INSERT INTO team_member(name,role,deliverable,prompt,tool,session_id,model,effort,per_task,daily,module_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, args...)
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE team_member SET name=?,role=?,deliverable=?,prompt=?,tool=?,session_id=?,model=?,effort=?,per_task=?,daily=? WHERE module_id=? AND id=?`, append(args, a.ID)...)
+	// The session AgentRelay made for the member stays only while the tool
+	// and role stay and no session is bound (SQLite reads the old row).
+	r, err := tx.ExecContext(ctx, `UPDATE team_member SET own_session=CASE WHEN tool=? AND role=? AND ?='' THEN own_session ELSE '' END,
+ name=?,role=?,deliverable=?,prompt=?,tool=?,session_id=?,model=?,effort=?,per_task=?,daily=? WHERE module_id=? AND id=?`, append(append([]any{a.Tool, a.Role, a.Session}, args...), a.ID)...)
 	if err != nil {
 		return err
 	}

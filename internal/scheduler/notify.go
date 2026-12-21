@@ -269,6 +269,9 @@ const (
 	NoticeWorkSiteWrite     = "wt_write"
 	NoticeWorkSiteWriteProd = "wt_write_prod"
 	NoticeWorkSiteWriteDone = "wt_write_done"
+	// NoticeTeam: an AI team collaboration task started, ended or could
+	// not start (internal/teamrun).
+	NoticeTeam = "team"
 )
 
 // Reply is a text reply in the chat.

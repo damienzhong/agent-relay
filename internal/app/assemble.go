@@ -33,6 +33,7 @@ import (
 	"agentrelay/internal/setup"
 	"agentrelay/internal/setup/runcheck"
 	"agentrelay/internal/task"
+	"agentrelay/internal/teamrun"
 	"agentrelay/internal/wt"
 )
 
@@ -91,6 +92,8 @@ type System struct {
 	Page     *setup.Server
 	Sessions *idesessions.Service
 	Ops      *ops.Ops
+	// TeamRun starts AI team collaboration tasks (P2.2).
+	TeamRun  *teamrun.Runner
 	Channels []*Channel
 	Registry *im.Registry
 	Dev      *devchat.Server // nil without --dev
@@ -446,6 +449,18 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		return nil, err
 	}
 	sys.Setup.SetConsole(console{Scheduler: sched, ops: sys.Ops, checkup: &checkup{sys: sys, home: home}})
+
+	// The AI team's own runner: the team's permissions, model and budget,
+	// never the owner's 完全权限 or the automatic model choice.
+	setupSvc := sys.Setup
+	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession,
+		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
+		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) }, Logf: logf})
+	sys.closers = append(sys.closers, sys.TeamRun.Close)
+	if err := sys.TeamRun.Start(ctx); err != nil {
+		return nil, fmt.Errorf("app: team runner: %w", err)
+	}
+	setupSvc.SetTeamRunner(sys.TeamRun)
 	return sys, nil
 }
 

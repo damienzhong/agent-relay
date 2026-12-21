@@ -67,6 +67,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeWorkSiteWrite:     {"AI 想在工作站点上做写操作", replyWarn},
 	scheduler.NoticeWorkSiteWriteProd: {"AI 想在生产环境的工作站点上做写操作", replyError},
 	scheduler.NoticeWorkSiteWriteDone: {"工作站点写操作", replyInfo},
+	scheduler.NoticeTeam:              {"AI 团队", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),

@@ -149,7 +149,7 @@ func TestWorkAcceptanceFlow(t *testing.T) {
 		t.Fatal("the original note changed")
 	}
 	pkg, err := os.ReadFile(w.Package)
-	if err != nil || !strings.Contains(string(pkg), synthCommit) || !strings.Contains(string(pkg), "复制指令不等于已派发") || strings.Contains(string(pkg), "DEV_CHAT_DO_NOT_COPY") {
+	if err != nil || !strings.Contains(string(pkg), synthCommit) || !strings.Contains(string(pkg), "自动开始这一步") || !strings.Contains(string(pkg), "最后回复") || strings.Contains(string(pkg), "DEV_CHAT_DO_NOT_COPY") {
 		t.Fatalf("package %v\n%s", err, pkg)
 	}
 	if strings.Index(string(pkg), "先读验收依据") > strings.Index(string(pkg), "研发的送验材料") {
@@ -647,4 +647,123 @@ func TestReportMemberNamesWithMarks(t *testing.T) {
 		t.Fatalf("report by %q: %v", w.Step.Member.Name, err)
 	}
 	f.state(id, "pending")
+}
+
+// In one module, names that are the same once the marks around them are
+// off (bare) are refused: a report could not tell 「_qa_」 from 「qa」.
+func TestMemberNamesSameWithoutMarks(t *testing.T) {
+	f := newWorkFx(t)
+	mod := f.team.Modules[0]
+	add := func(name string) error {
+		_, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: mod.ID,
+			Member: Member{Name: name, Role: "qa", Tool: "kiro", Deliverable: "验收报告", Prompt: "复核"}}, f.ok)
+		f.reload()
+		return err
+	}
+	if err := add("qa"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"_qa_", "**qa**", "`QA`", "qa。"} {
+		if err := add(name); err == nil || !strings.Contains(err.Error(), "「qa」") || !strings.Contains(err.Error(), "换一个名字") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if err := add("__"); err == nil || !strings.Contains(err.Error(), "只有符号") {
+		t.Fatalf("marks only: %v", err)
+	}
+	// Marks inside stay part of the name; renaming oneself is fine.
+	if err := add("qa_lead"); err != nil {
+		t.Fatal(err)
+	}
+	var lead Member
+	for _, a := range f.team.Modules[0].Members {
+		if a.Name == "qa_lead" {
+			lead = a
+		}
+	}
+	lead.Name = "_qa_lead_"
+	if _, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: mod.ID, Member: lead}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+	// Another module may use the same name.
+	if _, err := Apply(f.ctx, f.db, Change{Action: "addModule", TeamID: f.team.ID, Revision: f.team.Revision + 1, ModuleName: "账本 07",
+		Members: []Member{{Name: "_qa_", Role: "qa", Tool: "kiro", Deliverable: "验收报告", Prompt: "复核"}}}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The owner's actions on a task AgentRelay runs: 暂停 waits for the turn,
+// 停止 marks the dispatch, 取消 too; a manual 开始 never meets a dispatch.
+func TestActOnRunningTask(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.state(id, "ready")
+	if w.Step.Attempt.Mode != "auto" {
+		t.Fatalf("attempt mode %q", w.Step.Attempt.Mode)
+	}
+	job, problem, err := Prepare(f.ctx, f.db, f.env, id, 0)
+	if err != nil || problem != "" || !strings.Contains(job.Prompt, "AgentRelay 自动派发") || !strings.Contains(job.Prompt, job.Report) {
+		t.Fatalf("prepare %v %q %+v", err, problem, job)
+	}
+	run, busy, err := Claim(f.ctx, f.db, f.env, job, Plan{Tool: "kiro", WriteDir: "/w"})
+	if err != nil || busy != "" || run == 0 {
+		t.Fatal(err, busy)
+	}
+	w = f.state(id, "running")
+	for _, bad := range []string{"start", "report", "resume", "close", "dispatch"} {
+		if err := f.act(id, bad); err == nil {
+			t.Fatalf("%s accepted while running", bad)
+		}
+	}
+	if err := f.act(id, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "pause"); err == nil || !strings.Contains(err.Error(), "停止") {
+		t.Fatalf("second pause %v", err)
+	}
+	if err := f.act(id, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	p, s, _ := Flags(f.ctx, f.db, run)
+	if !p || !s {
+		t.Fatalf("flags %v %v", p, s)
+	}
+	if err := f.act(id, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	f.state(id, "cancelled")
+	// The turn ends later: only the record.
+	res, err := End(f.ctx, f.db, f.env, run, Ending{Kind: "stopped"})
+	if err != nil || res.State != "cancelled" {
+		t.Fatalf("late end %+v %v", res, err)
+	}
+	w = f.state(id, "cancelled")
+	if w.Run.State != "stopped" || !strings.Contains(w.Events[len(w.Events)-1].Text, "只记入历史") {
+		t.Fatalf("late run %+v", w.Run)
+	}
+}
+
+// Migration 0013 widened the CHECKs in place: a P2.1 task with a manual
+// attempt stays manual (not dispatched), and the new states are accepted.
+func TestManualAttemptIsNotDispatched(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, _ := f.create(f.intake(f.note, false))
+	if _, err := f.db.Exec("UPDATE team_attempt SET mode='manual'"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := Ready(f.ctx, f.db); len(ids) != 0 {
+		t.Fatalf("manual attempt listed: %v", ids)
+	}
+	if _, err := f.db.Exec("UPDATE team_task SET state='unclear' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE team_task SET state='bogus' WHERE id=?", id); err == nil {
+		t.Fatal("unknown state accepted")
+	}
+	if _, err := f.db.Exec("UPDATE team_attempt SET mode='bogus'"); err == nil {
+		t.Fatal("unknown mode accepted")
+	}
 }

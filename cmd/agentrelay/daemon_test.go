@@ -119,12 +119,16 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	h := &harness{out: &syncBuf{}, err: &syncBuf{}, lc: &fakeLaunchctl{}, dir: shortDir(t)}
+	home := t.TempDir()
 	h.lc.path = filepath.Join(filepath.Dir(h.dir), launchd.PlistName)
 	h.c = &cli{
 		stdout: h.out, stderr: h.err, stdin: strings.NewReader(""),
 		getenv: func(k string) string {
 			if k == app.EnvDataDir {
 				return h.dir
+			}
+			if k == "HOME" {
+				return home // never the owner's ~/.kiro
 			}
 			return ""
 		},
@@ -397,7 +401,10 @@ func startServe(t *testing.T, dir string) (*exec.Cmd, *syncBuf, <-chan error) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "serve", "--foreground", "--data-dir", dir)
-	cmd.Env = []string{mainEnv + "=1", "PATH=/usr/bin:/bin", "HOME=" + os.Getenv("HOME")}
+	// A home of its own: serve writes into the home (the IDE push's
+	// global hook in ~/.kiro/hooks), and this binary is deleted after the
+	// test (on 12-17 the real hook was left pointing at it).
+	cmd.Env = []string{mainEnv + "=1", "PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}
 	stderr := &syncBuf{}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {

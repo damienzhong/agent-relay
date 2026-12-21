@@ -21,7 +21,7 @@
   let error = "", note = "", busy = "", sessions = [], query = "", sessionError = "", conflict = false;
   // 协作任务: section picks the team page's tab; works is the list, work the
   // open task, intake the 新建协作任务 form. Nothing here starts an AI.
-  let section = "members", works = null, work = null, intake = null, reportText = "";
+  let section = "members", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
   const draw = () => { if (window.ARK.K.tab === "teams" && document.getElementById("app")?.querySelector(".k-wrap")) host.render(); };
   const folders = () => [...new Set((view.configured.workspaces || []).flatMap(w => w.folders.map(f => f.path)))];
   // A tool is usable for the project when one of its workspaces holds the
@@ -153,7 +153,7 @@
     return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("create:code","新建团队")) + tabs +
       `<div class="tm-line">${toolbar}</div>${table}` +
       box("本模块的权限", `<div class="tm-grid">${members.map(a => person(a,"仅可写入" + roles[a.role][3])).join("") || "成员的写入范围由角色决定。"}</div>`) +
-      tip("这里只保存成员配置。协作任务是手动交接：AgentRelay 生成任务包和交接指令，由你在 IDE 里开始，不会自动启动或唤醒 AI。") +
+      tip("保存成员配置不会向 AI 发消息。协作任务确认后，AgentRelay 按这里的工具、模型和预算，在成员的会话里自动开始。") +
       (members.some(a => !ready(a.tool,team.project)) ? `<div>部分工具还没有连接到该项目。 <button class="b link" data-a="ktab:conn">管理连接</button></div>` : "");
   }
 
@@ -238,7 +238,7 @@
       left = box("工作目录与权限",pair("项目目录",team.project)+pair("权限模板",roles[a.role][0])+
         pair("已批准的输入材料","只读")+pair(roles[a.role][3],"可读写")+
         (a.role==="dev" ? pair("原始项目和验收报告","禁止写入") : pair("业务源码","禁止写入"))+
-        tip("禁止访问生产凭据、直接推送和合并。当前仅保存权限配置，不启动执行器。")+
+        tip("禁止访问生产凭据、直接推送和合并。保存配置不启动执行器；协作任务按这里的权限执行，不跟随「完全权限」。")+
         (changed ? tip("保存后解除原会话的绑定，保留历史和文件。新会话不继承授权。","warn"):""));
       right=box("成员预算 · "+unit(a.tool),`<div class="tm-grid">${input("per_task","单任务上限",a.per_task||"",10,"未设置") + input("daily","每日上限",a.daily||"",10,"未设置")}</div><small>填整数，留空表示未设置。更换工具会清空预算。</small>`)+
         box("保存前确认",person(a,tools[a.tool])+pair("模型",model(a))+pair("会话",a.session ? "…"+a.session.slice(-6) : "专属会话"));
@@ -251,24 +251,35 @@
 
   // ---- 协作任务
   const workAPI = "/api/console/teams/work";
-  const states = { draft: ["草稿", ""], review: ["待核对", "wa"], ready: ["待在 IDE 开始", "ac"], waiting: ["等待报告", "ac"],
-    pending: ["待处理", "wa"], paused: ["已暂停", "wa"], cancelled: ["已取消", ""], closed: ["已结束", "ok"] };
+  const states = { draft: ["草稿", ""], review: ["待核对", "wa"], ready: ["自动开始", "ac"], running: ["执行中", "ac"], waiting: ["等待报告", "ac"],
+    unclear: ["待核对", "wa"], pending: ["待处理", "wa"], paused: ["已暂停", "wa"], cancelled: ["已取消", ""], closed: ["已结束", "ok"] };
   const statePill = w => pill(states[w.state][0], states[w.state][1]);
   // A task left in 待核对 with no reason: the check did not finish (for
   // example AgentRelay stopped in between).
   const unfinished = "核对没有完成，可能是 AgentRelay 中途停过。请点「重新核对」，已发布的文件会核对后沿用。";
-  const nextStep = w => ({ draft: "确认草稿后生成验收任务包", review: w.reason || unfinished, ready: "复制交接指令，在 IDE 里由验收成员开始",
-    waiting: "验收成员写好报告后，回填并核对", pending: w.reason || "核对验收报告，决定下一步", paused: w.reason || "恢复前会重新核对",
+  // manual: a task of the hand-carried version (P2.1), never started by AgentRelay.
+  const manual = w => w.step.attempt?.mode === "manual";
+  const nextStep = w => ({ draft: "确认草稿后生成验收任务包", review: w.reason || unfinished,
+    ready: manual(w) ? "复制交接指令，在 IDE 里由验收成员开始" : w.reason || "成员的工具和会话可用时，AgentRelay 自动开始",
+    running: "「" + w.step.member.name + "」正在做，做完自动收报告", unclear: w.reason || "执行结果不明，请到 IDE 里看看再决定",
+    waiting: w.reason || "验收成员写好报告后，回填并核对", pending: w.reason || "核对验收报告，决定下一步", paused: w.reason || "恢复前会重新核对",
     cancelled: "已取消，迟到的结果只记入历史", closed: "已结束" })[w.state];
+  // listStep is the next step for the list: the first sentence (the whole
+  // text is the cell's title and in the detail).
+  const listStep = w => w.state === "unclear" ? "执行结果不明，请到 IDE 里看看再决定" : (nextStep(w) || "").replace(/^(.{12,}?[。；]).+$/, "$1");
+  const clock = ms => ms ? new Date(ms).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+  const credits = r => r.used ? String(Math.round(r.used * 100) / 100) : r.state === "sent" ? "结束后统计" : "0";
   const shortV = v => (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
   const when = ms => new Date(ms).toLocaleString();
   const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const finput = (key, label, value, max = 200, hint = "") => `<label>${label}<input data-wf="${key}" value="${esc(value ?? "")}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
   const memberLine = a => tools[a.tool] + " · " + (a.model || "默认模型") + (a.effort ? " · " + a.effort : "") + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
-  // permBox is the reviewer's permissions, as the package states them.
-  const permBox = (report) => box("权限", pair("验收依据、送验单快照", "只读") + pair("验收报告", "只写这一份") +
-    (report ? `<small>${esc(report)}</small>` : "") + pair("业务代码", "禁止修改") + pair("推送、合并、批准设计", "禁止") +
-    `<small>写在任务包里，由验收成员在 IDE 里遵守。AgentRelay 这一版不启动 AI，手动执行时也不能强制控制用量。</small>`);
+  // permBox is the reviewer's permissions: the package states them, and an
+  // AgentRelay dispatch enforces what it can (the team's own rules).
+  const permBox = (report, hand) => box("权限", pair("验收依据、送验单快照", "只读") + pair("验收报告", "只写这一份") +
+    (report ? `<small>${esc(report)}</small>` : "") + pair("业务代码", "禁止修改") + pair("推送、合并、部署、上传、提权", "禁止") + pair("模型与预算", "按成员配置，不自动换") +
+    `<small>${hand ? "手动交接：写在任务包里，由验收成员在 IDE 里遵守，AgentRelay 不能控制用量。" :
+      "按团队配置执行，不跟随「完全权限」。AgentRelay 拦下报告以外的写文件和上面禁止的操作；测试等命令可以运行，命令里的改动拦不住，靠任务包约束。"}</small>`);
   const handoffWarn = () => !team.handoff ? `<div class="tm-tip warn" role="alert">还没有设置交接目录。协作任务要在项目之外的专用交接目录里读送验单、写任务包。 ${btn("edit","去团队设置","link")}</div>` :
     team.handoff_problem ? `<div class="tm-tip warn" role="alert">交接目录「${esc(team.handoff)}」不再符合要求：${esc(team.handoff_problem)}已暂停读写，原有文件不会搬动。 ${btn("edit","去团队设置","link")}</div>` : "";
 
@@ -280,10 +291,10 @@
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
     const rows = works.map(w => `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
-      <td>${esc(nextStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
+      <td title="${esc(nextStep(w))}">${esc(listStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
     return handoffWarn() + `<div class="tm-table"><table><thead><tr>${["任务", "模块", "当前状态", "负责人", "下一步", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
       ${works.length ? "" : `<p>还没有协作任务。${btn("workNew", "新建协作任务", "link")}</p>`}</div>` +
-      tip("这一版是手动交接：AgentRelay 读你选的送验单、生成验收任务包和交接指令，由你在 IDE 里开始。复制指令不算派发，不会自动启动或唤醒 AI，也不调用模型。");
+      tip("确认任务后，AgentRelay 在验收成员的会话里自动开始，做完自动收报告。只有一条可执行的新工作才调用模型；空闲、等待、暂停和额度用完时不调用。开不了时可以复制交接指令手动交接。");
   }
 
   function startIntake() {
@@ -327,50 +338,85 @@
       (dupe ? `<div class="tm-tip warn">这个版本已经送验过：${esc(dupe.code)}（${esc(states[dupe.state][0])}）。 ${btn("workOpen:" + dupe.id, "打开原任务", "link")}</div>` : "")) : "";
     const member = pv && pv.members.find(a => a.id === Number(f.member));
     const next = box("接下来", (member ? person(member, "独立验收 · " + memberLine(member)) : "<small>选定验收成员后显示。</small>") +
-      tip("确认后只创建这一件任务，并在交接目录里生成验收任务包。你复制交接指令，在 IDE 里由验收成员开始；AgentRelay 不会自动启动 AI。") +
-      `<small>验收成员先读验收依据、写检查清单，再看研发自测材料。报告由你回填，AgentRelay 核对任务、尝试、验收人和版本。</small>`);
+      tip("确认后只创建这一件任务，在交接目录里生成验收任务包，并在验收成员的会话里自动开始（工具已连上、会话空闲时）。Kiro 的会话由 AgentRelay 从 IDE 接过来做，做完后在 IDE 里关掉标签再打开就能看到。") +
+      `<small>验收成员先读验收依据、写检查清单，再看研发自测材料。做完后 AgentRelay 读取报告，核对任务、尝试、验收人和版本后转为待处理。</small>`);
     return head(team.name + "　/　协作任务", "新建协作任务", btn("workBack", "返回协作任务")) + handoffWarn() +
-      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", "独立验收 · 手动交接") + start + file)}${fields}</div><aside>${checks}${next}${permBox("")}</aside></div>` +
+      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", "独立验收 · 自动开始") + start + file)}${fields}</div><aside>${checks}${next}${permBox("")}</aside></div>` +
       near() + foot("只接收这一份送验单，其他历史文件保持原状。", btn("workBack", "取消") + btn("wdraft", "存为草稿", "", !pv || !!dupe) + btn("wcreate", "确认创建验收任务", "pri", !pv || !!dupe));
   }
 
+  // handover is the copied instruction, the fallback when AgentRelay does
+  // not start the task (and the only way for a hand-carried task).
+  const handover = (w, primary) => `<label>交接指令 · 发给「${esc(w.step.member.name)}」<textarea id="tm-instruction" rows="9" readonly>${esc(w.instruction)}</textarea></label>
+    <div class="tm-row">${btn("wcopy", "复制交接指令", primary ? "pri" : "")}${w.state === "ready" ? btn("wact:start", "我已在 IDE 开始") : ""}</div>
+    <small>复制不等于已派发。请在 IDE 里打开验收成员的会话，粘贴后由你发出，再点「我已在 IDE 开始」。手动执行时 AgentRelay 不能控制用量。</small>`;
+  // runBox is the latest dispatch: who, which session, when, the last
+  // activity and what it used.
+  function runBox(w) {
+    const r = w.run, a = w.step.member;
+    if (!r) return "";
+    const st = { recorded: "正在准备", sent: "正在执行", ended: "已做完", not_sent: "没有发出去", unclear: "结果不明", stopped: "已停下" }[r.state] || r.state;
+    return box("执行情况", pair("谁在做", a.name + "（" + tools[r.tool] + " · " + (a.model || "默认模型") + "）") +
+      `<div class="tm-line tm-pair"><span>在哪个会话</span><b title="${esc(r.session)}">${esc(r.session ? "…" + r.session.slice(-12) : "新的专属会话")}</b></div>` +
+      pair("开始时间", clock(r.started || r.created)) + pair("最后活动", clock(r.last || r.ended)) + (r.step ? pair("最近一步", r.step) : "") +
+      pair("已用额度", credits(r) + (r.tool === "kiro" ? "" : " · " + tools[r.tool] + " 的用量统计不到")) + pair("这次派发", st + (r.auto ? " · 自动重试" : "")), pill(st, r.state === "sent" ? "ac" : r.state === "ended" ? "ok" : "wa"));
+  }
   function workDetail() {
-    const w = work, a = w.step.member, att = w.step.attempt;
-    const order = ["review", "ready", "waiting", "pending"], at = order.indexOf(w.state === "paused" ? w.paused_from : w.state);
-    const labels = ["接收送验单", "待核对", "待在 IDE 开始", "等待报告", "待处理"];
-    const done = w.state === "closed" ? 5 : w.state === "draft" ? 0 : at + 1;
+    const w = work, a = w.step.member, att = w.step.attempt, hand = manual(w);
+    const pos = { review: 1, ready: 2, running: 3, waiting: 3, unclear: 3, pending: 4 };
+    const at = pos[w.state === "paused" ? w.paused_from : w.state] ?? 1;
+    const labels = ["接收送验单", "待核对", hand ? "待在 IDE 开始" : "自动开始", hand ? "等待报告" : "执行中", "待处理"];
+    const done = w.state === "closed" ? 5 : w.state === "draft" ? 0 : at;
     const stepper = `<div class="tm-steps">${labels.map((l, i) => `<div class="${i < done ? "done" : i === done ? "current" : ""}"><i>${i < done ? "✓" : i + 1}</i>${l}</div>`).join("")}</div>`;
+    const kiroRun = w.run && w.run.tool === "kiro";
+    const ideHint = "在 IDE 里关掉这个会话的标签，再从会话列表打开，就能看到 AgentRelay 做的这一轮。";
     let todo = "";
     if (w.state === "draft") todo = `<p>草稿还没有生成任务包。</p>` + btn("wact:confirm", "确认并生成任务包", "pri");
     if (w.state === "review") todo = tip(w.reason || unfinished, "warn") + btn("wact:recheck", "重新核对", "pri");
-    if (w.state === "ready" || w.state === "waiting") {
-      todo = `<label>交接指令 · 发给「${esc(a.name)}」<textarea id="tm-instruction" rows="10" readonly>${esc(w.instruction)}</textarea></label>
-        <div class="tm-row">${btn("wcopy", "复制交接指令", w.state === "ready" ? "pri" : "")}${w.state === "ready" ? btn("wact:start", "我已在 IDE 开始") : ""}</div>
-        <small>复制不等于已派发。请在 IDE 里打开验收成员的会话，粘贴后由你发出。手动执行时 AgentRelay 不能强制控制用量。</small>`;
+    if (w.state === "ready" && hand) todo = handover(w, true) + `<small>这个任务创建于手动交接的版本。要让 AgentRelay 自动开始，点「换一次尝试」。</small>` + btn("wact:retry", "换一次尝试", "link");
+    if (w.state === "ready" && !hand) {
+      todo = (w.reason ? tip(w.reason, "warn") + `<div class="tm-row">${btn("wact:dispatch", "再试一次", "pri")}${/成员配置|会话/.test(w.reason) ? btn("section:members", "去成员与会话", "link") : ""}${/连接/.test(w.reason) ? `<button class="b link" data-a="ktab:conn">去连接</button>` : ""}</div>` :
+        `<p>正在自动开始：AgentRelay 核对验收成员的工具、会话和额度后，在「${esc(a.name)}」的会话里开始。</p>`) +
+        `<details class="tm-fallback" ${fallbackOpen ? "open" : ""}><summary>开不了时：手动交接</summary>${handover(w, false)}</details>`;
     }
+    if (w.state === "running") {
+      const r = w.run || {};
+      todo = `<p>「${esc(a.name)}」正在${kiroRun ? " Kiro 会话里" : ""}做这一步，做完后 AgentRelay 自动读取报告。</p>` +
+        (kiroRun ? tip("AI 团队正在使用这个会话，先别在 IDE 里发消息：IDE 会拒收，面板上却像已发出。", "warn") : "") +
+        (r.pause_after ? tip("已要求暂停：这一轮做完后停下。") : "") +
+        `<div class="tm-row">${r.pause_after ? "" : btn("wact:pause", "暂停（这一轮做完后）")}${btn("wact:stop", "停止（立即中断）", "k-danger")}</div>` +
+        (kiroRun ? `<small>停止后要接管：在 IDE 里关掉这个会话的标签，再从会话列表打开，就能接着做。</small>` : "");
+    }
+    if (w.state === "unclear") todo = tip(w.reason || "执行结果不明。", "warn") +
+      `<div class="tm-row">${btn("wreport:file", "从任务目录读取报告", "pri")}${btn("wact:retry", "换一次尝试")}</div><small>报告应写到：${esc(w.report || "")}。AgentRelay 不会自己重发。</small>`;
     if (w.state === "waiting") {
-      todo += `<hr><b>回填验收报告</b><small>报告应写到：${esc(w.report)}</small>
+      todo = (w.reason ? tip(w.reason, "warn") : "") + (w.instruction && (hand || !w.run || w.run.attempt !== att?.id) ? handover(w, false) + "<hr>" : "") +
+        `<b>回填验收报告</b><small>报告应写到：${esc(w.report)}</small>
         <div class="tm-row">${btn("wreport:file", "从任务目录读取报告", "pri")}${btn("wact:retry", "换一次尝试", "link")}</div>
         <label>或粘贴报告内容<textarea data-wr="1" rows="6" maxlength="524288" placeholder="开头保留任务、步骤、尝试、验收人、送验版本和结论">${esc(reportText)}</textarea></label>
         ${btn("wreport:paste", "核对并回填粘贴的报告", "", !reportText.trim())}`;
     }
-    if (w.state === "pending") todo = tip(w.reason || "验收报告已回填。", "warn") + `<small>报告：${esc(w.report || "见下方文件")}。手动回填的报告没有可信的执行证据，只供你核对，不会自动推进或授权。</small>` +
+    const executed = (w.artifacts || []).some(f => f.kind === "report" && f.origin === "executed" && !f.late);
+    if (w.state === "pending") todo = tip(w.reason || "验收报告已回填。", "warn") +
+      `<small>报告：${esc(w.report || "见下方文件")}。${executed ? "AgentRelay 执行并核对了报告" + (kiroRun ? "；" + ideHint : "。") : "手动回填的报告没有可信的执行证据。"}报告只供你核对，不会自动推进或授权。</small>` +
       `<div class="tm-row">${btn("wact:close", "处理完了，结束任务", "pri")}</div>`;
-    if (w.state === "paused") todo = tip(w.reason || "任务已暂停。", "warn") + (w.paused_from === "waiting" ? `<small>暂停前已在 IDE 里开始的工作，AgentRelay 停不了，请你自己停下或接管。</small>` : "") +
-      `<div class="tm-row">${btn("wact:resume", "恢复", "pri")}</div><small>恢复前会重新核对验收成员、模型和交接目录。</small>`;
+    if (w.state === "paused") todo = tip(w.reason || "任务已暂停。", "warn") +
+      (w.paused_from === "waiting" && hand ? `<small>暂停前已在 IDE 里开始的工作，AgentRelay 停不了，请你自己停下或接管。</small>` : "") +
+      (w.run && w.run.state === "stopped" && kiroRun ? `<small>接管：${esc(ideHint)}接着做。${w.run.took_ide && !w.run.gave_back ? "如果 IDE 里发不出消息，回到 IDE 在这个会话里发一句话即可恢复。" : ""}</small>` : "") +
+      `<div class="tm-row">${btn("wact:resume", "恢复", "pri")}</div><small>恢复前会重新核对验收成员、模型和交接目录${w.paused_from === "ready" ? "，再自动开始一次" : ""}。</small>`;
     if (w.state === "cancelled") todo = `<p>任务已取消。之后送回的报告只记入历史。</p>` + (att ? btn("wreport:file", "把迟到的报告记入历史", "link") : "");
     if (w.state === "closed") todo = `<p>任务已结束。</p>`;
     const timeline = `<ol class="tm-log">${(w.events || []).map(e => `<li><time>${esc(when(e.at))}</time><span>${esc(e.text)}</span></li>`).join("")}</ol>`;
-    const files = (w.artifacts || []).map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: "手动回填" }[f.origin])}</b></div>`).join("");
+    const files = (w.artifacts || []).map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: "手动回填", executed: "AgentRelay 执行" }[f.origin])}</b></div>`).join("");
     const live = !["cancelled", "closed"].includes(w.state);
     const actions = (["review", "ready", "waiting"].includes(w.state) ? btn("wact:pause", "暂停") : "") + (live ? btn("wact:cancel", "取消任务", "k-danger") : "") + btn("wrefresh", "刷新") + btn("workBack", "返回协作任务");
     return head(team.name + "　/　协作任务　/　" + w.code, w.code + " · " + w.title, actions) + handoffWarn() + stepper +
-      `<div class="tm-split"><div>${box("需要我做什么", near() + todo, statePill(w))}${box("协作记录", timeline)}</div><aside>` +
+      `<div class="tm-split"><div>${box("需要我做什么", near() + todo, statePill(w))}${runBox(w)}${box("协作记录", timeline)}</div><aside>` +
       box("谁负责", person(a, "独立验收 · " + memberLine(a)) + pair("模块", w.module_name || "已删除的模块") + pair("工作项", w.source) +
         (w.replaces ? `<div class="tm-line tm-pair"><span>重新送验</span><b>取代已取消的 ${btn("workOpen:" + w.replaces, "T-" + w.replaces, "link")}</b></div>` : "") +
         `<div class="tm-line tm-pair"><span>输入版本</span><b title="${esc(w.version)}">${esc(shortV(w.version))} · ${esc(w.version_kind === "digest" ? "内容摘要" : w.version_check === "local" ? "本地已找到，远端待核对" : "版本待核对")}</b></div>` +
-        pair("验收依据", w.basis) + pair("轮次", "第 " + w.round + " 轮") + pair("尝试", att ? "A-" + att.id + "（第 " + att.n + " 次 · 手动）" : "未生成") + pair("当前状态", states[w.state][0]) + pair("下一步", nextStep(w))) +
-      permBox(w.report) + box("交付物", (w.deliverables || []).map(d => `<div>· ${esc(d)}</div>`).join("")) + box("文件", files || "<small>还没有文件。</small>") + `</aside></div>`;
+        pair("验收依据", w.basis) + pair("轮次", "第 " + w.round + " 轮") + pair("尝试", att ? "A-" + att.id + "（第 " + att.n + " 次 · " + (hand ? "手动" : "自动开始") + "）" : "未生成") + pair("当前状态", states[w.state][0]) + pair("下一步", nextStep(w))) +
+      permBox(w.report, hand) + box("交付物", (w.deliverables || []).map(d => `<div>· ${esc(d)}</div>`).join("")) + box("文件", files || "<small>还没有文件。</small>") + `</aside></div>`;
   }
 
   async function workAct(id, kind, extra = {}) {
@@ -378,9 +424,10 @@
       try { await wpost({ op: "act", action: { task: work.id, revision: work.revision, kind, request: rid(), ...extra } }); }
       finally { await loadWork(work.id).catch(() => {}); }
       if (kind === "report") reportText = "";
-      note = { start: "已记为在 IDE 里开始（手动）。", report: "报告已核对并回填。", pause: "任务已暂停。", resume: "任务已恢复。", cancel: "任务已取消。", close: "任务已结束。",
-        retry: "已换一次尝试，请用新的交接指令。", confirm: "已确认草稿。", recheck: "已重新核对。" }[kind] || "";
-      if (work.state === "paused" && kind !== "pause") note = "";
+      note = { start: "已记为在 IDE 里开始（手动）。", report: "报告已核对并回填。", pause: work.state === "running" ? "这一轮做完后暂停。" : "任务已暂停。",
+        resume: "任务已恢复。", cancel: "任务已取消。", close: "任务已结束。", stop: "正在停止这次执行…", dispatch: "已让 AgentRelay 再试一次。",
+        retry: "已换一次尝试，AgentRelay 会用新的任务包自动开始。", confirm: "已确认草稿，正在生成任务包并自动开始。", recheck: "已重新核对。" }[kind] || "";
+      if (work.state === "paused" && kind !== "pause" && kind !== "stop") note = "";
     });
   }
 
@@ -431,7 +478,7 @@
         break;
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
-      case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; return perform("reload", () => loadWork(Number(val)));
+      case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; return perform("reload", () => loadWork(Number(val)));
       case "wrefresh": return perform("wrefresh", () => loadWork(work.id));
       case "noop": break;
       case "wpreview":
@@ -450,12 +497,13 @@
             deliverables: f.deliverables.split("\n"), draft: key === "wdraft", request: intake.request } });
           reset(); intake = null; mode = "workView";
           await loadWork(r.id);
-          note = r.existing ? "这个版本已经送验过，已打开原任务。" : key === "wdraft" ? "已存为草稿。" : work.state === "ready" ? "已创建验收任务并生成任务包。" : "任务已创建，核对还没有通过，见下方原因。";
+          note = r.existing ? "这个版本已经送验过，已打开原任务。" : key === "wdraft" ? "已存为草稿。" : ["ready", "running"].includes(work.state) ? "已创建验收任务并生成任务包，正在自动开始。" : "任务已创建，核对还没有通过，见下方原因。";
         });
       }
       case "wact": {
         if (val === "cancel" && !confirm("确认取消协作任务 " + work.code + "「" + work.title + "」？取消后不能恢复，之后送回的报告只记入历史；交接目录里的文件保留。")) break;
-        if (val === "retry" && !confirm("换一次尝试？原尝试的交接指令作废，它之后送回的报告不再计入。")) break;
+        if (val === "retry" && !confirm("换一次尝试？原尝试的任务包和交接指令作废，它之后送回的报告不再计入；AgentRelay 会用新的任务包自动开始。")) break;
+        if (val === "stop" && !confirm("立即停止 " + work.code + " 的这次执行？已做的改动留在原处，任务转为已暂停；之后可以在 IDE 里接着做，或点「恢复」再派发一次。")) break;
         return workAct(id, val);
       }
       case "wreport": return workAct(id, "report", val === "file" ? { from_file: true } : { text: reportText });
@@ -524,6 +572,8 @@
     const b=e.target.closest(".tm [data-team]");
     if(b && !b.disabled) handle(b.dataset.team);
   });
+  // The manual fallback stays open across the view's refreshes.
+  document.addEventListener("toggle",e=>{ if(e.target.classList?.contains("tm-fallback")) fallbackOpen=e.target.open; },true);
   document.addEventListener("input",e=>{
     const el=e.target;
     if(el.closest(".tm")&&el.dataset.wf&&intake){
@@ -564,5 +614,13 @@
     }
     draw();
   });
+  // While a task is starting or running, the open view follows it (the
+  // local console API only; no model is asked).
+  const moving = w => w.state === "running" || (w.state === "ready" && !w.reason && !manual(w));
+  setInterval(() => {
+    if (busy || window.ARK?.K?.tab !== "teams" || document.hidden) return;
+    if (mode === "workView" && work && moving(work)) loadWork(work.id).then(draw, () => {});
+    else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
+  }, 4000);
   window.ARTeams={init: h=>{host=h;},open,page};
 })();
