@@ -176,3 +176,24 @@ func TestSessionFolders(t *testing.T) {
 		}
 	}
 }
+
+// An unknown home directory is a failure: it is what keeps the home folder
+// and the credentials and app data places in it out of the folders a
+// session may be bound on, so without it no folder that contains the
+// project is one. The project itself is not such a folder.
+func TestSessionFoldersWithoutHome(t *testing.T) {
+	for _, p := range []Places{
+		{Data: "/Users/you/Library/Application Support/AgentRelay"},
+		{},
+		{Home: "you", Data: "/x"},
+	} {
+		if got := SessionFolders("/Users/you/workspace/agent-relay", p); strings.Join(got, "|") != "/Users/you/workspace/agent-relay" {
+			t.Errorf("%+v: %v", p, got)
+		}
+		for _, dir := range []string{"/Users/you/workspace", "/Users/you/code/a", "/private/tmp/root", "/Users/you", "/Users/you/.ssh", "/data/ws"} {
+			if SessionFolderProblem(dir, p) == "" {
+				t.Errorf("%+v: %s allowed", p, dir)
+			}
+		}
+	}
+}

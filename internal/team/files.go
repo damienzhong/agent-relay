@@ -114,11 +114,16 @@ func SessionFolders(project string, p Places) []string {
 }
 
 // SessionFolderProblem says why dir, a folder that contains the project,
-// cannot be a bound session's folder ("" when it can).
+// cannot be a bound session's folder ("" when it can). Without the home
+// directory none can: it is what keeps the home and the places in it out,
+// and an unknown home is a failure, not "nothing to keep out".
 func SessionFolderProblem(dir string, p Places) string {
 	low := strings.ToLower(dir)
 	if dir == "/" || dir == "" {
 		return "根目录"
+	}
+	if p.Home == "" || !filepath.IsAbs(p.Home) {
+		return "不知道个人主目录在哪里"
 	}
 	for _, s := range systemExact {
 		if low == s {
@@ -130,14 +135,12 @@ func SessionFolderProblem(dir string, p Places) string {
 			return "系统目录"
 		}
 	}
-	if p.Home != "" {
-		if foldUnder(dir, p.Home) {
-			return "个人主目录"
-		}
-		for _, t := range homeTrees {
-			if foldUnder(filepath.Join(p.Home, t), dir) {
-				return "存放密钥或应用数据的位置"
-			}
+	if foldUnder(dir, p.Home) {
+		return "个人主目录"
+	}
+	for _, t := range homeTrees {
+		if foldUnder(filepath.Join(p.Home, t), dir) {
+			return "存放密钥或应用数据的位置"
 		}
 	}
 	if p.Data != "" && (foldUnder(p.Data, dir) || foldUnder(dir, p.Data)) {

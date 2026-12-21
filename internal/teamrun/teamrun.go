@@ -358,16 +358,16 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备任务目录："+err.Error(), true)
 		return outcome{claimed: true}
 	}
-	// The CLI runs in the session's folder; the project keeps its own git
-	// rules when that folder contains it.
+	// The policy's workspace is always the project: what may be deleted,
+	// rewritten or run is graded against it, whatever folder the CLI runs
+	// in. For a session opened on a folder that contains the project, only
+	// the CLI's folder and its kind (a plain folder) differ.
 	pe := policy.Env{Home: r.cfg.Home, AppDataDir: r.cfg.AppData, AppBundle: r.cfg.AppBundle, TempDir: r.cfg.TmpDir,
 		CacheDir: executor.CacheDir(r.cfg.AppData), WorkspaceKind: policy.WorkspaceKind(ws.kind), Workspace: job.Project,
 		DefaultBranch: ws.branch, Inbox: inbox, Loose: m.Tool == "kiro"}
 	kind, prompt := ws.kind, job.Prompt
 	if ws.folder != job.Project {
 		kind = "plain"
-		pe.WorkspaceKind, pe.Workspace, pe.DefaultBranch = policy.WorkspacePlain, ws.folder, ""
-		pe.MoreFolders = []policy.Folder{{Path: job.Project, Kind: policy.WorkspaceKind(ws.kind), DefaultBranch: ws.branch}}
 		prompt = "注意：这个会话是在上级文件夹 " + ws.folder + " 里打开的，当前目录不是项目。\n" + prompt
 	}
 	pol, err := policy.New(pe)
@@ -375,8 +375,11 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
 		return outcome{claimed: true}
 	}
-	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)},
-		readable: []string{job.Project, job.Handoff, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}}
+	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	if ws.folder != job.Project {
+		j.session, j.home = ws.folder, r.cfg.Home
+		j.readable = []string{job.Project, job.Handoff, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
+	}
 	var proxy netproxy.Settings
 	if r.cfg.Proxy != nil {
 		proxy = r.cfg.Proxy(ctx)

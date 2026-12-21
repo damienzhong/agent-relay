@@ -11,10 +11,11 @@ import (
 )
 
 // judge is the team's own permission for one dispatch of an acceptance:
-// reading is limited to the project, the handoff folder, the inbox and
-// the temporary and cache folders (a session opened on a folder that
-// contains the project must not read the other projects there), and
-// graded by the policy (credentials stay out); writing and
+// reading is graded by the policy (credentials stay out); when the session
+// was opened on a folder that contains the project, the file tools also
+// may not read what is in that folder outside the project, the handoff
+// folder and the inbox and temporary and cache folders (the other
+// projects there); writing and
 // deleting are allowed only for the report the package names and the
 // temporary and cache folders; any command or tool the policy would ask
 // the owner about (pushes, merges, deploys, uploads, deleting outside the
@@ -26,7 +27,12 @@ type judge struct {
 	report   string   // absolute path of the only file it may write
 	project  string   // the project, named in the refusal
 	writable []string // temporary and cache folders
-	readable []string // folders it may read; nil: anywhere
+	// session is the folder the CLI runs in when it contains the project
+	// ("" when the CLI runs in the project): reads inside it are limited to
+	// readable; reads anywhere else are graded as in any other dispatch.
+	session  string
+	readable []string
+	home     string // the owner's home, for "~/" paths
 
 	mu      sync.Mutex
 	refused int
@@ -53,7 +59,7 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 		return executor.Judgement{Verdict: executor.Accept}
 	case policy.KindRead:
 		for _, p := range a.Paths {
-			if !j.within(j.readable, a.Cwd, p) {
+			if j.otherProject(a.Cwd, p) {
 				return j.no(strings.Replace(msgOnlyProject, "%s", j.project, 1))
 			}
 		}
@@ -100,14 +106,32 @@ func abs(cwd, path string) string {
 	return resolve(filepath.Clean(path))
 }
 
-// within reports whether path (absolute, or relative to cwd) is one of
-// roots or below one; nil roots allow anywhere.
-func (j *judge) within(roots []string, cwd, path string) bool {
-	if roots == nil {
-		return true
+// otherProject reports whether reading path (absolute, "~/", or relative
+// to cwd) is refused because it is in the session's folder, outside the
+// project and the other folders it may read. A path that cannot be made
+// absolute is refused too. Paths are compared by lower case, so a
+// differently written name of the same folder is no way around it.
+func (j *judge) otherProject(cwd, path string) bool {
+	if j.session == "" {
+		return false
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if j.home == "" {
+			return true
+		}
+		path = filepath.Join(j.home, path[1:])
 	}
 	p := abs(cwd, path)
-	return p != "" && inside(roots, p, true)
+	if p == "" {
+		return true
+	}
+	return foldInside(resolve(j.session), p) && !inside(j.readable, p, true)
+}
+
+// foldInside reports whether p is root or below it, ignoring case.
+func foldInside(root, p string) bool {
+	rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(p))
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
 // inside reports whether p is below one of roots (self: or one of them).
