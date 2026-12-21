@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -29,6 +30,9 @@ type candidate struct {
 	// session was opened there (the IDE window is a bigger folder), ""
 	// when it was opened on the project itself.
 	Parent string `json:"parent,omitempty"`
+	// IDE: the Kiro IDE holds the session but it is idle; a dispatch takes
+	// it over from the IDE.
+	IDE bool `json:"ide,omitempty"`
 }
 
 func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
@@ -109,6 +113,87 @@ func teamProject(ctx context.Context, q teamReader, path, tool string) error {
 	return nil
 }
 
+// addTeamProject adds path, a folder inside a folder already added and not
+// added itself, as a project for each AI helper whose workspace holds
+// that folder: the same checks and records as adding it in 「连接」. A
+// folder already added is left as it is. It returns the real path.
+func (s *Service) addTeamProject(ctx context.Context, path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if strings.HasPrefix(path, "~/") {
+		path = filepath.Join(s.cfg.Home, path[2:])
+	}
+	if !filepath.IsAbs(path) {
+		return "", team.Invalid("项目目录请填写完整路径。")
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", team.Invalid("找不到这个文件夹，请检查路径。")
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
+		return "", team.Invalid("项目目录要是一个文件夹。")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT w.executor, r.real_path FROM workspace_root r JOIN workspace w ON r.workspace_id=w.id
+ WHERE w.removed_at IS NULL AND r.removed_at IS NULL`)
+	if err != nil {
+		return "", err
+	}
+	added := map[string]bool{} // executors that have it already
+	var execs []string
+	for rows.Next() {
+		var exec, root string
+		if err := rows.Scan(&exec, &root); err != nil {
+			rows.Close()
+			return "", err
+		}
+		switch rel, err := filepath.Rel(root, real); {
+		case err != nil:
+		case rel == ".":
+			added[exec] = true
+		case filepath.IsLocal(rel):
+			if slices.Contains(strings.Split(rel, string(filepath.Separator)), ".git") {
+				continue
+			}
+			if !slices.Contains(execs, exec) {
+				execs = append(execs, exec)
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(execs) == 0 && len(added) == 0 {
+		return "", team.Invalid("只能选已添加的文件夹，或它里面的子文件夹。别的位置请先在「连接」里添加。")
+	}
+	for _, exec := range execs {
+		if added[exec] {
+			continue
+		}
+		f, err := s.AnalyseFolder(ctx, real, exec, 0)
+		if err != nil {
+			return "", team.Invalid("没能检查这个文件夹：" + err.Error())
+		}
+		if bad := f.Result.Failure(); bad != nil {
+			return "", team.Invalid("这个文件夹没通过检查，请在「连接」里添加它看具体原因。")
+		}
+		name := f.Name
+		for i := 2; f.Taken && i < 100; i++ {
+			name = fmt.Sprintf("%s-%d", f.Name, i)
+			if f.Taken, err = nameTaken(ctx, s.db, exec, name, 0); err != nil {
+				return "", err
+			}
+		}
+		if _, err := s.AddFolder(ctx, f, name, ""); err != nil {
+			var we ErrWorkspace
+			if errors.As(err, &we) {
+				return "", team.Invalid("没能把它添加为项目：" + we.Reason + "。请在「连接」里添加它。")
+			}
+			return "", err
+		}
+	}
+	return real, nil
+}
+
 // teamHandoff checks a handoff folder when it is configured; the same rule
 // runs again before every read or write (team.Env.Folder).
 func (s *Service) teamHandoff(ctx context.Context, c team.Change) (string, error) {
@@ -152,6 +237,16 @@ func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) 
 		c.Handoff = h
 	}
 	if c.Action == "create" {
+		if c.AddProject {
+			if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.ModuleName) == "" {
+				return 0, team.Invalid("请填写团队名称和首个模块。")
+			}
+			p, err := s.addTeamProject(ctx, c.Project)
+			if err != nil {
+				return 0, err
+			}
+			c.Project = p
+		}
 		if err := teamProject(ctx, s.db, c.Project, ""); err != nil {
 			return 0, err
 		}
@@ -207,8 +302,11 @@ func (s *Service) teamSessions(ctx context.Context, path string) ([]candidate, e
 		if f := a.WorkspacePaths[0]; f != path {
 			c.Parent = filepath.Base(f)
 		}
-		if !k.AvailableForTeam(a, s.now()) {
+		switch k.TeamUse(a, s.now()) {
+		case idesessions.TeamBlocked:
 			c.Block = "正在使用或状态待确认"
+		case idesessions.TeamIDEIdle:
+			c.IDE = true
 		}
 		if c.Owner < 0 {
 			c.Block = "已关联普通任务"

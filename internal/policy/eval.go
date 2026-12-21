@@ -33,6 +33,8 @@ type eval struct {
 	// outside the task's workspace (or one that cannot be known), so its
 	// discards are RuleDiscardOther.
 	gitElsewhere bool
+	// gitScratch: it works on a repository in a temporary or cache folder.
+	gitScratch bool
 	// own: under Env.Loose, a push PushProxy cannot perform as written (to
 	// the default branch, a URL, from a plain folder): once approved the
 	// executor runs its own command.
@@ -181,6 +183,9 @@ func (e *eval) argPath(path, cwd, prog string) {
 // matches may be the workspace or the projects next to it. Wildcards
 // inside the workspace ("./*", "build/*") are its files. A path that
 // cannot be known is graded by the other rules.
+//
+// The same fixed part being /tmp or /private/tmp ("/tmp", "/tmp/*",
+// find /tmp -delete) records RuleDeleteTmp.
 func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	abs, ok := e.p.expand(path, cwd)
 	if !ok {
@@ -190,6 +195,16 @@ func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	glob := false
 	if fixed, ok := beforeWildcard(abs); ok {
 		forms, glob = []string{filepath.Clean(fixed), realPath(fixed)}, true
+	}
+	for _, f := range forms {
+		if f == "/tmp" || f == "/private/tmp" {
+			target := "/tmp"
+			if prog != "" {
+				target = prog + ": " + target
+			}
+			e.hit(Ask, RuleDeleteTmp, target)
+			break
+		}
 	}
 	for _, f := range forms {
 		for _, w := range e.p.roots.workspace {
@@ -219,4 +234,22 @@ func beforeWildcard(abs string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// exportTargets grades where an export of a commit is written (tar -x's
+// folder, git archive -o) under Env.ExportsToTemp: only a temporary or
+// cache folder, else RuleTempOnly. Unknown targets are refused too.
+func (e *eval) exportTargets(prog string, ts []arg, cx cmdCtx) {
+	if !e.p.env.ExportsToTemp {
+		return
+	}
+	for _, t := range ts {
+		c := clsUnknown
+		if t.lit && t.s != "" {
+			c, _ = e.p.locate(t.s, cx.st.cwd, accWrite)
+		}
+		if c != clsTemp && c != clsCache {
+			e.hit(Deny, RuleTempOnly, prog)
+		}
+	}
 }

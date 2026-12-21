@@ -173,3 +173,35 @@ func (e *eval) crontab(prog string, rest []arg, _ cmdCtx) {
 		e.hit(Ask, RuleOutsideWrite, "crontab")
 	}
 }
+
+// tar matters only under Env.ExportsToTemp: unpacking writes into
+// -C/--directory (the current folder when none is given), which must be a
+// temporary folder there.
+func (e *eval) tar(prog string, rest []arg, cx cmdCtx) {
+	if !e.p.env.ExportsToTemp {
+		return
+	}
+	extract := false
+	for i, a := range rest {
+		if !a.lit {
+			continue
+		}
+		switch s := a.s; {
+		case s == "--extract" || s == "--get":
+			extract = true
+		case strings.HasPrefix(s, "--"):
+		case strings.HasPrefix(s, "-") || i == 0:
+			// "-xzf" and the old form "xzf" as the first word.
+			extract = extract || strings.Contains(strings.TrimPrefix(s, "-"), "x")
+		}
+	}
+	if !extract {
+		return
+	}
+	p := parseArgs(rest, "-C --directory -f --file -T --files-from -X --exclude-from --exclude -b --blocking-factor")
+	dir := p.val("-C", "--directory")
+	if len(dir) == 0 {
+		dir = []arg{{s: ".", lit: true}}
+	}
+	e.exportTargets(prog, dir[len(dir)-1:], cx)
+}

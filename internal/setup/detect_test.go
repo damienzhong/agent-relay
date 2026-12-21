@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -460,5 +461,46 @@ func TestDetectFindsChatGPTCodex(t *testing.T) {
 	}
 	if v := verifiedVersion(Codex); v != "0.174.0" {
 		t.Errorf("the version to install is %s", v)
+	}
+}
+
+// The PATH is the interactive login shell's (it reads ~/.zshrc, where
+// ~/.local/bin is often added), the plain login shell's when that fails;
+// RefreshLoginShell gives the folders already added that PATH.
+func TestLoginShellInteractivePath(t *testing.T) {
+	f := newFixture(t)
+	local := filepath.Join(f.home, ".local", "bin")
+	sh := filepath.Join(f.bin, "rcsh")
+	writeScript(t, sh, fmt.Sprintf(`PATH=%q; LANG="zh_CN.UTF-8"
+case "$1" in -ilc) PATH=%q:$PATH ;; esac
+export PATH LANG
+eval "$2"
+`, f.bin+":/usr/bin:/bin", local))
+	f.svc.cfg.Shell = sh
+	if _, err := f.db.Exec(`INSERT INTO workspace (id, executor, name, real_path, detected_kind, kind, copy_root, added_at) VALUES (40, 'kiro', 'p', '', 'plain', 'plain', '', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO workspace_root (workspace_id, ordinal, real_path, kind, login_path, added_at) VALUES (40, 0, '/x/p', 'plain', '/usr/bin:/bin', 0), (40, 1, '/x/q', 'plain', '/usr/bin:/bin', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	f.db.Exec(`UPDATE workspace_root SET removed_at=1 WHERE real_path='/x/q'`)
+	f.svc.RefreshLoginShell(context.Background())
+	want := local + ":" + f.bin + ":/usr/bin:/bin"
+	if st := f.svc.Settings(); st.LoginPath != want {
+		t.Fatalf("recorded %q, want %q", st.LoginPath, want)
+	}
+	var p, q string
+	f.db.QueryRow(`SELECT login_path FROM workspace_root WHERE real_path='/x/p'`).Scan(&p)
+	f.db.QueryRow(`SELECT login_path FROM workspace_root WHERE real_path='/x/q'`).Scan(&q)
+	if p != want || q != "/usr/bin:/bin" {
+		t.Fatalf("folders %q %q", p, q)
+	}
+	// The interactive shell fails: the login shell's PATH.
+	writeScript(t, sh, fmt.Sprintf(`case "$1" in -ilc) exit 1 ;; esac
+PATH=%q; export PATH
+eval "$2"
+`, f.bin+":/usr/bin"))
+	if path, err := f.svc.recordLoginShell(context.Background()); err != nil || path != f.bin+":/usr/bin" {
+		t.Fatalf("fallback %q %v", path, err)
 	}
 }

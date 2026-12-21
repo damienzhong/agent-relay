@@ -427,6 +427,13 @@ func sourceOf(w *Work) string { return filepath.Join(dirOf(w), "source-handoff.m
 func packageOf(w *Work) string {
 	return filepath.Join(dirOf(w), fmt.Sprintf("package-a%d.md", w.Step.Attempt.ID))
 }
+
+// manualReportOf is where a pasted report goes when the task folder
+// already has another one at reportOf.
+func manualReportOf(w *Work) string {
+	return strings.TrimSuffix(reportOf(w), ".md") + "-manual.md"
+}
+
 func reportOf(w *Work) string {
 	return filepath.Join(dirOf(w), fmt.Sprintf("report-a%d.md", w.Step.Attempt.ID))
 }
@@ -639,20 +646,35 @@ func packageText(w *Work, handoff, project string) string {
 		p("- 写不进这个文件时，把报告全文作为这一轮的最后回复，AgentRelay 会替你存进任务目录。")
 	}
 	p("- 不修改业务代码，不推送，不合并，不批准设计。")
+	if auto {
+		p("- 要和某个提交（例如 main）做对照时，把它导出到临时目录：`mkdir -p /tmp/<新文件夹> && git -C <项目> archive <提交> | tar -x -C /tmp/<新文件夹>`，在那里跑命令，做完删掉这个文件夹。临时目录可以用 $TMPDIR 或 /tmp。不要用 git worktree、git checkout、git stash，不动项目的 .git。")
+	}
 	p("- 报告的结论只供负责人核对，不会自动推进任务或触发任何授权。")
 	p("")
 	p("## 报告格式")
 	p("")
+	b.WriteString(headerFormat(w))
+	return b.String()
+}
+
+// headerFormat is the 报告格式 section's text: the header lines a report
+// starts with, as the package and the request to fix them give it.
+func headerFormat(w *Work) string {
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("报告开头保留下面几行（冒号后照填），再写检查清单和逐项结果：")
 	p("")
 	p("```")
 	p("任务：%s", Code(w.ID))
 	p("步骤：S-%d", w.Step.ID)
 	p("尝试：A-%d", w.Step.Attempt.ID)
-	p("验收人：%s", a.Name)
+	p("验收人：%s", w.Step.Member.Name)
 	p("送验版本：%s", w.Version)
-	p("结论：通过 / 退回 / 需要产品决策")
+	p("结论：%s", strings.Join(verdicts, "、")+" 三个词选一个")
+	p("补充：（可选）一句话说明")
 	p("```")
+	p("")
+	p("「结论」这一行只写「通过」「退回」「需要产品决策」中的一个词，不加括号、标点或别的字；要补充说明，另起一行，用「补充：」开头。")
 	return b.String()
 }
 
@@ -822,6 +844,32 @@ func bare(v string) string {
 // The conclusion must be exactly one of verdicts: 「不通过」「通过但需退回」
 // and the like are refused, never read as a pass.
 func reportCheck(w *Work, text string) (string, []string) {
+	c := checkReport(w, text)
+	return c.verdict, c.bad
+}
+
+// headerCheck is what checkReport found in a report's header.
+type headerCheck struct {
+	verdict string
+	bad     []string // everything that does not match, in words
+	// mismatch: a line names another task, step, attempt, member or
+	// version than this one (错配): the report is not this attempt's.
+	mismatch bool
+	// matched counts the lines that name this attempt: the text is a
+	// report for it, only its header needs fixing, when there is no
+	// mismatch.
+	matched int
+}
+
+// fixable reports whether only the header's form is wrong (a missing
+// line, a conclusion that is not one of verdicts) in what is this
+// attempt's report: asking the member to fix the header is enough.
+func (c headerCheck) fixable() bool {
+	return len(c.bad) > 0 && !c.mismatch && c.matched >= 2
+}
+
+func checkReport(w *Work, text string) headerCheck {
+	var c headerCheck
 	fields := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if m := fieldRE.FindStringSubmatch(line); m != nil {
@@ -844,18 +892,21 @@ func reportCheck(w *Work, text string) (string, []string) {
 			bad = append(bad, "缺少「"+f.key+"」")
 		case !strings.EqualFold(words[0], bare(f.value)) && !strings.EqualFold(got, bare(f.value)):
 			bad = append(bad, "「"+f.key+"」是 "+clip(got, 80)+"，应为 "+f.value)
+			c.mismatch = true
+		default:
+			c.matched++
 		}
 	}
-	verdict := ""
 	for _, v := range verdicts {
 		if fields["结论"] == v {
-			verdict = v
+			c.verdict = v
 		}
 	}
-	if verdict == "" {
+	if c.verdict == "" {
 		bad = append(bad, "「结论」只能写「通过」「退回」「需要产品决策」中的一个，不要加别的字")
 	}
-	return verdict, bad
+	c.bad = bad
+	return c
 }
 
 // Act applies one owner action. A repeated request ID is applied once.
@@ -882,7 +933,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		return Invalid("找不到这个协作任务，请刷新。")
 	}
 	var report []byte
-	var reportSum, verdict string
+	var reportSum, verdict, pasted string
 	if a.Kind == "report" {
 		if w.Step.Attempt == nil {
 			return Invalid("这个任务还没有生成任务包，没有可以回填的报告。")
@@ -911,7 +962,14 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			if w.State != "waiting" && w.State != "ready" && w.State != "unclear" {
 				return stateErr(w.State)
 			}
-			sum, _, err := Publish(env.Handoff, reportOf(w), report)
+			// A report already in the task folder with other content (the
+			// member's own, header wrong) stays as it is: the pasted one is
+			// kept next to it.
+			pasted = reportOf(w)
+			if _, old, _, err := ReadFile(env.Handoff, pasted); err == nil && digest(old) != digest(report) {
+				pasted = manualReportOf(w)
+			}
+			sum, _, err := Publish(env.Handoff, pasted, report)
 			if err != nil {
 				return Invalid("报告写不进任务目录：" + err.Error())
 			}
@@ -1136,8 +1194,14 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			text = "任务已取消，迟到的报告（结论「" + verdict + "」）只记入历史。"
 		}
 		path := reportOf(w)
+		if pasted != "" {
+			path = pasted
+		}
 		if !a.FromFile && late {
 			path = "（粘贴的内容，没有写入任务目录）"
+		}
+		if pasted == manualReportOf(w) {
+			text += "任务目录里已有一份不同的报告，原文件没动，粘贴的内容另存为 " + pasted + "。"
 		}
 		if err := artifact(ctx, tx, w.ID, step, attempt, "report", path, reportSum, int64(len(report)), "manual", late, now); err != nil {
 			return err

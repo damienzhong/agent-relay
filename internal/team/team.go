@@ -74,6 +74,10 @@ type Change struct {
 	ModuleName string   `json:"module_name"`
 	Members    []Member `json:"members"`
 	Member     Member   `json:"member"`
+	// AddProject (create): Project may be a folder inside an added folder
+	// that is not added yet; it is added as a project first, as 「连接」
+	// adds one.
+	AddProject bool `json:"add_project,omitempty"`
 }
 
 // busyErr refuses removing what an active collaboration task still holds.

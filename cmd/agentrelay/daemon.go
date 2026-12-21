@@ -46,6 +46,10 @@ type cli struct {
 	// startWait bounds the wait for the background to be ready; stopWait
 	// the wait for it to be gone.
 	startWait, stopWait time.Duration
+	// stopPoll is how often stop checks whether the tasks are done;
+	// stopRefresh how often it lists them again (with how long they have
+	// run) when the list has not changed.
+	stopPoll, stopRefresh time.Duration
 	// dial and power replace doctor's model service check and pmset
 	// (tests); nil is the real ones.
 	dial  func(ctx context.Context, p netproxy.Settings, host string) error
@@ -62,8 +66,10 @@ func newCLI() *cli {
 		signals: func() (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		},
-		startWait: 30 * time.Second,
-		stopWait:  app.DefaultStopTimeout + 15*time.Second,
+		startWait:   30 * time.Second,
+		stopWait:    app.DefaultStopTimeout + 15*time.Second,
+		stopPoll:    3 * time.Second,
+		stopRefresh: time.Minute,
 	}
 }
 
@@ -265,9 +271,17 @@ func (c *cli) cmdStart(args []string) int {
 }
 
 func (c *cli) cmdStop(args []string) int {
-	dir, ok := c.flags("stop", args, nil)
+	var now bool
+	dir, ok := c.flags("stop", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&now, "now", false, "不等正在做的任务（普通任务和协作任务），马上停：它们会停下")
+	})
 	if !ok {
 		return 2
+	}
+	if !now {
+		if code := c.waitTasks(dir); code != 0 {
+			return code
+		}
 	}
 	r, err := c.call(dir, control.Request{Op: control.OpStop})
 	switch {
@@ -292,6 +306,70 @@ func (c *cli) cmdStop(args []string) int {
 			return 1
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// busyTask is one task a stop would interrupt: key says which task (it
+// does not change while the task runs), line is what to print, with how
+// long it has run.
+type busyTask struct{ key, line string }
+
+// busyTasks are the tasks a stop would interrupt: phone tasks with a round
+// being done (not the ones waiting for the owner or queued) and the AI
+// team's dispatches under way.
+func busyTasks(st *control.Status) []busyTask {
+	var out []busyTask
+	for _, t := range st.Tasks {
+		if t.State == "running" {
+			out = append(out, busyTask{fmt.Sprintf("#%d", t.Number),
+				fmt.Sprintf("  #%d %s · %s · 正在做（%s）", t.Number, name(channelNames, t.Channel), t.Workspace, time.Since(t.Since).Round(time.Second))})
+		}
+	}
+	for _, t := range st.TeamTasks {
+		out = append(out, busyTask{t.Code + " " + t.Member, teamTaskLine(t)})
+	}
+	return out
+}
+
+// stopHint is printed under every list a waiting stop prints.
+const stopHint = "Ctrl-C 取消，或用 agentrelay stop --now 立即停（正在做的任务会停下）。"
+
+// waitTasks waits, before a stop, until no task is being done. Whenever
+// the tasks change, and every stopRefresh while they do not, it lists them
+// (task number and how long each has run) with stopHint; it checks again
+// every stopPoll. Ctrl-C gives up without stopping anything (exit 130). 0
+// when the stop may go on.
+func (c *cli) waitTasks(dir string) int {
+	ctx, cancel := c.signals()
+	defer cancel()
+	shown, waited := "", false
+	var at time.Time
+	for {
+		r, err := c.call(dir, control.Request{Op: control.OpStatus})
+		if err != nil || r.Status == nil {
+			return 0 // not running, or too old to say: the stop says what it is
+		}
+		busy := busyTasks(r.Status)
+		if len(busy) == 0 {
+			if waited {
+				c.printf("任务都做完了。\n")
+			}
+			return 0
+		}
+		keys, lines := make([]string, len(busy)), make([]string, len(busy))
+		for i, b := range busy {
+			keys[i], lines[i] = b.key, b.line
+		}
+		if key := strings.Join(keys, "\n"); key != shown || time.Since(at) >= c.stopRefresh {
+			c.printf("还有 %d 件任务在做，等它们做完再停后台：\n%s\n%s\n", len(busy), strings.Join(lines, "\n"), stopHint)
+			shown, waited, at = key, true, time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			c.errorf("没有停后台，任务照常在做。\n")
+			return 130
+		case <-time.After(c.stopPoll):
+		}
 	}
 }
 
@@ -428,8 +506,27 @@ func (c *cli) cmdStatus(args []string) int {
 			c.printf("%s\n", line)
 		}
 	}
+	if len(st.TeamTasks) == 0 {
+		c.printf("协作任务：没有正在执行的。\n")
+	} else {
+		c.printf("协作任务（AI 团队）：\n")
+		for _, t := range st.TeamTasks {
+			c.printf("%s\n", teamTaskLine(t))
+		}
+	}
 	for _, n := range st.Notes {
 		c.printf("注意：%s\n", n)
 	}
 	return 0
+}
+
+// teamTaskLine is one AI team dispatch under way: task, member, session and
+// how long it has run.
+func teamTaskLine(t control.TeamTask) string {
+	session := t.Session
+	if session == "" {
+		session = "新的专属会话"
+	}
+	return fmt.Sprintf("  %s %s · %s（%s）· 会话 %s · 已执行 %s", t.Code, t.Title, t.Member, name(executorNames, t.Tool), session,
+		time.Since(t.Since).Round(time.Second))
 }

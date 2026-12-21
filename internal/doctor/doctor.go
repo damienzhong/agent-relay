@@ -152,6 +152,9 @@ func checkSetup(ctx context.Context, cfg Config) []Finding {
 	defer cancel()
 	var fs []Finding
 	fs = append(fs, CheckLines(ctx, db, cfg.Status)...)
+	if cfg.Status != nil {
+		fs = append(fs, CheckTeamTasks(cfg.Status.TeamTasks, time.Now()))
+	}
 	execs, efs := checkExecutors(ctx, db, cfg.Home)
 	fs = append(fs, efs...)
 	fs = append(fs, checkModels(ctx, cfg, execs)...)

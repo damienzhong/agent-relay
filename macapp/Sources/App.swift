@@ -168,10 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return words.count == 2 && words[0] == "agentrelay" ? String(words[1]) : nil
     }
 
-    /// `agentrelay stop`: the background stops taking work, ends running
-    /// tasks and exits 0, which KeepAlive does not restart.
+    /// `agentrelay stop --now`: the background stops taking work, ends
+    /// running tasks at once (the app was replaced; nobody is there to wait
+    /// for them) and exits 0, which KeepAlive does not restart.
     func stopBackground() {
-        _ = runAgentrelay(["stop"])
+        _ = runAgentrelay(["stop", "--now"])
     }
 
     func runAgentrelay(_ args: [String]) -> (status: Int32, text: String) {

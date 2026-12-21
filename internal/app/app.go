@@ -30,6 +30,7 @@ import (
 	"agentrelay/internal/control"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/store"
+	"agentrelay/internal/team"
 )
 
 // Scheduler runs tasks (task 11).
@@ -153,6 +154,9 @@ type daemon struct {
 	comps     atomic.Pointer[Components]
 	stopOnce  sync.Once
 	stopCh    chan struct{}
+	// db is the database, set once it is open: status reads the AI team's
+	// dispatches under way from it.
+	db atomic.Pointer[sql.DB]
 }
 
 // Run runs the background until ctx is cancelled (SIGTERM) or a stop
@@ -224,6 +228,7 @@ func Run(ctx context.Context, opts Options) error {
 	cleanups = append(cleanups, func() { gsrv.Close() })
 	cleanups = append(cleanups, gui.Close)
 
+	a.db.Store(db)
 	comps := Components{}
 	if opts.Build != nil {
 		if comps, err = opts.Build(Deps{DataDir: a.dataDir, Executable: a.exe, DB: db, Guard: gsrv, GUI: gui, Log: a.log, Version: opts.Version}); err != nil {
@@ -417,6 +422,16 @@ func (a *daemon) status(ctx context.Context) (control.Status, error) {
 		st.Notes = append(st.Notes, "读不到任务状态")
 	} else if tasks != nil {
 		st.Tasks = tasks
+	}
+	if db := a.db.Load(); db != nil {
+		if runs, err := team.ActiveRuns(ctx, db); err != nil {
+			a.log.Printf("app: status: team tasks: %v", err)
+			st.Notes = append(st.Notes, "读不到协作任务状态")
+		} else {
+			for _, r := range runs {
+				st.TeamTasks = append(st.TeamTasks, control.TeamTask{Code: r.Task, Title: r.Title, Member: r.Member, Tool: r.Tool, Session: r.Session, Since: r.Since})
+			}
+		}
 	}
 	if d, ok := c.Scheduler.(interface{ DevChat() string }); ok {
 		st.DevChat = d.DevChat()

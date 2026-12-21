@@ -767,3 +767,72 @@ func TestManualAttemptIsNotDispatched(t *testing.T) {
 		t.Fatal("unknown mode accepted")
 	}
 }
+
+// Pasting a report when the task folder already has another one (the
+// member's, its header wrong): the pasted one is kept as report-aN-manual.md
+// and taken; the member's file is left as it was.
+func TestPastedReportNextToAnotherOne(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "start"); err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(id)
+	own := header(w, "通过（有两条遗留项）")
+	if err := os.WriteFile(filepath.Join(f.env.Handoff, reportOf(w)), []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "通过") }); err != nil {
+		t.Fatal(err)
+	}
+	w = f.state(id, "pending")
+	if b, _ := os.ReadFile(filepath.Join(f.env.Handoff, reportOf(w))); string(b) != own {
+		t.Fatalf("the member's report changed: %q", b)
+	}
+	manual := strings.TrimSuffix(reportOf(w), ".md") + "-manual.md"
+	if b, err := os.ReadFile(filepath.Join(f.env.Handoff, manual)); err != nil || string(b) != header(w, "通过") {
+		t.Fatalf("manual report %q %v", b, err)
+	}
+	last := w.Artifacts[len(w.Artifacts)-1]
+	if last.Kind != "report" || last.Path != manual || last.Origin != "manual" {
+		t.Fatalf("artifact %+v", last)
+	}
+	if ev := w.Events[len(w.Events)-1]; !strings.Contains(ev.Text, "原文件没动") || !strings.Contains(ev.Text, manual) {
+		t.Fatalf("event %+v", ev)
+	}
+	// The same content as the file there is the file itself.
+	g := newWorkFx(t)
+	id2, _, _ := g.create(g.intake(g.note, false))
+	g.act(id2, "start")
+	w2 := g.get(id2)
+	os.WriteFile(filepath.Join(g.env.Handoff, reportOf(w2)), []byte(header(w2, "通过")), 0o600)
+	if err := g.act(id2, "report", func(a *Action) { a.Text = header(w2, "通过") }); err != nil {
+		t.Fatal(err)
+	}
+	if w2 = g.state(id2, "pending"); w2.Artifacts[len(w2.Artifacts)-1].Path != reportOf(w2) {
+		t.Fatalf("artifact %+v", w2.Artifacts[len(w2.Artifacts)-1])
+	}
+}
+
+// The package asks for a one-word conclusion and puts any note on its own
+// 补充 line; a header with that line is accepted.
+func TestPackageReportFormat(t *testing.T) {
+	f := newWorkFx(t)
+	id, _, _ := f.create(f.intake(f.note, false))
+	w := f.get(id)
+	pkg, err := os.ReadFile(filepath.Join(f.env.Handoff, packageOf(w)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"结论：通过、退回、需要产品决策 三个词选一个", "补充：（可选）一句话说明", "只写「通过」「退回」「需要产品决策」中的一个词", "用「补充：」开头"} {
+		if !strings.Contains(string(pkg), want) {
+			t.Errorf("package lacks %q:\n%s", want, pkg)
+		}
+	}
+	if v, bad := reportCheck(w, header(w, "退回")+"补充：两条必修问题\n"); v != "退回" || len(bad) != 0 {
+		t.Fatalf("%q %v", v, bad)
+	}
+}

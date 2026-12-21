@@ -391,3 +391,155 @@ func TestTeamParentFolderSessions(t *testing.T) {
 		t.Fatal("a lease was written")
 	}
 }
+
+// A session the Kiro IDE holds but that is idle: listed with ide, it may be
+// bound and the lease is left as it is; another program's lease still
+// blocks it.
+func TestTeamSessionHeldByTheIDE(t *testing.T) {
+	f, p, project := teamFixture(t)
+	held := "sess_77777777-7777-4777-8777-777777777777"
+	other := "sess_88888888-8888-4888-8888-888888888888"
+	syntheticTeamSession(t, f, project, held, "idle")
+	syntheticTeamSession(t, f, project, other, "idle")
+	leases := filepath.Join(f.home, ".kiro", "session-leases")
+	mustDir(t, leases)
+	ide := `{"v":1,"pid":4242,"clientName":"kiro-ide","acquiredAt":"2026-12-21T09:00:00.000Z"}`
+	os.WriteFile(filepath.Join(leases, held+".lease"), []byte(ide), 0o600)
+	os.WriteFile(filepath.Join(leases, other+".lease"), []byte(`{"v":1,"pid":4243,"clientName":"kiro-cli"}`), 0o600)
+	_, body := p.do("GET", teamAPI+"?sessions="+url.QueryEscape(project), nil)
+	var cs []candidate
+	if json.Unmarshal(body, &cs) != nil || len(cs) != 2 {
+		t.Fatalf("picker %s", body)
+	}
+	for _, c := range cs {
+		switch c.ID {
+		case held:
+			if c.Block != "" || !c.IDE {
+				t.Fatalf("held by the IDE: %+v", c)
+			}
+		case other:
+			if c.Block == "" || c.IDE {
+				t.Fatalf("held by another program: %+v", c)
+			}
+		}
+	}
+	post := func(c any, want int) {
+		t.Helper()
+		if r, b := p.do("POST", teamAPI, c); r.StatusCode != want {
+			t.Fatalf("status=%d want=%d body=%s", r.StatusCode, want, b)
+		}
+	}
+	post(team.Change{Action: "create", Name: "Demo", ModuleName: "模块", Project: project}, 200)
+	_, b := p.do("GET", teamAPI, nil)
+	var ts []team.Team
+	json.Unmarshal(b, &ts)
+	qa := func(s string) team.Member {
+		return team.Member{Name: "验收", Role: "qa", Deliverable: "报告", Prompt: "独立复核", Tool: "kiro", Session: s}
+	}
+	post(team.Change{Action: "save", TeamID: ts[0].ID, ModuleID: ts[0].Modules[0].ID, Revision: ts[0].Revision, Member: qa(other)}, 400)
+	post(team.Change{Action: "save", TeamID: ts[0].ID, ModuleID: ts[0].Modules[0].ID, Revision: ts[0].Revision, Member: qa(held)}, 200)
+	if got, err := os.ReadFile(filepath.Join(leases, held+".lease")); err != nil || string(got) != ide {
+		t.Fatal("the IDE's lease was touched")
+	}
+}
+
+// A new team's project may be a folder inside an added folder: with
+// add_project the creation adds it as a project first (the same checks as
+// 「连接」), for the AI helper whose workspace holds the parent. A folder
+// outside the added ones, or inside a .git, is refused and nothing is
+// added.
+func TestCreateTeamAddsTheProject(t *testing.T) {
+	f, p, _ := teamFixture(t)
+	root := filepath.Join(f.home, "ws")
+	sub := filepath.Join(root, "demo-app")
+	mustDir(t, filepath.Join(sub, "internal"))
+	mustDir(t, filepath.Join(root, ".git", "x"))
+	outside := filepath.Join(f.home, "elsewhere")
+	mustDir(t, outside)
+	root, _ = filepath.EvalSymlinks(root)
+	sub, outside = filepath.Join(root, "demo-app"), filepath.Join(filepath.Dir(root), "elsewhere")
+	f.addWorkspace(Kiro, "ws", root, KindPlain)
+	count := func() int {
+		var n int
+		f.db.QueryRow(`SELECT COUNT(*) FROM workspace_root r JOIN workspace w ON w.id=r.workspace_id WHERE w.removed_at IS NULL AND r.removed_at IS NULL`).Scan(&n)
+		return n
+	}
+	before := count()
+	post := func(c team.Change, want int) string {
+		t.Helper()
+		r, b := p.do("POST", teamAPI, c)
+		if r.StatusCode != want {
+			t.Fatalf("status=%d want=%d body=%s", r.StatusCode, want, b)
+		}
+		return string(b)
+	}
+	for _, bad := range []string{outside, filepath.Join(root, ".git", "x"), filepath.Join(root, "missing")} {
+		post(team.Change{Action: "create", Name: "A", ModuleName: "m", Project: bad, AddProject: true}, 400)
+	}
+	post(team.Change{Action: "create", Name: "", ModuleName: "m", Project: sub, AddProject: true}, 400)
+	// Without add_project the folder must be added already.
+	post(team.Change{Action: "create", Name: "A", ModuleName: "m", Project: sub}, 400)
+	if count() != before {
+		t.Fatal("a refused creation added a folder")
+	}
+	post(team.Change{Action: "create", Name: "A", ModuleName: "m", Project: sub, AddProject: true}, 200)
+	var exec, name, kind string
+	if err := f.db.QueryRow(`SELECT w.executor, w.name, r.kind FROM workspace_root r JOIN workspace w ON w.id=r.workspace_id WHERE r.real_path=? AND r.removed_at IS NULL`, sub).Scan(&exec, &name, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if exec != Kiro || name != "demo-app" || kind != KindPlain || count() != before+1 {
+		t.Fatalf("added %s %s %s, %d folders", exec, name, kind, count())
+	}
+	_, b := p.do("GET", teamAPI, nil)
+	if !strings.Contains(string(b), `"project":"`+sub+`"`) {
+		t.Fatalf("teams %s", b)
+	}
+	// An added folder with add_project: nothing more is added.
+	post(team.Change{Action: "create", Name: "B", ModuleName: "m", Project: sub, AddProject: true}, 200)
+	if count() != before+1 {
+		t.Fatal("added twice")
+	}
+}
+
+// A new 专属会话 is opened on the folder of the owner's latest Kiro IDE
+// window when that window is a folder containing the project (the IDE
+// lists only its own folder's sessions); the project's own newer window,
+// no window, or a window on the home folder: the project.
+func TestOwnFolder(t *testing.T) {
+	f, _, _ := teamFixture(t)
+	root := filepath.Join(f.home, "workspace")
+	project := filepath.Join(root, "demo-app")
+	mustDir(t, project)
+	root, _ = filepath.EvalSymlinks(root)
+	project = filepath.Join(root, "demo-app")
+	storage := filepath.Join(f.home, "Library", "Application Support", "Kiro", "User", "workspaceStorage")
+	window := func(name, folder string, at time.Time) {
+		dir := filepath.Join(storage, name)
+		mustDir(t, dir)
+		b, _ := json.Marshal(map[string]string{"folder": "file://" + folder})
+		os.WriteFile(filepath.Join(dir, "workspace.json"), b, 0o600)
+		os.WriteFile(filepath.Join(dir, "state.vscdb"), nil, 0o600)
+		os.Chtimes(filepath.Join(dir, "state.vscdb"), at, at)
+	}
+	now := time.Now()
+	if got := f.svc.OwnFolder(project); got != project {
+		t.Fatalf("no window: %s", got)
+	}
+	home, _ := filepath.EvalSymlinks(f.home)
+	window("home", home, now)
+	if got := f.svc.OwnFolder(project); got != project {
+		t.Fatalf("home window: %s", got)
+	}
+	window("parent", root, now.Add(-time.Hour))
+	if got := f.svc.OwnFolder(project); got != root {
+		t.Fatalf("parent window: %s", got)
+	}
+	window("project-old", project, now.Add(-2*time.Hour))
+	if got := f.svc.OwnFolder(project); got != root {
+		t.Fatalf("older project window: %s", got)
+	}
+	window("project-new", project, now.Add(-time.Minute))
+	if got := f.svc.OwnFolder(project); got != project {
+		t.Fatalf("newer project window: %s", got)
+	}
+}

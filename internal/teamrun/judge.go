@@ -23,7 +23,11 @@ import (
 // team dispatch never waits for an approval and never uses the owner's
 // 完全权限 or 「直接做」 groups.
 type judge struct {
-	pol      *policy.Policy
+	pol *policy.Policy
+	// rebuild makes the policy for the session once it is known (a new
+	// 专属会话): its output logs become readable.
+	rebuild  func(sid string) (*policy.Policy, error)
+	sid      string
 	report   string   // absolute path of the only file it may write
 	project  string   // the project, named in the refusal
 	writable []string // temporary and cache folders
@@ -64,11 +68,27 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 			}
 		}
 	}
-	d := j.pol.Decide(a)
+	j.mu.Lock()
+	pol := j.pol
+	j.mu.Unlock()
+	d := pol.Decide(a)
 	if d.Level == policy.Allow {
 		return executor.Judgement{Verdict: executor.Accept}
 	}
 	return j.no(strings.Replace(msgNotAllowed, "%s", policy.RuleTitle(d.Rule), 1))
+}
+
+// setSession gives the policy the session's output logs when the session
+// is new to it. A policy that cannot be made keeps the one before.
+func (j *judge) setSession(sid string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if sid == "" || sid == j.sid || j.rebuild == nil {
+		return
+	}
+	if p, err := j.rebuild(sid); err == nil {
+		j.pol, j.sid = p, sid
+	}
 }
 
 func (j *judge) no(msg string) executor.Judgement {

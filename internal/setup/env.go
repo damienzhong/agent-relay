@@ -23,18 +23,28 @@ const basePath = "/usr/bin:/bin:/usr/sbin:/sbin"
 // its profile prints.
 const envMarker = "__AGENTRELAY_ENV__"
 
-// readLoginShell runs the owner's login shell once and returns its PATH and
-// LANG (design 第 4 步: `$SHELL -lc 'printf %s "$PATH"'`; LANG is read in
-// the same run). The values are framed by a marker because profiles may
-// print text of their own.
+// readLoginShell runs the owner's login shell and returns its PATH and LANG
+// (design 第 4 步: `$SHELL -lc 'printf %s "$PATH"'`; LANG is read in the
+// same run). It asks the interactive login shell first (-ilc), which also
+// reads ~/.zshrc or ~/.bashrc, where tools such as ~/.local/bin are often
+// added to PATH: the AI's commands then find what the owner's terminal
+// finds. When that fails it asks the plain login shell. The values are
+// framed by a marker because profiles may print text of their own.
 func readLoginShell(ctx context.Context, shell, home, user, tmp string) (path, lang string, err error) {
+	if path, lang, err = runLoginShell(ctx, "-ilc", shell, home, user, tmp); err == nil {
+		return path, lang, nil
+	}
+	return runLoginShell(ctx, "-lc", shell, home, user, tmp)
+}
+
+func runLoginShell(ctx context.Context, flags, shell, home, user, tmp string) (path, lang string, err error) {
 	if shell == "" || !filepath.IsAbs(shell) {
 		return "", "", fmt.Errorf("setup: login shell %q is not an absolute path", shell)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	script := `printf '` + envMarker + `%s` + envMarker + `%s` + envMarker + `' "$PATH" "$LANG"`
-	cmd := exec.CommandContext(ctx, shell, "-lc", script)
+	cmd := exec.CommandContext(ctx, shell, flags, script)
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "USER=" + user, "LOGNAME=" + user, "SHELL=" + shell, "TMPDIR=" + tmp, "PATH=" + basePath}
 	cmd.Stdin = nil // /dev/null
@@ -79,6 +89,20 @@ func (s *Service) recordLoginShell(ctx context.Context) (string, error) {
 		p.Settings.LoginPath = path
 		p.Settings.Lang = lang
 	})
+}
+
+// RefreshLoginShell records the login shell's PATH and LANG again (the
+// background's start) and gives the folders already added that PATH: an
+// AI's commands, phone tasks' and AI team tasks' alike, run with the
+// folder's recorded PATH. A failure keeps everything as it was.
+func (s *Service) RefreshLoginShell(ctx context.Context) {
+	path, err := s.recordLoginShell(ctx)
+	if err != nil || path == "" {
+		return
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE workspace_root SET login_path=? WHERE removed_at IS NULL AND login_path<>?`, path, path); err != nil {
+		s.logf("login shell: folders: %v", err)
+	}
 }
 
 // loginPath is the recorded PATH, or basePath before one is recorded.

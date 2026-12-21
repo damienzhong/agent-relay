@@ -229,7 +229,13 @@ if [ -n "$dry" ]; then
 	echo "  （测试：本来会用 ${old_cli:-（没有）} 停后台，退出 AgentRelay 的窗口进程）"
 else
 	if [ -n "$old_cli" ]; then
-		"$old_cli" stop >/dev/null 2>&1 || true
+		# The question said running tasks stop: --now does not wait for them;
+		# a version without --now (usage, exit 2) stops so anyway.
+		rc=0
+		"$old_cli" stop --now >/dev/null 2>&1 || rc=$?
+		if [ "$rc" = 2 ]; then
+			"$old_cli" stop >/dev/null 2>&1 || true
+		fi
 	fi
 	pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' 2>/dev/null || true
 fi

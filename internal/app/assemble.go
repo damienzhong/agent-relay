@@ -453,7 +453,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	// The AI team's own runner: the team's permissions, model and budget,
 	// never the owner's 完全权限 or the automatic model choice.
 	setupSvc := sys.Setup
-	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession,
+	// The folders' PATH follows the owner's shell (~/.zshrc too) from this
+	// start on; it runs in the background, the first runs may still use
+	// the PATH recorded before.
+	go setupSvc.RefreshLoginShell(context.WithoutCancel(ctx))
+	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) }, Logf: logf})
 	sys.closers = append(sys.closers, sys.TeamRun.Close)

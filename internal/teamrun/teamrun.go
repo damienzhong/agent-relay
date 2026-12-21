@@ -26,6 +26,7 @@ import (
 	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/idesessions"
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/team"
@@ -46,6 +47,11 @@ type Config struct {
 	// kiro-cli must continue it); false when there is none. Nil skips the
 	// check and continues in the project.
 	KiroSession func(project, id string) (string, bool)
+	// OwnFolder is where a member's new Kiro 专属会话 is opened for
+	// project: the folder of the owner's Kiro IDE window when it contains
+	// the project (the IDE lists only that folder's sessions), else the
+	// project. Nil: the project.
+	OwnFolder func(project string) string
 	// The owner and the app, for the executor's environment and the
 	// team's policy.
 	Home, User, TmpDir, Lang, AppData, AppBundle string
@@ -273,6 +279,9 @@ func (r *Runner) start(ctx context.Context, id int64) bool {
 			ws, problem = r.workspaceOf(ctx, job.Member.Tool, job.Project)
 		}
 		ws.folder = job.Project
+		if problem == "" && job.Member.Tool == "kiro" && job.Session == "" && r.cfg.OwnFolder != nil {
+			ws.folder = r.cfg.OwnFolder(job.Project)
+		}
 		if problem == "" && job.Member.Tool == "kiro" && job.Session != "" && r.cfg.KiroSession != nil {
 			if f, ok := r.cfg.KiroSession(job.Project, job.Session); ok {
 				ws.folder = f
@@ -370,12 +379,31 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		kind = "plain"
 		prompt = "注意：这个会话是在上级文件夹 " + ws.folder + " 里打开的，当前目录不是项目。\n" + prompt
 	}
+	// /tmp is a temporary folder like $TMPDIR (its content, not the folder).
+	// A commit to compare against is exported there, never into the
+	// project or its .git.
+	pe.MoreTemp, pe.ExportsToTemp = []string{sharedTmp}, true
+	// Kiro's output logs of this dispatch's own session (tool-outputs)
+	// may be read; the session of a new 专属会话 is known once it starts.
+	outputs := func(sid string) []string {
+		if m.Tool != "kiro" || sid == "" {
+			return nil
+		}
+		return sessionOutputs(r.cfg.AppData, r.cfg.Home, ws.folder, sid)
+	}
+	pe.Readable = outputs(job.Session)
 	pol, err := policy.New(pe)
 	if err != nil {
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
 		return outcome{claimed: true}
 	}
-	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp}}
+	j.sid = job.Session
+	j.rebuild = func(sid string) (*policy.Policy, error) {
+		e := pe
+		e.Readable = outputs(sid)
+		return policy.New(e)
+	}
 	if ws.folder != job.Project {
 		j.session, j.home = ws.folder, r.cfg.Home
 		j.readable = []string{job.Project, job.Handoff, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
@@ -409,7 +437,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			sentMu.Lock()
 			sent = true
 			sentMu.Unlock()
-			r.started(ctx, job, at)
+			r.started(ctx, job, ws.folder, at)
 			return nil
 		},
 		Step: func(s executor.Step) {
@@ -432,6 +460,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		},
 		Judge: j.decide,
 		Session: func(sid string) {
+			j.setSession(sid)
 			if sid != job.Session {
 				_ = team.SetSession(context.WithoutCancel(ctx), db, run, sid, job.Own)
 			}
@@ -476,7 +505,39 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(bg, env, job, run, code, reason, hold)
 		return outcome{claimed: true, retry: retry && !hold, reason: reason}
 	}
-	e := team.Ending{Reply: res.Reply, Credits: res.Credits, Code: res.ErrorCode, TookIDE: res.TookFromIDE, GaveBack: res.GaveBack}
+	credits, tookIDE := res.Credits, res.TookFromIDE
+	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
+		// Only the report's header is wrong: ask the same session once to
+		// fix it, as part of this dispatch (same run, same judge, credits
+		// added up).
+		fix, err := team.FixRequest(bg, db, env, run, res.Reply)
+		if err != nil {
+			r.cfg.Logf("teamrun: report fix %s: %v", job.Work.Code, err)
+		}
+		if fix != "" {
+			again := req
+			again.Prompt = fix
+			if res.SessionID != "" {
+				again.SessionID = res.SessionID
+			}
+			cb2 := cb
+			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
+			first := res
+			res, runErr = ex.Run(rctx, again, cb2)
+			credits += res.Credits
+			tookIDE = tookIDE || res.TookFromIDE
+			_, stopNow, _ = team.Flags(bg, db, run)
+			if runErr == nil && res.Outcome != executor.Succeeded && !stopNow && rctx.Err() == nil {
+				// The fix turn did not finish: the first turn's report
+				// stands, End says it is still wrong.
+				res = first
+			}
+			if res.SessionID != "" && res.SessionID != job.Session {
+				_ = team.SetSession(bg, db, run, res.SessionID, job.Own)
+			}
+		}
+	}
+	e := team.Ending{Reply: res.Reply, Credits: credits, Code: res.ErrorCode, TookIDE: tookIDE, GaveBack: res.GaveBack}
 	switch {
 	case runErr != nil:
 		e.Kind, e.Reason, e.Code = "unclear", "AgentRelay 和 "+toolName(m.Tool)+" 的连接中途断了", "run_error"
@@ -500,8 +561,29 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.cfg.Logf("teamrun: end %s: %v", job.Work.Code, err)
 		return outcome{claimed: true}
 	}
-	r.ended(bg, job, out, e, j.refused)
+	where := ""
+	if m.Tool == "kiro" {
+		sid := job.Session
+		if res.SessionID != "" {
+			sid = res.SessionID
+		}
+		where = findText(ws.folder, sid)
+	}
+	r.ended(bg, job, out, e, j.refused, where)
 	return outcome{claimed: true}
+}
+
+// sharedTmp is /tmp's real path: an AI team dispatch may write and delete
+// what is inside it, as in $TMPDIR.
+const sharedTmp = "/private/tmp"
+
+// sessionOutputs are where Kiro keeps the output logs of session sid
+// opened on folder: under the KIRO_HOME of the runs like the IDE (the
+// application data's kiro-home-ide, whose sessions link to ~/.kiro's) and
+// in ~/.kiro itself.
+func sessionOutputs(appData, home, folder, sid string) []string {
+	rel := filepath.Join("sessions", idesessions.HashDir(folder), sid, "tool-outputs")
+	return []string{filepath.Join(appData, "kiro-home-ide", rel), filepath.Join(home, ".kiro", rel)}
 }
 
 func (r *Runner) notSent(ctx context.Context, env team.Env, job *team.Job, run int64, code, reason string, hold bool) {
@@ -514,7 +596,19 @@ func (r *Runner) notSent(ctx context.Context, env team.Env, job *team.Job, run i
 	}
 }
 
-func (r *Runner) started(ctx context.Context, job *team.Job, at time.Time) {
+// findText is where the owner finds a Kiro session in the IDE: the window
+// of the folder it was opened on, its session list.
+func findText(folder, session string) string {
+	t := "在 Kiro IDE 里打开文件夹 " + folder + " 的窗口，在会话列表里找"
+	if session != "" {
+		t += "「…" + session[max(0, len(session)-6):] + "」"
+	} else {
+		t += "这个新会话"
+	}
+	return t
+}
+
+func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at time.Time) {
 	m := job.Member
 	where := "新的专属会话"
 	if job.Session != "" {
@@ -529,12 +623,13 @@ func (r *Runner) started(ctx context.Context, job *team.Job, at time.Time) {
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
 	if m.Tool == "kiro" {
-		text += "\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
+		text += "\n**到哪里找**：" + findText(folder, job.Session) +
+			"\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
 	}
 	r.notice(ctx, text)
 }
 
-func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int) {
+func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
 	head := map[string]string{"pending": "做完了", "waiting": "做完了，报告待回填", "paused": "停下了", "unclear": "结果待核对"}[out.State]
 	if head == "" {
 		head = "结束了"
@@ -545,6 +640,9 @@ func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e te
 	}
 	if refused > 0 {
 		text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
+	}
+	if where != "" {
+		text += "\n**到哪里找**：" + where
 	}
 	r.notice(ctx, text)
 }
