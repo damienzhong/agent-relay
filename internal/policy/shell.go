@@ -269,8 +269,15 @@ func (e *eval) find(prog string, rest []arg, cx cmdCtx) {
 				roots = []arg{{s: ".", lit: true}}
 			}
 			// Only matches below the roots are removed, not the roots:
-			// grade the roots like writes (no parent-of-protected check).
+			// grade the roots like writes (no parent-of-protected check),
+			// but a root that contains the workspace takes it with it (the
+			// workspace itself as a root keeps itself).
 			e.targets("find -delete", roots, accWrite, cx)
+			for _, r := range roots {
+				if r.lit && r.s != "" {
+					e.ancestorDelete(r.s, cx.st.cwd, "find -delete", false)
+				}
+			}
 		case "-fprint", "-fprint0", "-fprintf", "-fls":
 			if i+1 < len(rest) {
 				e.targets("find "+a.s, rest[i+1:i+2], accWrite, cx)

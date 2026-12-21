@@ -97,7 +97,10 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	}
 	gx := cx
 	gx.st = &shState{cwd: dir}
+	elsewhere := e.gitElsewhere
+	e.gitElsewhere = loc == locOther || loc == locUnknown
 	e.gitRules(sub, args, t, gx)
+	e.gitElsewhere = elsewhere
 	if !gitMutating[sub] || gitQuery(sub, args) {
 		return
 	}
@@ -220,7 +223,14 @@ func hasPrefixOpt(p parsed, prefix string) bool {
 // history and switching branches (Ask), deletions, the repository's own
 // configuration (Deny), pushes and paths written outside the repository.
 func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
-	discard := func(target string) { e.hit(Ask, RuleDiscard, target) }
+	elsewhere := e.gitElsewhere
+	discard := func(target string) {
+		if elsewhere {
+			e.hit(Ask, RuleDiscardOther, target)
+		} else {
+			e.hit(Ask, RuleDiscard, target)
+		}
+	}
 	switch sub {
 	case "checkout":
 		// git checkout <branch>, -b, --detach, -- <paths>, . : each one

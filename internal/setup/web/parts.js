@@ -102,7 +102,7 @@
 
   function rules(s, st) {
     const acked = (s.data && s.data.acked) || st.local.ack;
-    return `<div class="tier"><div class="t1"><b>直接做</b><ul><li>看文件、改文件、新建和删除文件（直接在这个文件夹里）</li><li>运行文件夹里自带的检查，比如程序的测试</li><li>git 仓库：在当前分支上提交</li></ul></div><div class="t2"><b>先问你</b><ul><li>推送和开 PR（同意后由 AgentRelay 代为执行）</li><li>丢掉没提交的改动、改写提交历史、切换分支</li><li>安装新的软件组件</li><li>上传到网上、发布，连服务器</li><li>改这个文件夹以外的文件</li></ul></div><div class="t3"><b>不做</b><ul><li>读写密码、密钥、登录信息</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex 和 git 配置、钩子</li><li>推送到默认分支</li><li>关掉安全限制</li></ul></div></div>
+    return `<div class="tier"><div class="t1"><b>直接做</b><ul><li>看文件、改文件、新建和删除文件（直接在这个文件夹里）</li><li>运行文件夹里自带的检查，比如程序的测试</li><li>git 仓库：在当前分支上提交</li></ul></div><div class="t2"><b>先问你</b><ul><li>推送和开 PR（同意后由 AgentRelay 代为执行）</li><li>丢掉没提交的改动、改写提交历史、切换分支</li><li>丢掉别的仓库里没提交的改动</li><li>删掉这个文件夹本身或包含它的上级文件夹</li><li>安装新的软件组件</li><li>上传到网上、发布，连服务器</li><li>改这个文件夹以外的文件</li></ul></div><div class="t3"><b>不做</b><ul><li>读写密码、密钥、登录信息</li><li>改 AgentRelay 自己的设置和规则，以及文件夹里的 .kiro、.codex 和 git 配置、钩子</li><li>推送到默认分支</li><li>关掉安全限制</li></ul></div></div>
 <label class="switch"><input type="checkbox" data-a="local:ack" ${acked ? "checked" : ""}> 我知道了。只有我本人发的消息会被处理，确认只认第一次点击。</label>`;
   }
 
