@@ -68,6 +68,12 @@ func TestTeamTasksStatusAndStop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(100 * time.Millisecond)
+	// It says which task and how long it has run, how to give up or stop
+	// now; while the list does not change it does not print it again.
+	if out := h.out.String(); !strings.Contains(out, "T-7 账本 · 查询与筛选") || !strings.Contains(out, "已执行 1m3") ||
+		!strings.Contains(out, "Ctrl-C 取消，或用 agentrelay stop --now 立即停") || strings.Count(out, "还有 1 件任务在做") != 1 {
+		t.Fatalf("stop while waiting:\n%s", out)
+	}
 	if _, err := h.ping(t); err != nil {
 		t.Fatalf("the background stopped while a team task ran: %v", err)
 	}
@@ -78,6 +84,33 @@ func TestTeamTasksStatusAndStop(t *testing.T) {
 	}
 	end()
 	if code := <-done; code != 0 || !strings.Contains(h.out.String(), "任务都做完了") || !strings.Contains(h.out.String(), "后台已停止") {
+		t.Fatalf("stop = %d:\n%s", code, h.out)
+	}
+}
+
+// While the tasks do not change, a waiting stop lists them again every
+// stopRefresh, so how long they have run stays current.
+func TestStopListsAgain(t *testing.T) {
+	h := newHarness(t)
+	h.c.stopRefresh = 50 * time.Millisecond
+	ready := make(chan struct{})
+	h.daemon(t, app.Options{Ready: func() { close(ready) }})
+	<-ready
+	end := busyRun(t, h.dir)
+	done := make(chan int, 1)
+	go func() { done <- h.c.run("stop", nil) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for strings.Count(h.out.String(), "还有 1 件任务在做") < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("stop did not list the task again:\n%s", h.out)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := strings.Count(h.out.String(), "Ctrl-C 取消"); n < 2 {
+		t.Fatalf("hint printed %d times:\n%s", n, h.out)
+	}
+	end()
+	if code := <-done; code != 0 {
 		t.Fatalf("stop = %d:\n%s", code, h.out)
 	}
 }
@@ -98,8 +131,9 @@ func TestStopNowDoesNotWait(t *testing.T) {
 func TestBusyLines(t *testing.T) {
 	st := &control.Status{Tasks: []control.Task{{Number: 3, State: "running", Since: time.Now()}, {Number: 4, State: "waiting_approval"}, {Number: 5, State: "queued"}},
 		TeamTasks: []control.TeamTask{{Code: "T-2", Title: "x", Member: "独立验收", Tool: "kiro", Since: time.Now()}}}
-	got := busyLines(st)
-	if len(got) != 2 || !strings.Contains(got[0], "#3") || !strings.Contains(got[1], "T-2 x · 独立验收（Kiro）· 会话 新的专属会话") {
+	got := busyTasks(st)
+	if len(got) != 2 || got[0].key != "#3" || !strings.Contains(got[0].line, "#3") || !strings.Contains(got[0].line, "正在做（") ||
+		got[1].key != "T-2 独立验收" || !strings.Contains(got[1].line, "T-2 x · 独立验收（Kiro）· 会话 新的专属会话 · 已执行 ") {
 		t.Fatalf("%q", got)
 	}
 }

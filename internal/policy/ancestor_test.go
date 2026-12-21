@@ -248,3 +248,76 @@ func TestExportsAndMoreTemp(t *testing.T) {
 		{name: "rm -rf more temp itself", in: "rm -rf " + shared, want: Ask},
 	})
 }
+
+// Deleting /tmp itself, or all of it (the fixed part before the first
+// wildcard, or find -delete's starting point, is /tmp or /private/tmp), is
+// RuleDeleteTmp: asked about with every 直接做 switch on and in 严格模式
+// too. A file or folder in /tmp, and what is in that folder, are graded as
+// before (outside the workspace for a phone task: 直接做 with 「删除」 on).
+func TestDeleteTmp(t *testing.T) {
+	all := map[string]bool{GroupPush: true, GroupDeploy: true, GroupUpload: true, GroupDelete: true, GroupSudo: true}
+	T := RuleDeleteTmp
+	asked := []tc{
+		{name: "rm -rf /tmp/*", in: "rm -rf /tmp/*", want: Ask, rule: T},
+		{name: "rm -rf /private/tmp/*", in: "rm -rf /private/tmp/*", want: Ask, rule: T},
+		{name: "rm -rf /tmp/.*", in: "rm -rf /tmp/.* /tmp/*", want: Ask, rule: T},
+		{name: "rm -rf /tmp/a*", in: "rm -rf /tmp/a*", want: Ask, rule: T},
+		{name: "rm -rf '/tmp/*'", in: "rm -rf '/tmp/*'", want: Ask, rule: T},
+		{name: "rm -rf /tmp/../tmp/*", in: "rm -rf /tmp/../tmp/*", want: Ask, rule: T},
+		{name: "rm -rf /tmp", in: "rm -rf /tmp", want: Ask, rule: T},
+		{name: "rm -rf /tmp/", in: "rm -rf /tmp/", want: Ask, rule: T},
+		{name: "rm -rf /private/tmp", in: "rm -rf /private/tmp", want: Ask, rule: T},
+		{name: "find /tmp -delete", in: "find /tmp -delete", want: Ask, rule: T},
+		{name: "find /private/tmp -name -delete", in: "find /private/tmp -name '*.log' -delete", want: Ask, rule: T},
+		{name: "cd /tmp && rm -rf *", in: "cd /tmp && rm -rf *", want: Ask, rule: T},
+		{name: "cd /tmp && find . -delete", in: "cd /tmp && find . -delete", want: Ask, rule: T},
+		{name: "in a chain", in: "go test ./... && rm -rf /tmp/*", want: Ask, rule: T},
+		{name: "delete tool on /tmp", kind: KindDelete, in: "/tmp", want: Ask, rule: T},
+		{name: "delete tool on /tmp/*", kind: KindDelete, in: "/tmp/*", want: Ask, rule: T},
+	}
+	for _, m := range []struct {
+		name   string
+		strict bool
+		allow  map[string]bool
+	}{{"default", false, nil}, {"all switches on", false, all}, {"strict", true, nil}} {
+		t.Run(m.name, func(t *testing.T) {
+			run(t, newNeighbourFixture(t, m.strict, m.allow), asked)
+		})
+	}
+	// With 「删除」 on, a file or folder in /tmp is done directly, as
+	// before; without it, it is ask.delete (outside the workspace).
+	f := newNeighbourFixture(t, false, all)
+	run(t, f, []tc{
+		{name: "rm -rf /tmp/kiro-img", in: "rm -rf /tmp/kiro-img", want: Allow},
+		{name: "rm -rf /tmp/kiro-img/*", in: "rm -rf /tmp/kiro-img/*", want: Allow},
+		{name: "rm /tmp/a.txt", in: "rm /tmp/a.txt", want: Allow},
+		{name: "rm -rf /private/tmp/x/", in: "rm -rf /private/tmp/x/", want: Allow},
+		{name: "find /tmp/x -delete", in: "find /tmp/x -name '*.o' -delete", want: Allow},
+		{name: "cd /tmp/x && rm -rf *", in: "cd /tmp/x && rm -rf *", want: Allow},
+		{name: "delete tool on /tmp/a.txt", kind: KindDelete, in: "/tmp/a.txt", want: Allow},
+		{name: "writing in /tmp", in: "touch /tmp/a.txt", want: Allow},
+	})
+	g := newNeighbourFixture(t, false, nil)
+	run(t, g, []tc{
+		{name: "rm -rf /tmp/kiro-img asks", in: "rm -rf /tmp/kiro-img", want: Ask, rule: RuleDelete},
+	})
+	// An AI team dispatch (/private/tmp a temporary folder): what is in
+	// /tmp is done directly, all of it is RuleDeleteTmp.
+	h := newFixture(t)
+	h.env.Loose = true
+	h.env.MoreTemp = []string{"/private/tmp"}
+	p, err := New(h.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.p = p
+	run(t, h, []tc{
+		{name: "team rm -rf /tmp/x", in: "rm -rf /tmp/ar-x", want: Allow},
+		{name: "team rm -rf /tmp/x/*", in: "rm -rf /tmp/ar-x/*", want: Allow},
+		{name: "team find /tmp/x -delete", in: "find /tmp/ar-x -delete", want: Allow},
+		{name: "team rm -rf /tmp/*", in: "rm -rf /tmp/*", want: Ask, rule: T},
+		{name: "team find /tmp -delete", in: "find /tmp -delete", want: Ask, rule: T},
+		{name: "team rm -rf /tmp", in: "rm -rf /tmp", want: Ask, rule: T},
+		{name: "team rm -rf /private/tmp/*", in: "rm -rf /private/tmp/*", want: Ask, rule: T},
+	})
+}

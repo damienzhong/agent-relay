@@ -51,6 +51,12 @@ func TestParseNoteDeliverables(t *testing.T) {
 		{"heading", "## 交付物\n\n1. 第一项\n2. 2026 年的第二项\n\n正文\n- 别的列表\n", []string{"第一项", "2026 年的第二项"}},
 		{"one line", "- 交付物：接口、文档\n", []string{"接口、文档"}},
 		{"prose naming 交付物", "交付物：\n1. 甲\n\n正文\n- 交付物的写法：列表或多行\n交付物清单：乙\n", []string{"甲"}},
+		// Sub-items join the item above with 「；」, at any depth.
+		{"sub-items", "交付物：\n1. a\n   - sub1\n   - sub2\n2. b\n", []string{"a；sub1；sub2", "b"}},
+		{"sub-items in a tab and deeper", "交付物：\n- a\n\t* x，y\n\t\t1. z\n- b\n  - c\n\n- d\n", []string{"a；x，y；z", "b；c", "d"}},
+		{"indented list", "交付物：\n  1. a\n     - s\n  2. b\n1. c\n", []string{"a；s", "b", "c"}},
+		{"under a heading", "## 交付物\n\n- 甲\n    1. 乙\n- 丙\n", []string{"甲；乙", "丙"}},
+		{"not after the list", "交付物：\n1. a\n\n正文\n  - 别的\n", []string{"a"}},
 	} {
 		n := ParseNote(c.text)
 		if strings.Join(n.Deliverables, "|") != strings.Join(c.want, "|") || len(n.Warnings) != 0 {
@@ -62,6 +68,12 @@ func TestParseNoteDeliverables(t *testing.T) {
 	if len(n.Deliverables) != 2 || len([]rune(n.Deliverables[0])) != 200 || !strings.HasSuffix(n.Deliverables[0], "…") || n.Deliverables[1] != "短" ||
 		len(n.Warnings) != 1 || !strings.Contains(n.Warnings[0], "第 1 项") || !strings.Contains(n.Warnings[0], "200") {
 		t.Fatalf("long %q %q", n.Deliverables, n.Warnings)
+	}
+	// Joined past 200 characters: cut and marked once, like one long item.
+	n = ParseNote("交付物：\n1. 短\n2. " + strings.Repeat("长", 150) + "\n   - " + strings.Repeat("子", 60) + "\n   - 再一条\n3. 末\n")
+	if len(n.Deliverables) != 3 || n.Deliverables[0] != "短" || len([]rune(n.Deliverables[1])) != 200 || !strings.HasSuffix(n.Deliverables[1], "…") ||
+		!strings.Contains(n.Deliverables[1], "；子") || n.Deliverables[2] != "末" || len(n.Warnings) != 1 || !strings.Contains(n.Warnings[0], "第 2 项") {
+		t.Fatalf("long joined %q %q", n.Deliverables, n.Warnings)
 	}
 	var b strings.Builder
 	b.WriteString("交付物：\n")

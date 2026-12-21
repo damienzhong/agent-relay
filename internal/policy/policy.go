@@ -196,6 +196,16 @@ const (
 	// one that cannot be known: changes there are someone else's. It is
 	// asked about under Env.Loose too, and no permission covers it.
 	RuleDiscardOther = "ask.discard-other"
+	// RuleDeleteTmp: deleting /tmp (/private/tmp) itself or, by a
+	// wildcard or find -delete, all of it: the fixed part of the target
+	// (before its first wildcard, or find's starting point) is /tmp
+	// (rm -rf /tmp/*, rm -rf /private/tmp, find /tmp -delete). /tmp is
+	// shared by every program and user of the Mac, unlike $TMPDIR. A file
+	// or folder in it (rm -rf /tmp/x, rm -rf /tmp/x/*) is not this rule.
+	// Like RuleDeleteAncestor it is asked about under Env.Loose too, and
+	// neither the 直接做 groups nor the per-folder permissions cover it; an
+	// AI team dispatch, which asks nothing, refuses it.
+	RuleDeleteTmp = "ask.delete-tmp"
 	// RuleTempOnly: under Env.ExportsToTemp, an export of a commit that
 	// does not go to a temporary folder (see ExportsToTemp).
 	RuleTempOnly = "deny.temp-only"
@@ -216,6 +226,7 @@ var ruleTitles = map[string]string{
 	RuleDiscard:         "丢弃改动、改写历史、切换分支",
 	RuleDeleteAncestor:  "删除工作区或它的上级文件夹",
 	RuleDiscardOther:    "丢弃工作区以外仓库的改动",
+	RuleDeleteTmp:       "删除整个 /tmp",
 	RuleTempOnly:        "把提交导出到临时目录以外",
 	RuleWorkSites:       "绕过工作站点",
 	// task.RuleWorkSiteWrite: a write to a work site the owner is asked

@@ -119,7 +119,8 @@ func usage() {
   agentrelay setup [--no-open]
                               打开引导页（--no-open 只打印地址）；后台没在运行时先启动它
   agentrelay start            启动后台（app 安装：先双击 AgentRelay.app 注册登录项；脚本安装：先运行 install-cli.sh）
-  agentrelay stop             停止后台：先停接单，再结束运行中的任务
+  agentrelay stop [--now]     停止后台：有正在做的手机任务或协作任务时，先列出来、等它们做完再停（Ctrl-C 取消）；
+                              --now 不等，马上停：先停接单，再结束正在做的任务
   agentrelay status           后台、线路和任务的状态
   agentrelay doctor           检查后台、数据库、登录项、应用位置和文件权限
   agentrelay serve [--foreground [--dev [--dev-addr 127.0.0.1:<端口>]]]

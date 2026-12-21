@@ -171,9 +171,10 @@ var ruleTexts = map[string][2]string{
 	policy.RuleDataWrite: {"会改数据库里的数据", "写数据要先问你"},
 	policy.RuleDiscard:   {"会丢掉还没提交的改动、改写提交历史或切换分支，你和这个文件夹里的其他任务都会受影响", "丢弃改动、改写历史、切换分支要先问你"},
 	policy.RuleDelete:    {"会删掉分支或这个文件夹以外的数据", "删分支和文件夹以外的东西要先问你"},
-	// No 直接做 switch or per-folder permission covers these two.
+	// No 直接做 switch or per-folder permission covers these three.
 	policy.RuleDeleteAncestor: {"会删掉这个文件夹本身或包含它的上级文件夹；删上级文件夹时，旁边的项目也会一起删掉", "删工作区或它的上级文件夹要先问你"},
 	policy.RuleDiscardOther:   {"会丢掉另一个仓库里还没提交的改动、改写它的历史或切换它的分支", "丢弃别的仓库的改动要先问你"},
+	policy.RuleDeleteTmp:      {"会删掉 /tmp 本身或它里面的所有东西；/tmp 是整台 Mac 共用的，别的程序放在那里的文件也会一起删掉", "删整个 /tmp 要先问你"},
 	policy.RuleDependency:     {"会从网上下载并装上新的软件组件", "安装新的软件组件要先问你"},
 	policy.RuleOutsideWrite:   {"会改到这个文件夹以外的文件", "改这个文件夹以外的东西要先问你"},
 	policy.RuleUndecidable:    {"看不出这一步具体会做什么", "看不出影响的动作要先问你"},

@@ -34,7 +34,8 @@ func TestTeamRunUsesTheFolderPath(t *testing.T) {
 // tool-outputs, under kiro-home-ide or ~/.kiro), not another session's or
 // the rest of AgentRelay's data; a new 专属会话's once it is known. /tmp is
 // a temporary folder like $TMPDIR: what is inside may be written and
-// deleted, not /tmp itself.
+// deleted, not /tmp itself nor all of it (rm -rf /tmp/*, find /tmp
+// -delete: policy.RuleDeleteTmp, asked about, so refused here).
 func TestTeamRunOutputsAndTmp(t *testing.T) {
 	for _, own := range []bool{false, true} {
 		f := newFx(t, team.Member{})
@@ -63,9 +64,18 @@ func TestTeamRunOutputsAndTmp(t *testing.T) {
 			{Kind: policy.KindCommand, Command: "rm -rf /tmp"},
 			{Kind: policy.KindCommand, Command: "rm -rf /private/tmp/"},
 			{Kind: policy.KindDelete, Paths: []string{"/private/tmp"}},
+			// All of /tmp by a wildcard or find -delete is refused; a
+			// file or folder in it, and what is in that folder, are not.
+			{Kind: policy.KindCommand, Command: "rm -rf /tmp/*"},
+			{Kind: policy.KindCommand, Command: "rm -rf /private/tmp/*"},
+			{Kind: policy.KindCommand, Command: "find /tmp -delete"},
+			{Kind: policy.KindCommand, Command: "cd /tmp && rm -rf *"},
+			{Kind: policy.KindCommand, Command: "rm -rf /tmp/kiro-img/*"},
+			{Kind: policy.KindCommand, Command: "find /tmp/kiro-img -name '*.jpg' -delete"},
 		}
 		want := []executor.Verdict{executor.Accept, executor.Accept, executor.Accept, executor.Decline, executor.Decline, executor.Decline,
-			executor.Accept, executor.Accept, executor.Accept, executor.Accept, executor.Accept, executor.Decline, executor.Decline, executor.Decline}
+			executor.Accept, executor.Accept, executor.Accept, executor.Accept, executor.Accept, executor.Decline, executor.Decline, executor.Decline,
+			executor.Decline, executor.Decline, executor.Decline, executor.Decline, executor.Accept, executor.Accept}
 		f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
 			cb.OnStarted(4242, time.Now())
 			if own {

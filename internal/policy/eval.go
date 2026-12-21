@@ -183,6 +183,9 @@ func (e *eval) argPath(path, cwd, prog string) {
 // matches may be the workspace or the projects next to it. Wildcards
 // inside the workspace ("./*", "build/*") are its files. A path that
 // cannot be known is graded by the other rules.
+//
+// The same fixed part being /tmp or /private/tmp ("/tmp", "/tmp/*",
+// find /tmp -delete) records RuleDeleteTmp.
 func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	abs, ok := e.p.expand(path, cwd)
 	if !ok {
@@ -192,6 +195,16 @@ func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	glob := false
 	if fixed, ok := beforeWildcard(abs); ok {
 		forms, glob = []string{filepath.Clean(fixed), realPath(fixed)}, true
+	}
+	for _, f := range forms {
+		if f == "/tmp" || f == "/private/tmp" {
+			target := "/tmp"
+			if prog != "" {
+				target = prog + ": " + target
+			}
+			e.hit(Ask, RuleDeleteTmp, target)
+			break
+		}
 	}
 	for _, f := range forms {
 		for _, w := range e.p.roots.workspace {

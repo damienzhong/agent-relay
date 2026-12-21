@@ -8,7 +8,7 @@ func TestRuleTitles(t *testing.T) {
 		RuleCredential, RuleAgentRelay, RuleSandboxBypass, RuleDefaultBranch, RuleWorkspace, RuleWorkspaceConfig,
 		RuleDiscard, RulePushDefault, RulePushPlain, RulePushTarget, RulePush, RuleUpload, RuleDeploy, RuleDataWrite,
 		RuleDelete, RuleDependency, RuleOutsideWrite, RuleUndecidable, RulePrivilege, RuleDefault,
-		RuleDeleteAncestor, RuleDiscardOther,
+		RuleDeleteAncestor, RuleDiscardOther, RuleDeleteTmp,
 	} {
 		if RuleTitle(id) == id {
 			t.Errorf("rule %s has no title", id)

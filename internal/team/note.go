@@ -3,6 +3,7 @@ package team
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -84,11 +85,56 @@ func (n *Note) addItem(item string) {
 		n.Deliverables = append(n.Deliverables, item) // trimmed below
 		return
 	}
-	if r := []rune(item); len(r) > maxItem {
-		item = string(r[:maxItem-1]) + "…"
-		n.Warnings = append(n.Warnings, fmt.Sprintf("第 %d 项交付物超过 %d 字，截到了 %d 字（末尾是「…」），请核对。", len(n.Deliverables)+1, maxItem, maxItem))
+	n.Deliverables = append(n.Deliverables, n.cut(len(n.Deliverables), item))
+}
+
+// joinItem puts a sub-item (a list item indented below the previous one)
+// at the end of the last deliverable, after 「；」: last is that
+// deliverable as written so far, before any cut. The result is cut and
+// marked like any other.
+func (n *Note) joinItem(last, sub string) string {
+	sub = strings.TrimSpace(sub)
+	if sub == "" || len(n.Deliverables) == 0 {
+		return last
 	}
-	n.Deliverables = append(n.Deliverables, item)
+	item := last + "；" + sub
+	i := len(n.Deliverables) - 1
+	if i >= maxItems {
+		n.Deliverables[i] = item // trimmed in ParseNote
+	} else {
+		n.Deliverables[i] = n.cut(i, item)
+	}
+	return item
+}
+
+// cut is item i (from 0) as kept: one longer than maxItem is cut to
+// maxItem characters ending in 「…」, told once in Warnings.
+func (n *Note) cut(i int, item string) string {
+	r := []rune(item)
+	if len(r) <= maxItem {
+		return item
+	}
+	w := fmt.Sprintf("第 %d 项交付物超过 %d 字，截到了 %d 字（末尾是「…」），请核对。", i+1, maxItem, maxItem)
+	if !slices.Contains(n.Warnings, w) {
+		n.Warnings = append(n.Warnings, w)
+	}
+	return string(r[:maxItem-1]) + "…"
+}
+
+// indentOf is how far a line is indented: a tab counts as 4 spaces.
+func indentOf(line string) int {
+	w := 0
+	for _, c := range line {
+		switch c {
+		case ' ', '\u3000':
+			w++
+		case '\t':
+			w += 4
+		default:
+			return w
+		}
+	}
+	return w
 }
 
 func clip(s string, n int) string {
@@ -104,14 +150,21 @@ func clip(s string, n int) string {
 // Deliverables are every item: each line that starts with 「交付物：」, and
 // the list (1. / - / *) under a 「交付物：」 line with nothing after it or
 // under a 交付物 heading.
+//
+// In the list, an item indented more than the list's items (a sub-item) is
+// not one of its own: it is joined to the item above with 「；」.
 func ParseNote(text string) Note {
 	var n Note
 	inDeliver := false
+	// The list being read: how far its items are indented (-1 before the
+	// first) and its last item as written, for the sub-items below it.
+	base, last := -1, ""
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		trim := strings.TrimSpace(line)
 		if strings.HasPrefix(trim, "#") {
 			h := strings.TrimSpace(strings.TrimLeft(trim, "#"))
 			inDeliver = keyOf(h) == "deliver"
+			base, last = -1, ""
 			if n.Title == "" && strings.HasPrefix(trim, "# ") {
 				n.Title = clip(h, 64)
 			}
@@ -122,13 +175,19 @@ func ParseNote(text string) Note {
 				continue
 			}
 			if m := itemRE.FindStringSubmatch(line); m != nil {
-				n.addItem(m[1])
+				if in := indentOf(line); base >= 0 && in > base && last != "" {
+					last = n.joinItem(last, m[1])
+				} else if item := strings.TrimSpace(m[1]); item != "" {
+					base, last = in, item
+					n.addItem(item)
+				}
 				continue
 			}
 			inDeliver = false
 		}
 		if m := labelRE.FindStringSubmatch(line); m != nil {
 			inDeliver = keyOf(m[1]) == "deliver"
+			base, last = -1, ""
 			continue
 		}
 		m := fieldRE.FindStringSubmatch(line)

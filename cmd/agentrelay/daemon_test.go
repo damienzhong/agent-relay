@@ -139,12 +139,13 @@ func newHarness(t *testing.T) *harness {
 			h.opened = append(h.opened, url)
 			return nil
 		},
-		executable: os.Executable,
-		serve:      app.Run,
-		signals:    func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		startWait:  30 * time.Second,
-		stopWait:   60 * time.Second,
-		stopPoll:   20 * time.Millisecond,
+		executable:  os.Executable,
+		serve:       app.Run,
+		signals:     func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+		startWait:   30 * time.Second,
+		stopWait:    60 * time.Second,
+		stopPoll:    20 * time.Millisecond,
+		stopRefresh: time.Minute,
 	}
 	return h
 }

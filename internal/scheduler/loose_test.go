@@ -130,8 +130,9 @@ func TestCardsNameTheDefaultModel(t *testing.T) {
 }
 
 // 「和 IDE 一样」 with every 直接做 group and every per-folder permission on:
-// deleting the workspace or a folder that contains it, and throwing away the
-// changes of another repository, still send an approval card; the
+// deleting the workspace or a folder that contains it, deleting all of /tmp,
+// and throwing away the changes of another repository, still send an
+// approval card; the
 // workspace's own git and deleting in it are done at once.
 func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
 	all := map[string]bool{policy.GroupPush: true, policy.GroupDeploy: true, policy.GroupUpload: true, policy.GroupDelete: true, policy.GroupSudo: true}
@@ -145,6 +146,8 @@ func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
 		{"parent folder wildcard in the parent", "cd {root} && rm -rf rep*", policy.RuleDeleteAncestor},
 		{"another repository", "git -C {root}/notes checkout -- .", policy.RuleDiscardOther},
 		{"another repository relative", "cd {repo} && git -C ../notes clean -fd", policy.RuleDiscardOther},
+		{"all of /tmp", "rm -rf /tmp/*", policy.RuleDeleteTmp},
+		{"all of /private/tmp", "find /private/tmp -delete", policy.RuleDeleteTmp},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, "lark", task.Kiro)
