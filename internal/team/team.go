@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -19,6 +20,9 @@ type Team struct {
 	Project  string   `json:"project"`
 	Handoff  string   `json:"handoff"`
 	Modules  []Module `json:"modules"`
+	// HandoffProblem is set by the console when a saved handoff folder no
+	// longer qualifies.
+	HandoffProblem string `json:"handoff_problem,omitempty"`
 }
 
 type Module struct {
@@ -70,6 +74,14 @@ type Change struct {
 	ModuleName string   `json:"module_name"`
 	Members    []Member `json:"members"`
 	Member     Member   `json:"member"`
+}
+
+// busyErr refuses removing what an active collaboration task still holds.
+func busyErr(code string, err error, what string) error {
+	if err != nil {
+		return err
+	}
+	return Invalid("协作任务 " + code + " 还没有结束，不能" + what + "。请先在「协作任务」里暂停并取消它，或处理完再试；历史记录会保留。")
 }
 
 type Invalid string
@@ -187,6 +199,9 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 	case "edit":
 		return exec("UPDATE ai_team SET name=?,handoff=? WHERE id=?", c.Name, c.Handoff, c.TeamID)
 	case "delete":
+		if code, err := activeWork(ctx, tx, "t.team_id=?", c.TeamID); err != nil || code != "" {
+			return busyErr(code, err, "删除团队")
+		}
 		return exec("DELETE FROM ai_team WHERE id=?", c.TeamID)
 	case "create", "addModule", "renameModule":
 		if !label(c.ModuleName) {
@@ -212,6 +227,9 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		}
 		return nil
 	case "deleteModule":
+		if code, err := activeWork(ctx, tx, "t.module_id=?", c.ModuleID); err != nil || code != "" {
+			return busyErr(code, err, "删除模块")
+		}
 		return exec(`DELETE FROM team_module WHERE id=? AND team_id=? AND
    EXISTS(SELECT 1 FROM team_module WHERE team_id=? AND id<>?)`, c.ModuleID, c.TeamID, c.TeamID, c.ModuleID)
 	case "save", "remove":
@@ -223,9 +241,23 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 			return Conflict
 		}
 		if c.Action == "remove" {
+			if code, err := activeWork(ctx, tx, "s.member_id=?", c.Member.ID); err != nil || code != "" {
+				return busyErr(code, err, "移除成员")
+			}
 			return exec("DELETE FROM team_member WHERE id=? AND module_id=?", c.Member.ID, c.ModuleID)
 		}
-		return save(ctx, tx, c.Project, c.ModuleID, c.Member, check)
+		if err := save(ctx, tx, c.Project, c.ModuleID, c.Member, check); err != nil {
+			return err
+		}
+		if c.Member.ID > 0 {
+			// A changed reviewer must not carry on from the old snapshot.
+			a, err := memberIn(ctx, tx, c.TeamID, c.ModuleID, c.Member.ID)
+			if err != nil || a == nil {
+				return err
+			}
+			return pauseForMember(ctx, tx, *a, time.Now().UnixMilli())
+		}
+		return nil
 	}
 	return Invalid("无法识别这项操作。")
 }

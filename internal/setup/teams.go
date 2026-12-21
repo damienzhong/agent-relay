@@ -36,7 +36,16 @@ func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("sessions") {
 			out, err = s.svc.teamSessions(ctx, r.URL.Query().Get("sessions"))
 		} else {
-			out, err = team.List(ctx, s.svc.db)
+			var ts []team.Team
+			ts, err = team.List(ctx, s.svc.db)
+			for i := range ts {
+				if ts[i].Handoff != "" {
+					// A folder configured before the stricter rule stays
+					// saved; reads and writes pause until it is chosen again.
+					ts[i].HandoffProblem = team.HandoffProblem(ts[i].Handoff, s.svc.places(ts[i].Project))
+				}
+			}
+			out = ts
 		}
 	case http.MethodPost:
 		var c team.Change
@@ -96,22 +105,8 @@ func teamProject(ctx context.Context, q teamReader, path, tool string) error {
 	return nil
 }
 
-// Check the resolved path, including macOS aliases such as /etc -> /private/etc.
-// Match whole path components so a folder named /usr-project is not a system root.
-func systemHandoff(path string) bool {
-	path = strings.ToLower(path)
-	switch path {
-	case "/", "/users", "/private", "/private/var", "/private/tmp", "/var", "/tmp", "/volumes":
-		return true
-	}
-	for _, root := range []string{"/etc", "/private/etc", "/usr", "/system", "/library", "/bin", "/sbin", "/dev", "/applications", "/private/var/db", "/private/var/root", "/private/var/log"} {
-		if path == root || strings.HasPrefix(path, root+"/") {
-			return true
-		}
-	}
-	return false
-}
-
+// teamHandoff checks a handoff folder when it is configured; the same rule
+// runs again before every read or write (team.Env.Folder).
 func (s *Service) teamHandoff(ctx context.Context, c team.Change) (string, error) {
 	h := strings.TrimSpace(c.Handoff)
 	if h == "" {
@@ -127,13 +122,6 @@ func (s *Service) teamHandoff(ctx context.Context, c team.Change) (string, error
 	if err != nil {
 		return "", team.Invalid("找不到交接目录，请填写已有文件夹的路径，或留空。")
 	}
-	fi, err := os.Stat(real)
-	if err != nil || !fi.IsDir() {
-		return "", team.Invalid("请填写已有文件夹的路径，或留空。")
-	}
-	if systemHandoff(real) {
-		return "", team.Invalid("交接目录不能使用系统目录，请另选文件夹或留空。")
-	}
 	// The project is immutable. Edits never take its path from the browser.
 	project := c.Project
 	if c.Action == "edit" {
@@ -145,11 +133,8 @@ func (s *Service) teamHandoff(ctx context.Context, c team.Change) (string, error
 			return "", err
 		}
 	}
-	for _, path := range []string{s.cfg.Home, project} {
-		info, e := os.Stat(path)
-		if real == path || (e == nil && os.SameFile(fi, info)) {
-			return "", team.Invalid("交接目录不能是个人主目录或项目目录本身，请另选文件夹或留空。")
-		}
+	if p := team.HandoffProblem(real, s.places(project)); p != "" {
+		return "", team.Invalid(p + "请另选一个项目之外的专用文件夹，或留空。")
 	}
 	return real, nil
 }

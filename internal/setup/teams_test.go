@@ -231,19 +231,6 @@ func TestTeamSessionLinkedToTaskStaysBlocked(t *testing.T) {
 	}
 }
 
-func TestSystemHandoff(t *testing.T) {
-	for _, path := range []string{"/", "/etc", "/private/etc", "/private/etc/ssh", "/usr", "/usr/local", "/System", "/SYSTEM/Library", "/Library", "/Library/Preferences", "/bin", "/sbin", "/Applications", "/private/var/db"} {
-		if !systemHandoff(path) {
-			t.Errorf("accepted system path %s", path)
-		}
-	}
-	for _, path := range []string{"/usr-project", "/LibraryDocs", "/Users/you/workspace/.kiro-out/v6-handoff", "/private/tmp/example"} {
-		if systemHandoff(path) {
-			t.Errorf("rejected %s", path)
-		}
-	}
-}
-
 func TestTeamHandoffCreateEdit(t *testing.T) {
 	f := newFixture(t)
 	f.walkToWorkspace()
@@ -257,7 +244,13 @@ func TestTeamHandoffCreateEdit(t *testing.T) {
 		}
 		return p
 	}
-	blocked := []string{"/etc", "/usr", "/System", "/Library", "/private/etc", link("etc-alias", "/etc"), project, link("project-alias", project), f.home, "~/", "relative", filepath.Join(project, "notes.txt"), filepath.Join(f.home, "missing")}
+	inside := filepath.Join(project, "handoff")
+	mustDir(t, inside, filepath.Join(f.home, ".ssh", "handoff"), filepath.Join(f.home, "Library", "handoff"), filepath.Join(f.data, "handoff"))
+	// P2: a handoff folder lives outside the project, its parents, the
+	// home's credential and app data trees, and AgentRelay's data folder.
+	blocked := []string{"/etc", "/usr", "/System", "/Library", "/private/etc", link("etc-alias", "/etc"), project, link("project-alias", project), f.home, "~/", "relative",
+		filepath.Join(project, "notes.txt"), filepath.Join(f.home, "missing"), inside, link("inside-alias", inside), f.root, "~/.ssh/handoff", "~/Library/handoff",
+		filepath.Join(f.data, "handoff"), f.data}
 	c := team.Change{Action: "create", Project: project, Name: "Demo", ModuleName: "First"}
 	reject := func(c team.Change) {
 		t.Helper()
@@ -287,7 +280,7 @@ func TestTeamHandoffCreateEdit(t *testing.T) {
 		}
 	}
 	check(dir, 1)
-	edit.Handoff = filepath.Join(project, "handoff")
+	edit.Handoff = filepath.Join(f.root, ".kiro-out", "handoff") // beside the project
 	mustDir(t, edit.Handoff)
 	if _, err := f.svc.changeTeam(ctx, edit); err != nil {
 		t.Fatal(err)
