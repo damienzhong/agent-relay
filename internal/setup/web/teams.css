@@ -58,6 +58,7 @@
 .tm td:first-child{width:25%}
 .tm td:last-child,.tm th:last-child{text-align:right;white-space:nowrap}
 .tm td:nth-child(3){max-width:210px}
+.tm-table td:nth-child(4){white-space:nowrap}
 .tm tbody tr:hover{background:#fafcff}
 .tm-table p{padding:26px;text-align:center}
 .tm-pair{color:var(--mu);font-size:13.5px;align-items:baseline}

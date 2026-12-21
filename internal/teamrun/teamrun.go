@@ -433,6 +433,14 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		if retry && job.Own && code == kiro.ErrResumeFailed { // codexapp.CodeResume and claude.CodeResume are the same
 			_ = team.ForgetOwn(bg, db, m.ID, job.Session)
 		}
+		if stopNow {
+			reason = "你停止了这次派发，它还没有发出去"
+		}
+		if res.TookFromIDE && res.GaveBack {
+			reason += "。会话已还给 IDE"
+		} else if res.TookFromIDE {
+			reason += "。会话没能还给 IDE：回到 IDE 在这个会话里发一句话即可恢复（先关掉标签再从会话列表打开）"
+		}
 		r.notSent(bg, env, job, run, code, reason, hold)
 		return outcome{claimed: true, retry: retry && !hold, reason: reason}
 	}
@@ -511,7 +519,7 @@ func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e te
 	}
 	text := "AI 团队 · " + job.Work.Code + " " + head + "\n" + job.Work.Title + "\n" + out.Text
 	if e.Credits > 0 {
-		text += "\n**已用额度**：" + strconv.FormatFloat(e.Credits, 'f', -1, 64)
+		text += "\n**已用额度**：" + strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(e.Credits, 'f', 2, 64), "0"), ".")
 	}
 	if refused > 0 {
 		text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
@@ -543,7 +551,7 @@ func notSentReason(res executor.Result, runErr error, m team.Member) (code, reas
 		if model == "" {
 			model = "默认模型"
 		}
-		return code, "「" + model + "」现在用不了（不走代理时 Kiro 用不了 Claude 模型）。会话没有动过。请检查网络代理，或在成员配置里换一个模型", true, false
+		return code, "「" + model + "」不在 Kiro 账号现在的模型列表里（不走代理时列表里没有 Claude 模型），会话没有动过。请检查网络代理，或在成员配置里换一个模型", true, false
 	case kiro.ErrModelList:
 		return code, "读不到 Kiro 的模型列表，可能是网络或代理没连上。会话没有动过", false, true
 	case kiro.ErrResumeFailed: // the same code as codexapp.CodeResume and claude.CodeResume

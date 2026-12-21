@@ -297,14 +297,11 @@ func Claim(ctx context.Context, db *sql.DB, env Env, job *Job, p Plan) (int64, s
 	if _, err := tx.ExecContext(ctx, "UPDATE team_step SET state='waiting_report' WHERE id=?", w.Step.ID); err != nil {
 		return 0, "", err
 	}
-	where := "新的专属会话"
+	where := "新的专属会话里"
 	if p.Session != "" {
-		where = "会话 " + p.Session
+		where = "会话 " + p.Session + " 里"
 	}
-	text := fmt.Sprintf("自动开始：%s在 %s 的%s里做这一步（尝试 A-%d）。", map[bool]string{true: "（自动重试）", false: ""}[p.Auto], memberWho(job.Member), where, w.Step.Attempt.ID)
-	if p.Tool == "kiro" {
-		text += "AI 团队正在使用这个会话，先别在 IDE 里发消息。"
-	}
+	text := fmt.Sprintf("派发%s：%s在%s做这一步（尝试 A-%d），已记下这次派发，正在核对工具和会话。", map[bool]string{true: "（自动重试）", false: ""}[p.Auto], memberWho(job.Member), where, w.Step.Attempt.ID)
 	if err := event(ctx, tx, w.ID, w.Step.ID, w.Step.Attempt.ID, "dispatched", "", text, now); err != nil {
 		return 0, "", err
 	}
@@ -321,8 +318,31 @@ func memberWho(m Member) string {
 
 // Sent records that the CLI exists and gets the prompt now.
 func Sent(ctx context.Context, db *sql.DB, run int64, pid int, at time.Time) error {
-	_, err := db.ExecContext(ctx, "UPDATE team_run SET state='sent',pid=?,started_at=?,last_at=? WHERE id=? AND state='recorded'", pid, at.UnixMilli(), at.UnixMilli(), run)
-	return err
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "UPDATE team_run SET state='sent',pid=?,started_at=?,last_at=? WHERE id=? AND state='recorded'", pid, at.UnixMilli(), at.UnixMilli(), run)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return tx.Commit()
+	}
+	var task, attempt int64
+	var tool string
+	if err := tx.QueryRowContext(ctx, "SELECT task_id,attempt_id,tool FROM team_run WHERE id=?", run).Scan(&task, &attempt, &tool); err != nil {
+		return err
+	}
+	text := "自动开始：" + toolName(tool) + " 已经开始做这一步。"
+	if tool == "kiro" {
+		text += "AI 团队正在使用这个会话，先别在 IDE 里发消息：IDE 会拒收，面板上却像已发出。"
+	}
+	if err := event(ctx, tx, task, 0, attempt, "started", "", text, at.UnixMilli()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Activity records the run's last output time and step.
@@ -392,7 +412,10 @@ func NotSent(ctx context.Context, db *sql.DB, env Env, run int64, code, reason s
 	state := "ready"
 	if stop {
 		hold = true // stopped before it was sent: wait for the owner
-		reason = "你停止了这次派发，它还没有发出去。要开始，请点「再试一次」。"
+		if !strings.HasPrefix(reason, "你停止了") {
+			reason = "你停止了这次派发，它还没有发出去"
+		}
+		reason += "。要开始，请点「再试一次」。"
 	}
 	r, err := tx.ExecContext(ctx, "UPDATE team_task SET state=?,reason=?,hold=?,revision=revision+1,updated_at=? WHERE id=? AND state='running'", state, reason, hold, now, task)
 	if err != nil {

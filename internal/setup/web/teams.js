@@ -264,6 +264,9 @@
     running: "「" + w.step.member.name + "」正在做，做完自动收报告", unclear: w.reason || "执行结果不明，请到 IDE 里看看再决定",
     waiting: w.reason || "验收成员写好报告后，回填并核对", pending: w.reason || "核对验收报告，决定下一步", paused: w.reason || "恢复前会重新核对",
     cancelled: "已取消，迟到的结果只记入历史", closed: "已结束" })[w.state];
+  // listStep is the next step for the list: the first sentence (the whole
+  // text is the cell's title and in the detail).
+  const listStep = w => w.state === "unclear" ? "执行结果不明，请到 IDE 里看看再决定" : (nextStep(w) || "").replace(/^(.{12,}?[。；]).+$/, "$1");
   const clock = ms => ms ? new Date(ms).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const credits = r => r.used ? String(Math.round(r.used * 100) / 100) : r.state === "sent" ? "结束后统计" : "0";
   const shortV = v => (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
@@ -288,7 +291,7 @@
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
     const rows = works.map(w => `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
-      <td>${esc(nextStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
+      <td title="${esc(nextStep(w))}">${esc(listStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
     return handoffWarn() + `<div class="tm-table"><table><thead><tr>${["任务", "模块", "当前状态", "负责人", "下一步", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
       ${works.length ? "" : `<p>还没有协作任务。${btn("workNew", "新建协作任务", "link")}</p>`}</div>` +
       tip("确认任务后，AgentRelay 在验收成员的会话里自动开始，做完自动收报告。只有一条可执行的新工作才调用模型；空闲、等待、暂停和额度用完时不调用。开不了时可以复制交接指令手动交接。");
