@@ -611,3 +611,40 @@ func TestWorkReplayAndBadPath(t *testing.T) {
 		t.Fatalf("NUL path: %v", err)
 	}
 }
+
+// A member name with _ or * is compared as written; only marks around a
+// value are taken off.
+func TestReportMemberNamesWithMarks(t *testing.T) {
+	for _, name := range []string{"qa_lead", "a*b_c", "验收_2", "*验收*", "_qa_"} {
+		w := &Work{ID: 7, Code: Code(7), Version: synthCommit, Step: &Step{ID: 8, Member: Member{Name: name}, Attempt: &Attempt{ID: 9}}}
+		for _, verdict := range []string{"通过", "**退回**"} {
+			if got, bad := reportCheck(w, header(w, verdict)); got == "" || len(bad) > 0 {
+				t.Errorf("%q %q: %q %v", name, verdict, got, bad)
+			}
+		}
+		other := strings.Replace(header(w, "通过"), "验收人："+name, "验收人：someone_else", 1)
+		if _, bad := reportCheck(w, other); len(bad) == 0 {
+			t.Errorf("%q: another reviewer accepted", name)
+		}
+	}
+	// End to end: a reviewer named with marks hands a report back.
+	f := newWorkFx(t)
+	renamed := f.qa
+	renamed.Name = "qa_lead*1"
+	if _, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, Revision: f.team.Revision, ModuleID: f.team.Modules[0].ID, Member: renamed}, f.ok); err != nil {
+		t.Fatal(err)
+	}
+	f.reload()
+	id, _, err := f.create(f.intake(f.note, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.act(id, "start"); err != nil {
+		t.Fatal(err)
+	}
+	w := f.get(id)
+	if err := f.act(id, "report", func(a *Action) { a.Text = header(w, "通过") }); err != nil {
+		t.Fatalf("report by %q: %v", w.Step.Member.Name, err)
+	}
+	f.state(id, "pending")
+}

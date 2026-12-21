@@ -745,16 +745,17 @@ type Action struct {
 // verdicts are the only conclusions a report may state, as the whole value.
 var verdicts = []string{"通过", "退回", "需要产品决策"}
 
-// bare strips Markdown emphasis, code marks and surrounding spaces and
-// closing punctuation from a header value.
+// bare strips Markdown emphasis and code marks, spaces and closing
+// punctuation around a header value. Marks inside it stay: a member named
+// qa_lead or a*b is compared as written.
 func bare(v string) string {
-	v = strings.Map(func(r rune) rune {
-		if r == '*' || r == '`' || r == '_' {
-			return -1
+	for {
+		t := strings.Trim(strings.TrimRight(strings.TrimSpace(v), "。.！!；;"), "*`_ \t")
+		if t == v {
+			return t
 		}
-		return r
-	}, v)
-	return strings.TrimRight(strings.TrimSpace(v), "。.！!；;")
+		v = t
+	}
 }
 
 // reportCheck reads the header of a report and lists what does not match.
@@ -781,7 +782,7 @@ func reportCheck(w *Work, text string) (string, []string) {
 		switch {
 		case len(words) == 0:
 			bad = append(bad, "缺少「"+f.key+"」")
-		case !strings.EqualFold(words[0], f.value) && !strings.EqualFold(got, f.value):
+		case !strings.EqualFold(words[0], bare(f.value)) && !strings.EqualFold(got, bare(f.value)):
 			bad = append(bad, "「"+f.key+"」是 "+clip(got, 80)+"，应为 "+f.value)
 		}
 	}
