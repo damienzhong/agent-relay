@@ -50,6 +50,9 @@ type Run struct {
 	GaveBack   bool    `json:"gave_back"`
 	// Used is what every dispatch of the task used so far (credits).
 	Used float64 `json:"used"`
+	// Folder is where a Kiro session was opened, for the owner to find it
+	// in the IDE (set by the console, "" when unknown).
+	Folder string `json:"folder,omitempty"`
 }
 
 const runSelect = `SELECT id,attempt_id,member_id,tool,session_id,auto,state,created_at,started_at,last_at,last_step,ended_at,credits,outcome,error,

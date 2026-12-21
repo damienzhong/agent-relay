@@ -146,3 +146,27 @@ func (f *fx) lastTask() int64 {
 	f.db.QueryRow("SELECT MAX(id) FROM team_task").Scan(&id)
 	return id
 }
+
+// A new 专属会话 is opened where OwnFolder says (the owner's IDE window on
+// the parent folder): kiro-cli runs there, as for a bound session opened
+// there; the cards say where to find the session.
+func TestOwnSessionInTheIDEFolder(t *testing.T) {
+	f := newFx(t, team.Member{})
+	parent := filepath.Dir(f.project)
+	f.r.cfg.OwnFolder = func(project string) string { return parent }
+	sid := "sess_aaaaaaaa-0000-4000-8000-0000000000aa"
+	f.kiro.do = f.reviewer(sid, 0.5)
+	f.r.Start(f.ctx)
+	id := f.create(1)
+	f.r.Wake()
+	f.wait(id, "pending")
+	req := f.kiro.req(0)
+	if req.Workspace != parent || req.Kind != executor.WorkspacePlain || req.SessionID != "" || !strings.Contains(req.Prompt, "上级文件夹 "+parent) {
+		t.Fatalf("request %+v", req)
+	}
+	n := f.noticesText()
+	if !strings.Contains(n, "**到哪里找**：在 Kiro IDE 里打开文件夹 "+parent+" 的窗口，在会话列表里找这个新会话") ||
+		!strings.Contains(n, "在会话列表里找「…0000aa」") {
+		t.Fatalf("notices:\n%s", n)
+	}
+}

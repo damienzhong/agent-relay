@@ -64,6 +64,38 @@ func (s *Service) KiroSession(project, id string) (string, bool) {
 	return a.WorkspacePaths[0], true
 }
 
+// OwnFolder is where AgentRelay opens a member's new 专属会话 for
+// project: the folder of the owner's latest Kiro IDE window when that
+// window is a folder containing the project (Kiro IDE lists only the
+// sessions of the window's own folder, ~/.kiro/session-index/<its hash>),
+// and the same folders a bound session may be opened on
+// (team.SessionFolders: not the home, a system or data folder); else the
+// project itself.
+func (s *Service) OwnFolder(project string) string {
+	ok := map[string]bool{}
+	for _, f := range s.sessionFolders(project) {
+		ok[f] = true
+	}
+	var best string
+	var at time.Time
+	dir := filepath.Join(s.cfg.Home, "Library", "Application Support", "Kiro", "User", "workspaceStorage")
+	ideWorkspaces(dir, func(path, _ string, t time.Time) {
+		if real, err := filepath.EvalSymlinks(path); err == nil && ok[real] && real != project && t.After(at) {
+			best, at = real, t
+		}
+	})
+	if best == "" {
+		return project
+	}
+	// The project's own window, newer, wins: the owner works there.
+	ideWorkspaces(dir, func(path, _ string, t time.Time) {
+		if real, err := filepath.EvalSymlinks(path); err == nil && real == project && t.After(at) {
+			best, at = project, t
+		}
+	})
+	return best
+}
+
 type workRequest struct {
 	Op     string       `json:"op"`
 	Team   int64        `json:"team"`
@@ -230,7 +262,13 @@ func (s *Service) workDetail(ctx context.Context, tid, id int64) (any, error) {
 	if team.HandoffProblem(handoff, s.places(t.Project)) != "" {
 		handoff = "" // no paths into a folder that no longer qualifies
 	}
-	return team.GetWork(ctx, s.db, tid, id, handoff)
+	w, err := team.GetWork(ctx, s.db, tid, id, handoff)
+	if err == nil && w.Run != nil && w.Run.Tool == Kiro && w.Run.Session != "" {
+		if f, ok := s.KiroSession(t.Project, w.Run.Session); ok {
+			w.Run.Folder = f
+		}
+	}
+	return w, err
 }
 
 func (s *Service) qaMembers(ctx context.Context, tid, mid int64) ([]team.Member, error) {

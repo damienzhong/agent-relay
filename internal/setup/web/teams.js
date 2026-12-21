@@ -24,6 +24,12 @@
   let section = "members", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
   const draw = () => { if (window.ARK.K.tab === "teams" && document.getElementById("app")?.querySelector(".k-wrap")) host.render(); };
   const folders = () => [...new Set((view.configured.workspaces || []).flatMap(w => w.folders.map(f => f.path)))];
+  // The project of a new team: an added folder, or a folder inside one
+  // (SUB, typed) that the team's creation adds as a project.
+  const SUB = "__sub";
+  const projectOf = d => d.project === SUB ? (d.sub || "").trim().replace(/\/+$/, "") : d.project;
+  const addsProject = d => d.project === SUB && !folders().includes(projectOf(d));
+  const insideAdded = p => folders().some(f => p.startsWith(f + "/"));
   // A tool is usable for the project when one of its workspaces holds the
   // project and either a line runs it (and is not paused), or, with no line
   // of its own, it passed the real run and is logged in (「/codex 内容」 works
@@ -119,7 +125,7 @@
     draft.preset = key;
     draft.members = presets[key][2].map(args => {
       const a = baseMember(...args);
-      a.tool = Object.keys(tools).find(tool => ready(tool,draft.project)) || "kiro";
+      a.tool = Object.keys(tools).find(tool => ready(tool,projectOf(draft))) || "kiro";
       return a;
     });
   }
@@ -160,7 +166,9 @@
   function teamForm() {
     const create = mode === "create";
     const info = box("团队信息", `<div class="tm-grid">${input("name","团队名称",draft.name)}${create ? input("module_name","首个模块",draft.module_name) : ""}</div>
-      ${create ? select("project","项目目录",draft.project,folders().map(p=>[p,p])) : pair("项目目录",team.project)}
+      ${create ? select("project","项目目录",draft.project,[...folders().map(p=>[p,p]),[SUB,"已添加文件夹里的子文件夹…"]]) : pair("项目目录",team.project)}
+      ${create && draft.project===SUB ? input("sub","子文件夹 · 完整路径",draft.sub||"",2048,"例如 "+(folders()[0]||"/Users/you/workspace")+"/demo-app")+
+        "<small>填已添加文件夹里面的一个子文件夹。它还没添加时，创建团队时会把它添加为项目（和「连接」里添加文件夹一样检查），不用先去「连接」。</small>" : ""}
       ${input("handoff","交接目录 · 可选",draft.handoff,2048,"已有文件夹的完整路径")}
       <small>只记录目录位置，不读取历史任务，也不授予成员目录权限。</small>`);
     if (!create) return head(team.name,"团队设置","") + info + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
@@ -169,7 +177,9 @@
     return head("我的团队　/　创建团队","新建 AI 团队","") + steps(["基本信息","成员与会话","确认创建"]) +
       (step === 0 ? `<div class="tm-split"><div>${info}${!folders().length ? '<button class="b" data-a="ktab:conn">去连接中添加项目目录</button>' : ""}</div>${preset}</div>` :
       step === 1 ? `<div class="tm-split">${preview}${tip("每位成员使用各自的专属会话。创建后可逐个指定模型、绑定已有会话或调整职责。")}</div>` :
-      box("核对团队配置",pair("团队名称",draft.name)+pair("项目目录",draft.project)+pair("首个模块",draft.module_name)+pair("交接目录",draft.handoff||"未设置")+
+      box("核对团队配置",pair("团队名称",draft.name)+pair("项目目录",projectOf(draft))+
+        (addsProject(draft) ? tip("会把它添加为项目："+projectOf(draft)+"。确认创建时一并添加，给已添加它上级文件夹的 AI 工具用。","warn") : "")+
+        pair("首个模块",draft.module_name)+pair("交接目录",draft.handoff||"未设置")+
         draft.members.map(a=>pair(a.name,tools[a.tool]+" · 专属会话 · 默认模型")).join(""))) +
       foot("只保存配置，暂不启用自动协作。",btn("cancel","取消")+(step ? btn("back","上一步") : "")+btn(step===2?"submit":"next",["下一步 · 配置成员","下一步 · 确认创建","创建团队"][step],"pri"));
   }
@@ -362,6 +372,7 @@
     const st = { recorded: "正在准备", sent: "正在执行", ended: "已做完", not_sent: "没有发出去", unclear: "结果不明", stopped: "已停下" }[r.state] || r.state;
     return box("执行情况", pair("谁在做", a.name + "（" + tools[r.tool] + " · " + (a.model || "默认模型") + "）") +
       `<div class="tm-line tm-pair"><span>在哪个会话</span><b title="${esc(r.session)}">${esc(r.session ? "…" + r.session.slice(-12) : "新的专属会话")}</b></div>` +
+      (r.tool === "kiro" && r.folder ? pair("到哪里找", "在 Kiro IDE 里打开文件夹 " + r.folder + " 的窗口，在会话列表里找「…" + r.session.slice(-6) + "」") : "") +
       pair("开始时间", clock(r.started || r.created)) + pair("最后活动", clock(r.last || r.ended)) + (r.step ? pair("最近一步", r.step) : "") +
       pair("已用额度", credits(r) + (r.tool === "kiro" ? "" : " · " + tools[r.tool] + " 的用量统计不到")) + pair("这次派发", st + (r.auto ? " · 自动重试" : "")), pill(st, r.state === "sent" ? "ac" : r.state === "ended" ? "ok" : "wa"));
   }
@@ -449,7 +460,9 @@
   }
 
   function next() {
-    if (mode==="create" && !step && (!draft.name.trim() || !draft.module_name.trim() || !draft.project)) return "请填写团队名称、首个模块，并选择项目目录。";
+    if (mode==="create" && !step && (!draft.name.trim() || !draft.module_name.trim() || !projectOf(draft))) return "请填写团队名称、首个模块，并选择项目目录。";
+    if (mode==="create" && !step && draft.project===SUB && !folders().includes(projectOf(draft)) && !insideAdded(projectOf(draft)))
+      return "子文件夹要在已添加的文件夹里面，填完整路径（例如 "+(folders()[0]||"/Users/you/workspace")+"/demo-app）。别的位置请先在「连接」里添加。";
     if (member) {
       if (!step && (!member.name.trim() || !member.prompt.trim() || !member.deliverable.trim())) return "请填写成员名称、交付物和角色提示词。";
       if (step===1 && source==="existing" && !sessions.some(s=>s.id===member.session && !s.block && (!s.owner||s.owner===member.id))) return "请选择空闲会话，或创建专属会话。";
@@ -466,7 +479,8 @@
       const a={...member,per_task:Number(member.per_task),daily:Number(member.daily),model:member.model.trim()};
       return save("submit",{action:"save",member:a},"已保存成员「"+a.name+"」的配置。");
     }
-    const {preset,...values}=draft;
+    const {preset,sub,...values}=draft;
+    if (mode==="create") { values.project=projectOf(draft); values.add_project=addsProject(draft); }
     const action=mode==="copyModule"?"addModule":mode;
     return save("submit",{action,...values},mode==="create"?"团队已创建。":"已保存配置。");
   }
@@ -615,6 +629,7 @@
       (member||draft)[k]=v;
       if(k==="model") member.effort="";
       if(k==="project") template(draft.preset);
+      if(k==="project" && v===SUB && !draft.sub) draft.sub=(folders()[0]||"")+"/";
     }
     draw();
   });

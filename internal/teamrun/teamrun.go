@@ -47,6 +47,11 @@ type Config struct {
 	// kiro-cli must continue it); false when there is none. Nil skips the
 	// check and continues in the project.
 	KiroSession func(project, id string) (string, bool)
+	// OwnFolder is where a member's new Kiro 专属会话 is opened for
+	// project: the folder of the owner's Kiro IDE window when it contains
+	// the project (the IDE lists only that folder's sessions), else the
+	// project. Nil: the project.
+	OwnFolder func(project string) string
 	// The owner and the app, for the executor's environment and the
 	// team's policy.
 	Home, User, TmpDir, Lang, AppData, AppBundle string
@@ -274,6 +279,9 @@ func (r *Runner) start(ctx context.Context, id int64) bool {
 			ws, problem = r.workspaceOf(ctx, job.Member.Tool, job.Project)
 		}
 		ws.folder = job.Project
+		if problem == "" && job.Member.Tool == "kiro" && job.Session == "" && r.cfg.OwnFolder != nil {
+			ws.folder = r.cfg.OwnFolder(job.Project)
+		}
 		if problem == "" && job.Member.Tool == "kiro" && job.Session != "" && r.cfg.KiroSession != nil {
 			if f, ok := r.cfg.KiroSession(job.Project, job.Session); ok {
 				ws.folder = f
@@ -429,7 +437,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			sentMu.Lock()
 			sent = true
 			sentMu.Unlock()
-			r.started(ctx, job, at)
+			r.started(ctx, job, ws.folder, at)
 			return nil
 		},
 		Step: func(s executor.Step) {
@@ -553,7 +561,15 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.cfg.Logf("teamrun: end %s: %v", job.Work.Code, err)
 		return outcome{claimed: true}
 	}
-	r.ended(bg, job, out, e, j.refused)
+	where := ""
+	if m.Tool == "kiro" {
+		sid := job.Session
+		if res.SessionID != "" {
+			sid = res.SessionID
+		}
+		where = findText(ws.folder, sid)
+	}
+	r.ended(bg, job, out, e, j.refused, where)
 	return outcome{claimed: true}
 }
 
@@ -580,7 +596,19 @@ func (r *Runner) notSent(ctx context.Context, env team.Env, job *team.Job, run i
 	}
 }
 
-func (r *Runner) started(ctx context.Context, job *team.Job, at time.Time) {
+// findText is where the owner finds a Kiro session in the IDE: the window
+// of the folder it was opened on, its session list.
+func findText(folder, session string) string {
+	t := "在 Kiro IDE 里打开文件夹 " + folder + " 的窗口，在会话列表里找"
+	if session != "" {
+		t += "「…" + session[max(0, len(session)-6):] + "」"
+	} else {
+		t += "这个新会话"
+	}
+	return t
+}
+
+func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at time.Time) {
 	m := job.Member
 	where := "新的专属会话"
 	if job.Session != "" {
@@ -595,12 +623,13 @@ func (r *Runner) started(ctx context.Context, job *team.Job, at time.Time) {
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
 	if m.Tool == "kiro" {
-		text += "\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
+		text += "\n**到哪里找**：" + findText(folder, job.Session) +
+			"\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
 	}
 	r.notice(ctx, text)
 }
 
-func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int) {
+func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
 	head := map[string]string{"pending": "做完了", "waiting": "做完了，报告待回填", "paused": "停下了", "unclear": "结果待核对"}[out.State]
 	if head == "" {
 		head = "结束了"
@@ -611,6 +640,9 @@ func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e te
 	}
 	if refused > 0 {
 		text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
+	}
+	if where != "" {
+		text += "\n**到哪里找**：" + where
 	}
 	r.notice(ctx, text)
 }
