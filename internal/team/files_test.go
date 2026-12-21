@@ -144,7 +144,8 @@ func TestParseNote(t *testing.T) {
 		t.Fatalf("%+v", short)
 	}
 	table := ParseNote("| 交付物 | 接口、文档 |\n| 送验轮次 | 2 |\n| 工作项 | 报表导出 |\n")
-	if table.Round != 2 || table.Source != "报表导出" || len(table.Deliverables) != 2 {
+	// One cell is one item: its 顿号 are part of it.
+	if table.Round != 2 || table.Source != "报表导出" || len(table.Deliverables) != 1 || table.Deliverables[0] != "接口、文档" {
 		t.Fatalf("%+v", table)
 	}
 }

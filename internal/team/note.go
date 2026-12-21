@@ -1,6 +1,7 @@
 package team
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,7 +19,16 @@ type Note struct {
 	Round        int      `json:"round"`
 	Deliverables []string `json:"deliverables"`
 	Missing      []string `json:"missing"` // fields the note did not say
+	// Warnings are what the reading changed: a deliverable cut to
+	// maxItem characters, items past maxItems left out.
+	Warnings []string `json:"warnings"`
 }
+
+// The limits of the deliverables, as Create checks them.
+const (
+	maxItems = 20
+	maxItem  = 200
+)
 
 var (
 	commitRE = regexp.MustCompile(`(?i)\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b`)
@@ -26,7 +36,12 @@ var (
 	roundRE  = regexp.MustCompile(`第\s*(\d{1,3})\s*轮|(?i)\bround\s*[:：#]?\s*(\d{1,3})\b|\br(\d{1,3})\b`)
 	prRE     = regexp.MustCompile(`(?i)\bPR\s*#?\s*(\d{1,7})\b`)
 	fieldRE  = regexp.MustCompile(`^\s*(?:[-*]\s*)?(?:\*\*)?([^:：|*]{1,24}?)(?:\*\*)?\s*[:：]\s*(.+?)\s*$`)
-	tableRE  = regexp.MustCompile(`^\s*\|\s*([^|]{1,24}?)\s*\|\s*(.+?)\s*\|`)
+	// labelRE is a field label with nothing after it ("交付物："): its
+	// values are the list below.
+	labelRE = regexp.MustCompile(`^\s*(?:[-*]\s*)?(?:\*\*)?([^:：|*]{1,24}?)(?:\*\*)?\s*[:：]\s*$`)
+	// itemRE is a list item: "- x", "* x", "+ x", "• x", "1. x", "1、x", "1) x".
+	itemRE  = regexp.MustCompile(`^\s*(?:[-*+•]\s+|\d{1,3}(?:[.、)）]\s*|\s+))(.*?)\s*$`)
+	tableRE = regexp.MustCompile(`^\s*\|\s*([^|]{1,24}?)\s*\|\s*(.+?)\s*\|`)
 )
 
 // key words per field, matched against a line's label in lower case.
@@ -50,6 +65,29 @@ func keyOf(label string) string {
 	return ""
 }
 
+// addItem adds one deliverable as written: never split at the commas or
+// semicolons inside it, no characters removed. One longer than maxItem
+// is cut and marked; past maxItems the rest are left out. Both are told
+// in Warnings.
+func (n *Note) addItem(item string) {
+	item = strings.TrimSpace(item)
+	if item == "" {
+		return
+	}
+	if len(n.Deliverables) == maxItems {
+		n.Warnings = append(n.Warnings, fmt.Sprintf("交付物超过 %d 项，只取了前 %d 项，其余请核对后补上。", maxItems, maxItems))
+	}
+	if len(n.Deliverables) >= maxItems {
+		n.Deliverables = append(n.Deliverables, item) // trimmed below
+		return
+	}
+	if r := []rune(item); len(r) > maxItem {
+		item = string(r[:maxItem-1]) + "…"
+		n.Warnings = append(n.Warnings, fmt.Sprintf("第 %d 项交付物超过 %d 字，截到了 %d 字（末尾是「…」），请核对。", len(n.Deliverables)+1, maxItem, maxItem))
+	}
+	n.Deliverables = append(n.Deliverables, item)
+}
+
 func clip(s string, n int) string {
 	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "`*"))
 	if utf8.RuneCountInString(s) <= n {
@@ -60,6 +98,9 @@ func clip(s string, n int) string {
 
 // ParseNote reads the fields a note states. Only the first value of each
 // field counts, so a later quote of another version does not replace it.
+// Deliverables are every item: each line that starts with 「交付物：」, and
+// the list (1. / - / *) under a 「交付物：」 line with nothing after it or
+// under a 交付物 heading.
 func ParseNote(text string) Note {
 	var n Note
 	inDeliver := false
@@ -74,15 +115,18 @@ func ParseNote(text string) Note {
 			continue
 		}
 		if inDeliver {
-			if item := strings.TrimSpace(strings.TrimLeft(trim, "-*0123456789.、 ")); item != "" && (strings.HasPrefix(trim, "-") || strings.HasPrefix(trim, "*") || (len(trim) > 1 && trim[0] >= '0' && trim[0] <= '9')) {
-				if len(n.Deliverables) < 20 {
-					n.Deliverables = append(n.Deliverables, clip(item, 200))
-				}
+			if trim == "" {
 				continue
 			}
-			if trim != "" {
-				inDeliver = false
+			if m := itemRE.FindStringSubmatch(line); m != nil {
+				n.addItem(m[1])
+				continue
 			}
+			inDeliver = false
+		}
+		if m := labelRE.FindStringSubmatch(line); m != nil {
+			inDeliver = keyOf(m[1]) == "deliver"
+			continue
 		}
 		m := fieldRE.FindStringSubmatch(line)
 		if m == nil {
@@ -114,13 +158,7 @@ func ParseNote(text string) Note {
 				}
 			}
 		case "deliver":
-			if len(n.Deliverables) == 0 {
-				for _, item := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' || r == '、' || r == ';' || r == '；' }) {
-					if item = clip(item, 200); item != "" && len(n.Deliverables) < 20 {
-						n.Deliverables = append(n.Deliverables, item)
-					}
-				}
-			}
+			n.addItem(value)
 		case "source":
 			if n.Source == "" {
 				if pr := prRE.FindStringSubmatch(m[1] + " " + value); pr != nil {
@@ -147,8 +185,14 @@ func ParseNote(text string) Note {
 			n.Missing = append(n.Missing, f.name)
 		}
 	}
+	if len(n.Deliverables) > maxItems {
+		n.Deliverables = n.Deliverables[:maxItems]
+	}
 	if n.Deliverables == nil {
 		n.Deliverables = []string{}
+	}
+	if n.Warnings == nil {
+		n.Warnings = []string{}
 	}
 	if n.Missing == nil {
 		n.Missing = []string{}

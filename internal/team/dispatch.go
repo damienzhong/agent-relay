@@ -531,8 +531,16 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 			}
 			res.Text = "AgentRelay 执行完了这一步" + cost + "，收到验收报告，结论「" + verdict + "」，已核对任务、步骤、尝试、验收人和版本。" + hint
 		} else {
-			to, reason = "waiting", "这一轮做完了，但"+bad+"。请让验收成员改好报告后「从任务目录读取报告」，或粘贴回填。"
-			res.Text = "AgentRelay 执行完了这一轮" + cost + "，但" + bad + "。" + hint
+			var asked int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_event WHERE attempt_id=? AND kind='report_fix'", attempt).Scan(&asked); err != nil {
+				return Result{}, err
+			}
+			again := ""
+			if asked > 0 {
+				again = "已经自动请验收成员改过一次报告开头，"
+			}
+			to, reason = "waiting", "这一轮做完了，但"+again+bad+"。请让验收成员改好报告后「从任务目录读取报告」，或粘贴回填。"
+			res.Text = "AgentRelay 执行完了这一轮" + cost + "，但" + again + bad + "。" + hint
 		}
 	case "failed":
 		to, reason = "ready", "执行失败："+e.Reason+"。"
@@ -583,6 +591,73 @@ func backText(e Ending) string {
 		return "会话没能还给 IDE：" + reclaim
 	}
 	return ""
+}
+
+// FixRequest decides, for a turn that ended (done) in run, whether
+// AgentRelay asks the member in the same session to fix only the
+// report's header: the report (the file the package names, else the
+// reply) is this attempt's, every task, step, attempt, member and version
+// line it has is right, and only its form is wrong (a missing line, a
+// conclusion that is not one of the three words). Once per attempt: the
+// request is recorded (event report_fix) and a second one is never made.
+// A report naming another task, attempt, member or version (错配) is not
+// asked about. The prompt is "" when there is nothing to ask.
+func FixRequest(ctx context.Context, db *sql.DB, env Env, run int64, reply string) (string, error) {
+	var task int64
+	if err := db.QueryRowContext(ctx, "SELECT task_id FROM team_run WHERE id=? AND state='sent'", run).Scan(&task); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	w, err := load(ctx, db, task)
+	if err != nil || w.State != "running" || w.Run == nil || w.Run.ID != run || w.Step.Attempt == nil {
+		return "", err
+	}
+	if env.Folder() != nil {
+		return "", nil
+	}
+	text := ""
+	if _, b, _, err := ReadFile(env.Handoff, reportOf(w)); err == nil {
+		text = string(b)
+	} else if r := strings.TrimSpace(reply); r != "" && len(r) <= MaxInput {
+		text = r
+	}
+	c := checkReport(w, text)
+	if !c.fixable() {
+		return "", nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var asked int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_event WHERE attempt_id=? AND kind='report_fix'", w.Step.Attempt.ID).Scan(&asked); err != nil {
+		return "", err
+	}
+	if asked > 0 {
+		return "", nil
+	}
+	note := "报告开头的格式不对（" + strings.Join(c.bad, "；") + "），任务、尝试和版本都对得上。AgentRelay 在同一个会话里请验收成员只改开头几行，不重做验收；这次尝试只请这一次。"
+	if err := event(ctx, tx, task, w.Step.ID, w.Step.Attempt.ID, "report_fix", "", note, env.now()); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	path := filepath.Join(env.Handoff, reportOf(w))
+	return "这是 AgentRelay 的自动提醒（协作任务 " + Code(w.ID) + "），不是主人发的消息。\n" +
+		"你写的验收报告开头格式不对：" + strings.Join(c.bad, "；") + "。\n" +
+		"请只改报告 " + path + " 开头的这几行，正文和结论的意思都不要改，不要重做验收，改完就结束这一轮。" +
+		"写不进这个文件时，把改好的报告全文作为这一轮的最后回复。\n\n" + headerFormat(w), nil
+}
+
+// Resent records the process of a later turn of the same dispatch (the
+// request to fix the report's header) as the run's process.
+func Resent(ctx context.Context, db *sql.DB, run int64, pid int, at time.Time) error {
+	_, err := db.ExecContext(ctx, "UPDATE team_run SET pid=?,last_at=? WHERE id=? AND state='sent'", pid, at.UnixMilli(), run)
+	return err
 }
 
 // collect reads a finished turn's report: the file the package names,
@@ -653,4 +728,38 @@ func Recover(ctx context.Context, db *sql.DB, now time.Time) (retried, unclear i
 	_, err = db.ExecContext(ctx, `UPDATE team_task SET state='unclear',reason='执行状态丢失了，结果不明。请到 IDE 里看看，再决定读取报告或换一次尝试。',revision=revision+1,updated_at=?
  WHERE state='running' AND NOT EXISTS(SELECT 1 FROM team_run r WHERE r.task_id=team_task.id AND r.state IN ('recorded','sent'))`, now.UnixMilli())
 	return retried, unclear, err
+}
+
+// ActiveRun is a dispatch under way: recorded (about to start) or sent.
+type ActiveRun struct {
+	Run     int64
+	Task    string // T-12
+	Title   string
+	Member  string
+	Tool    string
+	Session string
+	Since   time.Time // when it started; when it was recorded until then
+}
+
+// ActiveRuns lists the dispatches under way, oldest first. It only reads.
+func ActiveRuns(ctx context.Context, db *sql.DB) ([]ActiveRun, error) {
+	rows, err := db.QueryContext(ctx, `SELECT r.id, r.task_id, t.title, COALESCE(m.name, ''), r.tool, r.session_id,
+		CASE WHEN r.started_at > 0 THEN r.started_at ELSE r.created_at END
+		FROM team_run r JOIN team_task t ON t.id = r.task_id LEFT JOIN team_member m ON m.id = r.member_id
+		WHERE r.state IN ('recorded', 'sent') ORDER BY r.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ActiveRun
+	for rows.Next() {
+		var a ActiveRun
+		var task, at int64
+		if err := rows.Scan(&a.Run, &task, &a.Title, &a.Member, &a.Tool, &a.Session, &at); err != nil {
+			return nil, err
+		}
+		a.Task, a.Since = Code(task), time.UnixMilli(at)
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

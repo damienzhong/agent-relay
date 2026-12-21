@@ -17,7 +17,8 @@
 # otherwise.
 #
 # --install then moves it to /Applications/AgentRelay.app and starts it: it
-# stops the running background (its running tasks end), quits the GUI
+# stops the running background (after the tasks being done, phone tasks and
+# AI team tasks, are done; it lists them while it waits), quits the GUI
 # process, replaces the installed copy, removes dist/AgentRelay.app, drops
 # every other AgentRelay.app from Launch Services (they share the bundle
 # identifier, which should resolve to the installed copy only) and opens
@@ -81,8 +82,14 @@ if [ -z "$install" ]; then
 fi
 dest=/Applications/AgentRelay.app
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-if [ -x "$dest/Contents/MacOS/agentrelay" ]; then
-	"$dest/Contents/MacOS/agentrelay" stop || true
+# This build's agentrelay stops the background: it first waits for the
+# tasks being done (phone tasks and AI team tasks) and lists them; Ctrl-C
+# there (exit 130) leaves everything as it is and installs nothing.
+rc=0
+"$app/Contents/MacOS/agentrelay" stop || rc=$?
+if [ "$rc" = 130 ]; then
+	echo "not installed: the background and its tasks were left running" >&2
+	exit 1
 fi
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
 # open would hand the new copy's launch to a GUI process still quitting.

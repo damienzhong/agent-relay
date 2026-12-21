@@ -144,6 +144,7 @@ func newHarness(t *testing.T) *harness {
 		signals:    func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 		startWait:  30 * time.Second,
 		stopWait:   60 * time.Second,
+		stopPoll:   20 * time.Millisecond,
 	}
 	return h
 }

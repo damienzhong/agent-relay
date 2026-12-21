@@ -476,7 +476,39 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(bg, env, job, run, code, reason, hold)
 		return outcome{claimed: true, retry: retry && !hold, reason: reason}
 	}
-	e := team.Ending{Reply: res.Reply, Credits: res.Credits, Code: res.ErrorCode, TookIDE: res.TookFromIDE, GaveBack: res.GaveBack}
+	credits, tookIDE := res.Credits, res.TookFromIDE
+	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
+		// Only the report's header is wrong: ask the same session once to
+		// fix it, as part of this dispatch (same run, same judge, credits
+		// added up).
+		fix, err := team.FixRequest(bg, db, env, run, res.Reply)
+		if err != nil {
+			r.cfg.Logf("teamrun: report fix %s: %v", job.Work.Code, err)
+		}
+		if fix != "" {
+			again := req
+			again.Prompt = fix
+			if res.SessionID != "" {
+				again.SessionID = res.SessionID
+			}
+			cb2 := cb
+			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
+			first := res
+			res, runErr = ex.Run(rctx, again, cb2)
+			credits += res.Credits
+			tookIDE = tookIDE || res.TookFromIDE
+			_, stopNow, _ = team.Flags(bg, db, run)
+			if runErr == nil && res.Outcome != executor.Succeeded && !stopNow && rctx.Err() == nil {
+				// The fix turn did not finish: the first turn's report
+				// stands, End says it is still wrong.
+				res = first
+			}
+			if res.SessionID != "" && res.SessionID != job.Session {
+				_ = team.SetSession(bg, db, run, res.SessionID, job.Own)
+			}
+		}
+	}
+	e := team.Ending{Reply: res.Reply, Credits: credits, Code: res.ErrorCode, TookIDE: tookIDE, GaveBack: res.GaveBack}
 	switch {
 	case runErr != nil:
 		e.Kind, e.Reason, e.Code = "unclear", "AgentRelay 和 "+toolName(m.Tool)+" 的连接中途断了", "run_error"

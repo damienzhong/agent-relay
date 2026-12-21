@@ -185,7 +185,9 @@ enum Install {
         if !dry {
             // Its background ends its running tasks and exits; launchd then
             // lets go of the definition (the new copy loads it again).
-            if let cli = oldCLI { _ = exec(cli, ["stop"]) }
+            // The alert said running tasks stop: --now does not wait for
+            // them; a version without --now (usage, exit 2) stops so anyway.
+            if let cli = oldCLI, exec(cli, ["stop", "--now"]) == 2 { _ = exec(cli, ["stop"]) }
             if Agent.job() != nil { Agent.bootout() }
             stopped = true
             quitOtherCopies()

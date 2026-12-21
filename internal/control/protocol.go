@@ -130,6 +130,8 @@ type Status struct {
 	Executable string    `json:"executable"`
 	Lines      []Line    `json:"lines"`
 	Tasks      []Task    `json:"tasks"`
+	// TeamTasks are the AI team's dispatches under way (协作任务).
+	TeamTasks []TeamTask `json:"team_tasks,omitempty"`
 	// DevChat is the local simulated channel's address when the
 	// background runs with --dev, empty otherwise.
 	DevChat string `json:"dev_chat,omitempty"`
@@ -162,6 +164,16 @@ type Task struct {
 	State     string    `json:"state"`     // running, waiting_approval, queued
 	Since     time.Time `json:"since"`
 	Queued    int       `json:"queued,omitempty"` // rounds queued behind it
+}
+
+// TeamTask is one AI team dispatch under way.
+type TeamTask struct {
+	Code    string    `json:"code"` // T-12
+	Title   string    `json:"title"`
+	Member  string    `json:"member"`
+	Tool    string    `json:"tool"`              // kiro, codex, claude
+	Session string    `json:"session,omitempty"` // "" until the tool made one
+	Since   time.Time `json:"since"`
 }
 
 // Snapshot is the part of Status that the scheduler and the channels know.

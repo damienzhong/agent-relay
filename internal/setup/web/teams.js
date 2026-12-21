@@ -327,7 +327,8 @@
     let fields = "";
     if (pv) {
       const missing = pv.note.missing.length ? tip("送验单里没写：" + pv.note.missing.join("、") + "。请在下面补上并核对。", "warn") : "";
-      fields = box("核对送验内容", missing + `<div class="tm-grid">${finput("title", "任务名称", f.title, 64)}${finput("source", "工作项来源", f.source, 120, "例如 PR #1329")}</div>
+      const cut = (pv.note.warnings || []).map(w => tip(w, "warn")).join("");
+      fields = box("核对送验内容", missing + cut + `<div class="tm-grid">${finput("title", "任务名称", f.title, 64)}${finput("source", "工作项来源", f.source, 120, "例如 PR #1329")}</div>
         ${finput("version", "送验版本 · 完整提交号", f.version, 64, "留空则用送验单内容摘要")}<small>${esc(pv.version_tip || "")}</small>
         <div class="tm-grid">${finput("basis", "验收依据及版本", f.basis, 200, "例如 已批准的设计稿 v3")}${finput("round", "轮次", f.round, 3)}</div>
         <label>交付物 · 每行一项<textarea data-wf="deliverables" rows="4" maxlength="4200">${esc(f.deliverables)}</textarea></label>

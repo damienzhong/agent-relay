@@ -25,7 +25,7 @@ import (
 // (also by `agentrelay status`).
 var (
 	ChannelNames  = map[string]string{"lark": "Lark", "dingtalk": "钉钉"}
-	ExecutorNames = map[string]string{"kiro": "Kiro", "codex": "Codex"}
+	ExecutorNames = map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}
 	lineStates    = map[string]string{
 		"active": "可以接单", "paused": "已暂停", "draft": "配置中", "waiting_for_owner": "等你确认绑定", "verifying": "验通中",
 	}
@@ -101,6 +101,25 @@ func checkDatabase(ctx context.Context, path string) Finding {
 	}
 	return Finding{Level: Fail, Name: "数据库", Text: "打不开：" + err.Error(), Fix: "先运行 agentrelay stop；不要删除数据库文件，把这段输出发给开发者",
 		Hint: "不要删除数据库文件。在「帮助」里复制诊断信息，发给帮你安装的人"}
+}
+
+// CheckTeamTasks lists the AI team's dispatches under way (协作任务): task,
+// member, session and how long it has run, as of now. Stopping the
+// background or installing now would interrupt them.
+func CheckTeamTasks(ts []control.TeamTask, now time.Time) Finding {
+	if len(ts) == 0 {
+		return Finding{Level: OK, Name: "协作任务", Text: "没有正在执行的"}
+	}
+	var parts []string
+	for _, t := range ts {
+		session := t.Session
+		if session == "" {
+			session = "新的专属会话"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s（%s · %s，会话 %s，已执行 %s）", t.Code, t.Title, t.Member, Name(ExecutorNames, t.Tool), session, now.Sub(t.Since).Round(time.Second)))
+	}
+	return Finding{Level: OK, Name: "协作任务", Text: fmt.Sprintf("%d 件正在执行：", len(ts)) + strings.Join(parts, "；") +
+		"。停后台或装新版前先等它们做完，或在「AI 团队 → 协作任务」里暂停"}
 }
 
 // CheckLines checks the lines: st's when the background runs, else the
