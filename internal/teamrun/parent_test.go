@@ -231,7 +231,7 @@ func TestParentFolderWrites(t *testing.T) {
 	}
 }
 
-// A team task refuses deleting a folder that contains the project and
+// A team task refuses deleting the project or a folder that contains it and
 // throwing away changes in another repository, whether the session was
 // opened on the project or on its parent folder; the project's own git
 // and deleting in the project are as before.
@@ -256,6 +256,9 @@ func TestTeamRefusesAncestorAndDiscardElsewhere(t *testing.T) {
 			{"rm -rf " + tilde(p.parent), p.cwd, executor.Decline},
 			{"rm -rf ..", p.project, executor.Decline},
 			{"rm -rf " + link + "/", p.cwd, executor.Decline},
+			{"rm -rf " + p.project, p.cwd, executor.Decline},
+			{"rm -rf .", p.project, executor.Decline},
+			{"rm -rf " + tilde(p.project) + "/", p.cwd, executor.Decline},
 			{"git -C " + p.rel(p.sibling) + " reset --hard", p.cwd, executor.Decline},
 			{"git -C " + p.sibling + "/ clean -fd", p.cwd, executor.Decline},
 			{"git -C " + tilde(p.sibling) + " checkout -- .", p.cwd, executor.Decline},

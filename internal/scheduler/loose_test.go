@@ -130,7 +130,7 @@ func TestCardsNameTheDefaultModel(t *testing.T) {
 }
 
 // 「和 IDE 一样」 with every 直接做 group and every per-folder permission on:
-// deleting a folder that contains the workspace, and throwing away the
+// deleting the workspace or a folder that contains it, and throwing away the
 // changes of another repository, still send an approval card; the
 // workspace's own git and deleting in it are done at once.
 func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
@@ -140,6 +140,7 @@ func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
 	}{
 		{"parent folder", "rm -rf {root}/", policy.RuleDeleteAncestor},
 		{"parent folder relative", "cd {repo} && rm -rf ..", policy.RuleDeleteAncestor},
+		{"the workspace itself", "rm -rf {repo}/", policy.RuleDeleteAncestor},
 		{"another repository", "git -C {root}/notes checkout -- .", policy.RuleDiscardOther},
 		{"another repository relative", "cd {repo} && git -C ../notes clean -fd", policy.RuleDiscardOther},
 	} {

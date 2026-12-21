@@ -156,6 +156,16 @@ func (r root) contains(p string) bool {
 	return false
 }
 
+// is reports whether p is root itself (one of its forms).
+func (r root) is(p string) bool {
+	for _, f := range r.forms {
+		if strings.EqualFold(f, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // isAncestorOf reports whether p strictly contains root (deleting or granting
 // p affects root).
 func (r root) isAncestorOf(p string) bool {

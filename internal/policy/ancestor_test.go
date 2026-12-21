@@ -34,10 +34,10 @@ func newNeighbourFixture(t *testing.T, strict bool, allow map[string]bool) *fixt
 	return f
 }
 
-// Deleting or moving away a folder that contains the workspace takes the
-// workspace and every project next to it: under 「和 IDE 一样」 it is
-// asked about, however the path is written; deleting in the workspace is
-// done directly as before.
+// Deleting or moving away the workspace, or a folder that contains it
+// (which takes every project next to it too): under 「和 IDE 一样」 it is
+// asked about, however the path is written; deleting files in the
+// workspace is done directly as before.
 func TestDeleteAncestor(t *testing.T) {
 	f := newNeighbourFixture(t, false, nil)
 	A := RuleDeleteAncestor
@@ -65,6 +65,17 @@ func TestDeleteAncestor(t *testing.T) {
 		{name: "rm -rf link/", in: "rm -rf {tmp}/parentlink/", want: Ask, rule: A},
 		{name: "rm -rf link", in: "rm -rf {tmp}/parentlink", want: Ask, rule: A},
 		{name: "rm -rf up/ in the workspace", in: "rm -rf up/", want: Ask, rule: A},
+		// the workspace itself (absolute, trailing slash, ".", "~", a link)
+		{name: "rm -rf ws", in: "rm -rf {ws}", want: Ask, rule: A},
+		{name: "rm -rf ws/", in: "rm -rf {ws}/", want: Ask, rule: A},
+		{name: "rm -rf .", in: "rm -rf .", want: Ask, rule: A},
+		{name: "rm -rf ./", in: "rm -rf ./", want: Ask, rule: A},
+		{name: "rm -rf internal/..", in: "rm -rf internal/..", want: Ask, rule: A},
+		{name: "rm -rf ~/project/app", in: "rm -rf ~/project/app", want: Ask, rule: A},
+		{name: "rm -rf ../app from a neighbour", in: "rm -rf ../app", cwd: "{otherws}", want: Ask, rule: A},
+		{name: "mv ws away", in: "mv {ws} {tmp}/gone", want: Ask, rule: A},
+		{name: "rm -rf link to ws", in: "rm -rf {tmp}/wslink/", want: Ask, rule: A},
+		{name: "delete tool on ws", kind: KindDelete, in: "{ws}", want: Ask, rule: A},
 		// the file tools
 		{name: "delete tool on parent", kind: KindDelete, in: "{home}/project", want: Ask, rule: A},
 		{name: "delete tool on parent/", kind: KindDelete, in: "{home}/project/", want: Ask, rule: A},
@@ -74,6 +85,9 @@ func TestDeleteAncestor(t *testing.T) {
 		{name: "rm -rf ws/internal", in: "rm -rf {ws}/internal", want: Allow},
 		{name: "rm main.go", in: "rm main.go", want: Allow},
 		{name: "find . -delete", in: "find . -name '*.o' -delete", want: Allow},
+		{name: "find ws -delete", in: "find {ws} -name '*.o' -delete", want: Allow},
+		{name: "rm -rf ./* (the files, not the folder)", in: "rm -rf ./*", want: Allow},
+		{name: "git clean -fdx", in: "git clean -fdx", want: Allow},
 		{name: "rm -rf tmp scratch", in: "rm -rf {tmp}/scratch", want: Allow},
 		{name: "rm -rf wslink (a link to the workspace)", in: "rm -rf {tmp}/wslink/build", want: Allow},
 		{name: "delete tool in ws", kind: KindDelete, in: "{ws}/main.go", want: Allow},
@@ -136,6 +150,7 @@ func TestAncestorAndDiscardOtherNotSwitchable(t *testing.T) {
 	run(t, f, []tc{
 		{name: "rm -rf parent", in: "rm -rf {home}/project", want: Ask, rule: RuleDeleteAncestor},
 		{name: "rm -rf ..", in: "rm -rf ..", want: Ask, rule: RuleDeleteAncestor},
+		{name: "rm -rf .", in: "rm -rf .", want: Ask, rule: RuleDeleteAncestor},
 		{name: "reset elsewhere", in: "git -C ../projB reset --hard", want: Ask, rule: RuleDiscardOther},
 		{name: "rm -rf another workspace", in: "rm -rf {otherws}", want: Allow},
 		{name: "rm -rf ./build", in: "rm -rf ./build", want: Allow},
@@ -144,6 +159,7 @@ func TestAncestorAndDiscardOtherNotSwitchable(t *testing.T) {
 	run(t, f, []tc{
 		{name: "strict rm -rf parent", in: "rm -rf {home}/project", want: Deny, rule: RuleWorkspaceConfig},
 		{name: "strict rm -rf ..", in: "rm -rf ..", want: Deny},
+		{name: "strict rm -rf .", in: "rm -rf .", want: Deny},
 		{name: "strict reset elsewhere", in: "git -C ../projB reset --hard", want: Ask, rule: RuleDiscardOther},
 		{name: "strict reset here", in: "git reset --hard", want: Ask, rule: RuleDiscard},
 		{name: "strict rm -rf ./build", in: "rm -rf ./build", want: Allow},

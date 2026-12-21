@@ -183,9 +183,10 @@ const (
 	// rewrite history or switch the branch, which the owner and the other
 	// tasks in the same workspace would feel.
 	RuleDiscard = "ask.discard"
-	// RuleDeleteAncestor: deleting or moving away a folder that contains
-	// a folder of the task's workspace (rm -rf ~/workspace, find .. -delete):
-	// it takes the workspace and every project next to it. It is asked
+	// RuleDeleteAncestor: deleting or moving away a folder of the task's
+	// workspace or a folder that contains one (rm -rf ~/workspace, rm -rf .
+	// in the workspace, find .. -delete): it takes the workspace, and for a
+	// parent folder every project next to it. It is asked
 	// about under Env.Loose too, and neither the owner's 直接做 groups nor
 	// the per-folder permissions cover it. In 严格模式 it stays 不做
 	// (RuleWorkspaceConfig, the workspace's configuration is below it).
@@ -210,7 +211,7 @@ var ruleTitles = map[string]string{
 	RuleUpload:          "上传到网络服务",
 	RuleWorkspaceConfig: "工作区里的执行器配置和 git 配置",
 	RuleDiscard:         "丢弃改动、改写历史、切换分支",
-	RuleDeleteAncestor:  "删除包含工作区的上级文件夹",
+	RuleDeleteAncestor:  "删除工作区或它的上级文件夹",
 	RuleDiscardOther:    "丢弃工作区以外仓库的改动",
 	RuleWorkSites:       "绕过工作站点",
 	// task.RuleWorkSiteWrite: a write to a work site the owner is asked

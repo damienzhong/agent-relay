@@ -138,7 +138,7 @@ func (e *eval) path(path string, acc access, prog string) {
 
 func (e *eval) pathAt(path, cwd string, acc access, prog string) {
 	if acc == accDelete || acc == accDeleteTree {
-		e.ancestorDelete(path, cwd, prog)
+		e.ancestorDelete(path, cwd, prog, true)
 	}
 	c, name := e.p.locate(path, cwd, acc)
 	l, rule := grade(c, acc)
@@ -170,17 +170,18 @@ func (e *eval) argPath(path, cwd, prog string) {
 
 // ancestorDelete records RuleDeleteAncestor when deleting or moving away
 // path (absolute, "~/..." or relative to cwd) would remove a folder of the
-// task's workspace with it: path strictly contains one, by its written
-// form (cleaned, so "x/" and "a/../x" count) or its real one (links
-// resolved). A path that cannot be known is graded by the other rules.
-func (e *eval) ancestorDelete(path, cwd, prog string) {
+// task's workspace: path is one (self) or strictly contains one, by its
+// written form (cleaned, so "x/" and "a/../x" count) or its real one
+// (links resolved). A path that cannot be known is graded by the other
+// rules.
+func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	abs, ok := e.p.expand(path, cwd)
 	if !ok {
 		return
 	}
 	for _, f := range []string{filepath.Clean(abs), realPath(abs)} {
 		for _, w := range e.p.roots.workspace {
-			if w.isAncestorOf(f) {
+			if w.isAncestorOf(f) || self && w.is(f) {
 				target := "workspace-ancestor"
 				if prog != "" {
 					target = prog + ": " + target
