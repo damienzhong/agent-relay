@@ -16,19 +16,23 @@ import (
 	"unicode/utf8"
 )
 
-// Collaboration tasks (P2.1): an existing handoff note is accepted, an
-// acceptance package is published for an independent reviewer, and the
-// owner carries it to a visible IDE session by hand. Nothing here starts,
-// wakes or calls an AI; copying an instruction is recorded, never run.
+// Collaboration tasks: an existing handoff note is accepted and an
+// acceptance package is published for an independent reviewer. P2.1
+// carried it to the reviewer's IDE session by hand; since P2.2 the team
+// runner (internal/teamrun) dispatches it into the member's own session and
+// collects the report (dispatch.go). Nothing in this file starts, wakes or
+// calls an AI; copying an instruction is recorded, never run.
 //
-// Task states: draft → review (待核对) → ready (待在 IDE 开始) → waiting
-// (等待报告) → pending (待处理) → closed, plus paused and cancelled.
+// Task states: draft → review (待核对) → ready (自动开始) → running (执行中)
+// → pending (待处理) → closed, plus waiting (等待报告: a manual handoff, or
+// a turn that ended without a usable report), unclear (待核对: sent, the
+// outcome unknown), paused and cancelled.
 
 // FlowAcceptance is the version of the flow this code runs.
 const FlowAcceptance = 1
 
 // States that still hold a member, a module or a team.
-const activeSQL = "('draft','review','ready','waiting','pending','paused')"
+const activeSQL = "('draft','review','ready','running','waiting','unclear','pending','paused')"
 
 type Work struct {
 	ID           int64    `json:"id"`
@@ -50,13 +54,18 @@ type Work struct {
 	State        string   `json:"state"`
 	PausedFrom   string   `json:"paused_from"`
 	Reason       string   `json:"reason"`
-	Revision     int64    `json:"revision"`
-	Created      int64    `json:"created"`
-	Updated      int64    `json:"updated"`
-	Step         *Step    `json:"step"`
+	// Hold: in 自动开始, the task could not start and waits for the owner's
+	// 再试一次 (a queue behind another task's run does not hold).
+	Hold     bool  `json:"hold"`
+	Revision int64 `json:"revision"`
+	Created  int64 `json:"created"`
+	Updated  int64 `json:"updated"`
+	Step     *Step `json:"step"`
 	// Replaces is the cancelled task of the same acceptance this one
 	// sends again (0 when none).
 	Replaces int64 `json:"replaces"`
+	// Run is the latest dispatch of the task, nil when none.
+	Run *Run `json:"run"`
 	// Events and Artifacts are always lists in a detail (empty for a draft).
 	Events    []Event    `json:"events"`
 	Artifacts []Artifact `json:"artifacts"`
@@ -401,7 +410,9 @@ func newAttempt(ctx context.Context, tx *sql.Tx, task, step int64, now int64) er
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(n),0)+1 FROM team_attempt WHERE step_id=?", step).Scan(&n); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO team_attempt(step_id,n,mode,state,created_at) VALUES(?,?,'manual','prepared',?)", step, n, now); err != nil {
+	// Since P2.2 every new attempt is dispatched by AgentRelay ('auto');
+	// 'manual' ones are P2.1's, carried by hand.
+	if _, err := tx.ExecContext(ctx, "INSERT INTO team_attempt(step_id,n,mode,state,created_at) VALUES(?,?,'auto','prepared',?)", step, n, now); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE team_step SET state='waiting_start' WHERE id=?", step)
@@ -422,7 +433,7 @@ func reportOf(w *Work) string {
 
 // pause stops a task's next dispatch for a reason, in the caller's tx.
 func pause(ctx context.Context, tx *sql.Tx, id int64, reason string, now int64) error {
-	r, err := tx.ExecContext(ctx, `UPDATE team_task SET paused_from=state,state='paused',reason=?,revision=revision+1,updated_at=?
+	r, err := tx.ExecContext(ctx, `UPDATE team_task SET paused_from=state,state='paused',reason=?,hold=0,revision=revision+1,updated_at=?
  WHERE id=? AND state IN ('review','ready','waiting')`, reason, now, id)
 	if err != nil {
 		return err
@@ -516,14 +527,17 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	if err := artifact(ctx, tx, id, w.Step.ID, w.Step.Attempt.ID, "package", packageOf(w), pkgSum, int64(len(pkg)), "generated", false, t); err != nil {
 		return
 	}
-	r, err := tx.ExecContext(ctx, "UPDATE team_task SET state='ready',reason='',revision=revision+1,updated_at=? WHERE id=? AND state='review'", t, id)
+	r, err := tx.ExecContext(ctx, "UPDATE team_task SET state='ready',reason='',hold=0,revision=revision+1,updated_at=? WHERE id=? AND state='review'", t, id)
 	if err != nil {
 		return
 	}
 	if n, _ := r.RowsAffected(); n != 1 {
 		return
 	}
-	text := "已生成验收任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）。待在 IDE 开始：复制交接指令发给验收成员，复制不算派发。"
+	text := "已生成验收任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）。自动开始：验收成员的工具连上、会话空闲时，AgentRelay 在成员的会话里开始。"
+	if w.Step.Attempt.Mode == "manual" {
+		text = "已生成验收任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）。这是手动交接的任务：复制交接指令发给验收成员，复制不算派发。"
+	}
 	if existed {
 		text = "核对通过，任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）内容没有变化，沿用原来的交接指令。"
 	}
@@ -578,9 +592,14 @@ func packageText(w *Work, handoff string) string {
 	a := w.Step.Member
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	auto := w.Step.Attempt.Mode != "manual"
 	p("# 独立验收任务包 · %s · 第 %d 轮", Code(w.ID), w.Round)
 	p("")
-	p("> AgentRelay 生成。这是手动交接：复制指令不等于已派发，AgentRelay 不会启动或唤醒任何 AI 会话，也无法强制控制用量。")
+	if auto {
+		p("> AgentRelay 生成。AgentRelay 会在验收成员的会话里自动开始这一步，按团队配置的权限、模型和预算执行；没有自动开始时，也可以复制交接指令手动交接。")
+	} else {
+		p("> AgentRelay 生成。这是手动交接：复制指令不等于已派发，AgentRelay 不会启动或唤醒任何 AI 会话，也无法强制控制用量。")
+	}
 	p("")
 	p("## 任务")
 	p("")
@@ -608,6 +627,9 @@ func packageText(w *Work, handoff string) string {
 	p("## 权限")
 	p("")
 	p("- 只写这份报告：%s", filepath.Join(handoff, reportOf(w)))
+	if auto {
+		p("- 写不进这个文件时，把报告全文作为这一轮的最后回复，AgentRelay 会替你存进任务目录。")
+	}
 	p("- 不修改业务代码，不推送，不合并，不批准设计。")
 	p("- 报告的结论只供负责人核对，不会自动推进任务或触发任何授权。")
 	p("")
@@ -626,6 +648,20 @@ func packageText(w *Work, handoff string) string {
 	return b.String()
 }
 
+// Prompt is what AgentRelay sends into the member's session when it
+// dispatches the task (an auto attempt): the role, the package and the
+// report, the same rules as the copied instruction.
+func Prompt(w *Work, handoff string, m Member) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID))
+	if r := strings.TrimSpace(m.Prompt); r != "" {
+		fmt.Fprintf(&b, "\n你的角色（%s）：\n%s\n\n", m.Name, r)
+	}
+	b.WriteString(instruction(w, handoff))
+	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等主人回复。")
+	return b.String()
+}
+
 func instruction(w *Work, handoff string) string {
 	return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 第 %d 轮的独立验收。\n"+
 		"先读任务包：%s\n先读验收依据、写检查清单，再看研发的送验材料。\n"+
@@ -635,7 +671,7 @@ func instruction(w *Work, handoff string) string {
 }
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
- t.basis,t.round,t.flow,t.deliverables,t.state,t.paused_from,t.reason,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
+ t.basis,t.round,t.flow,t.deliverables,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
  s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
  FROM team_task t JOIN team_step s ON s.task_id=t.id LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
@@ -646,7 +682,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var a Attempt
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
-		&w.Basis, &w.Round, &w.Flow, &items, &w.State, &w.PausedFrom, &w.Reason, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
+		&w.Basis, &w.Round, &w.Flow, &items, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
 		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
 		return nil, err
 	}
@@ -665,6 +701,10 @@ func load(ctx context.Context, q querier, id int64) (*Work, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, Invalid("找不到这个协作任务，请刷新。")
 	}
+	if err != nil {
+		return nil, err
+	}
+	w.Run, err = lastRun(ctx, q, w.ID)
 	return w, err
 }
 
@@ -683,7 +723,16 @@ func ListWork(ctx context.Context, db *sql.DB, teamID int64) ([]Work, error) {
 		}
 		out = append(out, *w)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].Run, err = lastRun(ctx, db, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // GetWork is a task with its record, files and the instruction to copy.
@@ -848,7 +897,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return Invalid("报告和这次交接对不上：" + strings.Join(bad, "；") + "。请改好报告开头再回填。")
 		}
 		if !a.FromFile && w.State != "cancelled" {
-			if w.State != "waiting" && w.State != "ready" {
+			if w.State != "waiting" && w.State != "ready" && w.State != "unclear" {
 				return stateErr(w.State)
 			}
 			sum, _, err := Publish(env.Handoff, reportOf(w), report)
@@ -951,8 +1000,29 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		text = "你标记已在 IDE 里开始（手动）。AgentRelay 不控制这次执行，也无法强制控制用量；等待报告。"
+	case "dispatch":
+		// 再试一次: the runner tries this task again (setup wakes it).
+		if err := move([]string{"ready"}, "ready", ""); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE team_task SET hold=0 WHERE id=?", w.ID); err != nil {
+			return err
+		}
+		text = "你让 AgentRelay 再试一次自动开始。"
+	case "stop":
+		if w.State != "running" {
+			return stateErr(w.State)
+		}
+		r, err := tx.ExecContext(ctx, "UPDATE team_run SET stop_now=1 WHERE task_id=? AND state IN ('recorded','sent')", w.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return stateErr(w.State)
+		}
+		text = "你停止了这次执行，AgentRelay 正在中断它。已做的改动留在原处。"
 	case "retry":
-		if err := move([]string{"ready", "waiting"}, "review", ""); err != nil {
+		if err := move([]string{"ready", "waiting", "unclear"}, "review", ""); err != nil {
 			return err
 		}
 		if err := newAttempt(ctx, tx, w.ID, step, now); err != nil {
@@ -961,19 +1031,31 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		text = "换一次尝试：原尝试 A-" + fmt.Sprint(attempt) + " 作废，它之后送回的报告不再计入。"
 		again = true
 	case "pause":
+		if w.State == "running" {
+			// The turn under way ends first; RunEnded then pauses.
+			r, err := tx.ExecContext(ctx, "UPDATE team_run SET pause_after=1 WHERE task_id=? AND state IN ('recorded','sent') AND pause_after=0", w.ID)
+			if err != nil {
+				return err
+			}
+			if n, _ := r.RowsAffected(); n == 0 {
+				return Invalid("已经要求这一轮做完后暂停了。要立即停下，请点「停止」。")
+			}
+			text = "你要求暂停：这一轮做完后停下，不再开始新的工作。要立即停下，请点「停止」。"
+			break
+		}
 		if !contains([]string{"review", "ready", "waiting"}, w.State) {
 			return stateErr(w.State)
 		}
-		r, err := tx.ExecContext(ctx, "UPDATE team_task SET paused_from=state,state='paused',reason=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?", "你暂停了这个任务。", now, w.ID, a.Revision)
+		r, err := tx.ExecContext(ctx, "UPDATE team_task SET paused_from=state,state='paused',reason=?,hold=0,revision=revision+1,updated_at=? WHERE id=? AND revision=?", "你暂停了这个任务。", now, w.ID, a.Revision)
 		if err != nil {
 			return err
 		}
 		if n, _ := r.RowsAffected(); n != 1 {
 			return Conflict
 		}
-		text = "你暂停了任务，不再生成新的交接。"
-		if w.State == "waiting" {
-			text += "IDE 里已经开始的工作 AgentRelay 停不了，请你自己停下或接管。"
+		text = "你暂停了任务，不再自动开始，也不生成新的交接。"
+		if w.State == "waiting" && (w.Run == nil || w.Run.Attempt != attempt) {
+			text += "IDE 里手动开始的工作 AgentRelay 停不了，请你自己停下或接管。"
 		}
 	case "resume":
 		if w.State != "paused" {
@@ -995,7 +1077,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		if to == "ready" || to == "review" || to == "" {
 			to, again = "review", true
 		}
-		r, err := tx.ExecContext(ctx, "UPDATE team_task SET state=?,paused_from='',reason='',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND state='paused'", to, now, w.ID, a.Revision)
+		r, err := tx.ExecContext(ctx, "UPDATE team_task SET state=?,paused_from='',reason='',hold=0,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND state='paused'", to, now, w.ID, a.Revision)
 		if err != nil {
 			return err
 		}
@@ -1004,7 +1086,10 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 		text = "恢复任务，已重新核对验收成员和交接目录。"
 	case "cancel":
-		if err := move([]string{"draft", "review", "ready", "waiting", "paused", "pending"}, "cancelled", ""); err != nil {
+		if err := move([]string{"draft", "review", "ready", "running", "waiting", "unclear", "paused", "pending"}, "cancelled", ""); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE team_run SET stop_now=1 WHERE task_id=? AND state IN ('recorded','sent')", w.ID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE team_attempt SET state='abandoned' WHERE step_id=? AND state IN ('prepared','started')", step); err != nil {
@@ -1014,6 +1099,9 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		text = "你取消了任务。之后送回的结果只记入历史。"
+		if w.State == "running" {
+			text = "你取消了任务，AgentRelay 正在中断这次执行。之后送回的结果只记入历史。"
+		}
 	case "close":
 		if err := move([]string{"pending"}, "closed", ""); err != nil {
 			return err
@@ -1022,7 +1110,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	case "report":
 		late := w.State == "cancelled" || w.Step.Attempt.State == "abandoned"
 		if !late {
-			if err := move([]string{"waiting", "ready"}, "pending", "验收结论："+verdict+"（手动回填，只供你核对）"); err != nil {
+			if err := move([]string{"waiting", "ready", "unclear"}, "pending", "验收结论："+verdict+"（手动回填，只供你核对）"); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE team_attempt SET state='reported' WHERE id=?", attempt); err != nil {
@@ -1067,8 +1155,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-var stateNames = map[string]string{"draft": "草稿", "review": "待核对", "ready": "待在 IDE 开始", "waiting": "等待报告", "pending": "待处理",
-	"paused": "已暂停", "cancelled": "已取消", "closed": "已结束"}
+var stateNames = map[string]string{"draft": "草稿", "review": "待核对", "ready": "自动开始", "running": "执行中", "waiting": "等待报告",
+	"unclear": "待核对", "pending": "待处理", "paused": "已暂停", "cancelled": "已取消", "closed": "已结束"}
 
 func stateErr(state string) error {
 	return Invalid("任务现在是「" + stateNames[state] + "」，不能做这一步。请刷新后再试。")

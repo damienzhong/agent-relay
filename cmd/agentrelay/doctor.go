@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -51,7 +50,7 @@ func (c *cli) cmdDoctor(args []string) int {
 
 // doctorConfig is the check's configuration for the data directory dir.
 func (c *cli) doctorConfig(dir string, st *control.Status) doctor.Config {
-	home, _ := os.UserHomeDir()
+	home := c.home()
 	cfg := doctor.Config{DataDir: dir, Home: home, DBPath: app.DatabasePath(dir), Status: st,
 		Bundle: app.AppBundle, Launchctl: c.launchctl, UID: c.uid, AgentPlist: c.agentPlist,
 		Files: func() []string { return app.CheckFiles(dir) }, Sockets: []string{app.ControlSocket(dir), app.GuardSocket(dir)},

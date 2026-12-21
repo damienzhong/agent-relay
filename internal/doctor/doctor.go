@@ -98,6 +98,11 @@ func Run(ctx context.Context, cfg Config) []Finding {
 	if cfg.Files != nil {
 		fs = append(fs, checkPermissions(cfg))
 	}
+	if cfg.Home != "" {
+		if f, ok := checkIDEHook(cfg.Home); ok {
+			fs = append(fs, f)
+		}
+	}
 	fs = append(fs, checkPower(ctx, cfg))
 	return Screen(fs)
 }

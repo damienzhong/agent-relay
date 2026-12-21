@@ -14,6 +14,7 @@ import (
 
 	"agentrelay/internal/appmode"
 	"agentrelay/internal/control"
+	"agentrelay/internal/idesessions"
 	"agentrelay/internal/kiroconfig"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/ops"
@@ -418,4 +419,29 @@ func checkPermissions(cfg Config) Finding {
 		return Finding{Level: OK, Name: "文件权限", Text: "数据目录只有你能访问（后台没有运行，没有检查 socket）"}
 	}
 	return Finding{Level: OK, Name: "文件权限", Text: "数据目录 0700，control.sock、guard.sock 和密钥文件 secrets.json 0600"}
+}
+
+// checkIDEHook: the program the IDE push's global hook file runs is there
+// (a file written by a go test pointed to its temporary binary, and every
+// push from the IDE failed). false when there is no such file.
+func checkIDEHook(home string) (Finding, bool) {
+	path := filepath.Join(home, ".kiro", "hooks", idesessions.HookName+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Finding{}, false
+	}
+	prog, ok := idesessions.HookProgram(data)
+	if !ok {
+		return Finding{}, false // the owner's own file
+	}
+	name := "IDE 做完推到手机"
+	if idesessions.TestProgram(prog) {
+		return Finding{Level: Fail, Name: name, Text: "钩子文件指向一个测试用的临时程序，IDE 做完时推不到手机",
+			Fix: "重启 AgentRelay 会自动改正；或在控制台「通知」里关掉再打开「电脑上 Kiro IDE 做完时推到手机」", Hint: path}, true
+	}
+	if fi, err := os.Stat(prog); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
+		return Finding{Level: Fail, Name: name, Text: "钩子文件指向的程序不在了，IDE 做完时推不到手机",
+			Fix: "重启 AgentRelay 会自动改正；或在控制台「通知」里关掉再打开「电脑上 Kiro IDE 做完时推到手机」", Hint: path + " → " + prog}, true
+	}
+	return Finding{Level: OK, Name: name, Text: "钩子文件指向的程序在"}, true
 }

@@ -136,6 +136,8 @@ type Service struct {
 	trials map[int64]*trial // draft line ID → 「试一下」 state
 	env    *envCache        // the first screen's detections
 	doctor *DoctorView      // the console's last 「一键体检」
+	// teamRunner starts AI team collaboration tasks (SetTeamRunner).
+	teamRunner TeamRunner
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).

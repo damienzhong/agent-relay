@@ -21,6 +21,7 @@ import (
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
+	"agentrelay/internal/team"
 )
 
 // cliOf returns the CLI path and home directory a run uses: those of the
@@ -28,7 +29,19 @@ import (
 // executor, otherwise the newest profile of that executor with the task's
 // config version, otherwise the newest of that executor (a task is never
 // moved to another executor; design「进度」: 切换完成前收到的新消息仍走生效配置).
-func cliOf(ctx context.Context, db *sql.DB, runID int64) (cli, home string, err error) {
+//
+// An AI team dispatch (run IDs from team.RunBase on) has no run row: it
+// uses the newest profile of exec whose login passed, the one on a line
+// first.
+func cliOf(ctx context.Context, db *sql.DB, exec executor.ID, runID int64) (cli, home string, err error) {
+	if runID >= team.RunBase {
+		err = db.QueryRowContext(ctx, `SELECT e.cli_path, e.home_dir FROM executor_profile e WHERE e.executor = ? AND e.login_state = 'passed'
+			ORDER BY EXISTS (SELECT 1 FROM setup_profile p WHERE p.effective = 1 AND p.executor_profile_id = e.id) DESC, e.id DESC LIMIT 1`, string(exec)).Scan(&cli, &home)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", fmt.Errorf("app: team run %d: no %s profile", runID-team.RunBase, exec)
+		}
+		return cli, home, err
+	}
 	err = db.QueryRowContext(ctx, `SELECT e.cli_path, e.home_dir FROM run x JOIN task t ON t.id = x.task_id
 		JOIN executor_profile e ON e.executor = t.executor
 		WHERE x.id = ?
@@ -88,7 +101,7 @@ func (p *profileKiro) ListModels(ctx context.Context, req executor.Request) ([]s
 
 // executor is the kiro.Executor of the run's kiro-cli.
 func (p *profileKiro) executor(ctx context.Context, req executor.Request) (*kiro.Executor, error) {
-	bin, _, err := cliOf(ctx, p.db, req.Run)
+	bin, _, err := cliOf(ctx, p.db, kiro.ID, req.Run)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +132,7 @@ type profileCodex struct {
 func (p *profileCodex) ID() executor.ID { return codexapp.ID }
 
 func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
-	bin, codexHome, err := cliOf(ctx, p.db, req.Run)
+	bin, codexHome, err := cliOf(ctx, p.db, codexapp.ID, req.Run)
 	if err != nil {
 		return executor.Result{}, err
 	}
@@ -142,7 +155,7 @@ type profileClaude struct {
 func (p *profileClaude) ID() executor.ID { return claude.ID }
 
 func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
-	bin, _, err := cliOf(ctx, p.db, req.Run)
+	bin, _, err := cliOf(ctx, p.db, claude.ID, req.Run)
 	if err != nil {
 		return executor.Result{}, err
 	}

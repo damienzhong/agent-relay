@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,6 +97,21 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		rep.Result, rep.Check = fail(ErrLoginExpired, executor.LoginExpired), "whoami"
 		return rep, nil
 	}
+	if req.ModelCheck {
+		// Before anything touches the session: a model the account cannot
+		// use (Claude models without the proxy) would leave a failed turn.
+		ids, def, err := e.ListModels(ctx, req.Env)
+		switch {
+		case ctx.Err() != nil:
+			return cancelled()
+		case err != nil:
+			rep.Result, rep.Check = fail(ErrModelList, ""), "models"
+			return rep, nil
+		case req.Model != "" && !slices.Contains(ids, req.Model), req.Model == "" && def == "" && len(ids) == 0:
+			rep.Result, rep.Check = fail(ErrInvalidModel, ""), "models"
+			return rep, nil
+		}
+	}
 	trusted := req.TrustedConfig
 	if open {
 		trusted = nil
@@ -156,24 +172,30 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 			return rep, nil
 		}
 	}
+	took := false // the IDE's lease was removed for this run
 	if home != e.KiroHome && req.SessionID != "" {
 		// An IDE session continued in place: free it from the IDE first,
 		// and give it its model back afterwards.
 		dir := sessionDir(home, req.SessionID)
 		said := false
-		code := takeover(ctx, home, req.SessionID, func() {
+		code, back := takeoverBack(ctx, home, req.SessionID, func() {
 			said = true
 			if cb.Step != nil {
 				cb.Step(executor.Step{Text: "正在从 Kiro IDE 接过这个会话（约半分钟），接过来后在原会话里接着做"})
 			}
 		})
-		if ctx.Err() != nil {
-			return cancelled()
-		}
-		if code != "" {
-			rep.Result, rep.Check = fail(code, ""), "takeover"
+		if ctx.Err() != nil || code != "" {
+			// kiro-cli never ran: the IDE may keep the session.
+			if ctx.Err() != nil {
+				rep.Result = executor.Result{Outcome: executor.Cancelled}
+			} else {
+				rep.Result, rep.Check = fail(code, ""), "takeover"
+			}
+			rep.Result.TookFromIDE = back != nil
+			rep.Result.GaveBack = back.give()
 			return rep, nil
 		}
+		took = back != nil
 		if said {
 			dir = sessionDir(home, req.SessionID)
 		}
@@ -182,6 +204,7 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 		}
 	}
 	rep, err = e.launch(ctx, req, cb, real, env, rep)
+	rep.Result.TookFromIDE = took
 	if home != e.KiroHome && req.SessionID == "" && err == nil {
 		// A session made on the phone: the IDE lists it, with the IDE's
 		// agent mode.

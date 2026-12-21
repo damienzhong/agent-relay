@@ -45,6 +45,9 @@ type fakeScript struct {
 	Block bool   `json:"block"`
 	Exit  int    `json:"exit"`
 	Log   string `json:"log"` // where to append fakeRecord lines
+	// Models is what `chat --list-models` prints (ModelsExit: its exit).
+	Models     []string `json:"models"`
+	ModelsExit int      `json:"models_exit"`
 }
 
 type fakeHook struct {
@@ -87,6 +90,15 @@ func fakeKiro(args []string) int {
 	case "whoami":
 		logRec(fakeRecord{Args: args})
 		return s.WhoamiExit
+	}
+	if len(args) > 1 && args[1] == "--list-models" {
+		logRec(fakeRecord{Args: args, Env: os.Environ()})
+		var ms []map[string]string
+		for _, m := range s.Models {
+			ms = append(ms, map[string]string{"model_id": m})
+		}
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"models": ms, "default_model": "auto"})
+		return s.ModelsExit
 	}
 	prompt, _ := io.ReadAll(os.Stdin)
 	cwd, _ := os.Getwd()

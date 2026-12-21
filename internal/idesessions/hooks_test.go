@@ -227,3 +227,58 @@ func TestGlobalHook(t *testing.T) {
 		t.Fatalf("the owner's file was changed: %s", data)
 	}
 }
+
+// The global hook file is shared by every AgentRelay of the owner. A start
+// from another data directory (a test's serve with the real home) leaves a
+// working file of another AgentRelay alone, rewrites one whose program is
+// gone (a deleted go test binary), and a go test binary never writes it.
+func TestGlobalHookOtherDataDir(t *testing.T) {
+	f := newFixture(t, task.Kiro)
+	global := filepath.Join(t.TempDir(), ".kiro", "hooks", HookName+".json")
+	other := filepath.Join(t.TempDir(), "Other.app", "Contents", "MacOS", "agentrelay")
+	write(t, other, "#!/bin/sh\n")
+	write(t, global, string(HookContent(other)))
+	h := Hooks{DB: f.db, Executable: appExe, Global: global}
+	if err := h.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(global); string(data) != string(HookContent(other)) {
+		t.Fatalf("another AgentRelay's working hook was rewritten: %s", data)
+	}
+	if prog, ok := HookProgram(HookContent(other)); !ok || prog != other {
+		t.Fatalf("program %q %v", prog, ok)
+	}
+	if prog, ok := HookProgram(HookContent(appExe)); !ok || prog != appExe {
+		t.Fatalf("quoted program %q %v", prog, ok)
+	}
+	// A test binary: never written, by Refresh or Write.
+	testBin := filepath.Join(os.TempDir(), "go-build3161996163", "b001", "agentrelay.test")
+	tb := Hooks{DB: f.db, Executable: testBin, Global: global}
+	os.Remove(other)
+	if err := tb.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tb.Write(f.ctx); err == nil {
+		t.Fatal("a go test binary was written into the hook")
+	}
+	if data, _ := os.ReadFile(global); string(data) != string(HookContent(other)) {
+		t.Fatalf("a test binary rewrote the hook: %s", data)
+	}
+	// The program is gone (here: the other app was deleted): the real app
+	// puts itself in.
+	if err := h.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(global); string(data) != string(HookContent(appExe)) {
+		t.Fatalf("a hook to a missing program was left: %s", data)
+	}
+	// A deleted go test binary in the file, as found on 12-17: rewritten.
+	write(t, global, string(HookContent(testBin)))
+	f.sql(`UPDATE ops_state SET ide_hook_global=0`)
+	if err := h.Refresh(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(global); string(data) != string(HookContent(appExe)) {
+		t.Fatalf("a hook to a test binary was left: %s", data)
+	}
+}

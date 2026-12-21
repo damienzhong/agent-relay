@@ -248,12 +248,61 @@ func busy(dir string) bool {
 // before the waiting starts. It returns "" when kiro-cli may run, otherwise
 // ErrSessionInIDE.
 func takeover(ctx context.Context, home, id string, wait func()) string {
+	code, _ := takeoverBack(ctx, home, id, wait)
+	return code
+}
+
+// handback is the IDE's lease takeoverBack removed, to give it back when
+// kiro-cli never ran (cancelled or refused after the removal): the IDE's
+// copy of the record is then still the record, so it may go on holding it.
+// Once kiro-cli wrote the session it must not be given back: the IDE
+// reads the record again only after its lease is gone.
+type handback struct {
+	file  string
+	lease []byte
+	pid   int
+}
+
+// give writes the IDE's lease back when nobody holds the session and the
+// IDE is still running; false when it could not.
+func (b *handback) give() bool {
+	if b == nil || b.pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(b.pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false // the IDE is gone; its next start loads the session again
+	}
+	lock := b.file + ".lock"
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	defer os.Remove(lock)
+	out, err := os.OpenFile(b.file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false // someone holds it now
+	}
+	_, err = out.Write(b.lease)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(b.file)
+		return false
+	}
+	return true
+}
+
+// takeoverBack is takeover that also returns the IDE's lease it removed
+// (nil when it removed none).
+func takeoverBack(ctx context.Context, home, id string, wait func()) (string, *handback) {
 	h := holder(home, id)
 	if h == "" {
-		return ""
+		return "", nil
 	}
 	if h != ideClient {
-		return ErrSessionInIDE
+		return ErrSessionInIDE, nil
 	}
 	if wait != nil {
 		wait()
@@ -262,7 +311,7 @@ func takeover(ctx context.Context, home, id string, wait func()) string {
 	deadline := time.Now().Add(idleWait)
 	for busy(dir) {
 		if time.Now().After(deadline) || !sleep(ctx, idlePoll) {
-			return ErrSessionInIDE
+			return ErrSessionInIDE, nil
 		}
 	}
 	leaseFile := filepath.Join(home, "session-leases", id+".lease")
@@ -279,30 +328,36 @@ func takeover(ctx context.Context, home, id string, wait func()) string {
 			break
 		}
 		if !sleep(ctx, 500*time.Millisecond) {
-			return ErrSessionInIDE
+			return ErrSessionInIDE, nil
 		}
 	}
 	if !got {
-		return ErrSessionInIDE
+		return ErrSessionInIDE, nil
 	}
+	var back *handback
 	h = holder(home, id)
 	if h == ideClient {
+		if b, err := os.ReadFile(leaseFile); err == nil {
+			var l lease
+			_ = json.Unmarshal(b, &l)
+			back = &handback{file: leaseFile, lease: b, pid: l.PID}
+		}
 		_ = os.Remove(leaseFile)
 	}
 	_ = os.Remove(lock)
 	switch {
 	case h == "":
-		return ""
+		return "", nil
 	case h != ideClient:
-		return ErrSessionInIDE
+		return ErrSessionInIDE, nil
 	}
 	if !sleep(ctx, takeoverWait) {
-		return ErrSessionInIDE
+		return ErrSessionInIDE, back
 	}
 	if holder(home, id) != "" || busy(dir) {
-		return ErrSessionInIDE
+		return ErrSessionInIDE, back
 	}
-	return ""
+	return "", back
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

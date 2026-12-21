@@ -48,6 +48,34 @@ func HookContent(executable string) []byte {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// HookProgram is the agentrelay a hook file AgentRelay wrote runs (the
+// command's quoted program); false when data is not such a file.
+func HookProgram(data []byte) (string, bool) {
+	if !ours(data) {
+		return "", false
+	}
+	var f struct {
+		Hooks []struct {
+			Action struct {
+				Command string `json:"command"`
+			} `json:"action"`
+		} `json:"hooks"`
+	}
+	_ = json.Unmarshal(data, &f)
+	q, ok := strings.CutSuffix(f.Hooks[0].Action.Command, " ide-notify")
+	if !ok || len(q) < 2 || q[0] != '\'' || q[len(q)-1] != '\'' {
+		return "", false
+	}
+	return strings.ReplaceAll(q[1:len(q)-1], `'\''`, "'"), true
+}
+
+// TestProgram reports whether exe is a test binary go test built in a
+// temporary folder (…/go-build…/agentrelay.test): a hook must never point
+// to one, it is deleted when the test ends.
+func TestProgram(exe string) bool {
+	return strings.Contains(exe, string(filepath.Separator)+"go-build") || strings.HasSuffix(exe, ".test")
+}
+
 // ours reports whether data is a hook file AgentRelay wrote: one hook, its
 // name, running agentrelay ide-notify. A file the owner changed is not
 // ours any more and is left alone.
@@ -64,7 +92,10 @@ func ours(data []byte) bool {
 		return false
 	}
 	h := f.Hooks[0]
-	return h.Name == HookName && strings.HasSuffix(h.Action.Command, "agentrelay' ide-notify")
+	// agentrelay.test: one a go test wrote (before the tests kept out of
+	// the real home), so that a start can repair it.
+	return h.Name == HookName && (strings.HasSuffix(h.Action.Command, "/agentrelay' ide-notify") ||
+		strings.HasSuffix(h.Action.Command, "/agentrelay.test' ide-notify"))
 }
 
 // Hook file states in a plan.
@@ -212,6 +243,9 @@ func (h Hooks) Write(ctx context.Context, ids ...int64) ([]HookPlan, error) {
 	if !filepath.IsAbs(h.Executable) {
 		return nil, errors.New("idesessions: Hooks.Executable must be an absolute path")
 	}
+	if TestProgram(h.Executable) {
+		return nil, errors.New("idesessions: refusing to point a hook at a go test binary")
+	}
 	if h.Global != "" {
 		return h.writeGlobal(ctx)
 	}
@@ -255,26 +289,54 @@ func (h Hooks) writeGlobal(ctx context.Context) ([]HookPlan, error) {
 	if err := writeHook(p.File, HookContent(h.Executable)); err != nil {
 		return []HookPlan{p}, err
 	}
+	// From now on this data directory keeps the global file up to date.
+	if _, err := h.DB.ExecContext(ctx, `UPDATE ops_state SET ide_hook_global=1`); err != nil {
+		return []HookPlan{p}, err
+	}
 	return []HookPlan{p}, h.removeFolders(ctx)
 }
 
 // Refresh rewrites AgentRelay's hook files that point to another location
 // of agentrelay (the app was moved). With Global, folder files written
 // before become the global one.
+//
+// The global file is shared by every AgentRelay of the owner (a test's
+// too, which runs with its own data directory): it is rewritten only when
+// this data directory wrote it or folder files before it, or when the
+// program it points to is gone; a go test binary never writes it.
 func (h Hooks) Refresh(ctx context.Context) error {
+	if TestProgram(h.Executable) {
+		return nil
+	}
 	if h.Global != "" {
-		var n int
+		var n, mine int
 		if err := h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM workspace_root WHERE ide_hook_written=1`).Scan(&n); err != nil {
+			return err
+		}
+		if err := h.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(ide_hook_global),0) FROM ops_state`).Scan(&mine); err != nil {
 			return err
 		}
 		p := h.globalPlan()
 		if n == 0 && p.State != HookOurs {
 			return nil // not written yet: the owner confirms it on the setup page
 		}
-		if data, err := os.ReadFile(p.File); n == 0 && err == nil && bytes.Equal(data, HookContent(h.Executable)) {
+		data, err := os.ReadFile(p.File)
+		if n == 0 && err == nil && bytes.Equal(data, HookContent(h.Executable)) {
+			if mine == 0 {
+				_, err := h.DB.ExecContext(ctx, `UPDATE ops_state SET ide_hook_global=1`)
+				return err
+			}
 			return nil
 		}
-		_, err := h.writeGlobal(ctx)
+		if n == 0 && mine == 0 {
+			// Another AgentRelay's file: left alone while its program is there.
+			if prog, ok := HookProgram(data); ok && !TestProgram(prog) {
+				if _, err := os.Stat(prog); err == nil {
+					return nil
+				}
+			}
+		}
+		_, err = h.writeGlobal(ctx)
 		return err
 	}
 	rows, err := h.DB.QueryContext(ctx, `SELECT r.id FROM workspace_root r JOIN workspace w ON w.id = r.workspace_id
@@ -314,6 +376,9 @@ func (h Hooks) Remove(ctx context.Context, ids ...int64) error {
 			if err := os.Remove(p.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+		}
+		if _, err := h.DB.ExecContext(ctx, `UPDATE ops_state SET ide_hook_global=0`); err != nil {
+			return err
 		}
 	}
 	return h.removeFolders(ctx, ids...)

@@ -29,6 +29,9 @@ const (
 	// there, or another program holds it (runError SessionHeldElsewhereError,
 	// or the takeover could not take it).
 	ErrSessionInIDE = "session_in_ide"
+	// ErrModelList: Request.ModelCheck could not read the model list (the
+	// network or the proxy is down); nothing was started.
+	ErrModelList = "model_list_failed"
 )
 
 var reasons = map[string]string{
@@ -49,6 +52,7 @@ var reasons = map[string]string{
 	ErrKiro:              "Kiro 运行出错",
 	ErrNoResult:          "Kiro 没有给出结果就结束了",
 	ErrResumeFailed:      "原会话无法恢复",
+	ErrModelList:         "读不到 Kiro 账号的模型列表，可能是网络或代理没连上",
 	ErrSessionInIDE:      "这个会话在 Kiro IDE 里正在跑，为了不打断它，这一条没有执行。等它在 IDE 里停下来再发一次；或者发「/new 内容」开一个新任务",
 }
 
