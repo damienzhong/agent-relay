@@ -141,6 +141,8 @@ func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
 		{"parent folder", "rm -rf {root}/", policy.RuleDeleteAncestor},
 		{"parent folder relative", "cd {repo} && rm -rf ..", policy.RuleDeleteAncestor},
 		{"the workspace itself", "rm -rf {repo}/", policy.RuleDeleteAncestor},
+		{"parent folder wildcard", "cd {repo} && rm -rf ../*", policy.RuleDeleteAncestor},
+		{"parent folder wildcard in the parent", "cd {root} && rm -rf rep*", policy.RuleDeleteAncestor},
 		{"another repository", "git -C {root}/notes checkout -- .", policy.RuleDiscardOther},
 		{"another repository relative", "cd {repo} && git -C ../notes clean -fd", policy.RuleDiscardOther},
 	} {
@@ -156,8 +158,10 @@ func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
 			l := f.started(task.Kiro)
 			r := f.lastRound(chatA)
 			a := f.pendingApproval(f.taskOf(r).ID)
+			// The approval is stored before the judge returns its verdict.
+			f.eventually("three judgements", func() bool { return len(l.judgements()) == 3 })
 			js := l.judgements()
-			checkf(t, len(js) == 3 && js[0].Verdict == executor.Accept && js[1].Verdict == executor.Accept, "judgements %+v", js)
+			checkf(t, js[0].Verdict == executor.Accept && js[1].Verdict == executor.Accept, "judgements %+v", js)
 			checkf(t, js[2].Verdict == executor.Decline && js[2].Paused, "%q: %+v", cmd, js[2])
 			checkf(t, a.RoundID == r && a.RuleID == c.rule, "%q: approval %+v", cmd, a)
 			checkf(t, len(f.rec.approvalCards()) == 1, "cards %+v", f.rec.approvalCards())

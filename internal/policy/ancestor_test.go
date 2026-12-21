@@ -174,3 +174,52 @@ func TestAncestorAndDiscardOtherNotSwitchable(t *testing.T) {
 		}
 	}
 }
+
+// A wildcard whose fixed part before it is a folder that contains the
+// workspace may match the workspace and the projects next to it: it is
+// RuleDeleteAncestor, with the 「删除」 switch on too. Wildcards inside
+// the workspace delete its files and are unchanged.
+func TestDeleteAncestorWildcard(t *testing.T) {
+	for _, allow := range []map[string]bool{nil, {GroupDelete: true, GroupPush: true, GroupDeploy: true, GroupUpload: true, GroupSudo: true}} {
+		f := newNeighbourFixture(t, false, allow)
+		A := RuleDeleteAncestor
+		cases := []tc{
+			{name: "rm -rf ../*", in: "rm -rf ../*", want: Ask, rule: A},
+			{name: "rm -rf ../a*", in: "rm -rf ../a*", want: Ask, rule: A},
+			{name: "rm -rf ../b* (siblings only)", in: "rm -rf ../b*", want: Ask, rule: A},
+			{name: "rm -rf ../ap?", in: "rm -rf ../ap?", want: Ask, rule: A},
+			{name: "rm -rf ../[a-z]pp", in: "rm -rf ../[a-z]pp", want: Ask, rule: A},
+			{name: "rm -rf ../{app,lib}", in: "rm -rf ../{app,lib}", want: Ask, rule: A},
+			{name: "rm -rf ../*/build", in: "rm -rf ../*/build", want: Ask, rule: A},
+			{name: "cd .. && rm -rf app*", in: "cd .. && rm -rf app*", want: Ask, rule: A},
+			{name: "cd .. && rm -rf *", in: "cd .. && rm -rf *", want: Ask, rule: A},
+			{name: "rm -rf ~/*", in: "rm -rf ~/*", want: Ask, rule: A},
+			{name: "rm -rf ~/project/*", in: "rm -rf ~/project/*", want: Ask, rule: A},
+			{name: "rm -rf <parent>/*", in: "rm -rf {home}/project/*", want: Ask, rule: A},
+			{name: "rm -rf <parent>/ap*", in: "rm -rf {home}/project/ap*", want: Ask, rule: A},
+			{name: "rm -rf /*", in: "rm -rf /*", want: Ask, rule: A},
+			{name: "rm -rf link/*", in: "rm -rf {tmp}/parentlink/*", want: Ask, rule: A},
+			{name: "rm -rf '../*' (quoted)", in: "rm -rf '../*'", want: Ask, rule: A},
+			{name: "mv ../* away", in: "mv ../* {tmp}/gone", want: Ask, rule: A},
+			{name: "find ../* -delete", in: "find ../* -delete", want: Ask, rule: A},
+			{name: "delete tool <parent>/*", kind: KindDelete, in: "{home}/project/*", want: Ask, rule: A},
+			// unchanged: wildcards inside the workspace and elsewhere
+			{name: "rm -rf ./*", in: "rm -rf ./*", want: Allow},
+			{name: "rm -rf *", in: "rm -rf *", want: Allow},
+			{name: "rm -rf ./build/*", in: "rm -rf ./build/*", want: Allow},
+			{name: "rm -rf build/*.o", in: "rm -rf build/*.o", want: Allow},
+			{name: "rm -rf <ws>/*", in: "rm -rf {ws}/*", want: Allow},
+			{name: "rm -rf ../app/*", in: "rm -rf ../app/*", want: Allow},
+			{name: "rm -rf internal/{a,b}", in: "rm -rf internal/{a,b}", want: Allow},
+			{name: "rm -rf tmp/*", in: "rm -rf {tmp}/scratch/*", want: Allow},
+			{name: "find . -name *.o -delete", in: "find . -name *.o -delete", want: Allow},
+		}
+		if allow == nil {
+			// deleting in another workspace keeps ask.delete without the switch
+			cases = append(cases, tc{name: "rm -rf otherws/*", in: "rm -rf {otherws}/*", want: Ask, rule: RuleDelete})
+		} else {
+			cases = append(cases, tc{name: "rm -rf otherws/* (switch on)", in: "rm -rf {otherws}/*", want: Allow})
+		}
+		run(t, f, cases)
+	}
+}

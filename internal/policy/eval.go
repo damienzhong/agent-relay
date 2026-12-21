@@ -1,6 +1,9 @@
 package policy
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // eval accumulates the strictest hit while one action is graded.
 type eval struct {
@@ -172,16 +175,25 @@ func (e *eval) argPath(path, cwd, prog string) {
 // path (absolute, "~/..." or relative to cwd) would remove a folder of the
 // task's workspace: path is one (self) or strictly contains one, by its
 // written form (cleaned, so "x/" and "a/../x" count) or its real one
-// (links resolved). A path that cannot be known is graded by the other
-// rules.
+// (links resolved). A path with a wildcard ("../*", "../a*", "~/*", or
+// "app*" run in the parent folder) counts when the folder before its
+// first wildcard strictly contains a folder of the workspace: what it
+// matches may be the workspace or the projects next to it. Wildcards
+// inside the workspace ("./*", "build/*") are its files. A path that
+// cannot be known is graded by the other rules.
 func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	abs, ok := e.p.expand(path, cwd)
 	if !ok {
 		return
 	}
-	for _, f := range []string{filepath.Clean(abs), realPath(abs)} {
+	forms := []string{filepath.Clean(abs), realPath(abs)}
+	glob := false
+	if fixed, ok := beforeWildcard(abs); ok {
+		forms, glob = []string{filepath.Clean(fixed), realPath(fixed)}, true
+	}
+	for _, f := range forms {
 		for _, w := range e.p.roots.workspace {
-			if w.isAncestorOf(f) || self && w.is(f) {
+			if w.isAncestorOf(f) || self && !glob && w.is(f) {
 				target := "workspace-ancestor"
 				if prog != "" {
 					target = prog + ": " + target
@@ -191,4 +203,20 @@ func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 			}
 		}
 	}
+}
+
+// wildcardChars are the shell's pattern characters and brace expansion,
+// which the parser keeps in a literal word.
+const wildcardChars = "*?[{"
+
+// beforeWildcard is the folder of an absolute path before its first
+// component with a wildcard ("/a/b*/c" is "/a"); false when there is none.
+func beforeWildcard(abs string) (string, bool) {
+	parts := strings.Split(abs, "/")
+	for i, c := range parts {
+		if strings.ContainsAny(c, wildcardChars) {
+			return "/" + strings.Join(parts[:i], "/"), true
+		}
+	}
+	return "", false
 }
