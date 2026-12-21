@@ -53,11 +53,15 @@ func (s *Service) TeamEnv(ctx context.Context, id int64) (team.Env, error) {
 	return s.workEnv(t), nil
 }
 
-// KiroSession reports whether id is a Kiro session of project (the team
-// runner's check before it continues one).
-func (s *Service) KiroSession(project, id string) bool {
-	_, err := s.kiroSessions().ProjectSession(project, id)
-	return err == nil
+// KiroSession finds Kiro session id of project for the team runner before
+// it continues one: the folder the session was opened on (the project, or
+// a folder that contains it), false when there is no such session.
+func (s *Service) KiroSession(project, id string) (string, bool) {
+	a, err := s.kiroSessions().TeamSession(s.sessionFolders(project), id)
+	if err != nil {
+		return "", false
+	}
+	return a.WorkspacePaths[0], true
 }
 
 type workRequest struct {

@@ -148,3 +148,52 @@ func TestParseNote(t *testing.T) {
 		t.Fatalf("%+v", table)
 	}
 }
+
+// A bound session's folder: the project or a folder that contains it,
+// never the home folder, what contains it, the root, a system folder, a
+// credentials or app data place, or AgentRelay's data directory.
+func TestSessionFolders(t *testing.T) {
+	p := Places{Home: "/Users/you", Data: "/Users/you/Library/Application Support/AgentRelay"}
+	for _, c := range []struct {
+		project string
+		want    []string
+	}{
+		{"/Users/you/workspace/agent-relay", []string{"/Users/you/workspace/agent-relay", "/Users/you/workspace"}},
+		{"/Users/you/code/a/b", []string{"/Users/you/code/a/b", "/Users/you/code/a", "/Users/you/code"}},
+		{"/Users/you/proj", []string{"/Users/you/proj"}},
+		{"/private/tmp/root/projA", []string{"/private/tmp/root/projA", "/private/tmp/root"}},
+		{"/Users/you/.kiro/x/p", []string{"/Users/you/.kiro/x/p"}},
+		{"relative/p", nil},
+	} {
+		got := SessionFolders(c.project, p)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: %v, want %v", c.project, got, c.want)
+		}
+	}
+	for _, bad := range []string{"/", "/Users", "/Users/you", "/private/tmp", "/opt/x", "/Users/you/Library", "/Users/you/Library/Application Support/AgentRelay"} {
+		if SessionFolderProblem(bad, p) == "" {
+			t.Errorf("%s allowed", bad)
+		}
+	}
+}
+
+// An unknown home directory is a failure: it is what keeps the home folder
+// and the credentials and app data places in it out of the folders a
+// session may be bound on, so without it no folder that contains the
+// project is one. The project itself is not such a folder.
+func TestSessionFoldersWithoutHome(t *testing.T) {
+	for _, p := range []Places{
+		{Data: "/Users/you/Library/Application Support/AgentRelay"},
+		{},
+		{Home: "you", Data: "/x"},
+	} {
+		if got := SessionFolders("/Users/you/workspace/agent-relay", p); strings.Join(got, "|") != "/Users/you/workspace/agent-relay" {
+			t.Errorf("%+v: %v", p, got)
+		}
+		for _, dir := range []string{"/Users/you/workspace", "/Users/you/code/a", "/private/tmp/root", "/Users/you", "/Users/you/.ssh", "/data/ws"} {
+			if SessionFolderProblem(dir, p) == "" {
+				t.Errorf("%+v: %s allowed", p, dir)
+			}
+		}
+	}
+}

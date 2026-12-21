@@ -41,9 +41,11 @@ type Config struct {
 	// Env is a team's task environment: handoff folder, the places it
 	// keeps out of, the clock and the member check.
 	Env func(ctx context.Context, teamID int64) (team.Env, error)
-	// KiroSession reports whether Kiro session id is a session of project
-	// (nil skips the check).
-	KiroSession func(project, id string) bool
+	// KiroSession finds Kiro session id of project: the folder it was
+	// opened on (the project, or a folder that contains it, which is where
+	// kiro-cli must continue it); false when there is none. Nil skips the
+	// check and continues in the project.
+	KiroSession func(project, id string) (string, bool)
 	// The owner and the app, for the executor's environment and the
 	// team's policy.
 	Home, User, TmpDir, Lang, AppData, AppBundle string
@@ -193,6 +195,9 @@ func (r *Runner) pass() {
 // workspace is the project as the member's tool has it admitted.
 type workspace struct {
 	kind, branch, path string
+	// folder is where the CLI runs: the project, or for a Kiro session
+	// opened on a folder that contains the project, that folder.
+	folder string
 }
 
 func (r *Runner) workspaceOf(ctx context.Context, tool, project string) (workspace, string) {
@@ -267,13 +272,16 @@ func (r *Runner) start(ctx context.Context, id int64) bool {
 		if problem == "" {
 			ws, problem = r.workspaceOf(ctx, job.Member.Tool, job.Project)
 		}
-		if problem == "" && job.Member.Tool == "kiro" && job.Session != "" && r.cfg.KiroSession != nil && !r.cfg.KiroSession(job.Project, job.Session) {
-			if job.Own {
+		ws.folder = job.Project
+		if problem == "" && job.Member.Tool == "kiro" && job.Session != "" && r.cfg.KiroSession != nil {
+			if f, ok := r.cfg.KiroSession(job.Project, job.Session); ok {
+				ws.folder = f
+			} else if job.Own {
 				// The session AgentRelay made is gone: make a new one.
 				_ = team.ForgetOwn(ctx, db, job.Member.ID, job.Session)
 				job.Session = ""
 			} else {
-				problem = "成员绑定的 Kiro 会话不在这个项目里了。请在成员配置里重新选择会话，或改用专属会话。"
+				problem = "找不到成员绑定的 Kiro 会话了（它要在项目或包含项目的上级文件夹里打开）。请在成员配置里重新选择会话，或改用专属会话。"
 			}
 		}
 		if problem != "" {
@@ -350,21 +358,35 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备任务目录："+err.Error(), true)
 		return outcome{claimed: true}
 	}
-	pol, err := policy.New(policy.Env{Home: r.cfg.Home, AppDataDir: r.cfg.AppData, AppBundle: r.cfg.AppBundle, TempDir: r.cfg.TmpDir,
+	// The policy's workspace is always the project: what may be deleted,
+	// rewritten or run is graded against it, whatever folder the CLI runs
+	// in. For a session opened on a folder that contains the project, only
+	// the CLI's folder and its kind (a plain folder) differ.
+	pe := policy.Env{Home: r.cfg.Home, AppDataDir: r.cfg.AppData, AppBundle: r.cfg.AppBundle, TempDir: r.cfg.TmpDir,
 		CacheDir: executor.CacheDir(r.cfg.AppData), WorkspaceKind: policy.WorkspaceKind(ws.kind), Workspace: job.Project,
-		DefaultBranch: ws.branch, Inbox: inbox, Loose: m.Tool == "kiro"})
+		DefaultBranch: ws.branch, Inbox: inbox, Loose: m.Tool == "kiro"}
+	kind, prompt := ws.kind, job.Prompt
+	if ws.folder != job.Project {
+		kind = "plain"
+		prompt = "注意：这个会话是在上级文件夹 " + ws.folder + " 里打开的，当前目录不是项目。\n" + prompt
+	}
+	pol, err := policy.New(pe)
 	if err != nil {
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
 		return outcome{claimed: true}
 	}
-	j := &judge{pol: pol, report: job.Report, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	if ws.folder != job.Project {
+		j.session, j.home = ws.folder, r.cfg.Home
+		j.readable = []string{job.Project, job.Handoff, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
+	}
 	var proxy netproxy.Settings
 	if r.cfg.Proxy != nil {
 		proxy = r.cfg.Proxy(ctx)
 	}
 	req := executor.Request{
-		Task: team.RunBase + job.Work.ID, Run: team.RunBase + run, Workspace: job.Project, Kind: executor.WorkspaceKind(ws.kind),
-		Inbox: inbox, SessionID: job.Session, Prompt: job.Prompt,
+		Task: team.RunBase + job.Work.ID, Run: team.RunBase + run, Workspace: ws.folder, Kind: executor.WorkspaceKind(kind),
+		Inbox: inbox, SessionID: job.Session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy},
 		Model: m.Model, Effort: m.Effort,

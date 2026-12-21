@@ -11,7 +11,11 @@ import (
 )
 
 // judge is the team's own permission for one dispatch of an acceptance:
-// reading is graded by the policy (credentials stay out); writing and
+// reading is graded by the policy (credentials stay out); when the session
+// was opened on a folder that contains the project, the file tools also
+// may not read what is in that folder outside the project, the handoff
+// folder and the inbox and temporary and cache folders (the other
+// projects there); writing and
 // deleting are allowed only for the report the package names and the
 // temporary and cache folders; any command or tool the policy would ask
 // the owner about (pushes, merges, deploys, uploads, deleting outside the
@@ -21,15 +25,23 @@ import (
 type judge struct {
 	pol      *policy.Policy
 	report   string   // absolute path of the only file it may write
+	project  string   // the project, named in the refusal
 	writable []string // temporary and cache folders
+	// session is the folder the CLI runs in when it contains the project
+	// ("" when the CLI runs in the project): reads inside it are limited to
+	// readable; reads anywhere else are graded as in any other dispatch.
+	session  string
+	readable []string
+	home     string // the owner's home, for "~/" paths
 
 	mu      sync.Mutex
 	refused int
 }
 
 const (
-	msgOnlyReport = "这一步没有执行：AI 团队的独立验收只能写验收报告 %s，不改业务代码和其他文件。不要绕过，需要改的写进报告。"
-	msgNotAllowed = "这一步没有执行：AI 团队的任务不做「%s」这类操作，也不会等主人确认。不要再尝试，把需要做的写进报告。"
+	msgOnlyReport  = "这一步没有执行：AI 团队的独立验收只能写验收报告 %s，不改业务代码和其他文件。不要绕过，需要改的写进报告。"
+	msgNotAllowed  = "这一步没有执行：AI 团队的任务不做「%s」这类操作，也不会等主人确认。不要再尝试，把需要做的写进报告。"
+	msgOnlyProject = "这一步没有执行：AI 团队的任务只在项目 %s 里工作，不读项目以外的文件（交接目录里的任务包和送验材料除外）。"
 )
 
 func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Judgement {
@@ -45,6 +57,12 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 			}
 		}
 		return executor.Judgement{Verdict: executor.Accept}
+	case policy.KindRead:
+		for _, p := range a.Paths {
+			if j.otherProject(a.Cwd, p) {
+				return j.no(strings.Replace(msgOnlyProject, "%s", j.project, 1))
+			}
+		}
 	}
 	d := j.pol.Decide(a)
 	if d.Level == policy.Allow {
@@ -63,25 +81,67 @@ func (j *judge) no(msg string) executor.Judgement {
 // mayWrite reports whether path (absolute, or relative to cwd) is the
 // report or inside a writable folder, links resolved.
 func (j *judge) mayWrite(cwd, path string) bool {
-	if path == "" || strings.HasPrefix(path, "~") {
+	p := abs(cwd, path)
+	if p == "" {
 		return false
+	}
+	if p == resolve(j.report) {
+		return true
+	}
+	return inside(j.writable, p, false)
+}
+
+// abs is path made absolute against cwd, clean, links resolved; "" when
+// it cannot be known.
+func abs(cwd, path string) string {
+	if path == "" || strings.HasPrefix(path, "~") {
+		return ""
 	}
 	if !filepath.IsAbs(path) {
 		if cwd == "" || !filepath.IsAbs(cwd) {
-			return false
+			return ""
 		}
 		path = filepath.Join(cwd, path)
 	}
-	path = resolve(filepath.Clean(path))
-	if path == resolve(j.report) {
+	return resolve(filepath.Clean(path))
+}
+
+// otherProject reports whether reading path (absolute, "~/", or relative
+// to cwd) is refused because it is in the session's folder, outside the
+// project and the other folders it may read. A path that cannot be made
+// absolute is refused too. Paths are compared by lower case, so a
+// differently written name of the same folder is no way around it.
+func (j *judge) otherProject(cwd, path string) bool {
+	if j.session == "" {
+		return false
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if j.home == "" {
+			return true
+		}
+		path = filepath.Join(j.home, path[1:])
+	}
+	p := abs(cwd, path)
+	if p == "" {
 		return true
 	}
-	for _, w := range j.writable {
+	return foldInside(resolve(j.session), p) && !inside(j.readable, p, true)
+}
+
+// foldInside reports whether p is root or below it, ignoring case.
+func foldInside(root, p string) bool {
+	rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(p))
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// inside reports whether p is below one of roots (self: or one of them).
+func inside(roots []string, p string, self bool) bool {
+	for _, w := range roots {
 		if w == "" {
 			continue
 		}
-		w = resolve(w)
-		if rel, err := filepath.Rel(w, path); err == nil && filepath.IsLocal(rel) && rel != "." {
+		rel, err := filepath.Rel(resolve(w), p)
+		if err == nil && ((filepath.IsLocal(rel) && rel != ".") || (self && rel == ".")) {
 			return true
 		}
 	}

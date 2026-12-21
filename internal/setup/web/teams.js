@@ -185,7 +185,7 @@
       if (!(s.title+" "+s.id).toLowerCase().includes(query.toLowerCase())) return "";
       const lock = s.owner > 0 && s.owner !== member.id ? "已绑定其他成员" : s.block;
       return choice("bind:"+i,s.title||s.id,s.id===member.session,
-        `…${s.id.slice(-6)} · ${s.model || "默认模型"} · ${new Date(s.updated).toLocaleString()} · ${lock || "空闲"}`,!!lock);
+        `…${s.id.slice(-6)} · ${s.model || "默认模型"} · ${new Date(s.updated).toLocaleString()} · ${lock || "空闲"}${s.parent ? " · 在上级文件夹 " + s.parent + " 打开" : ""}`,!!lock);
     }).join("");
     return list || `<small>${esc(sessionError || (busy === "sessions" ? "正在读取…" : "未找到匹配的会话，可以创建专属会话。"))}</small>`;
   }
@@ -196,10 +196,12 @@
       (ready(a.tool,team.project) ? pill("已配置","ok") : tip("可先保存偏好。派发前需要在「连接」里配置此工具和项目。","warn")) +
       "<hr><b>会话来源</b>" + chips(choice("source:existing","绑定已有会话",source==="existing","",!kiro)+choice("source:private","创建专属会话",source==="private"))+
       (source === "private" ? tip(kiro ? "首次派发任务时创建独立会话。" : "此工具当前仅支持专属会话，首次派发时创建。") :
-        `<div class="tm-line">${input("query","搜索会话名称或 ID",query,128)}${btn("sessions","刷新列表","link")}</div><div id="tm-sessions">${sessionList()}</div>`));
+        `<div class="tm-line">${input("query","搜索会话名称或 ID",query,128)}${btn("sessions","刷新列表","link")}</div><div id="tm-sessions">${sessionList()}</div>
+        <small>列出在项目里、或在包含项目的上级文件夹里打开的会话（主目录和系统目录除外），只读标题和状态。</small>`));
     return [tool, box("绑定预览",person(a,mod.name)+pair("项目目录",team.project)+
       pair("所选会话",source==="private"?"专属会话":selected?.title||a.session||"待选择")+
-      (selected ? pair("会话当前模型",selected.model||"未知")+pair("思考强度",selected.effort||"默认") : ""))+
+      (selected ? pair("会话当前模型",selected.model||"未知")+pair("思考强度",selected.effort||"默认") : "")+
+      (selected?.parent ? pair("会话打开的文件夹","上级文件夹 "+selected.parent)+`<small>AgentRelay 在 ${esc(selected.parent)} 里续接这个会话，但只让它在项目目录里工作。</small>` : ""))+
       tip("不抢占 IDE 会话。保存前会再次检查，状态无法确认时请稍后刷新。")];
   }
   function modelStep(a) {

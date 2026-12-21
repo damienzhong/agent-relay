@@ -69,6 +69,8 @@ type fx struct {
 	mu      sync.Mutex
 	notices []string
 	n       int
+	// folder is where the bound Kiro session was opened ("": the project).
+	folder string
 }
 
 func real(t *testing.T, p string) string {
@@ -129,6 +131,12 @@ func newFx(t *testing.T, qa team.Member) *fx {
 	reg.Register(f.kiro)
 	reg.Register(f.codex)
 	f.r = New(Config{DB: db, Executors: reg, Env: func(context.Context, int64) (team.Env, error) { return f.env, nil },
+		KiroSession: func(project, id string) (string, bool) {
+			if f.folder != "" {
+				return f.folder, true
+			}
+			return project, true
+		},
 		Home: f.home, User: "tester", TmpDir: real(t, filepath.Join(root, "tmp")), AppData: data, AppBundle: "/Applications/AgentRelay.app",
 		Notice: func(_ context.Context, text string) {
 			f.mu.Lock()
@@ -609,5 +617,63 @@ func TestJudge(t *testing.T) {
 		if got.Verdict == executor.Decline && !strings.Contains(got.Message, "没有执行") {
 			t.Errorf("%+v: message %q", c.a, got.Message)
 		}
+	}
+}
+
+// A session opened on the folder that holds the project (the owner's IDE
+// window): kiro-cli continues it there, the prompt names the project and
+// the folder, the team's rules keep reading and writing to the project and
+// the report, and one write folder is still the project.
+func TestParentFolderSession(t *testing.T) {
+	f := newFx(t, team.Member{})
+	f.exec("UPDATE team_member SET session_id='sess_77777777-7777-4777-8777-777777777777' WHERE id=?", f.qa.ID)
+	parent := filepath.Dir(f.project)
+	sibling := real(t, filepath.Join(parent, "projB"))
+	os.WriteFile(filepath.Join(sibling, "secret.go"), []byte("package b\n"), 0o600)
+	f.folder = parent
+	f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+		cb.OnStarted(4242, time.Now())
+		w := f.get(req.Task - team.RunBase)
+		if req.Workspace != parent || req.Kind != executor.WorkspacePlain || req.SessionID != "sess_77777777-7777-4777-8777-777777777777" ||
+			!strings.Contains(req.Prompt, "上级文件夹 "+parent) || !strings.Contains(req.Prompt, "项目："+f.project) {
+			return executor.Result{Outcome: executor.Failed, ErrorCode: "bad_request"}, nil
+		}
+		for _, c := range []struct {
+			a    policy.Action
+			want executor.Verdict
+		}{
+			{policy.Action{Kind: policy.KindRead, Paths: []string{filepath.Join(sibling, "secret.go")}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindRead, Paths: []string{"projB"}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindRead, Paths: []string{parent}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindRead, Paths: []string{"demo-app/README.md"}, Cwd: parent}, executor.Accept},
+			{policy.Action{Kind: policy.KindRead, Paths: []string{w.Package}, Cwd: parent}, executor.Accept},
+			{policy.Action{Kind: policy.KindWrite, Paths: []string{filepath.Join(parent, "notes.md")}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindWrite, Paths: []string{filepath.Join(sibling, "secret.go")}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindWrite, Paths: []string{filepath.Join(f.project, "main.go")}, Cwd: parent}, executor.Decline},
+			{policy.Action{Kind: policy.KindCommand, Command: "git push origin HEAD", Cwd: f.project}, executor.Decline},
+			{policy.Action{Kind: policy.KindWrite, Paths: []string{w.Report}, Cwd: parent}, executor.Accept},
+		} {
+			if j := cb.OnJudge(ctx, executor.ActionRequest{Action: c.a}); j.Verdict != c.want {
+				return executor.Result{Outcome: executor.Failed, ErrorCode: fmt.Sprintf("judge_%s_%v", c.a.Kind, c.a.Paths)}, nil
+			}
+		}
+		os.WriteFile(w.Report, []byte(header(w, "通过")), 0o600)
+		return executor.Result{Outcome: executor.Succeeded}, nil
+	}
+	f.r.Start(f.ctx)
+	id := f.create(1)
+	f.r.Wake()
+	w := f.wait(id, "pending")
+	var dir string
+	f.db.QueryRow("SELECT write_dir FROM team_run WHERE task_id=?", id).Scan(&dir)
+	if dir != f.project || w.Run.Error != "" {
+		t.Fatalf("write dir %q run %+v", dir, w.Run)
+	}
+	pkg, _ := os.ReadFile(w.Package)
+	if !strings.Contains(string(pkg), "- 项目："+f.project) || !strings.Contains(string(pkg), "只在项目 "+f.project+" 里") {
+		t.Fatalf("package:\n%s", pkg)
+	}
+	if entries, _ := os.ReadDir(sibling); len(entries) != 1 {
+		t.Fatal("something was written next to the project")
 	}
 }

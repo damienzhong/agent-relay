@@ -509,7 +509,7 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail("写不进任务目录："+err.Error(), false)
 		return
 	}
-	pkg := packageText(w, env.Handoff)
+	pkg := packageText(w, env.Handoff, env.Places.Project)
 	pkgSum, existed, err := Publish(env.Handoff, packageOf(w), []byte(pkg))
 	if err != nil {
 		fail("写不进任务目录："+err.Error(), false)
@@ -588,7 +588,9 @@ func memberLine(a Member) string {
 	return toolName(a.Tool) + " · " + model + " · " + session
 }
 
-func packageText(w *Work, handoff string) string {
+// packageText is the acceptance package. project (an AgentRelay attempt)
+// is where the reviewer works, written into the package.
+func packageText(w *Work, handoff, project string) string {
 	a := w.Step.Member
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -608,6 +610,9 @@ func packageText(w *Work, handoff string) string {
 	p("- 尝试：A-%d", w.Step.Attempt.ID)
 	p("- 验收人：%s（%s）", a.Name, memberLine(a))
 	p("- 工作项：%s", w.Source)
+	if auto && project != "" {
+		p("- 项目：%s", project)
+	}
 	p("- 送验版本：%s（%s）", w.Version, versionNote(w))
 	p("- 验收依据：%s", w.Basis)
 	p("- 流程版本：%d", w.Flow)
@@ -626,6 +631,9 @@ func packageText(w *Work, handoff string) string {
 	p("")
 	p("## 权限")
 	p("")
+	if auto && project != "" {
+		p("- 只在项目 %s 里读代码、跑命令；会话在上级文件夹打开时，先 cd 到项目里，不读、不改项目以外的文件（交接目录里的任务包和送验材料除外）。", project)
+	}
 	p("- 只写这份报告：%s", filepath.Join(handoff, reportOf(w)))
 	if auto {
 		p("- 写不进这个文件时，把报告全文作为这一轮的最后回复，AgentRelay 会替你存进任务目录。")
@@ -651,9 +659,12 @@ func packageText(w *Work, handoff string) string {
 // Prompt is what AgentRelay sends into the member's session when it
 // dispatches the task (an auto attempt): the role, the package and the
 // report, the same rules as the copied instruction.
-func Prompt(w *Work, handoff string, m Member) string {
+func Prompt(w *Work, handoff, project string, m Member) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID))
+	if project != "" {
+		fmt.Fprintf(&b, "项目：%s。只在这个项目里工作：先 cd 到项目里再跑命令，不读、不改项目以外的文件（交接目录里的任务包和送验材料除外）。\n", project)
+	}
 	if r := strings.TrimSpace(m.Prompt); r != "" {
 		fmt.Fprintf(&b, "\n你的角色（%s）：\n%s\n\n", m.Name, r)
 	}

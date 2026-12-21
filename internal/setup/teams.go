@@ -25,6 +25,10 @@ type candidate struct {
 	Updated int64  `json:"updated"`
 	Block   string `json:"block"`
 	Owner   int64  `json:"owner"`
+	// Parent is the name of the folder that contains the project when the
+	// session was opened there (the IDE window is a bigger folder), ""
+	// when it was opened on the project itself.
+	Parent string `json:"parent,omitempty"`
 }
 
 func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +159,13 @@ func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) 
 	return team.Apply(ctx, s.db, c, s.checkBinding)
 }
 
+// sessionFolders are the folders a session bound for project may be
+// opened on: the project, or a folder that contains it (not the home, the
+// root or a system folder).
+func (s *Service) sessionFolders(project string) []string {
+	return team.SessionFolders(project, s.places(project))
+}
+
 func (s *Service) kiroSessions() idesessions.KiroStore {
 	return idesessions.KiroStore{Root: filepath.Join(s.cfg.Home, ".kiro", "sessions")}
 }
@@ -164,7 +175,7 @@ func (s *Service) teamSessions(ctx context.Context, path string) ([]candidate, e
 		return nil, err
 	}
 	k := s.kiroSessions()
-	sessions, err := k.ProjectSessions(path)
+	sessions, err := k.TeamSessions(s.sessionFolders(path))
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +204,9 @@ func (s *Service) teamSessions(ctx context.Context, path string) ([]candidate, e
 	result := []candidate{}
 	for _, a := range sessions {
 		c := candidate{ID: a.ID, Title: a.Title, Model: a.Model, Effort: a.Effort, Updated: a.Updated.UnixMilli(), Owner: owners[a.ID]}
+		if f := a.WorkspacePaths[0]; f != path {
+			c.Parent = filepath.Base(f)
+		}
 		if !k.AvailableForTeam(a, s.now()) {
 			c.Block = "正在使用或状态待确认"
 		}
@@ -245,7 +259,7 @@ func (s *Service) checkBinding(ctx context.Context, tx *sql.Tx, project string, 
 		return team.Invalid("该会话已关联普通任务，请换一个会话。")
 	}
 	k := s.kiroSessions()
-	a, err := k.ProjectSession(project, m.Session)
+	a, err := k.TeamSession(s.sessionFolders(project), m.Session)
 	if err == nil && k.AvailableForTeam(a, s.now()) {
 		return nil
 	}
