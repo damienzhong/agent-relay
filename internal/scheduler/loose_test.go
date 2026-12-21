@@ -128,3 +128,38 @@ func TestCardsNameTheDefaultModel(t *testing.T) {
 	checkf(t, l.req.Model == "", "request model %q", l.req.Model)
 	checkf(t, f.endCard(r).Model == "auto", "card %+v", f.endCard(r))
 }
+
+// 「和 IDE 一样」 with every 直接做 group and every per-folder permission on:
+// deleting a folder that contains the workspace, and throwing away the
+// changes of another repository, still send an approval card; the
+// workspace's own git and deleting in it are done at once.
+func TestLooseAsksAncestorAndDiscardElsewhere(t *testing.T) {
+	all := map[string]bool{policy.GroupPush: true, policy.GroupDeploy: true, policy.GroupUpload: true, policy.GroupDelete: true, policy.GroupSudo: true}
+	for _, c := range []struct {
+		name, cmd, rule string
+	}{
+		{"parent folder", "rm -rf {root}/", policy.RuleDeleteAncestor},
+		{"parent folder relative", "cd {repo} && rm -rf ..", policy.RuleDeleteAncestor},
+		{"another repository", "git -C {root}/notes checkout -- .", policy.RuleDiscardOther},
+		{"another repository relative", "cd {repo} && git -C ../notes clean -fd", policy.RuleDiscardOther},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, "lark", task.Kiro)
+			f.s.cfg.Options = func() Options { return Options{Loose: true, LooseAllow: all} }
+			for _, k := range task.PermKeys {
+				f.allow(k)
+			}
+			cmd := strings.NewReplacer("{root}", f.root, "{repo}", f.repo).Replace(c.cmd)
+			f.exec[task.Kiro].then(ask(command("git reset --hard"), command("rm -rf ./build"), command(cmd)))
+			f.send(f.text(chatA, "清理一下"))
+			l := f.started(task.Kiro)
+			r := f.lastRound(chatA)
+			a := f.pendingApproval(f.taskOf(r).ID)
+			js := l.judgements()
+			checkf(t, len(js) == 3 && js[0].Verdict == executor.Accept && js[1].Verdict == executor.Accept, "judgements %+v", js)
+			checkf(t, js[2].Verdict == executor.Decline && js[2].Paused, "%q: %+v", cmd, js[2])
+			checkf(t, a.RoundID == r && a.RuleID == c.rule, "%q: approval %+v", cmd, a)
+			checkf(t, len(f.rec.approvalCards()) == 1, "cards %+v", f.rec.approvalCards())
+		})
+	}
+}

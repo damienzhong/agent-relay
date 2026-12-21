@@ -26,6 +26,10 @@ type eval struct {
 	dels     []Deletion
 	delOther bool // an ask.delete finding that is not a literal branch or worktree deletion
 	inDelete bool // deleteHit is recording
+	// gitElsewhere: the git command being graded works on a repository
+	// outside the task's workspace (or one that cannot be known), so its
+	// discards are RuleDiscardOther.
+	gitElsewhere bool
 	// own: under Env.Loose, a push PushProxy cannot perform as written (to
 	// the default branch, a URL, from a plain folder): once approved the
 	// executor runs its own command.
@@ -133,6 +137,9 @@ func (e *eval) path(path string, acc access, prog string) {
 }
 
 func (e *eval) pathAt(path, cwd string, acc access, prog string) {
+	if acc == accDelete || acc == accDeleteTree {
+		e.ancestorDelete(path, cwd, prog)
+	}
 	c, name := e.p.locate(path, cwd, acc)
 	l, rule := grade(c, acc)
 	// Under Env.Loose writing outside the workspace is the AI's own
@@ -159,4 +166,28 @@ func (e *eval) argPath(path, cwd, prog string) {
 		e.hit(l, rule, prog+": "+name)
 	}
 	e.workSitePath(path, cwd, accRead, prog)
+}
+
+// ancestorDelete records RuleDeleteAncestor when deleting or moving away
+// path (absolute, "~/..." or relative to cwd) would remove a folder of the
+// task's workspace with it: path strictly contains one, by its written
+// form (cleaned, so "x/" and "a/../x" count) or its real one (links
+// resolved). A path that cannot be known is graded by the other rules.
+func (e *eval) ancestorDelete(path, cwd, prog string) {
+	abs, ok := e.p.expand(path, cwd)
+	if !ok {
+		return
+	}
+	for _, f := range []string{filepath.Clean(abs), realPath(abs)} {
+		for _, w := range e.p.roots.workspace {
+			if w.isAncestorOf(f) {
+				target := "workspace-ancestor"
+				if prog != "" {
+					target = prog + ": " + target
+				}
+				e.hit(Ask, RuleDeleteAncestor, target)
+				return
+			}
+		}
+	}
 }

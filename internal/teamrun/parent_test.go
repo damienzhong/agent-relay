@@ -230,3 +230,55 @@ func TestParentFolderWrites(t *testing.T) {
 		t.Errorf("the report: %s", got[12])
 	}
 }
+
+// A team task refuses deleting a folder that contains the project and
+// throwing away changes in another repository, whether the session was
+// opened on the project or on its parent folder; the project's own git
+// and deleting in the project are as before.
+func TestTeamRefusesAncestorAndDiscardElsewhere(t *testing.T) {
+	for _, parentMode := range []bool{false, true} {
+		p := newParentFx(t, parentMode)
+		if err := os.MkdirAll(filepath.Join(p.sibling, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		home := p.home
+		tilde := func(path string) string { return "~" + strings.TrimPrefix(path, home) }
+		link := filepath.Join(p.root, "parentlink")
+		if err := os.Symlink(p.parent, link); err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			cmd, cwd string
+			want     executor.Verdict
+		}{
+			{"rm -rf " + p.parent, p.cwd, executor.Decline},
+			{"rm -rf " + p.parent + "/", p.cwd, executor.Decline},
+			{"rm -rf " + tilde(p.parent), p.cwd, executor.Decline},
+			{"rm -rf ..", p.project, executor.Decline},
+			{"rm -rf " + link + "/", p.cwd, executor.Decline},
+			{"git -C " + p.rel(p.sibling) + " reset --hard", p.cwd, executor.Decline},
+			{"git -C " + p.sibling + "/ clean -fd", p.cwd, executor.Decline},
+			{"git -C " + tilde(p.sibling) + " checkout -- .", p.cwd, executor.Decline},
+			{"cd ../projB && git reset --hard", p.project, executor.Decline},
+			{"rm -rf ./build", p.project, executor.Accept},
+			{"git reset --hard", p.project, executor.Accept},
+			{"git -C " + p.project + " clean -fd", p.cwd, executor.Accept},
+			{"git -C " + p.rel(p.sibling) + " status", p.cwd, executor.Accept},
+		}
+		got := p.judged(func(w *team.Work) []policy.Action {
+			var as []policy.Action
+			for _, c := range cases {
+				as = append(as, policy.Action{Kind: policy.KindCommand, Command: c.cmd, Cwd: c.cwd})
+			}
+			return as
+		})
+		if len(got) != len(cases) {
+			t.Fatalf("judged %d of %d", len(got), len(cases))
+		}
+		for k, c := range cases {
+			if got[k] != c.want {
+				t.Errorf("parentMode=%v %q in %s: %s, want %s", parentMode, c.cmd, c.cwd, got[k], c.want)
+			}
+		}
+	}
+}
