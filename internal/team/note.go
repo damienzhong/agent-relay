@@ -53,11 +53,14 @@ var noteKeys = map[string][]string{
 	"deliver": {"交付物", "产物", "deliverables"},
 }
 
+// keyOf is the field a line's label names. 交付物 must be the whole label
+// (a line of prose such as 「交付物的写法：…」 is not a deliverable); the
+// other fields may have words after their key (「送验版本号」).
 func keyOf(label string) string {
 	label = strings.ToLower(strings.TrimSpace(label))
 	for _, k := range []string{"version", "basis", "round", "deliver", "source"} {
 		for _, w := range noteKeys[k] {
-			if label == w || strings.HasPrefix(label, w) {
+			if label == w || (k != "deliver" && strings.HasPrefix(label, w)) {
 				return k
 			}
 		}

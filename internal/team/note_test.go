@@ -50,6 +50,7 @@ func TestParseNoteDeliverables(t *testing.T) {
 		{"repeated lines", "交付物：一，二\n交付物：三；四\n验收依据：x\n交付物：五 *\n", []string{"一，二", "三；四", "五 *"}},
 		{"heading", "## 交付物\n\n1. 第一项\n2. 2026 年的第二项\n\n正文\n- 别的列表\n", []string{"第一项", "2026 年的第二项"}},
 		{"one line", "- 交付物：接口、文档\n", []string{"接口、文档"}},
+		{"prose naming 交付物", "交付物：\n1. 甲\n\n正文\n- 交付物的写法：列表或多行\n交付物清单：乙\n", []string{"甲"}},
 	} {
 		n := ParseNote(c.text)
 		if strings.Join(n.Deliverables, "|") != strings.Join(c.want, "|") || len(n.Warnings) != 0 {
