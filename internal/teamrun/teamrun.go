@@ -26,6 +26,7 @@ import (
 	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
+	"agentrelay/internal/idesessions"
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 	"agentrelay/internal/team"
@@ -370,12 +371,31 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		kind = "plain"
 		prompt = "注意：这个会话是在上级文件夹 " + ws.folder + " 里打开的，当前目录不是项目。\n" + prompt
 	}
+	// /tmp is a temporary folder like $TMPDIR (its content, not the folder).
+	// A commit to compare against is exported there, never into the
+	// project or its .git.
+	pe.MoreTemp, pe.ExportsToTemp = []string{sharedTmp}, true
+	// Kiro's output logs of this dispatch's own session (tool-outputs)
+	// may be read; the session of a new 专属会话 is known once it starts.
+	outputs := func(sid string) []string {
+		if m.Tool != "kiro" || sid == "" {
+			return nil
+		}
+		return sessionOutputs(r.cfg.AppData, r.cfg.Home, ws.folder, sid)
+	}
+	pe.Readable = outputs(job.Session)
 	pol, err := policy.New(pe)
 	if err != nil {
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
 		return outcome{claimed: true}
 	}
-	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData)}}
+	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp}}
+	j.sid = job.Session
+	j.rebuild = func(sid string) (*policy.Policy, error) {
+		e := pe
+		e.Readable = outputs(sid)
+		return policy.New(e)
+	}
 	if ws.folder != job.Project {
 		j.session, j.home = ws.folder, r.cfg.Home
 		j.readable = []string{job.Project, job.Handoff, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
@@ -432,6 +452,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		},
 		Judge: j.decide,
 		Session: func(sid string) {
+			j.setSession(sid)
 			if sid != job.Session {
 				_ = team.SetSession(context.WithoutCancel(ctx), db, run, sid, job.Own)
 			}
@@ -534,6 +555,19 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	}
 	r.ended(bg, job, out, e, j.refused)
 	return outcome{claimed: true}
+}
+
+// sharedTmp is /tmp's real path: an AI team dispatch may write and delete
+// what is inside it, as in $TMPDIR.
+const sharedTmp = "/private/tmp"
+
+// sessionOutputs are where Kiro keeps the output logs of session sid
+// opened on folder: under the KIRO_HOME of the runs like the IDE (the
+// application data's kiro-home-ide, whose sessions link to ~/.kiro's) and
+// in ~/.kiro itself.
+func sessionOutputs(appData, home, folder, sid string) []string {
+	rel := filepath.Join("sessions", idesessions.HashDir(folder), sid, "tool-outputs")
+	return []string{filepath.Join(appData, "kiro-home-ide", rel), filepath.Join(home, ".kiro", rel)}
 }
 
 func (r *Runner) notSent(ctx context.Context, env team.Env, job *team.Job, run int64, code, reason string, hold bool) {

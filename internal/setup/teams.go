@@ -29,6 +29,9 @@ type candidate struct {
 	// session was opened there (the IDE window is a bigger folder), ""
 	// when it was opened on the project itself.
 	Parent string `json:"parent,omitempty"`
+	// IDE: the Kiro IDE holds the session but it is idle; a dispatch takes
+	// it over from the IDE.
+	IDE bool `json:"ide,omitempty"`
 }
 
 func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
@@ -207,8 +210,11 @@ func (s *Service) teamSessions(ctx context.Context, path string) ([]candidate, e
 		if f := a.WorkspacePaths[0]; f != path {
 			c.Parent = filepath.Base(f)
 		}
-		if !k.AvailableForTeam(a, s.now()) {
+		switch k.TeamUse(a, s.now()) {
+		case idesessions.TeamBlocked:
 			c.Block = "正在使用或状态待确认"
+		case idesessions.TeamIDEIdle:
+			c.IDE = true
 		}
 		if c.Owner < 0 {
 			c.Block = "已关联普通任务"

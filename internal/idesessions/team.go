@@ -1,6 +1,7 @@
 package idesessions
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -91,20 +92,62 @@ func (k KiroStore) session(folder, id string) (KiroSession, error) {
 	return s, nil
 }
 
-// AvailableForTeam never removes or steals a lease. Missing status, unreadable
-// files, even a stale lease require the owner to release or choose another.
-func (k KiroStore) AvailableForTeam(s KiroSession, now time.Time) bool {
+// TeamUse is whether a session may be bound to an AI team member.
+type TeamUse int
+
+const (
+	TeamBlocked TeamUse = iota // in use elsewhere, generating, or its state unknown
+	TeamFree                   // idle, nobody holds it
+	// TeamIDEIdle: the Kiro IDE holds its lease (it does for every session
+	// it loaded, until it quits) but it is idle and quiet. A dispatch takes
+	// it over from the IDE (executor/kiro takeover); binding never touches
+	// the lease.
+	TeamIDEIdle
+)
+
+// ideClient is the lease clientName of the Kiro IDE (executor/kiro).
+const ideClient = "kiro-ide"
+
+// TeamUse never removes or steals a lease. A session may be bound when it
+// is idle (status idle, its record not written in the last 15 seconds)
+// and either nobody holds it or the Kiro IDE does. A lease of another
+// program, a lease being taken (.lease.lock), a lease that cannot be read,
+// a missing status or unreadable files block it.
+func (k KiroStore) TeamUse(s KiroSession, now time.Time) TeamUse {
 	if s.Status != "idle" || !idPattern.MatchString(s.ID) {
-		return false
+		return TeamBlocked
 	}
 	fi, err := os.Lstat(filepath.Join(s.Dir, messagesFile))
 	if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < 15*time.Second {
-		return false
+		return TeamBlocked
 	}
-	for _, suffix := range []string{".lease", ".lease.lock"} {
-		if _, err := os.Lstat(filepath.Join(filepath.Dir(k.Root), "session-leases", s.ID+suffix)); !os.IsNotExist(err) {
-			return false
-		}
+	leases := filepath.Join(filepath.Dir(k.Root), "session-leases")
+	if _, err := os.Lstat(filepath.Join(leases, s.ID+".lease.lock")); !os.IsNotExist(err) {
+		return TeamBlocked
 	}
-	return true
+	file := filepath.Join(leases, s.ID+".lease")
+	fi, err = os.Lstat(file)
+	if os.IsNotExist(err) {
+		return TeamFree
+	}
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return TeamBlocked
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return TeamBlocked
+	}
+	var l struct {
+		ClientName string `json:"clientName"`
+	}
+	if json.Unmarshal(b, &l) != nil || l.ClientName != ideClient {
+		return TeamBlocked
+	}
+	return TeamIDEIdle
+}
+
+// AvailableForTeam reports whether s may be bound (TeamUse is not
+// TeamBlocked).
+func (k KiroStore) AvailableForTeam(s KiroSession, now time.Time) bool {
+	return k.TeamUse(s, now) != TeamBlocked
 }

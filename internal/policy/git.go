@@ -97,10 +97,10 @@ func (e *eval) git(_ string, rest []arg, cx cmdCtx) {
 	}
 	gx := cx
 	gx.st = &shState{cwd: dir}
-	elsewhere := e.gitElsewhere
-	e.gitElsewhere = loc == locOther || loc == locUnknown
+	elsewhere, scratch := e.gitElsewhere, e.gitScratch
+	e.gitElsewhere, e.gitScratch = loc == locOther || loc == locUnknown, loc == locScratch
 	e.gitRules(sub, args, t, gx)
-	e.gitElsewhere = elsewhere
+	e.gitElsewhere, e.gitScratch = elsewhere, scratch
 	if !gitMutating[sub] || gitQuery(sub, args) {
 		return
 	}
@@ -318,6 +318,11 @@ func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
 			if len(p.pos) >= 2 {
 				e.targets(t, p.pos[1:2], accWrite, cx)
 			}
+			// It writes the repository's .git: only a scratch repository's
+			// (in a temporary or cache folder) may be.
+			if e.p.env.ExportsToTemp && !e.gitScratch {
+				e.hit(Deny, RuleTempOnly, "git worktree add")
+			}
 		case "move", "lock", "unlock", "repair":
 			e.hit(Ask, RuleOutsideWrite, "git worktree "+first)
 		}
@@ -372,6 +377,9 @@ func (e *eval) gitRules(sub string, args []arg, t string, cx cmdCtx) {
 	case "archive", "format-patch":
 		p := parseArgs(args, "-o --output --output-directory --prefix --format")
 		e.targets(t, p.val("-o", "--output", "--output-directory"), accWrite, cx)
+		if sub == "archive" {
+			e.exportTargets(t, p.val("-o", "--output"), cx)
+		}
 	}
 }
 

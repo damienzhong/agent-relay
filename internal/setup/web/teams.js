@@ -185,7 +185,7 @@
       if (!(s.title+" "+s.id).toLowerCase().includes(query.toLowerCase())) return "";
       const lock = s.owner > 0 && s.owner !== member.id ? "已绑定其他成员" : s.block;
       return choice("bind:"+i,s.title||s.id,s.id===member.session,
-        `…${s.id.slice(-6)} · ${s.model || "默认模型"} · ${new Date(s.updated).toLocaleString()} · ${lock || "空闲"}${s.parent ? " · 在上级文件夹 " + s.parent + " 打开" : ""}`,!!lock);
+        `…${s.id.slice(-6)} · ${s.model || "默认模型"} · ${new Date(s.updated).toLocaleString()} · ${lock || (s.ide ? "Kiro IDE 占着，派活时 AgentRelay 会接过来" : "空闲")}${s.parent ? " · 在上级文件夹 " + s.parent + " 打开" : ""}`,!!lock);
     }).join("");
     return list || `<small>${esc(sessionError || (busy === "sessions" ? "正在读取…" : "未找到匹配的会话，可以创建专属会话。"))}</small>`;
   }
@@ -202,7 +202,8 @@
       pair("所选会话",source==="private"?"专属会话":selected?.title||a.session||"待选择")+
       (selected ? pair("会话当前模型",selected.model||"未知")+pair("思考强度",selected.effort||"默认") : "")+
       (selected?.parent ? pair("会话打开的文件夹","上级文件夹 "+selected.parent)+`<small>AgentRelay 在 ${esc(selected.parent)} 里续接这个会话，但只让它在项目目录里工作。</small>` : ""))+
-      tip("不抢占 IDE 会话。保存前会再次检查，状态无法确认时请稍后刷新。")];
+      (selected?.ide ? tip("这个会话现在被 Kiro IDE 占着（打开过的对话 IDE 一直占着，关掉标签也不放）。绑定不动它；派活时 AgentRelay 等它空闲后从 IDE 接过来，做完你在 IDE 里关掉标签再打开就能看到。") : "")+
+      tip("绑定时不抢占 IDE 会话。保存前会再次检查，状态无法确认时请稍后刷新。")];
   }
   function modelStep(a) {
     const kiro = a.tool==="kiro";

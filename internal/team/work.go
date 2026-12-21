@@ -646,6 +646,9 @@ func packageText(w *Work, handoff, project string) string {
 		p("- 写不进这个文件时，把报告全文作为这一轮的最后回复，AgentRelay 会替你存进任务目录。")
 	}
 	p("- 不修改业务代码，不推送，不合并，不批准设计。")
+	if auto {
+		p("- 要和某个提交（例如 main）做对照时，把它导出到临时目录：`mkdir -p /tmp/<新文件夹> && git -C <项目> archive <提交> | tar -x -C /tmp/<新文件夹>`，在那里跑命令，做完删掉这个文件夹。临时目录可以用 $TMPDIR 或 /tmp。不要用 git worktree、git checkout、git stash，不动项目的 .git。")
+	}
 	p("- 报告的结论只供负责人核对，不会自动推进任务或触发任何授权。")
 	p("")
 	p("## 报告格式")

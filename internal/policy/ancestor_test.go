@@ -223,3 +223,28 @@ func TestDeleteAncestorWildcard(t *testing.T) {
 		run(t, f, cases)
 	}
 }
+
+// Without Env.ExportsToTemp (phone tasks) tar and git worktree add are as
+// before; Env.MoreTemp's folders take writes and deletes inside them, not
+// of the folder itself.
+func TestExportsAndMoreTemp(t *testing.T) {
+	f := newLooseFixture(t)
+	run(t, f, []tc{
+		{name: "tar -x in the workspace", in: "tar -xf {tmp}/a.tar", want: Allow},
+		{name: "tar -x elsewhere", in: "tar -xf {tmp}/a.tar -C {otherws}", want: Allow},
+		{name: "worktree add", in: "git worktree add {tmp}/wt", want: Allow},
+	})
+	g := newFixture(t)
+	shared := t.TempDir()
+	g.env.MoreTemp = []string{shared}
+	p, err := New(g.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.p = p
+	run(t, g, []tc{
+		{name: "write in more temp", kind: KindWrite, in: shared + "/a/b.txt", want: Allow},
+		{name: "rm -rf in more temp", in: "rm -rf " + shared + "/a", want: Allow},
+		{name: "rm -rf more temp itself", in: "rm -rf " + shared, want: Ask},
+	})
+}

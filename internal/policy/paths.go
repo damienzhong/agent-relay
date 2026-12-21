@@ -54,8 +54,10 @@ type roots struct {
 	// workspace is the more specific root and wins.
 	wsInData bool
 	inbox    root
+	readable []root // Env.Readable: read only like the inbox
 	cache    root
 	temp     root
+	moreTemp []root // Env.MoreTemp
 	// workSecret and workGuarded are 工作站点's (Env.WorkSites).
 	workSecret, workGuarded []root
 }
@@ -128,6 +130,12 @@ func newRoots(folders []Folder, env Env) roots {
 	r.inbox = newRoot("inbox", env.Inbox)
 	r.cache = newRoot("cache", env.CacheDir)
 	r.temp = newRoot("tmp", env.TempDir)
+	for _, p := range env.Readable {
+		r.readable = append(r.readable, newRoot("session-output", p))
+	}
+	for _, p := range env.MoreTemp {
+		r.moreTemp = append(r.moreTemp, newRoot("tmp", p))
+	}
 	r.workSecret, r.workGuarded = newWorkRoots(env.WorkSites)
 	return r
 }
@@ -190,6 +198,11 @@ func (rs *roots) classify(p string) (class, string) {
 	if rs.inbox.contains(p) {
 		return clsInbox, rs.inbox.name
 	}
+	for _, r := range rs.readable {
+		if r.contains(p) {
+			return clsInbox, r.name
+		}
+	}
 	if rs.cache.contains(p) {
 		return clsCache, rs.cache.name
 	}
@@ -219,6 +232,12 @@ func (rs *roots) classify(p string) (class, string) {
 	}
 	if rs.temp.contains(p) {
 		return clsTemp, rs.temp.name
+	}
+	for _, r := range rs.moreTemp {
+		// What is inside: the folder itself is shared (/private/tmp).
+		if r.contains(p) && !r.is(p) {
+			return clsTemp, r.name
+		}
 	}
 	return clsOutside, "outside"
 }

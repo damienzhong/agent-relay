@@ -391,3 +391,54 @@ func TestTeamParentFolderSessions(t *testing.T) {
 		t.Fatal("a lease was written")
 	}
 }
+
+// A session the Kiro IDE holds but that is idle: listed with ide, it may be
+// bound and the lease is left as it is; another program's lease still
+// blocks it.
+func TestTeamSessionHeldByTheIDE(t *testing.T) {
+	f, p, project := teamFixture(t)
+	held := "sess_77777777-7777-4777-8777-777777777777"
+	other := "sess_88888888-8888-4888-8888-888888888888"
+	syntheticTeamSession(t, f, project, held, "idle")
+	syntheticTeamSession(t, f, project, other, "idle")
+	leases := filepath.Join(f.home, ".kiro", "session-leases")
+	mustDir(t, leases)
+	ide := `{"v":1,"pid":4242,"clientName":"kiro-ide","acquiredAt":"2026-12-21T09:00:00.000Z"}`
+	os.WriteFile(filepath.Join(leases, held+".lease"), []byte(ide), 0o600)
+	os.WriteFile(filepath.Join(leases, other+".lease"), []byte(`{"v":1,"pid":4243,"clientName":"kiro-cli"}`), 0o600)
+	_, body := p.do("GET", teamAPI+"?sessions="+url.QueryEscape(project), nil)
+	var cs []candidate
+	if json.Unmarshal(body, &cs) != nil || len(cs) != 2 {
+		t.Fatalf("picker %s", body)
+	}
+	for _, c := range cs {
+		switch c.ID {
+		case held:
+			if c.Block != "" || !c.IDE {
+				t.Fatalf("held by the IDE: %+v", c)
+			}
+		case other:
+			if c.Block == "" || c.IDE {
+				t.Fatalf("held by another program: %+v", c)
+			}
+		}
+	}
+	post := func(c any, want int) {
+		t.Helper()
+		if r, b := p.do("POST", teamAPI, c); r.StatusCode != want {
+			t.Fatalf("status=%d want=%d body=%s", r.StatusCode, want, b)
+		}
+	}
+	post(team.Change{Action: "create", Name: "Demo", ModuleName: "模块", Project: project}, 200)
+	_, b := p.do("GET", teamAPI, nil)
+	var ts []team.Team
+	json.Unmarshal(b, &ts)
+	qa := func(s string) team.Member {
+		return team.Member{Name: "验收", Role: "qa", Deliverable: "报告", Prompt: "独立复核", Tool: "kiro", Session: s}
+	}
+	post(team.Change{Action: "save", TeamID: ts[0].ID, ModuleID: ts[0].Modules[0].ID, Revision: ts[0].Revision, Member: qa(other)}, 400)
+	post(team.Change{Action: "save", TeamID: ts[0].ID, ModuleID: ts[0].Modules[0].ID, Revision: ts[0].Revision, Member: qa(held)}, 200)
+	if got, err := os.ReadFile(filepath.Join(leases, held+".lease")); err != nil || string(got) != ide {
+		t.Fatal("the IDE's lease was touched")
+	}
+}
