@@ -11,41 +11,73 @@ import (
 // ProjectSessions is a metadata-only picker. Limit reads to this project's
 // bucket. A multi-root IDE session could expose unrelated project context.
 func (k KiroStore) ProjectSessions(project string) ([]KiroSession, error) {
-	bucket := filepath.Join(k.Root, HashDir(project))
-	fi, err := os.Lstat(bucket)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() {
-		return nil, ErrNoSession
-	}
-	dirs, err := os.ReadDir(bucket)
-	if err != nil {
-		return nil, err
-	}
+	return k.TeamSessions([]string{project})
+}
+
+// ProjectSession revalidates just the selected record when binding. Never
+// scan the entire session store inside the configuration write transaction.
+func (k KiroStore) ProjectSession(project, id string) (KiroSession, error) {
+	return k.TeamSession([]string{project}, id)
+}
+
+// TeamSessions lists the sessions opened on one of folders: the project
+// and the folders that contain it (team.SessionFolders), each read only
+// from its own bucket. A session must have exactly one workspace path, the
+// folder whose bucket holds it; multi-root sessions are never listed.
+// Newest first; only metadata is read.
+func (k KiroStore) TeamSessions(folders []string) ([]KiroSession, error) {
 	var result []KiroSession
-	for _, d := range dirs {
-		if !d.IsDir() {
+	for _, folder := range folders {
+		bucket := filepath.Join(k.Root, HashDir(folder))
+		fi, err := os.Lstat(bucket)
+		if os.IsNotExist(err) {
 			continue
 		}
-		if s, err := k.ProjectSession(project, d.Name()); err == nil {
-			result = append(result, s)
+		if err != nil {
+			return nil, err
+		}
+		if !fi.IsDir() {
+			continue
+		}
+		dirs, err := os.ReadDir(bucket)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range dirs {
+			if !d.IsDir() {
+				continue
+			}
+			if s, err := k.session(folder, d.Name()); err == nil {
+				result = append(result, s)
+			}
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].Updated.After(result[j].Updated) })
 	return result, nil
 }
 
-// ProjectSession revalidates just the selected record when binding. Never
-// scan the entire session store inside the configuration write transaction.
-func (k KiroStore) ProjectSession(project, id string) (KiroSession, error) {
+// TeamSession revalidates one session id against folders (see
+// TeamSessions): the first folder whose bucket holds it with that folder
+// as its only workspace path.
+func (k KiroStore) TeamSession(folders []string, id string) (KiroSession, error) {
 	if !strings.HasPrefix(id, "sess_") || !idPattern.MatchString(id) {
 		return KiroSession{}, ErrNoSession
 	}
-	bucket := filepath.Join(k.Root, HashDir(project))
+	for _, folder := range folders {
+		if s, err := k.session(folder, id); err == nil {
+			return s, nil
+		}
+	}
+	return KiroSession{}, ErrNoSession
+}
+
+// session reads session id from folder's bucket; it must have been opened
+// on folder alone.
+func (k KiroStore) session(folder, id string) (KiroSession, error) {
+	if !strings.HasPrefix(id, "sess_") || !idPattern.MatchString(id) || folder == "" {
+		return KiroSession{}, ErrNoSession
+	}
+	bucket := filepath.Join(k.Root, HashDir(folder))
 	dir := filepath.Join(bucket, id)
 	for _, p := range []string{bucket, dir} {
 		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
@@ -53,7 +85,7 @@ func (k KiroStore) ProjectSession(project, id string) (KiroSession, error) {
 		}
 	}
 	s, err := readSession(dir)
-	if err != nil || s.Step || len(s.WorkspacePaths) != 1 || s.WorkspacePaths[0] != project {
+	if err != nil || s.Step || len(s.WorkspacePaths) != 1 || s.WorkspacePaths[0] != folder {
 		return KiroSession{}, ErrNoSession
 	}
 	return s, nil

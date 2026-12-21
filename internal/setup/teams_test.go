@@ -293,3 +293,101 @@ func TestTeamHandoffCreateEdit(t *testing.T) {
 	}
 	check("", 3)
 }
+
+// The owner's IDE window is a folder holding several projects: a session
+// opened there (one workspace path, a folder that contains the project)
+// can be bound to a member of either project, once; a session opened on
+// the home folder, or on two folders, never.
+func TestTeamParentFolderSessions(t *testing.T) {
+	f, p, _ := teamFixture(t)
+	root := filepath.Join(f.home, "workspace")
+	projA, projB := filepath.Join(root, "projA"), filepath.Join(root, "projB")
+	mustDir(t, projA)
+	mustDir(t, projB)
+	var err error
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		t.Fatal(err)
+	}
+	projA, projB = filepath.Join(root, "projA"), filepath.Join(root, "projB")
+	f.addWorkspace(Kiro, "projA", projA, KindPlain)
+	f.addWorkspace(Kiro, "projB", projB, KindPlain)
+	home, _ := filepath.EvalSymlinks(f.home)
+	parent := "sess_44444444-4444-4444-4444-444444444444"
+	inHome := "sess_55555555-5555-5555-5555-555555555555"
+	multi := "sess_66666666-6666-6666-6666-666666666666"
+	dir := syntheticTeamSession(t, f, root, parent, "idle")
+	syntheticTeamSession(t, f, home, inHome, "idle")
+	md := syntheticTeamSession(t, f, root, multi, "idle")
+	b, _ := json.Marshal(map[string]any{"title": "两个文件夹", "workspacePaths": []string{root, projA}, "status": "idle"})
+	os.WriteFile(filepath.Join(md, "session.json"), b, 0o600)
+	picker := func(project string) []candidate {
+		t.Helper()
+		res, body := p.do("GET", teamAPI+"?sessions="+url.QueryEscape(project), nil)
+		var cs []candidate
+		if res.StatusCode != 200 || json.Unmarshal(body, &cs) != nil || strings.Contains(string(body), "DO_NOT_RETURN") {
+			t.Fatalf("picker %d %s", res.StatusCode, body)
+		}
+		return cs
+	}
+	cs := picker(projA)
+	if len(cs) != 1 || cs[0].ID != parent || cs[0].Parent != "workspace" || cs[0].Block != "" {
+		t.Fatalf("projA picker %+v", cs)
+	}
+	post := func(c any, want int) string {
+		t.Helper()
+		r, b := p.do("POST", teamAPI, c)
+		if r.StatusCode != want {
+			t.Fatalf("status=%d want=%d body=%s", r.StatusCode, want, b)
+		}
+		return string(b)
+	}
+	teams := func() []team.Team {
+		_, b := p.do("GET", teamAPI, nil)
+		var ts []team.Team
+		json.Unmarshal(b, &ts)
+		return ts
+	}
+	post(team.Change{Action: "create", Name: "A 团队", ModuleName: "模块", Project: projA}, 200)
+	post(team.Change{Action: "create", Name: "B 团队", ModuleName: "模块", Project: projB}, 200)
+	ts := teams()
+	a, bt := ts[0], ts[1]
+	qa := func(session string) team.Member {
+		return team.Member{Name: "验收", Role: "qa", Deliverable: "报告", Prompt: "独立复核", Tool: "kiro", Session: session}
+	}
+	// The home folder's session and the two-folder one: never.
+	for _, s := range []string{inHome, multi} {
+		post(team.Change{Action: "save", TeamID: a.ID, ModuleID: a.Modules[0].ID, Revision: a.Revision, Member: qa(s)}, 400)
+	}
+	post(team.Change{Action: "save", TeamID: a.ID, ModuleID: a.Modules[0].ID, Revision: a.Revision, Member: qa(parent)}, 200)
+	if got := teams()[0].Modules[0].Members[0].Session; got != parent {
+		t.Fatalf("bound %q", got)
+	}
+	// B sees it, already bound, and cannot bind it.
+	cs = picker(projB)
+	if len(cs) != 1 || cs[0].ID != parent || cs[0].Owner == 0 {
+		t.Fatalf("projB picker %+v", cs)
+	}
+	if body := post(team.Change{Action: "save", TeamID: bt.ID, ModuleID: bt.Modules[0].ID, Revision: bt.Revision, Member: qa(parent)}, 400); !strings.Contains(body, "已被其他成员绑定") {
+		t.Fatalf("B bound it: %s", body)
+	}
+	// The runner continues it in the folder it was opened on.
+	if folder, ok := f.svc.KiroSession(projA, parent); !ok || folder != root {
+		t.Fatalf("runner folder %q %v", folder, ok)
+	}
+	if _, ok := f.svc.KiroSession(projA, inHome); ok {
+		t.Fatal("home session found for the runner")
+	}
+	// The handoff folder may sit in the parent folder, outside the project.
+	out := filepath.Join(root, ".kiro-out")
+	mustDir(t, out)
+	post(team.Change{Action: "edit", TeamID: a.ID, Revision: teams()[0].Revision, Name: "A 团队", Handoff: out}, 200)
+	if body := post(team.Change{Action: "edit", TeamID: a.ID, Revision: teams()[0].Revision, Name: "A 团队", Handoff: root}, 400); !strings.Contains(body, "项目之外") {
+		t.Fatalf("a handoff folder containing the project: %s", body)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "messages.jsonl")); err != nil || string(b) != "DO_NOT_RETURN" {
+		t.Fatal("the transcript was touched")
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".kiro", "session-leases", parent+".lease")); !os.IsNotExist(err) {
+		t.Fatal("a lease was written")
+	}
+}

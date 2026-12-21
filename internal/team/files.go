@@ -94,6 +94,58 @@ func HandoffProblem(dir string, p Places) string {
 	return ""
 }
 
+// SessionFolders are the folders a Kiro session bound to a member of
+// project may have been opened on: the project itself, then each folder
+// that contains it, nearest first. Excluded: the root, system folders,
+// the home directory and the folders containing it, the places in the
+// home that hold credentials or app data, and AgentRelay's data
+// directory. project and the places are real paths.
+func SessionFolders(project string, p Places) []string {
+	if !filepath.IsAbs(project) || filepath.Clean(project) != project {
+		return nil
+	}
+	out := []string{project}
+	for child, d := project, filepath.Dir(project); d != child && d != "/"; child, d = d, filepath.Dir(d) {
+		if SessionFolderProblem(d, p) == "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// SessionFolderProblem says why dir, a folder that contains the project,
+// cannot be a bound session's folder ("" when it can).
+func SessionFolderProblem(dir string, p Places) string {
+	low := strings.ToLower(dir)
+	if dir == "/" || dir == "" {
+		return "根目录"
+	}
+	for _, s := range systemExact {
+		if low == s {
+			return "系统目录"
+		}
+	}
+	for _, s := range systemTrees {
+		if foldUnder(s, low) {
+			return "系统目录"
+		}
+	}
+	if p.Home != "" {
+		if foldUnder(dir, p.Home) {
+			return "个人主目录"
+		}
+		for _, t := range homeTrees {
+			if foldUnder(filepath.Join(p.Home, t), dir) {
+				return "存放密钥或应用数据的位置"
+			}
+		}
+	}
+	if p.Data != "" && (foldUnder(p.Data, dir) || foldUnder(dir, p.Data)) {
+		return "AgentRelay 的数据目录"
+	}
+	return ""
+}
+
 // ErrFile is a refused file inside the handoff folder, with what to do.
 type ErrFile string
 

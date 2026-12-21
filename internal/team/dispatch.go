@@ -192,7 +192,7 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 		}
 	}
 	j.Report = filepath.Join(env.Handoff, reportOf(w))
-	j.Prompt = Prompt(w, env.Handoff, *cur)
+	j.Prompt = Prompt(w, env.Handoff, j.Project, *cur)
 	return j, "", nil
 }
 
