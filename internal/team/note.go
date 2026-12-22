@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -40,8 +41,9 @@ var (
 	// labelRE is a field label with nothing after it ("交付物："): its
 	// values are the list below.
 	labelRE = regexp.MustCompile(`^\s*(?:[-*]\s*)?(?:\*\*)?([^:：|*]{1,24}?)(?:\*\*)?\s*[:：]\s*$`)
-	// itemRE is a list item: "- x", "* x", "+ x", "• x", "1. x", "1、x", "1) x".
-	itemRE  = regexp.MustCompile(`^\s*(?:[-*+•]\s+|\d{1,3}(?:[.、)）]\s*|\s+))(.*?)\s*$`)
+	// itemRE is a list item: "- x", "* x", "+ x", "• x", "1. x", "1、x", "1) x",
+	// indented with spaces, tabs or full-width spaces.
+	itemRE  = regexp.MustCompile(`^[\s\x{3000}]*(?:[-*+•][\s\x{3000}]+|\d{1,3}(?:[.、)）][\s\x{3000}]*|[\s\x{3000}]+))(.*?)[\s\x{3000}]*$`)
 	tableRE = regexp.MustCompile(`^\s*\|\s*([^|]{1,24}?)\s*\|\s*(.+?)\s*\|`)
 )
 
@@ -97,7 +99,36 @@ func (n *Note) joinItem(last, sub string) string {
 	if sub == "" || len(n.Deliverables) == 0 {
 		return last
 	}
-	item := last + "；" + sub
+	return n.setLast(last + "；" + sub)
+}
+
+// continueItem puts a continued line (text under an item that is not an
+// item itself) at the end of the last deliverable: after a space between
+// two Latin letters or digits, else directly. A line that is not indented
+// is a guess (Markdown's lazy continuation): it is told in Warnings.
+func (n *Note) continueItem(last, line string, guess bool) string {
+	line = strings.TrimSpace(line)
+	if line == "" || len(n.Deliverables) == 0 {
+		return last
+	}
+	sep := ""
+	a, _ := utf8.DecodeLastRuneInString(last)
+	b, _ := utf8.DecodeRuneInString(line)
+	if a < utf8.RuneSelf && b < utf8.RuneSelf && (unicode.IsLetter(a) || unicode.IsDigit(a)) && (unicode.IsLetter(b) || unicode.IsDigit(b)) {
+		sep = " "
+	}
+	if guess {
+		w := fmt.Sprintf("第 %d 项交付物下面有一行没有缩进的文字，已当作这一项的续行接在后面，请核对。", len(n.Deliverables))
+		if !slices.Contains(n.Warnings, w) {
+			n.Warnings = append(n.Warnings, w)
+		}
+	}
+	return n.setLast(last + sep + line)
+}
+
+// setLast replaces the last deliverable with item (as written), cut and
+// marked like any other; it returns item.
+func (n *Note) setLast(item string) string {
 	i := len(n.Deliverables) - 1
 	if i >= maxItems {
 		n.Deliverables[i] = item // trimmed in ParseNote
@@ -127,7 +158,7 @@ func indentOf(line string) int {
 	for _, c := range line {
 		switch c {
 		case ' ', '\u3000':
-			w++
+			w++ // a full-width space counts as one
 		case '\t':
 			w += 4
 		default:
@@ -159,8 +190,11 @@ func ParseNote(text string) Note {
 	// The list being read: how far its items are indented (-1 before the
 	// first) and its last item as written, for the sub-items below it.
 	base, last := -1, ""
+	blank := false // the line before was empty
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		trim := strings.TrimSpace(line)
+		after := blank
+		blank = trim == ""
 		if strings.HasPrefix(trim, "#") {
 			h := strings.TrimSpace(strings.TrimLeft(trim, "#"))
 			inDeliver = keyOf(h) == "deliver"
@@ -182,6 +216,19 @@ func ParseNote(text string) Note {
 					n.addItem(item)
 				}
 				continue
+			}
+			// Text under an item: indented, it continues the item; right
+			// below it without indent (and not a field), it is taken as a
+			// continuation too, and told.
+			if base >= 0 && last != "" && !field(line) {
+				if indentOf(line) > base {
+					last = n.continueItem(last, line, false)
+					continue
+				}
+				if !after {
+					last = n.continueItem(last, line, true)
+					continue
+				}
 			}
 			inDeliver = false
 		}
@@ -260,6 +307,16 @@ func ParseNote(text string) Note {
 		n.Missing = []string{}
 	}
 	return n
+}
+
+// field reports whether line is a field of the note (「轮次：2」, 「交付物：」)
+// rather than text.
+func field(line string) bool {
+	if labelRE.MatchString(line) {
+		return true
+	}
+	m := fieldRE.FindStringSubmatch(line)
+	return m != nil && keyOf(m[1]) != ""
 }
 
 func roundOf(s string) int {

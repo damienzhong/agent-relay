@@ -81,6 +81,22 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.continueTask(ctx, a.TaskID)
 	case router.ProxyModel:
 		return h.setFallback(ctx, a.Text)
+	case router.TeamTask:
+		if ok, err := h.once(ctx); !ok {
+			return err
+		}
+		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这个按钮现在用不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
+		if f := h.s.cfg.TeamTask; f != nil {
+			title, text, more := f(ctx, a.Number, a.Word, h.ev.DedupKey)
+			if title != "" {
+				r.Reason = title
+			}
+			r.Text = text
+			if more {
+				r.Word = NoticeTeamSupplement
+			}
+		}
+		return h.reply(ctx, r)
 	case router.WorkSiteWrite:
 		if ok, err := h.once(ctx); !ok {
 			return err

@@ -31,6 +31,10 @@ type judge struct {
 	report   string   // absolute path of the only file it may write
 	project  string   // the project, named in the refusal
 	writable []string // temporary and cache folders
+	// kept is the copy of the commit under review: its files are not the
+	// file tools' to write or delete, nor is it or a folder containing it
+	// to delete, even when it lies in a writable folder.
+	kept []string
 	// session is the folder the CLI runs in when it contains the project
 	// ("" when the CLI runs in the project): reads inside it are limited to
 	// readable; reads anywhere else are graded as in any other dispatch.
@@ -56,7 +60,7 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 			return j.no(strings.Replace(msgOnlyReport, "%s", j.report, 1))
 		}
 		for _, p := range a.Paths {
-			if !j.mayWrite(a.Cwd, p) {
+			if !j.mayWrite(a.Cwd, p) || a.Kind == policy.KindDelete && j.holdsKept(a.Cwd, p) {
 				return j.no(strings.Replace(msgOnlyReport, "%s", j.report, 1))
 			}
 		}
@@ -108,7 +112,26 @@ func (j *judge) mayWrite(cwd, path string) bool {
 	if p == resolve(j.report) {
 		return true
 	}
+	if inside(j.kept, p, true) {
+		return false
+	}
 	return inside(j.writable, p, false)
+}
+
+// holdsKept reports whether deleting path (absolute, or relative to cwd)
+// would remove the copy of the commit under review: path contains it.
+// A path that cannot be known does.
+func (j *judge) holdsKept(cwd, path string) bool {
+	p := abs(cwd, path)
+	if p == "" {
+		return len(j.kept) > 0
+	}
+	for _, k := range j.kept {
+		if k != "" && inside([]string{p}, resolve(k), true) {
+			return true
+		}
+	}
+	return false
 }
 
 // abs is path made absolute against cwd, clean, links resolved; "" when

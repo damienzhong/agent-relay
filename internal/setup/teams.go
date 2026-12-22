@@ -43,6 +43,8 @@ func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		if r.URL.Query().Has("sessions") {
 			out, err = s.svc.teamSessions(ctx, r.URL.Query().Get("sessions"))
+		} else if r.URL.Query().Has("handoff_for") {
+			out, err = s.svc.handoffFor(ctx, r.URL.Query().Get("handoff_for"))
 		} else {
 			var ts []team.Team
 			ts, err = team.List(ctx, s.svc.db)
@@ -249,6 +251,18 @@ func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) 
 		}
 		if err := teamProject(ctx, s.db, c.Project, ""); err != nil {
 			return 0, err
+		}
+		if c.Handoff == "" && c.AutoHandoff {
+			// The project's own folder outside it, made now: creating the
+			// team saves the configuration and this folder, nothing else.
+			if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.ModuleName) == "" {
+				return 0, team.Invalid("请填写团队名称和首个模块。")
+			}
+			h, err := s.prepareHandoff(ctx, c.Project)
+			if err != nil {
+				return 0, err
+			}
+			c.Handoff = h
 		}
 	}
 	return team.Apply(ctx, s.db, c, s.checkBinding)

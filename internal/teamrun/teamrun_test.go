@@ -87,11 +87,23 @@ func real(t *testing.T, p string) string {
 
 func newFx(t *testing.T, qa team.Member) *fx {
 	t.Helper()
+	return newFxAt(t, qa, nil)
+}
+
+// newFxAt is newFx with the handoff folder at handoff(root) (root is the
+// fixture's folder; the runner's $TMPDIR is root/tmp); nil is the usual
+// ~/workspace/.kiro-out/demo-handoff.
+func newFxAt(t *testing.T, qa team.Member, handoff func(root string) string) *fx {
+	t.Helper()
 	root := real(t, t.TempDir())
 	f := &fx{t: t, ctx: context.Background(), root: root}
 	f.home = real(t, filepath.Join(root, "home"))
 	f.project = real(t, filepath.Join(f.home, "workspace", "demo-app"))
-	f.handoff = real(t, filepath.Join(f.home, "workspace", ".kiro-out", "demo-handoff"))
+	if handoff == nil {
+		f.handoff = real(t, filepath.Join(f.home, "workspace", ".kiro-out", "demo-handoff"))
+	} else {
+		f.handoff = real(t, handoff(root))
+	}
 	data := real(t, filepath.Join(root, "data"))
 	db, err := store.Open(filepath.Join(root, "relay.db"))
 	if err != nil {

@@ -71,6 +71,9 @@ const (
 	// 允许 / 不允许 on a work site write from this Mac in the notification
 	// chat: ID is the write's number, Option OptionApprove or OptionDecline.
 	CallbackWorkSite = "wt_write"
+	// The buttons of an AI team acceptance's result card (P2.3.1): ID is
+	// the collaboration task, Option one of the Team* options.
+	CallbackTeam = "team_task"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"
@@ -78,7 +81,18 @@ const (
 	// OptionContinue is 接着这件事 on a result message (task 29): the task
 	// becomes the chat's current task.
 	OptionContinue = "continue"
+	// The team result card's options: 查看证据, 安排补验, and after 安排补验
+	// 查看样例与验证步骤 and 稍后处理.
+	OptionEvidence   = "evidence"
+	OptionSupplement = "supplement"
+	OptionSteps      = "steps"
+	OptionLater      = "later"
 )
+
+// TeamOption reports whether o is an option of the team result card.
+func TeamOption(o string) bool {
+	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater
+}
 
 // Event is a normalized inbound event. The adapter fills the identity
 // fields from the platform event itself (never from text the sender
@@ -241,6 +255,10 @@ type Card struct {
 	Rows     []CardRow
 	Footer   string
 	Buttons  []Button
+	// Plain is Body for this card drawn without its buttons (a DingTalk
+	// StandardCard), when Body tells the owner to tap them: it replaces
+	// Body there. "" when Body serves both.
+	Plain string
 }
 
 // CardRow is one item of a card's list, after Body (Lark command replies,

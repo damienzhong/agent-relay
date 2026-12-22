@@ -40,6 +40,7 @@ const (
 	ProxyModel      Kind = "proxy_model"      // 临时用 <模型> / 不换 (代理断了): Text is the model, "" for 不换
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	WorkSiteWrite   Kind = "wt_write"         // 允许 / 不允许 a work site write from this Mac: Number, Approve
+	TeamTask        Kind = "team_task"        // a button of an AI team result card: Number is the task, Word the option
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )
@@ -147,6 +148,11 @@ func callback(cb im.Callback) Action {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: WorkSiteWrite, Number: id, Approve: cb.Option == im.OptionApprove, Source: SourceButton}
+	case im.CallbackTeam: // 查看证据 / 安排补验 / … on an AI team result card
+		if !ok || !im.TeamOption(cb.Option) {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: TeamTask, Number: id, Word: cb.Option, Source: SourceButton}
 	case im.CallbackProxyModel: // 临时用 <模型> / 不换 on the 代理断了 notice
 		if cb.ID == "" || cb.Option != "" {
 			return Action{Kind: Ignore}

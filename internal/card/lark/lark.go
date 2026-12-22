@@ -70,6 +70,9 @@ const (
 	// KeyWorkSite is the number of a work site write from this Mac (with
 	// KeyDecision).
 	KeyWorkSite = "wt_write"
+	// KeyTeam is an AI team collaboration task (with KeyAction: one of
+	// im.TeamOption's).
+	KeyTeam = "team_task"
 )
 
 // MaxSessionID bounds a session_id value; Kiro session and Codex thread
@@ -424,6 +427,10 @@ func Value(cb im.Callback) (map[string]string, error) {
 		if positiveID(cb.ID) && (cb.Option == im.OptionApprove || cb.Option == im.OptionDecline) {
 			return map[string]string{KeyWorkSite: cb.ID, KeyDecision: cb.Option}, nil
 		}
+	case im.CallbackTeam:
+		if positiveID(cb.ID) && im.TeamOption(cb.Option) {
+			return map[string]string{KeyTeam: cb.ID, KeyAction: cb.Option}, nil
+		}
 	}
 	return nil, bad
 }
@@ -472,6 +479,8 @@ func ParseValue(v map[string]any) (im.Callback, error) {
 	}
 	var cb im.Callback
 	switch {
+	case has(KeyTeam, KeyAction):
+		cb = im.Callback{Object: im.CallbackTeam, ID: s[KeyTeam], Option: s[KeyAction]}
 	case has(KeyWorkSite, KeyDecision):
 		cb = im.Callback{Object: im.CallbackWorkSite, ID: s[KeyWorkSite], Option: s[KeyDecision]}
 	case has(KeyApproval, KeyDecision):

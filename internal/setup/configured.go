@@ -15,7 +15,9 @@ type Configured struct {
 	Folder     *FolderInfo `json:"folder,omitempty"` // a picked folder waiting for 「添加」
 	Picking    bool        `json:"picking"`
 	// NoWindow: no AgentRelay.app, so folders are typed in (script mode).
-	NoWindow   bool       `json:"no_window,omitempty"`
+	NoWindow bool `json:"no_window,omitempty"`
+	// Home is the owner's home directory, for showing paths as "~/…".
+	Home       string     `json:"home,omitempty"`
 	Intake     string     `json:"intake"` // open or paused
 	Kiro       *ModelView `json:"kiro,omitempty"`
 	NotifyChat int64      `json:"notify_chat"`
@@ -159,7 +161,7 @@ func switchKey(bindingID int64) string { return "switch/" + strconv.FormatInt(bi
 func kindKey(profileID int64) string   { return "verify/" + strconv.FormatInt(profileID, 10) }
 
 func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, error) {
-	c := &Configured{Intake: "open"}
+	c := &Configured{Intake: "open", Home: s.cfg.Home}
 	_ = s.db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&c.Intake)
 	seen := map[int64]bool{}
 	for _, l := range lines {

@@ -33,6 +33,7 @@ import (
 	"agentrelay/internal/setup"
 	"agentrelay/internal/setup/runcheck"
 	"agentrelay/internal/task"
+	"agentrelay/internal/team"
 	"agentrelay/internal/teamrun"
 	"agentrelay/internal/wt"
 )
@@ -325,6 +326,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return sys.WT.DecideWrite(id, approve, "phone")
 		},
+		// The buttons of an AI team result card: local reads and one
+		// event, never an AI.
+		TeamTask: func(ctx context.Context, id int64, option, request string) (string, string, bool) {
+			s := svcRef.Load()
+			if s == nil {
+				return "", "AgentRelay 还在启动，请稍后再点。", false
+			}
+			return teamPhone(ctx, d.DB, s, id, option, request, logf)
+		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
 		PushProxy:          &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
@@ -459,7 +469,10 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	go setupSvc.RefreshLoginShell(context.WithoutCancel(ctx))
 	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
-		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) }, Logf: logf})
+		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
+		Result: func(ctx context.Context, c team.Card) {
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamResult, c.Title, c.Plain, c.Body, c.Task, teamResultCount(c))
+		}, Logf: logf})
 	sys.closers = append(sys.closers, sys.TeamRun.Close)
 	if err := sys.TeamRun.Start(ctx); err != nil {
 		return nil, fmt.Errorf("app: team runner: %w", err)
@@ -567,4 +580,42 @@ func scriptGUI() setup.GUI {
 // for every workspace.
 func ideHook(home string) string {
 	return filepath.Join(home, ".kiro", "hooks", idesessions.HookName+".json")
+}
+
+// teamPhone answers a button of an AI team result card for task id.
+func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, request string, logf func(string, ...any)) (string, string, bool) {
+	tid, err := team.TeamOf(ctx, db, id)
+	if err != nil {
+		return "", "找不到协作任务 " + team.Code(id) + "，它可能已经被删除了。", false
+	}
+	env, err := s.TeamEnv(ctx, tid)
+	if err != nil {
+		return "", "找不到 " + team.Code(id) + " 所在的团队，它可能已经被删除了。", false
+	}
+	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
+	if err != nil {
+		var bad team.Invalid
+		if errors.As(err, &bad) {
+			return "", string(bad), false
+		}
+		logf("app: team button %s %s: %v", team.Code(id), option, err)
+		return "", "没能读到 " + team.Code(id) + " 的结果，请回到电脑在「AI 团队 → 协作任务」里看。", false
+	}
+	return title, text, more
+}
+
+// teamResultCount is the Count of an AI team result card's notice: whether
+// checks are missing and how the card is coloured (scheduler.Team*).
+func teamResultCount(c team.Card) int {
+	n := 0
+	if c.Gaps {
+		n |= scheduler.TeamGaps
+	}
+	switch c.Level {
+	case team.LevelCaution:
+		n |= scheduler.TeamCaution
+	case team.LevelProblem:
+		n |= scheduler.TeamProblem
+	}
+	return n
 }

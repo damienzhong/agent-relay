@@ -217,3 +217,27 @@ func TestParamsAndWithoutButtons(t *testing.T) {
 		}
 	}
 }
+
+// An AI team result card has no reply words: on a chat without buttons its
+// card says where to do the same on the computer.
+func TestWithoutButtonsTeamCard(t *testing.T) {
+	c := im.Card{Title: "轻舟账本 · 报表导出验收", Status: "warn", Body: "T-18", Buttons: []im.Button{
+		{Text: "查看证据", Callback: im.Callback{Object: im.CallbackTeam, ID: "18", Option: im.OptionEvidence}},
+		{Text: "安排补验", Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: "18", Option: im.OptionSupplement}},
+	}}
+	w := carddingtalk.WithoutButtons(c)
+	if w.Buttons != nil || !strings.Contains(w.Body, "这个聊天里的卡片没有按钮：查看证据、安排补验请回到电脑") || !strings.Contains(w.Body, "AI 团队 → 协作任务") || strings.Contains(w.Body, "长按") {
+		t.Fatalf("team card without buttons %+v", w)
+	}
+	// The hint names the buttons the card had: no 安排补验 without one.
+	c.Buttons = c.Buttons[:1]
+	if w := carddingtalk.WithoutButtons(c); !strings.Contains(w.Body, "没有按钮：查看证据请回到电脑") || strings.Contains(w.Body, "补验") {
+		t.Fatalf("team card without gaps %q", w.Body)
+	}
+	// A card with its own body for a chat without buttons shows that one,
+	// with no hint added.
+	c.Plain = "T-18\n回到电脑在「AI 团队 → 协作任务 → T-18」里看完整报告。"
+	if w := carddingtalk.WithoutButtons(c); w.Body != c.Plain || w.Plain != "" || w.Buttons != nil {
+		t.Fatalf("plain body %+v", w)
+	}
+}

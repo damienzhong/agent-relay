@@ -5,10 +5,10 @@
   const { esc, pill } = window.ARW;
   const tools = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
   const roles = {
-    product: ["产品与设计", "任务书和设计稿", "提出产品建议，整理需求与设计依据，交给我审批。", "产品与设计材料", "✎"],
-    dev: ["研发实现", "实现和自测报告", "依据已批准的任务书实现功能，提交变更和自测结果。", "独立研发副本和自测结果", "‹/›"],
-    qa: ["独立验收", "验收报告与复现证据", "独立核对验收标准，记录问题和复现步骤。禁止修改业务代码。", "验收报告和复现证据", "✓"],
-    custom: ["自定义角色", "", "", "成员专属交付目录", "◇"],
+    product: ["产品与设计", "任务书和设计稿", "提出产品建议，整理需求与设计依据，交给我审批。", "产品与设计材料", "✎", "澄清需求，交付设计稿"],
+    dev: ["研发实现", "实现和自测报告", "依据已批准的任务书实现功能，提交变更和自测结果。", "独立研发副本和自测结果", "‹/›", "编写代码，交付成品"],
+    qa: ["独立验收", "验收报告与复现证据", "独立核对验收标准，记录问题和复现步骤。禁止修改业务代码。", "验收报告和复现证据", "✓", "独立测试，给出验收结论"],
+    custom: ["自定义角色", "", "", "成员专属交付目录", "◇", "按职责交付"],
   };
   const presets = {
     code: ["软件研发", "产品、研发、独立验收", [["product"], ["dev"], ["qa"]]],
@@ -22,6 +22,10 @@
   // 协作任务: section picks the team page's tab; works is the list, work the
   // open task, intake the 新建协作任务 form. Nothing here starts an AI.
   let section = "members", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
+  // 验证已有成果 (verify: the picked commit, the goal, the confirmation),
+  // the team just created (created), 安排补验 in a task (supp), the whole
+  // record shown (allLog) and the report shown (showReport).
+  let verify = null, created = false, supp = null, allLog = false, showReport = false, moreOpen = false;
   const draw = () => { if (window.ARK.K.tab === "teams" && document.getElementById("app")?.querySelector(".k-wrap")) host.render(); };
   const folders = () => [...new Set((view.configured.workspaces || []).flatMap(w => w.folders.map(f => f.path)))];
   // The project of a new team: an added folder, or a folder inside one
@@ -155,23 +159,25 @@
     const tabs = `<div class="tm-tabs" role="tablist">${[["members","成员与会话"],["work","协作任务"]].map(([k,t]) =>
       `<button type="button" role="tab" aria-selected="${section===k}" class="tm-tab ${section===k?"on":""}" data-team="section:${k}" ${busy?"disabled":""}>${t}</button>`).join("")}
       <span>项目目录　<span title="${esc(team.project)}">${esc(team.project.split("/").at(-1))}</span></span>${btn("reload","刷新","link")}</div>`;
-    if (section === "work") return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("workNew","新建协作任务","pri")) + tabs + workList();
-    return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("create:code","新建团队")) + tabs +
+    if (section === "work") return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("workNew","导入送验单") + btn("verifyNew","验证已有成果","pri")) + createdBox() + tabs + workList();
+    return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("create:code","新建团队") + btn("verifyNew","验证已有成果","pri")) + createdBox() + tabs +
       `<div class="tm-line">${toolbar}</div>${table}` +
       box("本模块的权限", `<div class="tm-grid">${members.map(a => person(a,"仅可写入" + roles[a.role][3])).join("") || "成员的写入范围由角色决定。"}</div>`) +
-      tip("保存成员配置不会向 AI 发消息。协作任务确认后，AgentRelay 按这里的工具、模型和预算，在成员的会话里自动开始。") +
+      tip(team.ide_visible ? "保存成员配置不会向 AI 发消息。这个团队要求在 IDE 里实时看到过程：协作任务确认后只生成交接指令，由你在 IDE 里开始，AgentRelay 不在后台派发。" :
+        "保存成员配置不会向 AI 发消息。协作任务确认后，AgentRelay 按这里的工具、模型和预算，在成员的会话里自动开始；选了在 IDE 手动开始的任务由你在 IDE 里开始。") +
       (members.some(a => !ready(a.tool,team.project)) ? `<div>部分工具还没有连接到该项目。 <button class="b link" data-a="ktab:conn">管理连接</button></div>` : "");
   }
 
   function teamForm() {
     const create = mode === "create";
+    if (create) return createTeam();
     const info = box("团队信息", `<div class="tm-grid">${input("name","团队名称",draft.name)}${create ? input("module_name","首个模块",draft.module_name) : ""}</div>
       ${create ? select("project","项目目录",draft.project,[...folders().map(p=>[p,p]),[SUB,"已添加文件夹里的子文件夹…"]]) : pair("项目目录",team.project)}
       ${create && draft.project===SUB ? input("sub","子文件夹 · 完整路径",draft.sub||"",2048,"例如 "+(folders()[0]||"/Users/you/workspace")+"/demo-app")+
         "<small>填已添加文件夹里面的一个子文件夹。它还没添加时，创建团队时会把它添加为项目（和「连接」里添加文件夹一样检查），不用先去「连接」。</small>" : ""}
       ${input("handoff","交接目录 · 可选",draft.handoff,2048,"已有文件夹的完整路径")}
       <small>只记录目录位置，不读取历史任务，也不授予成员目录权限。</small>`);
-    if (!create) return head(team.name,"团队设置","") + info + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
+    if (!create) return head(team.name,"团队设置","") + info + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
     const preset = box("选择团队模板",Object.entries(presets).map(([key,p]) => choice("template:"+key,p[0],key === draft.preset,p[1])).join(""));
     const preview = box("成员与会话", draft.members.map((a,i)=>`<div class="tm-line">${person(a,a.deliverable)}${select("preset-"+i,"AI 工具",a.tool,Object.entries(tools))}</div>`).join("") || "创建后可自由添加成员。");
     return head("我的团队　/　创建团队","新建 AI 团队","") + steps(["基本信息","成员与会话","确认创建"]) +
@@ -266,23 +272,37 @@
   const workAPI = "/api/console/teams/work";
   const states = { draft: ["草稿", ""], review: ["待核对", "wa"], ready: ["自动开始", "ac"], running: ["执行中", "ac"], waiting: ["等待报告", "ac"],
     unclear: ["待核对", "wa"], pending: ["待处理", "wa"], paused: ["已暂停", "wa"], cancelled: ["已取消", ""], closed: ["已结束", "ok"] };
-  const statePill = w => pill(states[w.state][0], states[w.state][1]);
+  const statePill = w => w.state === "ready" && manual(w) ? pill("待在 IDE 开始", "ac") : pill(states[w.state][0], states[w.state][1]);
   // A task left in 待核对 with no reason: the check did not finish (for
   // example AgentRelay stopped in between).
   const unfinished = "核对没有完成，可能是 AgentRelay 中途停过。请点「重新核对」，已发布的文件会核对后沿用。";
-  // manual: a task of the hand-carried version (P2.1), never started by AgentRelay.
-  const manual = w => w.step.attempt?.mode === "manual";
-  const nextStep = w => ({ draft: "确认草稿后生成验收任务包", review: w.reason || unfinished,
+  // manual: a task carried by hand in the IDE, never started by AgentRelay:
+  // its attempt's mode; before there is an attempt (a draft) the task's
+  // choice (team_task.mode) and the team's 要求在 IDE 里实时看到过程,
+  // which makes every new attempt manual.
+  const manual = w => w.step.attempt ? w.step.attempt.mode === "manual" : w.mode === "manual" || !!team?.ide_visible;
+  const nextStep = w => ({ draft: manual(w) ? "确认草稿后生成验收任务包和交接指令，由你在 IDE 里开始" : "确认草稿后生成验收任务包，AgentRelay 自动开始", review: w.reason || unfinished,
     ready: manual(w) ? "复制交接指令，在 IDE 里由验收成员开始" : w.reason || "成员的工具和会话可用时，AgentRelay 自动开始",
     running: "「" + w.step.member.name + "」正在做，做完自动收报告", unclear: w.reason || "执行结果不明，请到 IDE 里看看再决定",
-    waiting: w.reason || "验收成员写好报告后，回填并核对", pending: w.reason || "核对验收报告，决定下一步", paused: w.reason || "恢复前会重新核对",
+    waiting: w.reason || "验收成员写好报告后，回填并核对", pending: pendingStep(w), paused: w.reason || "恢复前会重新核对",
     cancelled: "已取消，迟到的结果只记入历史", closed: "已结束" })[w.state];
+  // pendingStep is the next step of a task waiting for the owner: what its
+  // evidence says now (resultOf, as the detail's headline), with the
+  // report's own conclusion after it and named as the report's (once, when
+  // the headline is that conclusion). Without evidence to read it stays
+  // neutral.
+  const pendingStep = w => {
+    const head = w.evidence ? resultOf(w).head : "查看验收结果";
+    return !w.reason ? head : /^验收结论：/.test(head) && w.reason.startsWith(head) ? w.reason : head + "；原报告" + w.reason;
+  };
   // listStep is the next step for the list: the first sentence (the whole
-  // text is the cell's title and in the detail).
-  const listStep = w => w.state === "unclear" ? "执行结果不明，请到 IDE 里看看再决定" : (nextStep(w) || "").replace(/^(.{12,}?[。；]).+$/, "$1");
+  // text is the cell's title and in the detail). A pending task shows only
+  // what its evidence says, never the report's conclusion alone.
+  const listStep = w => w.state === "unclear" ? "执行结果不明，请到 IDE 里看看再决定" : w.state === "pending" ? (w.evidence ? resultOf(w).head : "查看验收结果") :
+    (nextStep(w) || "").replace(/^(.{12,}?[。；]).+$/, "$1");
   const clock = ms => ms ? new Date(ms).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const credits = r => r.used ? String(Math.round(r.used * 100) / 100) : r.state === "sent" ? "结束后统计" : "0";
-  const shortV = v => (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
+  const shortV = v => /^[0-9a-f]{40}$/.test(v || "") ? v.slice(0, 7) : (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
   const when = ms => new Date(ms).toLocaleString();
   const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const finput = (key, label, value, max = 200, hint = "") => `<label>${label}<input data-wf="${key}" value="${esc(value ?? "")}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
@@ -296,18 +316,25 @@
   const handoffWarn = () => !team.handoff ? `<div class="tm-tip warn" role="alert">还没有设置交接目录。协作任务要在项目之外的专用交接目录里读送验单、写任务包。 ${btn("edit","去团队设置","link")}</div>` :
     team.handoff_problem ? `<div class="tm-tip warn" role="alert">交接目录「${esc(team.handoff)}」不再符合要求：${esc(team.handoff_problem)}已暂停读写，原有文件不会搬动。 ${btn("edit","去团队设置","link")}</div>` : "";
 
-  async function loadWorks() { works = await request(workAPI + "?team=" + team.id); }
-  async function loadWork(id) { work = await request(workAPI + "?team=" + team.id + "&task=" + id); }
+  async function loadWorks() { works = (await request(workAPI + "?team=" + team.id)).map(w => ({ ...w, evidence: evidenceOf(w.evidence) })); }
+  // evidenceOf makes a task's evidence safe to read: an empty table, a
+  // saved one without some fields or an older report all come out with
+  // arrays and numbers (never null).
+  const evidenceOf = e => !e ? e : { ...e, checks: Array.isArray(e.checks) ? e.checks : [], gaps: Array.isArray(e.gaps) ? e.gaps : [],
+    tested: e.tested || 0, total: e.total || 0, passed: e.passed || 0, failed: e.failed || 0, manual: e.manual || 0, omitted: e.omitted || 0,
+    open: Array.isArray(e.open) ? e.open : [], ambiguous: Array.isArray(e.ambiguous) ? e.ambiguous : [], unplaced: e.unplaced || 0 };
+  async function loadWork(id) { const w = await request(workAPI + "?team=" + team.id + "&task=" + id); w.evidence = evidenceOf(w.evidence); work = w; }
   const wpost = body => request(workAPI, { team: team.id, ...body });
 
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
     const rows = works.map(w => `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
-      <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
+      <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
       <td title="${esc(nextStep(w))}">${esc(listStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
     return handoffWarn() + `<div class="tm-table"><table><thead><tr>${["任务", "模块", "当前状态", "负责人", "下一步", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
-      ${works.length ? "" : `<p>还没有协作任务。${btn("workNew", "新建协作任务", "link")}</p>`}</div>` +
-      tip("确认任务后，AgentRelay 在验收成员的会话里自动开始，做完自动收报告。只有一条可执行的新工作才调用模型；空闲、等待、暂停和额度用完时不调用。开不了时可以复制交接指令手动交接。");
+      ${works.length ? "" : `<p>还没有协作任务。${btn("verifyNew", "验证已有成果", "link")}</p>`}</div>` +
+      tip(team.ide_visible ? "这个团队要求在 IDE 里实时看到过程：确认任务后只生成交接指令，复制到 IDE 里由你发出，再点「我已在 IDE 开始」；做完后回填报告。AgentRelay 不在后台派发，也不能控制用量。" :
+        "确认任务后，AgentRelay 在验收成员的会话里自动开始，做完自动收报告；标着「在 IDE 手动开始」的任务由你在 IDE 里开始，做完后回填报告。只有一条可执行的新工作才调用模型；空闲、等待、暂停和额度用完时不调用。开不了时可以复制交接指令手动交接。");
   }
 
   function startIntake() {
@@ -352,10 +379,11 @@
       (dupe ? `<div class="tm-tip warn">这个版本已经送验过：${esc(dupe.code)}（${esc(states[dupe.state][0])}）。 ${btn("workOpen:" + dupe.id, "打开原任务", "link")}</div>` : "")) : "";
     const member = pv && pv.members.find(a => a.id === Number(f.member));
     const next = box("接下来", (member ? person(member, "独立验收 · " + memberLine(member)) : "<small>选定验收成员后显示。</small>") +
-      tip("确认后只创建这一件任务，在交接目录里生成验收任务包，并在验收成员的会话里自动开始（工具已连上、会话空闲时）。Kiro 的会话由 AgentRelay 从 IDE 接过来做，做完后在 IDE 里关掉标签再打开就能看到。") +
+      tip(team.ide_visible ? "确认后只创建这一件任务，在交接目录里生成验收任务包和交接指令。这个团队要求在 IDE 里实时看到过程：由你把指令发到验收成员的 IDE 会话，AgentRelay 不在后台派发。" :
+        "确认后只创建这一件任务，在交接目录里生成验收任务包，并在验收成员的会话里自动开始（工具已连上、会话空闲时）。Kiro 的会话由 AgentRelay 从 IDE 接过来做，做完后在 IDE 里关掉标签再打开就能看到。") +
       `<small>验收成员先读验收依据、写检查清单，再看研发自测材料。做完后 AgentRelay 读取报告，核对任务、尝试、验收人和版本后转为待处理。</small>`);
     return head(team.name + "　/　协作任务", "新建协作任务", btn("workBack", "返回协作任务")) + handoffWarn() +
-      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", "独立验收 · 自动开始") + start + file)}${fields}</div><aside>${checks}${next}${permBox("")}</aside></div>` +
+      `<div class="tm-split"><div>${box("任务来源", mods + pair("工作流程", team.ide_visible ? "独立验收 · 在 IDE 手动开始" : "独立验收 · 自动开始") + start + file)}${fields}</div><aside>${checks}${next}${permBox("")}</aside></div>` +
       near() + foot("只接收这一份送验单，其他历史文件保持原状。", btn("workBack", "取消") + btn("wdraft", "存为草稿", "", !pv || !!dupe) + btn("wcreate", "确认创建验收任务", "pri", !pv || !!dupe));
   }
 
@@ -376,6 +404,16 @@
       pair("开始时间", clock(r.started || r.created)) + pair("最后活动", clock(r.last || r.ended)) + (r.step ? pair("最近一步", r.step) : "") +
       pair("已用额度", credits(r) + (r.tool === "kiro" ? "" : " · " + tools[r.tool] + " 的用量统计不到")) + pair("这次派发", st + (r.auto ? " · 自动重试" : "")), pill(st, r.state === "sent" ? "ac" : r.state === "ended" ? "ok" : "wa"));
   }
+  // startText is when the attempt started: the run's start, or for an
+  // attempt carried by hand the time the owner marked it started; when
+  // neither is known it says so.
+  function startText(w, hand) {
+    const r = w.run, att = w.step.attempt;
+    if (r?.started && (!att || r.attempt === att.id)) return dayText(r.started);
+    if (hand && att?.marked) return dayText(att.marked) + " · 你标记的时间";
+    if (hand && ["waiting", "unclear", "pending", "closed"].includes(w.state === "paused" ? w.paused_from : w.state)) return "无法确认 · 在 IDE 里手动执行";
+    return "还没开始";
+  }
   function workDetail() {
     const w = work, a = w.step.member, att = w.step.attempt, hand = manual(w);
     const pos = { review: 1, ready: 2, running: 3, waiting: 3, unclear: 3, pending: 4 };
@@ -386,9 +424,10 @@
     const kiroRun = w.run && w.run.tool === "kiro";
     const ideHint = "在 IDE 里关掉这个会话的标签，再从会话列表打开，就能看到 AgentRelay 做的这一轮。";
     let todo = "";
-    if (w.state === "draft") todo = `<p>草稿还没有生成任务包。</p>` + btn("wact:confirm", "确认并生成任务包", "pri");
+    if (w.state === "draft") todo = `<p>草稿还没有生成任务包。${hand ? "确认后生成任务包和交接指令，由你在 IDE 里开始，AgentRelay 不在后台派发。" : "确认后生成任务包，AgentRelay 在验收成员的会话里自动开始。"}</p>` + btn("wact:confirm", hand ? "确认并生成交接指令" : "确认并生成任务包", "pri");
     if (w.state === "review") todo = tip(w.reason || unfinished, "warn") + btn("wact:recheck", "重新核对", "pri");
-    if (w.state === "ready" && hand) todo = handover(w, true) + `<small>这个任务创建于手动交接的版本。要让 AgentRelay 自动开始，点「换一次尝试」。</small>` + btn("wact:retry", "换一次尝试", "link");
+    if (w.state === "ready" && hand) todo = handover(w, true) + (w.mode === "manual" || team.ide_visible ? `<small>你选了在 IDE 里手动开始：AgentRelay 不在后台派发，也不能控制用量。做完后在下面回填报告。</small>` :
+      `<small>这个任务创建于手动交接的版本。要让 AgentRelay 自动开始，点「换一次尝试」。</small>` + btn("wact:retry", "换一次尝试", "link"));
     if (w.state === "ready" && !hand) {
       todo = (w.reason ? tip(w.reason, "warn") + `<div class="tm-row">${btn("wact:dispatch", "再试一次", "pri")}${/成员配置|会话/.test(w.reason) ? btn("section:members", "去成员与会话", "link") : ""}${/连接/.test(w.reason) ? `<button class="b link" data-a="ktab:conn">去连接</button>` : ""}</div>` :
         `<p>正在自动开始：AgentRelay 核对验收成员的工具、会话和额度后，在「${esc(a.name)}」的会话里开始。</p>`) +
@@ -418,20 +457,37 @@
     if (w.state === "paused") todo = tip(w.reason || "任务已暂停。", "warn") +
       (w.paused_from === "waiting" && hand ? `<small>暂停前已在 IDE 里开始的工作，AgentRelay 停不了，请你自己停下或接管。</small>` : "") +
       (w.run && w.run.state === "stopped" && kiroRun ? `<small>接管：${esc(ideHint)}接着做。${w.run.took_ide && !w.run.gave_back ? "如果 IDE 里发不出消息，回到 IDE 在这个会话里发一句话即可恢复。" : ""}</small>` : "") +
-      `<div class="tm-row">${btn("wact:resume", "恢复", "pri")}</div><small>恢复前会重新核对验收成员、模型和交接目录${w.paused_from === "ready" ? "，再自动开始一次" : ""}。</small>`;
+      `<div class="tm-row">${btn("wact:resume", "恢复", "pri")}</div><small>恢复前会重新核对验收成员、模型和交接目录${w.paused_from === "ready" ? (hand ? "，再回到「待在 IDE 开始」，由你在 IDE 里开始" : "，再自动开始一次") : ""}。</small>`;
     if (w.state === "cancelled") todo = `<p>任务已取消。之后送回的报告只记入历史。</p>` + (att ? btn("wreport:file", "把迟到的报告记入历史", "link") : "");
     if (w.state === "closed") todo = `<p>任务已结束。</p>`;
-    const timeline = `<ol class="tm-log">${(w.events || []).map(e => `<li><time>${esc(when(e.at))}</time><span>${esc(e.text)}</span></li>`).join("")}</ol>`;
-    const files = (w.artifacts || []).map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: "手动回填", executed: "AgentRelay 执行" }[f.origin])}</b></div>`).join("");
+    const events = [...(w.events || [])].reverse();
+    const shown = allLog ? events : events.slice(0, 3);
+    const timeline = `<ol class="tm-log tm-dots">${shown.map((e, i) => `<li class="${i === 0 ? "now" : ""}"><b>${esc(e.text)}</b><time>${esc(when(e.at))}</time></li>`).join("")}</ol>`;
+    const files = (w.artifacts || []).map(f => `<div class="tm-line tm-pair"><span>${esc({ source: "送验单快照", package: "验收任务包", report: "验收报告", material: "附件", evidence: "补验证据" }[f.kind])}${f.late ? " · 迟到" : ""}<small>${esc(f.path)}</small></span><b title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 8))} · ${esc({ imported: "导入", generated: "生成", manual: w.state === "pending" && f.kind === "evidence" ? "手动提交" : "手动", executed: "AgentRelay 执行" }[f.origin])}</b></div>`).join("");
     const live = !["cancelled", "closed"].includes(w.state);
-    const actions = (["review", "ready", "waiting"].includes(w.state) ? btn("wact:pause", "暂停") : "") + (live ? btn("wact:cancel", "取消任务", "k-danger") : "") + btn("wrefresh", "刷新") + btn("workBack", "返回协作任务");
-    return head(team.name + "　/　协作任务　/　" + w.code, w.code + " · " + w.title, actions) + handoffWarn() + stepper +
-      `<div class="tm-split"><div>${box("需要我做什么", near() + todo, statePill(w))}${runBox(w)}${box("协作记录", timeline)}</div><aside>` +
-      box("谁负责", person(a, "独立验收 · " + memberLine(a)) + pair("模块", w.module_name || "已删除的模块") + pair("工作项", w.source) +
+    const [label, tone] = showState(w);
+    const r = w.run;
+    const commit = w.source_kind === "commit";
+    const infoBox = `<section><div class="tm-line"><h2>验收信息</h2></div>${person(a, tools[a.tool] + " · " + (a.model || "默认模型"))}<hr>` +
+      pair("项目", projectName(team.project)) + pair(commit ? "本地版本" : "送验版本", shortV(w.version) + (commit ? "" : w.version_kind === "digest" ? " · 内容摘要" : w.version_check === "local" ? " · 本地已找到" : " · 待核对")) +
+      (commit && w.branch ? pair("分支", w.branch) : "") + pair("执行方式", hand ? "在 IDE 手动开始" : "AgentRelay 自动执行") +
+      pair("会话", r?.session ? "…" + r.session.slice(-6) : a.session ? "会话 …" + a.session.slice(-6) : "验收专属会话") +
+      pair("开始时间", startText(w, hand)) + pair("本次用量", r ? (r.state === "sent" ? "结束后统计" : credits(r) + (r.tool === "kiro" ? " credits" : " · 统计不到")) : "—") +
+      (r?.tool === "kiro" && r.folder ? `<small>到哪里找：在 Kiro IDE 里打开文件夹 ${esc(r.folder)} 的窗口，在会话列表里找「…${esc((r.session || "").slice(-6))}」</small>` : "") + `</section>`;
+    const logBox = `<section><div class="tm-line"><h2>协作记录</h2>${events.length > 3 ? btn("alllog", allLog ? "收起" : "查看全部", "link") : ""}</div>${timeline}</section>`;
+    const tipBox = w.state === "running" ? `<div class="tm-tip">${icon("info")}<b>请在这里或手机上查看实时进度</b><br>${r?.tool === "kiro" ? "Kiro IDE 不会实时同步。若要接管，请先停止，等会话释放后再打开。" : "做完后 AgentRelay 自动读取报告。"}</div>` :
+      w.state === "pending" && suppItems(w).length && !supp ? `<div class="tm-tip">${icon("check")}<b>本轮已结束，等待你安排补验</b><br>只需在能实测的环境里核对：${esc(suppItems(w).map(c => c.item).join("、"))}，再把结果和截图交上来。</div>` : "";
+    const report = showReport && w.evidence?.text ? box(w.evidence.changed ? "验收报告 · 现在的文件（收下后改过，不是验收结果）" : "验收报告", `<small>${esc(w.evidence.path || w.report || "")}</small><pre class="tm-pre">${esc(w.evidence.text)}</pre>`) : "";
+    const material = `<details class="tm-adv tm-more" ${moreOpen ? "open" : ""}><summary><b>查看验收目标与原始材料</b>›</summary><div class="tm-advbody">` +
+      box(commit ? "验收目标" : "验收依据", commit ? `<p class="tm-goaltext">${esc(w.goal)}</p>` + (w.snapshot ? `<small>版本副本：${esc(w.snapshot)}</small>` : "") : pair("验收依据", w.basis) + pair("工作项", w.source) + pair("轮次", "第 " + w.round + " 轮")) +
+      box("交付物", (w.deliverables || []).map(d => `<div>· ${esc(d)}</div>`).join("")) + stepper + runBox(w) +
+      box("谁负责", person(a, "独立验收 · " + memberLine(a)) + pair("模块", w.module_name || "已删除的模块") +
         (w.replaces ? `<div class="tm-line tm-pair"><span>重新送验</span><b>取代已取消的 ${btn("workOpen:" + w.replaces, "T-" + w.replaces, "link")}</b></div>` : "") +
-        `<div class="tm-line tm-pair"><span>输入版本</span><b title="${esc(w.version)}">${esc(shortV(w.version))} · ${esc(w.version_kind === "digest" ? "内容摘要" : w.version_check === "local" ? "本地已找到，远端待核对" : "版本待核对")}</b></div>` +
-        pair("验收依据", w.basis) + pair("轮次", "第 " + w.round + " 轮") + pair("尝试", att ? "A-" + att.id + "（第 " + att.n + " 次 · " + (hand ? "手动" : "自动开始") + "）" : "未生成") + pair("当前状态", states[w.state][0]) + pair("下一步", nextStep(w))) +
-      permBox(w.report, hand) + box("交付物", (w.deliverables || []).map(d => `<div>· ${esc(d)}</div>`).join("")) + box("文件", files || "<small>还没有文件。</small>") + `</aside></div>`;
+        pair("尝试", att ? "A-" + att.id + "（第 " + att.n + " 次 · " + (hand ? "手动" : "自动开始") + "）" : "未生成") + pair("下一步", nextStep(w))) +
+      permBox(w.report, hand) + box("文件", files || "<small>还没有文件。</small>") + `</div></details>`;
+    const actions = (["review", "ready", "waiting"].includes(w.state) ? btn("wact:pause", "暂停") : "") + (live ? btn("wact:cancel", "取消任务", "k-danger") : "") + btn("wrefresh", "↻ 刷新") + btn("workBack", "返回任务列表");
+    return `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${pill(label, tone)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() +
+      `<div class="tm-split"><div>${bannerOf(w, todo)}${suppBox(w)}${evidenceBox(w)}${tipBox}${report}${material}</div><aside>${infoBox}${logBox}</aside></div>`;
   }
 
   async function workAct(id, kind, extra = {}) {
@@ -441,7 +497,10 @@
       if (kind === "report") reportText = "";
       note = { start: "已记为在 IDE 里开始（手动）。", report: "报告已核对并回填。", pause: work.state === "running" ? "这一轮做完后暂停。" : "任务已暂停。",
         resume: "任务已恢复。", cancel: "任务已取消。", close: "任务已结束。", stop: "正在停止这次执行…", dispatch: "已让 AgentRelay 再试一次。",
-        retry: "已换一次尝试，AgentRelay 会用新的任务包自动开始。", confirm: "已确认草稿，正在生成任务包并自动开始。", recheck: "已重新核对。" }[kind] || "";
+        retry: manual(work) ? "已换一次尝试，生成了新的任务包和交接指令。复制后在 IDE 里由你发出，复制不算已派发。" : "已换一次尝试，AgentRelay 会用新的任务包自动开始。",
+        confirm: work.state === "review" ? "已确认草稿，核对还没有通过，见下方原因。" : manual(work) ? "已确认草稿，生成了任务包和交接指令。复制后在 IDE 里由你发出，复制不算已派发。" : "已确认草稿，正在生成任务包并自动开始。",
+        recheck: "已重新核对。" }[kind] || "";
+      if (kind === "resume" && work.state === "ready" && manual(work)) note = "任务已恢复，回到「待在 IDE 开始」。";
       if (work.state === "paused" && kind !== "pause" && kind !== "stop") note = "";
     });
   }
@@ -449,9 +508,322 @@
   // near is the feedback shown next to the controls of a work view.
   const near = () => error ? `<div role="alert" class="tm-tip warn">${esc(error)}${conflict ? " " + btn(mode === "workView" ? "wrefresh" : "reload", "重新加载", "link") : ""}</div>` :
     note ? `<div role="status" class="good">${esc(note)}</div>` : "";
+
+  // ---- P2.3.1：创建团队、验证已有成果、验收详情
+  const projectName = p => (view.configured.workspaces || []).find(w => (w.folders || []).some(f => f.path === p))?.name || (p || "").split("/").filter(Boolean).at(-1) || "";
+  const home = () => view.configured.home || "";
+  const tilde = p => { const h = home(); return h && p && (p === h || p.startsWith(h + "/")) ? "~" + p.slice(h.length) : p; };
+  const suffix = { code: "研发组", design: "设计组", content: "内容组", empty: "团队" };
+  const autoName = d => (projectName(projectOf(d)) || "新") + suffix[d.preset];
+  const icon = name => `<span class="tm-ico tm-ico-${name}" aria-hidden="true"></span>`;
+  const memberModel = a => a.tool === "codex" ? "工具默认模型" : a.model ? (models().find(m => m.id === a.model)?.name || a.model) : "工具默认模型";
+  async function plan() {
+    const p = projectOf(draft);
+    draft.planned = null;
+    if (!p || !p.startsWith("/")) return;
+    try { draft.planned = await request(api + "?handoff_for=" + encodeURIComponent(p)); }
+    catch (e) { draft.planned = { error: e.message }; }
+    draw();
+  }
+  function createTeam() {
+    const d = draft, p = projectOf(d);
+    const list = folders();
+    const projects = list.length ? `<label>项目<select data-tf="project" ${busy ? "disabled" : ""}>${list.map(f => `<option value="${esc(f)}" ${f === d.project ? "selected" : ""}>${esc(projectName(f))}</option>`).join("")}
+        ${d.project === SUB ? `<option value="${SUB}" selected>其他项目</option>` : ""}</select></label>` : `<label>项目<input value="还没有添加项目" disabled></label>`;
+    const other = d.project === SUB || !list.length;
+    const top = `<section class="tm-form3"><div class="tm-grid3">${projects}${input("name", "团队名称", d.name)}
+        ${select("preset", "团队模板", d.preset, Object.entries(presets).map(([k, v]) => [k, v[0]]))}</div>
+      <div class="tm-line tm-sub"><span>项目目录　<b title="${esc(p)}">${esc(p && p !== "/" ? tilde(p) : "未选择")}</b></span>${list.length ? btn(other ? "pickAdded" : "pickOther", other ? "选已添加的项目" : "选择其他项目", "link") : ""}</div>
+      ${other ? input("sub", "其他项目 · 完整路径", d.sub || "", 2048, "例如 " + (list[0] || "/Users/you/workspace") + "/demo-app") +
+        `<small>填已添加文件夹里面的一个子文件夹，创建时会把它添加为项目（和「连接」里添加文件夹一样检查）。别的位置请先在「连接」里添加。</small>` +
+        (!list.length ? `<div class="tm-tip warn">还没有添加任何项目。 <button class="b link" data-a="ktab:conn">去连接中添加项目目录</button></div>` : "") : ""}</section>`;
+    const rows = d.members.map((a, i) => {
+      const ok = ready(a.tool, p);
+      const row = `<tr><td>${person(a, roles[a.role][5])}</td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
+        <td>${ok ? pill("已配置", "ok") : pill("待连接", "wa")}</td>
+        <td>${btn("madjust:" + i, d.edit === i ? "收起" : "调整", "link")}${ok ? "" : ` <button class="b link" data-a="ktab:conn">去连接</button>`}</td></tr>`;
+      if (d.edit !== i) return row;
+      const picks = models().map(m => [m.id, m.name || m.id]);
+      const modelField = a.tool === "kiro" ? select("mmodel-" + i, "模型", a.model, [["", "工具默认模型"], ...picks]) :
+        a.tool === "claude" ? input("mmodel-" + i, "模型 ID · 可选", a.model, 128, "留空用工具默认模型") : `<label>模型<input value="工具默认模型（Codex 目前不能指定）" disabled></label>`;
+      return row + `<tr class="tm-edit"><td colspan="5"><div class="tm-grid3">${input("mname-" + i, "成员名称", a.name)}${select("preset-" + i, "AI 工具", a.tool, Object.entries(tools))}${modelField}</div>
+        ${ready(a.tool, p) ? "" : `<div class="tm-tip warn">${esc(tools[a.tool])} 还没有连接到这个项目。可以在上面换回已连接的工具，或者 <button class="b link" data-a="ktab:conn">去连接</button>。</div>`}
+        <div class="tm-line"><small>每位成员使用独立的专属会话，首次派活时才创建。${a.role === "qa" ? "独立验收不沿用研发的会话。" : ""}</small>${btn("mremove:" + i, "移除这位成员", "link")}</div></td></tr>`;
+    }).join("");
+    const waiting = d.members.filter(a => !ready(a.tool, p));
+    const qaWaiting = waiting.some(a => a.role === "qa");
+    const info = !d.members.length ? tip("空白团队：创建后再添加成员。系统会在项目外准备专用目录，首次派发时才创建会话。") :
+      qaWaiting ? `<div class="tm-tip warn" role="status">独立验收成员的工具还没有连接。可以先创建团队，开始验收前到「连接」里完成。 <button class="b link" data-a="ktab:conn">去连接</button></div>` :
+      waiting.length ? `<div class="tm-tip warn" role="status">${esc([...new Set(waiting.map(a => a.name || roles[a.role][0]))].join("、"))}成员尚未连接。你可以先创建团队，直接使用独立验收。</div>` :
+      tip("系统会在项目外准备专用目录，首次派发时才创建会话。");
+    const members = `<section class="tm-flush"><div class="tm-line tm-pad"><div class="tm-row"><h2>推荐成员</h2><small>每位成员使用独立会话，工具和模型可分别调整。</small></div>${btn("madd", "添加成员", "link")}</div>
+      <div class="tm-table tm-bare"><table><thead><tr>${["成员与职责", "AI 工具", "模型", "状态", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+      ${d.members.length ? "" : `<p class="tm-pad">这个模板没有预设成员。${btn("madd", "添加第一位成员", "link")}</p>`}</div></section>`;
+    const planned = d.planned?.error ? `<small class="warn">${esc(d.planned.error)}</small>` : d.planned?.path ? `<small>${d.planned.reused ? "沿用已有的交接目录" : "创建时新建"}：${esc(tilde(d.planned.path))}</small>` : `<small>选好项目后显示位置。</small>`;
+    const advanced = `<details class="tm-adv" ${d.adv ? "open" : ""}><summary><b>高级设置</b><small>通用模块、交接目录、权限与预算</small></summary><div class="tm-advbody">
+      <div class="tm-grid">${input("module_name", "首个模块", d.module_name)}<div></div></div>
+      <div><b class="tm-label">交接目录</b>${chips(choice("handoff:auto", "自动准备（推荐）", d.handoffMode === "auto", "放在项目之外，只给这个项目用。") + choice("handoff:custom", "自己选一个文件夹", d.handoffMode === "custom", "已有文件夹的完整路径。"))}
+        ${d.handoffMode === "auto" ? planned : input("handoff", "交接目录 · 完整路径", d.handoff, 2048, "例如 ~/workspace/.kiro-out/demo-handoff") + "<small>只记录目录位置，不读取里面的历史资料，也不授予成员目录权限。</small>"}</div>
+      <div><b class="tm-label">权限与预算</b>${choice("visible", "要求在 IDE 里实时看到过程", d.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发。")}
+        <small>协作任务按团队配置的权限执行，不跟随「完全权限」。每位成员的单任务和每日预算，创建后在「调整成员」里设置。</small></div></div></details>`;
+    return head("我的团队", "创建 AI 团队", "") + top + members + info + advanced +
+      foot("创建团队只保存配置和准备目录，不调用 AI。", btn("cancel", "取消") + btn("submit", "创建团队", "pri", !p || p === "/" || !d.name.trim()));
+  }
+  function createdBox() {
+    if (!created || !team || created !== team.id) return "";
+    return `<section class="tm-done" role="status"><div><h2>团队已创建</h2><small>已保存配置并准备好专用目录，没有唤醒任何 AI。接下来可以把已有成果交给独立验收。</small></div>
+      <div class="tm-row">${btn("members", "调整成员")}${btn("verifyNew", "验证已有成果", "pri")}</div></section>`;
+  }
+
+  // 验证已有成果
+  const dayText = ms => {
+    if (!ms) return "";
+    const d = new Date(ms), now = new Date(), t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+    return days === 0 ? "今天 " + t : days === 1 ? "昨天 " + t : d.toLocaleDateString([], { month: "2-digit", day: "2-digit" }) + " " + t;
+  };
+  const vsteps = n => `<div class="tm-vsteps">${["选择成果", "确认验收"].map((l, i) => `<span class="${i + 1 === n ? "on" : i + 1 < n ? "done" : ""}"><i>${i + 1}</i>${l}</span>`).join("<em>›</em>")}</div>`;
+  function startVerify() {
+    verify = { step: 1, tab: "local", branch: "", list: null, sel: null, goal: "", files: [], shows: {}, dirtyOpen: false, request: rid(), info: null, member: 0, manual: null, pr: "" };
+  }
+  async function loadCommits() {
+    const list = await wpost({ op: "commits", branch: verify.branch });
+    verify.list = list; verify.branch = list.branch;
+    if (!verify.sel || !list.commits.some(c => c.commit === verify.sel.commit)) verify.sel = list.commits[0] || null;
+  }
+  function verifyPick() {
+    const v = verify, l = v.list;
+    const tabs = [["local", "本地提交"], ["done", "已有交付"], ["note", "导入送验单"], ["pr", "PR 链接"]];
+    let body = "";
+    if (v.tab === "local") {
+      if (!l) body = `<p class="tm-pad">${busy ? "正在读取本地提交…" : ""}</p>`;
+      else if (!l.git || !l.commits.length) body = `<div class="tm-pad">${tip(l.problem || "没有可选的提交。", "warn")}<div class="tm-row">${btn("vtab:note", "改用导入送验单", "link")}${btn("vrefresh", "刷新版本", "link")}</div></div>`;
+      else body = `<div class="tm-line tm-pad"><label class="tm-branch">${icon("branch")}<select data-tf="vbranch" aria-label="分支" ${busy ? "disabled" : ""}>${(l.branches.length ? l.branches : [""]).map(b => `<option value="${esc(b)}" ${b === v.branch ? "selected" : ""}>${esc(b || "（没有分支）")}</option>`).join("")}</select></label>${btn("vrefresh", "刷新版本 ↻", "link")}</div>
+        <div class="tm-commits" role="radiogroup" aria-label="提交">${l.commits.map((c, i) => `<div class="tm-commit ${v.sel?.commit === c.commit ? "on" : ""}">
+          <button type="button" class="tm-radio" role="radio" aria-checked="${v.sel?.commit === c.commit}" data-team="vsel:${i}" ${busy ? "disabled" : ""}><i></i><span><b>${esc(c.subject || "（没有说明）")}</b>${i === 0 ? `<em class="tm-new">最新</em>` : ""}<small>${esc(c.short)}　·　${esc(dayText(c.at))}</small></span></button>
+          ${btn("vshow:" + i, v.shows[c.commit] ? "收起改动" : "查看改动", "link")}</div>
+          ${v.shows[c.commit] ? `<pre class="tm-pre">${esc(v.shows[c.commit])}</pre>` : ""}`).join("")}</div>`;
+    } else if (v.tab === "done") {
+      const list = (works || []).filter(w => w.version_kind === "commit");
+      body = `<div class="tm-pad">${list.length ? `<div class="tm-commits">${list.map(w => `<div class="tm-commit"><span><b>${esc(w.code)} · ${esc(w.title)}</b><small>${esc(shortV(w.version))}　·　${esc(states[w.state][0])}　·　${esc(w.source)}</small></span>
+          <div class="tm-row">${btn("workOpen:" + w.id, "打开原任务", "link")}${w.source_kind === "commit" ? btn("vagain:" + w.id, "再验这个版本", "link") : ""}</div></div>`).join("")}</div>` :
+        `<p>这个团队还没有交付记录。先从「本地提交」选一个版本。</p>`}
+        <small>重新送验同一版本和同一个验收目标，会打开原来的任务，不会重复派发。</small></div>`;
+    } else if (v.tab === "note") {
+      body = `<div class="tm-pad"><p>读取交接目录里一份研发写好的送验单（.md），读出来后逐项核对，再交给独立验收。</p>
+        <small>只读你选的这一个文件，原文件保持原状。读不准的地方会标出来，请你核对。</small><div class="tm-row">${btn("workNew", "导入送验单", "pri", !team.handoff || !!team.handoff_problem)}</div></div>`;
+    } else {
+      body = `<div class="tm-pad"><label>PR 链接<input data-vf="pr" value="${esc(v.pr)}" placeholder="例如 https://github.com/you/demo-app/pull/12" maxlength="512"></label>
+        ${tip("AgentRelay 现在核实不了 PR：它不读远端仓库。请改选「本地提交」，只验本地版本。", "warn")}${btn("vtab:local", "改选本地提交", "link")}</div>`;
+    }
+    const dirty = v.tab === "local" && l?.git && v.sel ? (l.dirty_count ? `<div class="tm-tip warn tm-line"><span>本地还有 ${l.dirty_count} 个文件未提交。本次只验 ${esc(v.sel.short)}，不包含这 ${l.dirty_count} 个文件。</span>${btn("vdirty", v.dirtyOpen ? "收起" : "查看文件", "link")}</div>` +
+      (v.dirtyOpen ? `<pre class="tm-pre">${esc(l.dirty.join("\n") + (l.dirty_count > l.dirty.length ? "\n…" : ""))}</pre>` : "") :
+      tip("将使用所选提交的独立副本，保留当前工作区。只核对本地版本。")) : "";
+    const files = v.files.map((f, i) => `<span class="tm-file-chip">${esc(f.name)}<button type="button" class="b link" data-team="vunfile:${i}" aria-label="去掉 ${esc(f.name)}">✕</button></span>`).join("");
+    const goal = v.tab === "local" && l?.git && l.commits.length ? `<div class="tm-goal"><h2>想验收什么？</h2><div class="tm-area"><textarea data-vf="goal" rows="3" maxlength="2000" placeholder="例如：检查中文列名和空数据导出，确认在 Excel 中打开后没有乱码。">${esc(v.goal)}</textarea>
+        <div class="tm-row tm-attach">${files}<label class="b link tm-upl">添加附件 📎<input type="file" data-up="material" multiple hidden ${busy ? "disabled" : ""}></label></div></div>
+        <small>只读取你选的文件；图片、PDF、表格、文本或录屏，每个最多 8 MB。</small></div>` : "";
+    const can = v.tab === "local" && v.sel && v.goal.trim();
+    return `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务</small><h1>验证已有成果</h1></div>${vsteps(1)}</header>` + handoffWarn() + near() +
+      `<section class="tm-flush"><div class="tm-tabs tm-pad" role="tablist">${tabs.map(([k, t]) => `<button type="button" role="tab" aria-selected="${v.tab === k}" class="tm-tab ${v.tab === k ? "on" : ""}" data-team="vtab:${k}" ${busy ? "disabled" : ""}>${t}</button>`).join("")}</div>${body}</section>` +
+      dirty + goal + foot("下一步核对验收人和执行方式，暂不调用 AI。", btn("workBack", "取消") + btn("vnext", "下一步 · 确认验收", "pri", !can || !team.handoff || !!team.handoff_problem));
+  }
+  function verifyConfirm() {
+    const v = verify, info = v.info, c = v.sel;
+    const a = info?.members.find(m => m.id === v.member);
+    const st = info?.states.find(s => s.id === v.member) || {};
+    const autoOff = info?.visible ? "你要求在 IDE 中实时查看过程，已关闭后台执行。" : st.auto_problem || "";
+    const manual = v.manual || !!autoOff;
+    const tool = a ? tools[a.tool] : "";
+    const exec = box("执行方式", `<div class="tm-choices">` +
+      `<button type="button" class="tm-choice tm-big ${!manual ? "selected" : ""}" data-team="vmode:auto" aria-pressed="${!manual}" ${busy || autoOff ? "disabled" : ""}>${autoOff ? icon("lock") : "<i></i>"}<span>由 AgentRelay 自动开始<small>${esc(autoOff || `在手机与控制台查看进度，${tool} IDE 不会实时同步。`)}</small></span></button>` +
+      `<button type="button" class="tm-choice tm-big ${manual ? "selected" : ""}" data-team="vmode:manual" aria-pressed="${manual}" ${busy ? "disabled" : ""}><i></i><span>在 ${esc(tool || "IDE")}${tool === "Kiro" ? " IDE" : ""} 手动开始<small>只生成指令，由你在 IDE 里发送并查看过程。</small></span></button></div>` +
+      (manual ? `<div class="tm-tip"><b>${info?.visible ? "已按你的偏好选择手动交接，不会切换到后台。" : "手动交接：复制指令不算已派发。"}</b><br>生成或复制指令不消耗额度。外部执行的用量不受 AgentRelay 控制。</div>` :
+        a?.tool === "kiro" ? `<div class="tm-tip warn"><b>开始后请勿在同一 IDE 会话里发消息，以免发送失败。</b><br>完成后请在 IDE 里关闭并重新打开会话标签，查看完整记录。</div>` : ""));
+    const who = box("谁来验收", a ? `<div class="tm-person">${badge(a)}<div><b>${esc(a.name)}</b><small>${esc(tool + " · " + memberModel(a))}</small></div></div>
+      ${info.members.length > 1 ? select("vmember", "换一位独立验收", v.member, info.members.map(m => [m.id, m.name + " · " + tools[m.tool]])) : ""}<hr>
+      ${pair("会话", a.session ? "会话 …" + a.session.slice(-6) : "验收专属会话")}${pair("当前状态", st.busy || "空闲")}${pair("进度查看", manual ? tool + (tool === "Kiro" ? " IDE" : "") : "手机与控制台")}
+      ${st.busy ? tip(st.busy + "：这件任务会排在后面，等它做完再开始。", "warn") : ""}` :
+      `<div class="tm-tip warn">这个模块还没有独立验收成员。 ${btn("members", "去成员与会话", "link")}</div>`, a ? btn("members", "更换", "link") : "");
+    let budget = "";
+    if (a && manual) budget = `<b>手动执行</b><small>请在 ${esc(tool)} 中查看实际用量。工具实际权限以 IDE 的设置为准。</small>`;
+    else if (a && a.tool === "kiro") {
+      const left = a.daily ? Math.max(0, a.daily - (st.today || 0)) : null;
+      budget = `<b>启动前检查预算</b><small>${a.per_task ? "本次最多 " + a.per_task + " credits" : "没有设置单任务上限"}，${left === null ? "没有设置每日上限" : "今日剩余 " + Math.round(left * 100) / 100 + " credits"}。执行中可能超出预算，不会自动中止。</small>` +
+        (left === 0 ? tip("今天的额度已经用完：任务会停在「自动开始」等你处理，不会调用模型。", "warn") : "");
+    } else if (a) budget = `<b>用量</b><small>${esc(tool)} 的用量 AgentRelay 统计不到，按工具自己的额度计。</small>`;
+    const perm = box("权限与用量", `<ul class="tm-perms"><li>${icon("doc")}读取所选版本，运行测试</li><li>${icon("check")}交付验收报告与证据</li><li>${icon("lock")}不授权改业务代码、推送或发布</li></ul><hr>${budget}`);
+    const what = box("本次验收", `<div class="tm-vtitle">${icon("commit")}<b>${esc(c.subject || c.short)}</b></div>
+      <div class="tm-line"><small>${esc(projectName(team.project))}　/　${esc(v.branch || "（游离提交）")}　/　${esc(c.short)}</small>${pill("仅本地", "")}</div><hr>
+      <small>验收目标</small><p class="tm-goaltext">${esc(v.goal)}</p>${v.files.length ? `<small>附件：${esc(v.files.map(f => f.name).join("、"))}</small>` : ""}`, btn("vback", "更换版本", "link"));
+    const ok = !!a;
+    return `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务</small><h1>确认验收</h1></div>${vsteps(2)}</header>` + near() +
+      `<div class="tm-split"><div>${what}${exec}</div><aside>${who}${perm}</aside></div>` +
+      foot(manual ? "下一步生成交接指令，仍需你在 IDE 里发送。" : `确认后立即在独立验收会话中执行${a?.tool === "kiro" ? "，将使用 Kiro 额度" : ""}。`,
+        btn("vback", "上一步") + btn("vdraft", "存为草稿", "", !ok) + btn("vstart", manual ? "生成 IDE 交接指令" : "开始独立验收", "pri", !ok));
+  }
+  async function uploadFiles(input, task) {
+    const files = [...input.files];
+    input.value = "";
+    if (!files.length) return [];
+    const out = [];
+    for (const f of files) {
+      if (f.size > 8 << 20) throw new Error("「" + f.name + "」超过 8 MB，请换一个小一点的文件。");
+      const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => bad(new Error("读不出「" + f.name + "」。")); r.readAsDataURL(f); });
+      const req = task ? rid() : verify.request;
+      out.push(await request("/api/console/teams/upload", { team: team.id, task: task || 0, request: req, name: f.name, data }));
+    }
+    return out;
+  }
+
+  // 验收详情：结论、检查项与证据、补验
+  const resultPill = c => pill(c.manual ? (c.result === "measured" ? "实测通过 · 手动" : "失败 · 手动") : ({ measured: "实测通过", simulated: "模拟通过", failed: "失败", unverified: "未验证", running: "执行中", pending: "待执行", unknown: "无法识别" })[c.result],
+    ({ measured: "ok", failed: "bad", running: "ac", pending: "" })[c.result] ?? "wa");
+  // accepted: w's evidence is an accepted report's table of checks.
+  const accepted = w => !!w.evidence && !w.evidence.live && !!w.evidence.table;
+  const gapsOf = w => accepted(w) ? w.evidence.gaps || [] : [];
+  // failsOf is the failed checks listed in an accepted report (the
+  // report's or handed in by hand); failCount counts the rows not listed
+  // too.
+  const failsOf = w => accepted(w) ? (w.evidence.checks || []).filter(c => c.result === "failed") : [];
+  const failCount = w => accepted(w) ? Math.max(w.evidence.failed || 0, failsOf(w).length) : 0;
+  const omittedOf = w => accepted(w) ? w.evidence.omitted || 0 : 0;
+  // suppItems are the checks 安排补验 lists: the gaps the server says it
+  // can take (open: never a name used by more than one row, nothing after
+  // the report file changed).
+  const suppItems = w => accepted(w) ? (w.evidence.checks || []).filter(c => !c.same && (w.evidence.open || []).includes(c.item)) : [];
+  // changedOf: the accepted report's file was changed or is gone.
+  const changedOf = w => !!w.evidence && !w.evidence.live && !!w.evidence.changed;
+  const emptyOf = w => accepted(w) && !w.evidence.total;
+  const showState = w => w.state === "pending" && changedOf(w) ? ["需要核对", "wa"] : w.state === "pending" && emptyOf(w) ? ["缺少证据", "wa"] : w.state === "pending" && failCount(w) ? [failCount(w) + " 项失败", "bad"] : w.state === "pending" && gapsOf(w).length ? ["需要补验", "wa"] : w.state === "ready" && manual(w) ? ["待在 IDE 开始", "ac"] : states[w.state];
+  function evidenceBox(w) {
+    const e = w.evidence;
+    if (!e) return box("检查项与证据", `<small>${w.state === "running" ? "验收成员写进报告的检查项会显示在这里。" : "报告送回后在这里逐项列出：实测、模拟、失败和未验证分开显示。"}</small>`);
+    // A report changed or gone after it was accepted: what is shown is the
+    // file as it is now, never the acceptance's result.
+    const changedTip = e.changed ? `<div class="tm-tip warn" role="alert">${esc(e.missing ? "报告文件在收下后被删掉或读不到了，AgentRelay 没有留原件副本，下面没有可核对的内容。请找回收下时的报告。" :
+      "报告文件在收下后被改过。下面是现在文件里的内容，不是收下时的验收结果，不计入验收；AgentRelay 没有留原件副本，请核对。")}${e.unplaced ? esc("你手动提交的 " + e.unplaced + " 条补验记录都保留着，报告文件恢复成收下时的样子后重新计入。") : ""}</div>` : "";
+    if (e.missing) return box("检查项与证据", changedTip);
+    if (!e.table) return box("检查项与证据", changedTip +
+      `<small>${e.changed ? "现在的文件里没有逐项证据。下面是现在文件的原文：" : "这份报告没有逐项证据（较早的报告格式），AgentRelay 不猜哪些通过了。下面是报告原文："}</small><pre class="tm-pre">${esc(e.text || "")}</pre>`);
+    const rows = (e.checks || []).map(c => `<tr class="${c.result === "failed" ? "tm-fail" : ""}" ${c.result === "failed" ? `tabindex="-1"` : ""}><td>${esc(c.item)}</td><td>${resultPill(c)}</td><td class="${c.result === "measured" ? "" : c.result === "failed" ? "tm-badt" : "tm-warnt"}">${esc(c.raw && c.result === "unknown" ? "写的是「" + c.raw + "」。" : "")}${esc(c.record || "")}
+      ${c.manual ? `<small>手动提交 · ${esc(clock(c.at))}${c.was ? " · 原报告：" + esc(({ simulated: "模拟通过", unverified: "未验证", unknown: "无法识别", running: "执行中", pending: "待执行" })[c.was] || c.was) : ""}${c.file ? " · 附件 " + esc(c.file.split("/").at(-1)) : ""}</small>` : ""}
+      ${c.same && !e.changed && !["measured", "failed"].includes(c.result) ? `<small class="tm-warnt">报告里有不止一行叫这个名字，分不清是哪一行，不能按名称补验。</small>` : ""}</td></tr>`).join("");
+    const unclear = !e.changed && (e.ambiguous.length || e.unplaced) ? `<div class="tm-pad"><div class="tm-tip warn" role="alert">${esc((e.ambiguous.length ? "「" + e.ambiguous.join("」「") + "」在报告里不止一行，分不清是哪一行，不能按名称补验，这几项仍算缺口；要补验，请让验收成员改成不同的名字后重新送验。" : "") +
+      (e.unplaced ? "另有 " + e.unplaced + " 条手动补验记录对应的检查项在报告里不止一行，分不清是哪一行，没有计入（记录都保留着）。" : ""))}</div></div>` : "";
+    return `<section class="tm-flush tm-ev"><div class="tm-line tm-pad"><h2>${e.changed ? "检查项与证据 · 现在的文件" : "检查项与证据"}</h2><span class="tm-count">完成检查 <b>${e.tested} / ${e.total}</b>　· 通过 <b>${e.passed ?? 0}</b>　· 失败 <b class="${e.failed ? "tm-badt" : ""}">${e.failed ?? 0}</b>${e.manual ? "　· 手动提交 " + e.manual + " 项" : ""}${e.live ? "　· 来自正在写的报告" : ""}</span></div>
+      ${changedTip ? `<div class="tm-pad">${changedTip}</div>` : ""}${unclear}
+      ${e.omitted ? `<div class="tm-pad"><div class="tm-tip warn" role="alert">证据不完整：报告里另有 ${e.omitted} 项没有在下面逐项列出（超过 50 项，或没写检查内容），已计入上面的数字，不能算验收通过。 ${btn("report", showReport ? "收起报告" : "查看报告原文", "link")}</div></div>` : ""}
+      <div class="tm-table tm-bare"><table><thead><tr><th>检查内容</th><th>结果</th><th>验证记录</th></tr></thead><tbody>${rows || `<tr><td colspan="3">报告的检查项是空的，没有可核对的证据。</td></tr>`}</tbody></table></div></section>`;
+  }
+  // suppOf is what the owner entered for check item in 安排补验: no result
+  // is chosen until the owner picks one.
+  const suppOf = item => supp.items[item] || (supp.items[item] = { result: "", record: "", file: null });
+  // suppTouched: the owner entered something for the check (a result, a
+  // record or a file); a check left alone waits for a later 补验.
+  const suppTouched = s => !!s && (!!s.result || !!s.record.trim() || !!s.file);
+  // suppProblem is what a touched check still lacks, "" when it can be
+  // handed in.
+  const suppProblem = s => !suppTouched(s) ? "" : !s.result && !s.record.trim() ? "请选「实测通过」或「失败」，并写明怎么核对的、看到了什么。" :
+    !s.result ? "请选「实测通过」或「失败」。" : !s.record.trim() ? "请写明怎么核对的、看到了什么。" : "";
+  function suppBox(w) {
+    if (!supp) return "";
+    const e = w.evidence;
+    const items = suppItems(w);
+    const open = items.filter(c => suppProblem(supp.items[c.item])).length;
+    return box("安排补验", `<small>只补这几项，原有 ${e.tested} 项检查结果保留。请用同一版本（${esc(shortV(w.version))}）核对。没填的项留到下次补验。</small>` + items.map((c, i) => {
+      const s = suppOf(c.item);
+      const problem = supp.tried ? suppProblem(s) : "";
+      return `<div class="tm-suppitem${problem ? " tm-suppbad" : ""}"><b>${esc(c.item)}</b><small>报告里写的：${esc(c.record || ResultName(c.result))}</small>
+        <div class="tm-options" role="group" aria-label="${esc(c.item)} 的补验结果">${choice("sres:" + i + ":measured", "实测通过", s.result === "measured")}${choice("sres:" + i + ":failed", "失败", s.result === "failed")}</div>
+        <label>怎么核对的、看到了什么<textarea data-sf="${i}" rows="2" maxlength="500" placeholder="例如：在 Excel 16 打开导出的文件，6 个中文列名都正常">${esc(s.record)}</textarea></label>
+        <div class="tm-row">${s.file ? `<span class="tm-file-chip">${esc(s.file.name)}<button type="button" class="b link" data-team="sunfile:${i}" aria-label="去掉截图">✕</button></span>` : ""}<label class="b link tm-upl">${s.file ? "换一张" : "上传检查截图"}<input type="file" data-up="evidence:${i}" hidden ${busy ? "disabled" : ""}></label></div>
+        ${problem ? `<small class="tm-badt" role="alert">${esc(problem)}</small>` : ""}</div>`;
+    }).join("") + `<div class="tm-tip">${icon("info")}本次不调用 AI，证据将标为手动提交。补验只记入证据，不代表批准上线。</div>` +
+      (supp.tried && open ? `<div class="tm-tip warn" role="alert">有 ${open} 项还没填完整，见上面标红的提示；填好的内容都保留着，没有提交。</div>` : "") +
+      `<div class="tm-row">${btn("scancel", "稍后处理")}${btn("ssubmit", "提交补验结果", "pri", !items.some(c => suppTouched(supp.items[c.item])))}</div>`);
+  }
+  const ResultName = r => ({ measured: "实测通过", simulated: "模拟通过", failed: "失败", unverified: "未验证", running: "执行中", pending: "待执行", unknown: "无法识别" })[r] || r;
+  function bannerOf(w, todo) {
+    const e = w.evidence, r = w.run || {}, a = w.step.member;
+    if (w.state === "running") {
+      const done = e?.checks?.filter(c => c.result === "measured" || c.result === "failed").length || 0;
+      const head = r.step ? "正在" + r.step.replace(/^正在/, "") : "「" + a.name + "」正在做这一步";
+      return `<section class="tm-banner ac">${icon("pulse")}<div><h2>${esc(head)}</h2><p>${e?.table ? `已完成 ${done} 项，共 ${e.total} 项。` : ""}做完后 AgentRelay 自动读取报告。</p>
+        <div class="tm-row">${r.pause_after ? `<span class="pill">已要求本轮后暂停</span>` : btn("wact:pause", "本轮后暂停")}${btn("wact:stop", "立即停止", "k-danger")}<small>最后活动　${esc(dayText(r.last || r.started || r.created))}</small></div>
+        ${near()}</div></section>`;
+    }
+    if (w.state === "pending") {
+      // The evidence and the report's conclusion are two things: handing in
+      // the missing checks never replaces 退回 or 需要产品决策. Green and
+      // 处理完了 only when the table has checks, all of them passed and
+      // listed, none is missing and the report passed; a failure comes
+      // first (red), listed or not.
+      const gaps = gapsOf(w), fails = failsOf(w), nf = failCount(w), open = suppItems(w).length;
+      const { head: headText, tone, good, byHand, empty } = resultOf(w);
+      if (changedOf(w)) {
+        // The file is not the accepted one: say so, keep the accepted
+        // conclusion, offer only to look at the file and to end the task.
+        const said = (w.reason || "").replace(/（.*$/, "");
+        const text = summaryOf(e).replace(/^报告文件在收下后被(改过|删掉或读不到了)，/, "") + (said ? "　收下报告时记录的" + said + "。" : "");
+        return `<section class="tm-banner ${tone}">${icon("warn")}<div><h2>${esc(headText)}</h2><p>${esc(text)}</p>
+          <div class="tm-row">${e.missing ? "" : btn("report", showReport ? "收起报告" : "查看现在的文件", "pri")}${btn("wact:close", "结束任务", "link")}</div>
+          ${near()}</div></section>`;
+      }
+      let text = nf ? summaryOf(e).replace(/^\d+ 项失败，需处理。/, "") + (fails.length ? "　失败：" + fails.map(c => c.item).join("、") + "。" : "") : summaryOf(e);
+      if (e && !e.table) text = "AgentRelay 不猜哪些通过了，报告原文在下面「检查项与证据」里。";
+      else if (empty) text = "这份报告的「检查项与证据」是空的，AgentRelay 没有可核对的证据，不能算验收通过。请看报告原文；需要的话结束这件任务，让验收成员补上检查项后重新送验。";
+      else if (!nf && !gaps.length && !good) text = (e?.note ? "原因：" + e.note + "。" : "") + (byHand ? "缺的检查已经补验（手动提交），原来的结论不变。" : "") + summaryOf(e);
+      if (e?.verdict && !/^验收结论/.test(headText)) text += "　验收结论：" + e.verdict + "。";
+      if (e?.note && (nf || good && byHand)) text += "　报告原来的说明：" + e.note;
+      const actions = good ? btn("wact:close", "处理完了，结束任务", "pri") + btn("report", showReport ? "收起报告" : "查看报告") :
+        nf ? (fails.length ? btn("evfail", "查看失败证据", "pri") : "") + (open ? btn("supp", "安排补验", "", !!supp) : "") + btn("report", showReport ? "收起报告" : "查看报告") + btn("wact:close", "已知失败，结束任务", "link") :
+        open ? btn("supp", "安排补验", "pri", !!supp) + btn("report", showReport ? "收起报告" : "查看报告") + `<small>只补验缺失项，确认后才开始。</small>` + btn("wact:close", "不补了，结束任务", "link") :
+        gaps.length ? btn("report", showReport ? "收起报告" : "查看报告", "pri") + btn("wact:close", "不补了，结束任务", "link") :
+        btn("report", showReport ? "收起报告" : "查看报告", "pri") + btn("wact:close", "结束任务", "link");
+      return `<section class="tm-banner ${tone}">${icon(tone === "ok" ? "check" : "warn")}<div><h2>${esc(headText)}</h2><p>${esc(text)}</p>
+        <div class="tm-row">${actions}</div>
+        ${near()}</div></section>`;
+    }
+    return box("需要我做什么", near() + todo, statePill(w));
+  }
+  // resultOf is how a pending task's accepted report reads now, the same
+  // in the detail's headline and the list's 下一步: a report file changed
+  // or gone after it was accepted first, then a failure, then
+  // a gap, no evidence (no table, an empty one, rows not listed), and only
+  // then the report's conclusion. The colour is the server's (the phone
+  // card's rule): green only for a clean pass.
+  function resultOf(w) {
+    const e = w.evidence, gaps = gapsOf(w), nf = failCount(w), empty = emptyOf(w), omitted = omittedOf(w);
+    if (changedOf(w)) {
+      // The report file changed or is gone: that comes before anything the
+      // file says now; never green.
+      const level = e.level === 2 ? 2 : 1;
+      return { head: e.missing ? "报告文件在收下后被删掉或读不到了，需要核对" : "报告文件在收下后被改过，需要核对", tone: ["ok", "wa", "bad"][level], good: false, byHand: false, empty: false };
+    }
+    const verdict = e?.verdict || (w.reason || "").replace(/^验收结论：/, "").replace(/（.*$/, "") || "见报告";
+    const settled = accepted(w) && e.total > 0 && !nf && !gaps.length && !omitted;
+    const byHand = settled && e.manual > 0;
+    const good = settled && verdict === "通过" && (e.level ?? 0) === 0;
+    const level = e && !e.live && e.level !== undefined ? e.level : nf || verdict === "退回" ? 2 : good ? 0 : 1;
+    const tone = ["ok", "wa", "bad"][level] || "wa";
+    const head = nf ? nf + " 项失败，需处理" : gaps.length ? e?.note || "还有 " + gaps.length + " 项需要补验" :
+      empty ? "报告里没有检查项，需要补充有效证据" : e && !e.table ? "报告里没有逐项证据，请看报告原文" :
+      omitted ? "证据不完整：还有 " + omitted + " 项没有逐项列出" : good ? (byHand ? "缺的检查已经补验（手动提交）" : e?.note || "验收结论：通过") :
+      verdict === "需要产品决策" ? "验收结论：需要产品决策，等你决定" : "验收结论：" + verdict;
+    return { head, tone, good, byHand, empty };
+  }
+  // summaryOf is the evidence's summary as AgentRelay writes it (the
+  // phone's card uses the same words).
+  function summaryOf(e) {
+    if (!e) return "";
+    if (!e.table && !e.changed) return "报告里没有逐项证据，请看报告原文。";
+    return e.summary || "";
+  }
   function page(v) {
     view=v;
     if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : workDetail()}</div>`;
+    if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
     const feedback = error ? `<div role="alert" class="tm-tip warn">${esc(error)} ${conflict || !teams ? btn("reload","重新加载团队","link") : ""}</div>` :
       note ? `<div role="status" class="good">${esc(note)}</div>` : "";
     const html = !teams ? (busy ? "正在读取团队…" : "") : mode==="member" ? memberForm() :
@@ -479,16 +851,108 @@
       const a={...member,per_task:Number(member.per_task),daily:Number(member.daily),model:member.model.trim()};
       return save("submit",{action:"save",member:a},"已保存成员「"+a.name+"」的配置。");
     }
+    if (mode==="create") {
+      const d=draft;
+      if (!d.name.trim() || !d.module_name.trim()) { error="请填写团队名称；首个模块在「高级设置」里，不能为空。"; d.adv=!d.module_name.trim(); return draw(); }
+      if (d.members.some(a=>!a.name.trim())) { error="请给每位成员填一个名字。"; return draw(); }
+      if (d.project===SUB && !insideAdded(projectOf(d)) && !folders().includes(projectOf(d))) { error="其他项目要在已添加的文件夹里面，填完整路径。别的位置请先在「连接」里添加。"; return draw(); }
+      if (d.handoffMode==="custom" && !d.handoff.trim()) { error="请填写交接目录，或改回「自动准备」。"; d.adv=true; return draw(); }
+      const payload={action:"create",name:d.name,module_name:d.module_name,project:projectOf(d),add_project:addsProject(d),
+        handoff:d.handoffMode==="custom"?d.handoff:"",auto_handoff:d.handoffMode==="auto",ide_visible:!!d.visible,members:d.members};
+      return save("submit",payload,"").then(()=>{ if(!error){ created=team?.id||false; draw(); } });
+    }
+    if (mode==="edit") return save("submit",{action:"edit",name:draft.name,handoff:draft.handoff,ide_visible:!!draft.visible},"已保存配置。");
     const {preset,sub,...values}=draft;
-    if (mode==="create") { values.project=projectOf(draft); values.add_project=addsProject(draft); }
     const action=mode==="copyModule"?"addModule":mode;
-    return save("submit",{action,...values},mode==="create"?"团队已创建。":"已保存配置。");
+    return save("submit",{action,...values},"已保存配置。");
   }
   function handle(id) {
     if (busy) return;
-    const [key,val]=id.split(":");
+    const [key,val,extra]=id.split(":");
     error=note="";
+    if (key!=="verifyNew" && key!=="members") created=false;
+    const v=verify;
     switch(key){
+      case "verifyNew": reset(); created=false; mode="verify"; supp=null; startVerify(); return perform("reload", async () => { await loadWorks(); await loadCommits(); });
+      case "members": reset(); section="members"; break;
+      case "pickOther": draft.project=SUB; if(!draft.sub) draft.sub=(folders()[0]||"")+"/"; break;
+      case "pickAdded": draft.project=folders()[0]||""; template(draft.preset); if(!draft.nameTouched) draft.name=autoName(draft); plan(); break;
+      case "madjust": draft.edit=draft.edit===Number(val)?-1:Number(val); break;
+      case "madd": {
+        const a=baseMember("custom","新成员","交付物");
+        a.tool=Object.keys(tools).find(t=>ready(t,projectOf(draft)))||"kiro";
+        draft.members.push(a); draft.edit=draft.members.length-1; break;
+      }
+      case "mremove": draft.members.splice(Number(val),1); draft.edit=-1; break;
+      case "handoff": draft.handoffMode=val; break;
+      case "visible": draft.visible=!draft.visible; break;
+      case "vtab": v.tab=val; if(val==="done") return perform("reload", loadWorks); break;
+      case "vrefresh": return perform("vrefresh", loadCommits);
+      case "vsel": v.sel=v.list.commits[Number(val)]; break;
+      case "vshow": {
+        const c=v.list.commits[Number(val)];
+        if (v.shows[c.commit]) { delete v.shows[c.commit]; break; }
+        return perform(id, async () => { v.shows[c.commit]=(await wpost({op:"show",commit:c.commit})).text; });
+      }
+      case "vdirty": v.dirtyOpen=!v.dirtyOpen; break;
+      case "vunfile": v.files.splice(Number(val),1); break;
+      case "vagain": {
+        const w=(works||[]).find(x=>x.id===Number(val));
+        if (!w) break;
+        return perform(id, async () => {
+          v.tab="local"; v.branch=w.branch||"";
+          try { await loadCommits(); } catch (e) { v.branch=""; await loadCommits(); }
+          v.sel=v.list.commits.find(c=>c.commit===w.version) || {commit:w.version,short:w.version.slice(0,7),subject:w.title,at:w.commit_at};
+          v.goal="";
+          note="已选中 "+w.code+" 验的版本 "+w.version.slice(0,7)+"。写一个新的验收目标；和原来的目标一样时会打开原任务，不会重复派发。";
+        });
+      }
+      case "vnext":
+        if (!v.sel || !v.goal.trim()) { error="请选一个提交，再写一句想验收什么。"; break; }
+        return perform(id, async () => { v.info=await wpost({op:"info",module:mod.id}); if(!v.info.members.some(m=>m.id===v.member)) v.member=v.info.members[0]?.id||0; v.step=2; });
+      case "vback": v.step=1; break;
+      case "vmode": v.manual=val==="manual"; break;
+      case "vdraft": case "vstart": {
+        const st=v.info.states.find(x=>x.id===v.member)||{};
+        const manualNow=v.manual || v.info.visible || !!st.auto_problem;
+        return perform(key, async () => {
+          const r=await wpost({op:"pick",module:mod.id,pick:{member:v.member,commit:v.sel.commit,branch:v.branch||"",goal:v.goal,manual:manualNow,draft:key==="vdraft",request:v.request,materials:v.files.map(f=>({path:f.path,sha256:f.sha256,size:f.size}))}});
+          reset(); verify=null; mode="workView"; supp=null; showReport=false; allLog=false;
+          await loadWork(r.id);
+          note=r.existing ? "这个版本和验收目标已经送验过，已打开原任务，不会重复派发。" : key==="vdraft" ? "已存为草稿，没有调用 AI。" :
+            work.mode==="manual" ? "已生成 IDE 交接指令。复制后在 IDE 里由你发出，复制不算已派发。" : ["ready","running"].includes(work.state) ? "已开始独立验收：AgentRelay 核对工具、会话和额度后在验收成员的会话里开始。" : "任务已创建，核对还没有通过，见下方原因。";
+        });
+      }
+      case "supp": supp={items:{}}; break;
+      case "scancel": supp=null; break;
+      case "sres": {
+        const c=suppItems(work)[Number(val)];
+        if (c) suppOf(c.item).result=extra;
+        break;
+      }
+      case "sunfile": {
+        const c=suppItems(work)[Number(val)];
+        if (c && supp.items[c.item]) supp.items[c.item].file=null;
+        break;
+      }
+      case "ssubmit": {
+        // Only the checks the owner touched, each with a result and a
+        // record; one that is not complete keeps everything and says so
+        // on its row (nothing is taken as passed, nothing dropped).
+        const items=suppItems(work).filter(c=>suppTouched(supp.items[c.item]));
+        supp.tried=true;
+        if (!items.length) { error="请至少为一项选结果，并写明怎么核对的、看到了什么。"; break; }
+        if (items.some(c=>suppProblem(supp.items[c.item]))) break;
+        const checks=items.map(c=>{ const x=supp.items[c.item]; return {item:c.item,result:x.result,record:x.record,file:x.file?.path||"",sha256:x.file?.sha256||""}; });
+        return workAct(id,"evidence",{checks}).then(()=>{ if(!error){ supp=null; note="补验结果已记入证据，标为手动提交。"; draw(); } });
+      }
+      case "report": showReport=!showReport; break;
+      case "evfail": {
+        const row=document.querySelector(".tm-ev tr.tm-fail");
+        if (row) { row.scrollIntoView({block:"center"}); row.focus({preventScroll:true}); }
+        return;
+      }
+      case "alllog": allLog=!allLog; break;
       case "reload": reset(); works = null; return open(true);
       case "section":
         section = val; reset();
@@ -496,7 +960,7 @@
         break;
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
-      case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; return perform("reload", () => loadWork(Number(val)));
+      case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null; return perform("reload", () => loadWork(Number(val)));
       case "wrefresh": return perform("wrefresh", () => loadWork(work.id));
       case "noop": break;
       case "wpreview":
@@ -515,12 +979,12 @@
             deliverables: f.deliverables.split("\n"), draft: key === "wdraft", request: intake.request } });
           reset(); intake = null; mode = "workView";
           await loadWork(r.id);
-          note = r.existing ? "这个版本已经送验过，已打开原任务。" : key === "wdraft" ? "已存为草稿。" : ["ready", "running"].includes(work.state) ? "已创建验收任务并生成任务包，正在自动开始。" : "任务已创建，核对还没有通过，见下方原因。";
+          note = r.existing ? "这个版本已经送验过，已打开原任务。" : key === "wdraft" ? "已存为草稿。" : work.state === "ready" && manual(work) ? "已创建验收任务，生成了任务包和交接指令。复制后在 IDE 里由你发出，复制不算已派发。" : ["ready", "running"].includes(work.state) ? "已创建验收任务并生成任务包，正在自动开始。" : "任务已创建，核对还没有通过，见下方原因。";
         });
       }
       case "wact": {
         if (val === "cancel" && !confirm("确认取消协作任务 " + work.code + "「" + work.title + "」？取消后不能恢复，之后送回的报告只记入历史；交接目录里的文件保留。")) break;
-        if (val === "retry" && !confirm("换一次尝试？原尝试的任务包和交接指令作废，它之后送回的报告不再计入；AgentRelay 会用新的任务包自动开始。")) break;
+        if (val === "retry" && !confirm("换一次尝试？原尝试的任务包和交接指令作废，它之后送回的报告不再计入；" + (team.ide_visible || work.mode === "manual" ? "会生成新的任务包和交接指令，由你在 IDE 里开始。" : "AgentRelay 会用新的任务包自动开始。"))) break;
         if (val === "stop" && !confirm("立即停止 " + work.code + " 的这次执行？已做的改动留在原处，任务转为已暂停；之后可以在 IDE 里接着做，或点「恢复」再派发一次。")) break;
         return workAct(id, val);
       }
@@ -546,8 +1010,9 @@
       }
       case "cancel": reset(); break;
       case "create":
-        reset();mode="create";draft={name:"",module_name:"",project:folders()[0]||"",handoff:""};template(val);break;
-      case "edit": mode=key; draft={name:team.name,handoff:team.handoff};break;
+        reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
+        template(val);draft.name=autoName(draft);plan();break;
+      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible};break;
       case "template": template(val);break;
       case "renameModule": case "addModule": case "copyModule":
         mode=key;draft={module_name:key==="renameModule"?mod.name:""};
@@ -591,11 +1056,27 @@
     if(b && !b.disabled) handle(b.dataset.team);
   });
   // The manual fallback stays open across the view's refreshes.
-  document.addEventListener("toggle",e=>{ if(e.target.classList?.contains("tm-fallback")) fallbackOpen=e.target.open; },true);
+  document.addEventListener("toggle",e=>{
+    const c=e.target.classList;
+    if(c?.contains("tm-fallback")) fallbackOpen=e.target.open;
+    else if(c?.contains("tm-more")) moreOpen=e.target.open;
+    else if(c?.contains("tm-adv")&&draft) draft.adv=e.target.open;
+  },true);
   document.addEventListener("input",e=>{
     const el=e.target;
     if(el.closest(".tm")&&el.dataset.wf&&intake){
       if(el.dataset.wf==="file") intake.file=el.value; else if(intake.fields) intake.fields[el.dataset.wf]=el.value;
+      return;
+    }
+    if(el.closest(".tm")&&el.dataset.vf&&verify){
+      const was=!!String(verify[el.dataset.vf]||"").trim(); verify[el.dataset.vf]=el.value;
+      if(was!==!!el.value.trim()) { const pos=el.selectionStart; draw(); const again=document.querySelector(`.tm [data-vf="${el.dataset.vf}"]`); if(again){ again.focus(); again.setSelectionRange(pos,pos); } }
+      return;
+    }
+    if(el.closest(".tm")&&el.dataset.sf!==undefined&&supp&&work){
+      const c=suppItems(work)[Number(el.dataset.sf)];
+      if(c){ const s=suppOf(c.item); const was=!!s.record.trim(); s.record=el.value;
+        if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector(`.tm [data-sf="${el.dataset.sf}"]`); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } }
       return;
     }
     if(el.closest(".tm")&&el.dataset.wr){
@@ -606,17 +1087,35 @@
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
     if(key==="query"){query=el.value;document.getElementById("tm-sessions").innerHTML=sessionList();return;}
+    const m=/^(mname|mmodel)-(\d+)$/.exec(key);
+    if(m&&draft?.members){ draft.members[Number(m[2])][m[1]==="mname"?"name":"model"]=el.value; return; }
+    if(mode==="create"&&key==="name") draft.nameTouched=true;
     (member||draft)[key]=el.value;
   });
   document.addEventListener("change",e=>{
     const el=e.target,k=el.dataset.tf,v=el.value;
+    if(el.closest?.(".tm")&&el.dataset.up&&!busy){
+      const [what,i]=el.dataset.up.split(":");
+      error=note="";
+      return perform("upload", async () => {
+        if (what==="material") { const out=await uploadFiles(el,0); verify.files.push(...out.map(f=>({...f}))); return; }
+        const c=suppItems(work)[Number(i)];
+        const out=await uploadFiles(el,work.id);
+        if(c&&out[0]) suppOf(c.item).file=out[0];
+      });
+    }
+    if(mode==="create"&&k==="sub"&&el.tagName==="INPUT"){ if(!draft.nameTouched) draft.name=autoName(draft); plan(); return; }
     if(!k||el.tagName!=="SELECT"||busy) return;
     error=note="";
+    if(k==="vbranch"){ verify.branch=v; verify.sel=null; verify.shows={}; return perform("vrefresh", loadCommits); }
+    if(k==="vmember"){ verify.member=Number(v); draw(); return; }
+    if(k==="preset"&&mode==="create"){ template(v); if(!draft.nameTouched) draft.name=autoName(draft); draft.edit=-1; draw(); return; }
+    if(/^mmodel-\d+$/.test(k)&&draft?.members){ draft.members[Number(k.slice(7))].model=v; draw(); return; }
     if(k==="wmodule"){ intake.module=Number(v); intake.preview=null; intake.fields=null; draw(); return; }
     if(k==="wmember"){ intake.fields.member=Number(v); draw(); return; }
     if(k==="team") { pick(Number(v)); works=null; if(section==="work") return perform("reload", loadWorks); }
     else if(k==="module") pick(team.id,Number(v));
-    else if(k.startsWith("preset-")) draft.members[Number(k.slice(7))].tool=v;
+    else if(k.startsWith("preset-")) { const a=draft.members[Number(k.slice(7))]; if(a.tool!==v){ a.tool=v; a.model=""; a.effort=""; } }
     else if(k==="role"){
       const old=roles[member.role],fresh=baseMember(v);
       for(const [i,key] of ["name","deliverable","prompt"].entries()) if(!member[key]||member[key]===old[i]) member[key]=fresh[key];
@@ -628,7 +1127,7 @@
     } else {
       (member||draft)[k]=v;
       if(k==="model") member.effort="";
-      if(k==="project") template(draft.preset);
+      if(k==="project") { template(draft.preset); if(mode==="create"){ if(!draft.nameTouched) draft.name=autoName(draft); plan(); } }
       if(k==="project" && v===SUB && !draft.sub) draft.sub=(folders()[0]||"")+"/";
     }
     draw();

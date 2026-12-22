@@ -58,6 +58,7 @@ type roots struct {
 	cache    root
 	temp     root
 	moreTemp []root // Env.MoreTemp
+	kept     []root // Env.Kept
 	// workSecret and workGuarded are 工作站点's (Env.WorkSites).
 	workSecret, workGuarded []root
 }
@@ -135,6 +136,9 @@ func newRoots(folders []Folder, env Env) roots {
 	}
 	for _, p := range env.MoreTemp {
 		r.moreTemp = append(r.moreTemp, newRoot("tmp", p))
+	}
+	for _, p := range env.Kept {
+		r.kept = append(r.kept, newRoot("kept-copy", p))
 	}
 	r.workSecret, r.workGuarded = newWorkRoots(env.WorkSites)
 	return r

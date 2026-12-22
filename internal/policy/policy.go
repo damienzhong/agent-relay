@@ -209,6 +209,11 @@ const (
 	// RuleTempOnly: under Env.ExportsToTemp, an export of a commit that
 	// does not go to a temporary folder (see ExportsToTemp).
 	RuleTempOnly = "deny.temp-only"
+	// RuleDeleteKept: deleting or moving away a folder of Env.Kept (an AI
+	// team dispatch's copy of the commit under review) or a folder that
+	// contains it, even inside a temporary folder. What is inside it is
+	// graded by the other rules.
+	RuleDeleteKept = "deny.delete-kept"
 )
 
 var ruleTitles = map[string]string{
@@ -228,6 +233,7 @@ var ruleTitles = map[string]string{
 	RuleDiscardOther:    "丢弃工作区以外仓库的改动",
 	RuleDeleteTmp:       "删除整个 /tmp",
 	RuleTempOnly:        "把提交导出到临时目录以外",
+	RuleDeleteKept:      "删除验收用的版本副本",
 	RuleWorkSites:       "绕过工作站点",
 	// task.RuleWorkSiteWrite: a write to a work site the owner is asked
 	// about (internal/wt); the policy does not produce it.
@@ -298,6 +304,11 @@ type Env struct {
 	// MoreTemp are more temporary folders, writable and deletable like
 	// TempDir (an AI team dispatch: /private/tmp).
 	MoreTemp []string
+	// Kept are folders that are not deleted or moved away as a whole, nor
+	// is any folder that contains them, even when they lie in TempDir or
+	// MoreTemp (an AI team dispatch's copy of the commit under review: the
+	// handoff folder may be under $TMPDIR or /tmp). RuleDeleteKept.
+	Kept []string
 	// ExportsToTemp: an AI team dispatch compares against a commit
 	// exported to a temporary folder (git archive | tar -x -C <tmp>):
 	// unpacking an archive (tar -x) or writing one (git archive -o)
@@ -401,7 +412,7 @@ func New(env Env) (*Policy, error) {
 			return nil, fmt.Errorf("policy: env path %q must be absolute", p)
 		}
 	}
-	for _, p := range append(append([]string(nil), env.Readable...), env.MoreTemp...) {
+	for _, p := range append(append(append([]string(nil), env.Readable...), env.MoreTemp...), env.Kept...) {
 		if !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("policy: env path %q must be absolute", p)
 		}
