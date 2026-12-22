@@ -471,6 +471,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Result: func(ctx context.Context, c team.Card) {
+			if c.Kind == "design" {
+				n := c.Version * scheduler.TeamDesignStep
+				if c.Manual {
+					n |= scheduler.TeamManual
+				}
+				if c.Question {
+					n |= scheduler.TeamQuestion
+				}
+				sys.Ops.Titled(ctx, scheduler.NoticeTeamDesign, c.Title, c.Plain, c.Body, c.Task, n)
+				return
+			}
 			sys.Ops.Titled(ctx, scheduler.NoticeTeamResult, c.Title, c.Plain, c.Body, c.Task, teamResultCount(c))
 		}, Logf: logf})
 	sys.closers = append(sys.closers, sys.TeamRun.Close)
@@ -593,6 +604,9 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 		return "", "找不到 " + team.Code(id) + " 所在的团队，它可能已经被删除了。", false
 	}
 	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
+	if o, _, ok := team.ParseDesignOption(option); ok && o == team.PhoneApprove && err == nil {
+		s.WakeTeam() // an approval may have made a develop step ready
+	}
 	if err != nil {
 		var bad team.Invalid
 		if errors.As(err, &bad) {

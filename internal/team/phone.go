@@ -43,6 +43,13 @@ type Card struct {
 	Plain string
 	Gaps  bool
 	Level int
+	// Kind is "" for an acceptance's result card, design for a need's
+	// design waiting for the owner (Version; Manual: approving only makes
+	// an instruction; Question: answered on the computer, no buttons).
+	Kind     string
+	Version  int
+	Manual   bool
+	Question bool
 }
 
 // Add adds line to the end of the card, with or without buttons.
@@ -259,6 +266,13 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 	}
 	e := w.Evidence
 	title = project + " · " + w.Title
+	if o, v, ok := ParseDesignOption(option); ok {
+		if w.SourceKind != "need" {
+			return "", "", false, Invalid("无法识别这项操作。")
+		}
+		title, text, err = needPhone(ctx, db, env, w, project+" / "+Code(w.ID)+" · "+w.Title, o, v, request)
+		return title, text, false, err
+	}
 	where := "回到电脑后打开 AgentRelay 控制台，在「AI 团队 → 协作任务 → " + Code(w.ID) + "」里"
 	if e != nil && e.Changed {
 		// Not the accepted file: nothing to supplement; the evidence is

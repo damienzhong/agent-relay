@@ -171,6 +171,11 @@ type newTask struct {
 	basisKey  string // the basis in the identity (the whole goal of a commit)
 	materials []Material
 	text      string // the created event, before the reviewer
+	// role, stepKind, stepInput and flow of the first step: an
+	// acceptance's reviewer by default (a need: the product member's
+	// first design).
+	role, stepKind, stepInput string
+	flow                      int
 }
 
 func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, error) {
@@ -218,7 +223,14 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 	if err != nil {
 		return 0, false, err
 	}
-	if a == nil || a.Role != "qa" {
+	role, stepKind, stepInput, flow, stepRound := "qa", "acceptance", in.Version, FlowAcceptance, in.Round
+	if t.role != "" {
+		role, stepKind, stepInput, flow, stepRound = t.role, t.stepKind, t.stepInput, t.flow, 1
+	}
+	if a == nil || a.Role != role {
+		if role == "product" {
+			return 0, false, Invalid("请选择这个模块里的产品成员。")
+		}
 		return 0, false, Invalid("请选择这个模块里的独立验收成员。")
 	}
 	if env.Member != nil {
@@ -251,7 +263,7 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,
  source_kind,goal,branch,commit_at,mode,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, FlowAcceptance,
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
 		string(items), key, prev, state, t.sourceKind, t.goal, t.branch, t.commitAt, mode, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -264,7 +276,7 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		return 0, false, err
 	}
 	id, _ = r.LastInsertId()
-	r, err = tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`, id, "acceptance", a.ID, string(snap), in.Round, in.Version)
+	r, err = tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`, id, stepKind, a.ID, string(snap), stepRound, stepInput)
 	if err != nil {
 		return 0, false, err
 	}
@@ -278,7 +290,11 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 	if t.sourceKind == "commit" {
 		text += "，第 " + fmt.Sprint(in.Round) + " 轮"
 	}
-	text += "，验收人「" + a.Name + "」。"
+	if t.sourceKind == "need" {
+		text = strings.Replace(text, "交给产品成员", "交给产品成员「"+a.Name+"」", 1) + "。"
+	} else {
+		text += "，验收人「" + a.Name + "」。"
+	}
 	if mode == "manual" {
 		text += "在 IDE 里手动开始：AgentRelay 只生成交接指令，不在后台派发。"
 	}

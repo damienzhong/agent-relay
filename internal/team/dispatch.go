@@ -130,8 +130,16 @@ type Job struct {
 	Prompt  string
 	Report  string // the report's absolute path
 	// Snapshot is the exported copy of the commit the reviewer works in
-	// (a commit task; "" otherwise).
+	// (a commit task; "" otherwise). The file tools only read it.
 	Snapshot string
+	// A need's step: WriteDir is the folder the dispatch holds (its own
+	// step folder, so isolated copies may run side by side); Writable are
+	// the folders its file tools may write in (the design folder, the
+	// developer's copy) and Keep the folders no command or tool may delete
+	// or move away as a whole.
+	WriteDir string
+	Writable []string
+	Keep     []string
 	// Used and Today are the credits this task's dispatches and the
 	// member's dispatches since dayStart used.
 	Used, Today float64
@@ -175,6 +183,41 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 		}
 		w.Snapshot = filepath.Join(env.Handoff, rel)
 		j.Snapshot = w.Snapshot
+	}
+	if w.SourceKind == "need" {
+		// The owner's attachments go to the members as they were added.
+		materials, err := materialsOf(ctx, db, w.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, m := range materials {
+			if sum, _, err := fileSum(env.Handoff, m.Path); err != nil || sum != m.SHA {
+				return j, "附件 " + filepath.Base(m.Path) + " 在添加后改过或不见了。请恢复原文件，再点「再试一次」；换了附件的话，请取消这个需求后重新提出。", nil
+			}
+		}
+		dir := filepath.Join(env.Handoff, needDir(w))
+		j.WriteDir, j.Writable, j.Keep = dir, []string{dir}, []string{dir}
+		if w.Step.Kind == StepDevelop {
+			rel, ok := snapshotOf(env.Handoff, w)
+			if !ok {
+				return j, "找不到研发的独立副本了，请点「换一次尝试」重新导出。", nil
+			}
+			w.Snapshot = filepath.Join(env.Handoff, rel)
+			j.Keep = append(j.Keep, w.Snapshot)
+			// The package was made when the owner approved; what was
+			// approved must still be what is on disk now.
+			designs, err := designsOf(ctx, db, w, env.Handoff)
+			if err != nil {
+				return nil, "", err
+			}
+			if _, err := approvedDesign(designs, w); err != nil {
+				var bad Invalid
+				if errors.As(err, &bad) {
+					return j, string(bad), nil
+				}
+				return nil, "", err
+			}
+		}
 	}
 	cur, err := memberIn(ctx, db, w.TeamID, w.ModuleID, w.Step.MemberID)
 	if err != nil {
@@ -504,8 +547,12 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 	var report []byte
 	var reportSum, verdict, bad string
 	const origin = "executed"
+	var screens []Screen
 	if live && e.Kind == "done" {
 		report, reportSum, verdict, bad = collect(w, env, e.Reply)
+		if bad == "" {
+			screens = designRecords(env, w, string(report))
+		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -549,6 +596,12 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 				return Result{}, err
 			}
 			res.Text = "AgentRelay 执行完了这一步" + cost + "，收到验收报告，结论「" + verdict + "」，已核对任务、步骤、尝试、验收人和版本。" + hint
+			if w.SourceKind == "need" {
+				if err := recordDesign(ctx, tx, w, string(report), screens, origin, now); err != nil {
+					return Result{}, err
+				}
+				reason, res.Text = needReason(w, verdict, "AgentRelay 执行"), needReported(w, verdict, cost, true)+hint
+			}
 		} else {
 			var asked int
 			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_event WHERE attempt_id=? AND kind='report_fix'", attempt).Scan(&asked); err != nil {
@@ -704,7 +757,7 @@ func collect(w *Work, env Env, reply string) (report []byte, sum, verdict, bad s
 			return []byte(text + "\n"), s, v, ""
 		}
 	}
-	return nil, "", "", "没有在 " + reportOf(w) + " 找到验收报告，最后的回复也不是报告"
+	return nil, "", "", "没有在 " + reportOf(w) + " 找到报告，最后的回复也不是报告"
 }
 
 // Recover runs once at start, before any dispatch: a dispatch recorded

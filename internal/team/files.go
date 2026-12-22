@@ -205,6 +205,9 @@ func walk(root, rel string, mkdir bool) error {
 	return nil
 }
 
+// Digest is the SHA-256 of b as AgentRelay records files (hex).
+func Digest(b []byte) string { return digest(b) }
+
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

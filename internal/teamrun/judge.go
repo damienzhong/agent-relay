@@ -35,6 +35,9 @@ type judge struct {
 	// file tools' to write or delete, nor is it or a folder containing it
 	// to delete, even when it lies in a writable folder.
 	kept []string
+	// roots are folders the file tools may write in but never delete as a
+	// whole (a need's step folder, the developer's copy).
+	roots []string
 	// session is the folder the CLI runs in when it contains the project
 	// ("" when the CLI runs in the project): reads inside it are limited to
 	// readable; reads anywhere else are graded as in any other dispatch.
@@ -49,6 +52,7 @@ type judge struct {
 const (
 	msgOnlyReport  = "这一步没有执行：AI 团队的独立验收只能写验收报告 %s，不改业务代码和其他文件。不要绕过，需要改的写进报告。"
 	msgNotAllowed  = "这一步没有执行：AI 团队的任务不做「%s」这类操作，也不会等主人确认。不要再尝试，把需要做的写进报告。"
+	msgOnlyFolder  = "这一步没有执行：AI 团队这一步只能写 %s 里的文件，不改项目工作区和其他文件，也不删除这个文件夹本身。不要绕过，需要的写进报告。"
 	msgOnlyProject = "这一步没有执行：AI 团队的任务只在项目 %s 里工作，不读项目以外的文件（交接目录里的任务包和送验材料除外）。"
 )
 
@@ -56,12 +60,16 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 	a := ar.Action
 	switch a.Kind {
 	case policy.KindWrite, policy.KindDelete:
+		refuse := strings.Replace(msgOnlyReport, "%s", j.report, 1)
+		if len(j.roots) > 0 {
+			refuse = strings.Replace(msgOnlyFolder, "%s", strings.Join(j.roots, "、"), 1)
+		}
 		if len(a.Paths) == 0 {
-			return j.no(strings.Replace(msgOnlyReport, "%s", j.report, 1))
+			return j.no(refuse)
 		}
 		for _, p := range a.Paths {
 			if !j.mayWrite(a.Cwd, p) || a.Kind == policy.KindDelete && j.holdsKept(a.Cwd, p) {
-				return j.no(strings.Replace(msgOnlyReport, "%s", j.report, 1))
+				return j.no(refuse)
 			}
 		}
 		return executor.Judgement{Verdict: executor.Accept}
@@ -124,9 +132,9 @@ func (j *judge) mayWrite(cwd, path string) bool {
 func (j *judge) holdsKept(cwd, path string) bool {
 	p := abs(cwd, path)
 	if p == "" {
-		return len(j.kept) > 0
+		return len(j.kept)+len(j.roots) > 0
 	}
-	for _, k := range j.kept {
+	for _, k := range append(append([]string(nil), j.kept...), j.roots...) {
 		if k != "" && inside([]string{p}, resolve(k), true) {
 			return true
 		}
