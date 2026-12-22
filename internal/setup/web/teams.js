@@ -303,7 +303,9 @@
   const needNext = w => ({ draft: "确认草稿后交给产品成员", review: w.reason || unfinished, waiting: w.reason || "回填报告", unclear: "执行结果不明，请到 IDE 里看看再决定",
     paused: w.reason || "恢复前会重新核对", cancelled: "已取消", closed: "已结束" })[w.state] ||
     ({ "等你审核": "审核设计稿：提出修改或批准", "等你体验": "体验研发交付的成品", "待你发送": "复制交接指令，在 IDE 里发送", "设计中": "产品成员在出设计稿", "研发中": "研发成员在独立副本里实现",
-      "等产品开始": w.reason || "产品成员的工具和会话可用时自动开始", "等研发开始": w.reason || "研发成员的工具和会话可用时自动开始" })[w.label] || "";
+      "等产品开始": w.reason || "产品成员的工具和会话可用时自动开始", "等研发开始": w.reason || "研发成员的工具和会话可用时自动开始",
+      "等测试开始": w.reason || "质量成员的工具和会话可用时自动开始", "测试中": "质量成员在测试副本里测试", "测试有结论": "查看测试报告",
+      "等你审核设计": "研发改动超出设计：交回产品或按设计重做" })[w.label] || "";
   const clock = ms => ms ? new Date(ms).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const credits = r => r.used ? String(Math.round(r.used * 100) / 100) : r.state === "sent" ? "结束后统计" : "0";
   const shortV = v => /^[0-9a-f]{40}$/.test(v || "") ? v.slice(0, 7) : (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
@@ -332,7 +334,7 @@
 
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
-    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : "设计第 " + w.step.round + " 版"}</small></td>
+    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : "设计第 " + w.step.round + " 版"}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
       <td title="${esc(w.reason || "")}">${esc(needNext(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>` : `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
@@ -835,10 +837,10 @@
   const productsOf = m => (m?.members || []).filter(a => a.role === "product");
   const devOf = m => (m?.members || []).find(a => a.role === "dev");
   const fileURL = (w, f) => "/api/console/teams/file?team=" + team.id + "&task=" + w.id + "&path=" + encodeURIComponent(f);
-  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "已结束": "ok" })[w.label] ?? (states[w.state] || ["", ""])[1];
+  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "已结束": "ok" })[w.label] ?? (states[w.state] || ["", ""])[1];
   const needPill = w => pill(w.state === "pending" && curDesign(w)?.kind === "question" ? "等你回复" : w.label || states[w.state][0], needTone(w));
   const curDesign = w => (w.designs || []).at(-1);
-  const stepOf = w => w.step.kind === "develop" ? "dev" : "design";
+  const stepOf = w => w.step.kind === "develop" ? "dev" : w.step.kind === "acceptance" ? "test" : "design";
   function startNeed() {
     const m = mod || team.modules[0];
     need = { module: m.id, member: productsOf(m)[0]?.id || 0, goal: "", files: [], request: rid(), pickMember: false };
@@ -902,9 +904,9 @@
       listBox("研发验收要点", d.checks, "", true).replace(/^<section>/, "<div>").replace(/<\/section>$/, "</div>"));
   }
   function memberBox(w, title) {
-    const a = w.step.member, hand = manual(w), dev = stepOf(w) === "dev";
+    const a = w.step.member, hand = manual(w), dev = stepOf(w) === "dev", test = stepOf(w) === "test";
     return box(title, person(a, tools[a.tool] + " · " + (a.model || "默认模型")) + "<hr>" + pair("工作方式", hand ? "手动交接" : "自动执行") +
-      pair("执行位置", hand ? tools[a.tool] + (a.tool === "kiro" ? " IDE" : "") : dev ? "本地隔离副本" : "交接目录里的设计文件夹") +
+      pair("执行位置", hand ? tools[a.tool] + (a.tool === "kiro" ? " IDE" : "") : dev ? "本地隔离副本" : test ? "测试副本（体验过的那一版）" : "交接目录里的设计文件夹") +
       (dev && w.snapshot ? `<small title="${esc(w.snapshot)}">独立副本：${esc(tilde(w.snapshot))}</small>` : "") +
       pair("开始时间", startText(w, hand)) + (w.run && !hand ? pair("需求累计用量", w.run.state === "sent" ? "结束后统计" : credits(w.run) + (w.run.tool === "kiro" ? " credits" : " · 统计不到")) : ""));
   }
@@ -924,6 +926,8 @@
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
+    if (w.step.kind === "acceptance") { const t = testDetail(w, headHTML); if (t) return t; }
+    if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
     // An old version: read only.
     if (old) {
       return headHTML + near() + `<div class="tm-split"><div>${designBox(w, old, true)}</div><aside>${listBox("方案要点", old.points)}${listBox("研发验收要点", old.checks, "", true)}
@@ -1010,6 +1014,230 @@
     return headHTML + `<div class="tm-split"><div>${box("需要我做什么", near() + todo, needPill(w))}${d ? designBox(w, d) : `<section><h2>你的需求</h2><p class="tm-goaltext">${esc(w.goal)}</p></section>`}</div>
       <aside>${memberBox(w, dev ? "研发成员" : "产品成员")}${timelineBox(w, "协作记录")}</aside></div>` + histHTML;
   }
+  // 成品预览与体验送测 (P2.3.3): the product page of a need's develop step
+  // (成品第 n 版), the marks on its pictures (an overlay whose coordinates
+  // are fractions of the picture, so they stay put at any zoom or width),
+  // the comparison with the version before, and the test step after the
+  // owner passes the experience. Nothing here calls a model.
+  const dg = v => (v || "").replace(/^sha256:/, "").slice(0, 7);
+  let pv = null; // { sel, tool, pending: [], text, send, view, overall }
+  const pvOf = () => pv || (pv = { sel: -1, tool: "box", pending: [], text: "", send: false, view: 0, overall: "" });
+  const latestProduct = w => (w.products || []).at(-1);
+  const srcPill = s => `<span class="pill ${s === "真实运行" ? "ok" : s === "模拟" ? "wa" : s === "设计示意" ? "ac" : ""}">${esc(s || "未标明来源")}</span>`;
+  const mediaWhy = m => ({ missing: "文件不见了", format: "浏览器放不了这个格式，请用 MP4 或 WebM", large: "超过 100 MB", replaced: "交付后被替换了", unrecorded: "没有交付记录，无法核对" })[m.problem] || "";
+  const pics = p => (p.media || []).filter(m => m.kind === "image" && !m.problem);
+  function shapeSVG(s, cls = "") {
+    if (s.kind === "arrow") return `<line class="${cls}" x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" vector-effect="non-scaling-stroke"/>`;
+    return `<rect class="${cls}" x="${Math.min(s.x1, s.x2)}" y="${Math.min(s.y1, s.y2)}" width="${Math.abs(s.x2 - s.x1)}" height="${Math.abs(s.y2 - s.y1)}" vector-effect="non-scaling-stroke"/>`;
+  }
+  // The picture with its marks: saved ones numbered (HTML pins placed in %),
+  // the ones being drawn, and an editable layer when edit is set.
+  function markedPic(w, m, marks, pending, edit) {
+    const pins = marks.map((k, i) => (k.shapes || []).map(s => shapeSVG(s, k.sent ? "sent" : "")).join("")).join("");
+    const nums = marks.map((k, i) => { const s = (k.shapes || [])[0]; return s ? `<b class="tm-pin" data-x="${s.kind === "arrow" ? s.x2 : Math.min(s.x1, s.x2)}" data-y="${s.kind === "arrow" ? s.y2 : Math.min(s.y1, s.y2)}">${i + 1}</b>` : ""; }).join("");
+    return `<div class="tm-mark ${edit ? "edit" : ""}" ${edit ? `data-mark="${esc(m.file)}"` : ""}><img src="${esc(fileURL(w, m.file))}" alt="${esc(m.n + " " + m.name)}" draggable="false">
+      <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">${pins}${(pending || []).map(s => shapeSVG(s, "new")).join("")}<g class="tm-live"></g></svg>${nums}</div>`;
+  }
+  function mediaBox(w, p, edit) {
+    const st = pvOf(), list = pics(p);
+    if (st.sel < 0 || st.sel >= list.length) st.sel = Math.min(1, list.length - 1);
+    const cur = list[st.sel];
+    const thumbs = (p.media || []).map(m => {
+      if (m.problem) return `<figure class="tm-thumb bad"><div class="tm-missing">${esc((m.kind === "video" ? "录屏" : "截图") + "：" + mediaWhy(m))}</div><figcaption>${esc(m.n + " " + m.name)}</figcaption></figure>`;
+      if (m.kind === "video") return `<figure class="tm-thumb"><video src="${esc(fileURL(w, m.file))}" controls preload="metadata"></video><figcaption>${esc(m.n + " " + m.name)} ${srcPill(m.source)}</figcaption></figure>`;
+      const i = list.indexOf(m);
+      return `<figure class="tm-thumb ${i === st.sel ? "on" : ""}"><button type="button" class="tm-pick" data-team="pvsel:${i}" aria-label="看 ${esc(m.name)}"><img src="${esc(fileURL(w, m.file))}" alt="" loading="lazy"></button><figcaption>${esc(m.n + " " + m.name)} ${srcPill(m.source)}</figcaption></figure>`;
+    }).join("");
+    if (!(p.media || []).length) return box("截图与录屏", `<small>研发没有交截图或录屏。${p.samples ? "这一版是后端改动，看下面的请求与响应样例。" : "请看交付说明里的「怎么体验」。"}</small>`);
+    const marks = cur ? (p.marks || []).filter(k => k.path === cur.file) : [];
+    const tools = edit && cur ? `<div class="tm-row tm-tools" role="toolbar" aria-label="标注工具">${btn("pvtool:box", "▭ 框选", st.tool === "box" ? "pri" : "")}${btn("pvtool:arrow", "↗ 箭头", st.tool === "arrow" ? "pri" : "")}${btn("pvundo", "撤销", "", !st.pending.length)}${btn("pvclear", "清除", "", !st.pending.length && !marks.some(k => !k.sent))}<small>在图上拖动画框或箭头，标在哪，研发就看到哪。</small></div>` : "";
+    return `<section class="tm-design"><div class="tm-line"><h2>截图与录屏</h2>${cur ? `<a class="b link" href="${esc(fileURL(w, cur.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
+      ${p.no_video ? `<div class="tm-tip warn" role="status">${esc(p.no_video)}</div>` : ""}${tools}
+      ${cur ? `<div class="tm-stage">${markedPic(w, cur, marks, edit ? st.pending : [], edit)}<small>${esc(cur.n + " " + cur.name)} · ${esc(cur.source || "未标明来源")} · SHA-256 ${esc(dg(cur.sha256))}</small></div>` : ""}
+      <div class="tm-thumbs">${thumbs}</div></section>`;
+  }
+  function tryBox(p) {
+    if (!p.try) return p.samples ? box("请求与响应样例", `<small>纯后端改动：研发写下的可复核请求、响应和验证结果。</small><pre class="tm-pre">${esc(p.samples)}</pre>`) : "";
+    const t = p.try;
+    const rows = t.items.map(i => `<div class="tm-line tm-pair"><span>${i.ok ? icon("check") : icon("warn")}${esc(i.name)}<small>${esc(i.value || "—")}</small></span><b class="${i.ok ? "" : "tm-warnt"}">${esc(i.ok ? "已核对" : i.problem)}</b></div>`).join("");
+    const short = t.items.filter(i => i.name !== "打开方式").map(i => esc(i.name) + " " + esc(i.value)).join(" · ");
+    return box("在本机体验", (t.ready ? `<a class="b pri" href="${esc(t.open)}" target="_blank" rel="noopener noreferrer">打开测试实例</a><small>已核对：${short}</small><small>只打开这台 Mac 上已经在跑的测试实例（${esc(t.open)}）。AgentRelay 不安装、不切换账号、不连生产、不开放公网。</small>` : rows +
+      `<button type="button" class="b" disabled>不能直接打开</button><small>缺：${esc(t.missing.join("、"))}。先看上面的截图${(p.media || []).some(m => m.kind === "video" && !m.problem) ? "或录屏" : ""}。AgentRelay 不会为了试用去安装、切换账号或连生产。</small>`), srcPill("真实运行").replace("真实运行", "受控试用"));
+  }
+  function selfBox(p) {
+    const li = (c, warn) => `<li class="${warn ? "tm-warnt" : ""}">${esc(c.item)}<small>${esc(({ measured: "实测通过", failed: "失败", simulated: "模拟通过", unverified: "未验证", unknown: "无法识别", running: "执行中", pending: "待执行" })[c.result])}${c.record ? " · " + esc(c.record) : ""}</small></li>`;
+    return box("研发自测", `<b>已实测 ${p.tested.length} 项</b><ul class="tm-points check">${p.tested.map(c => li(c, c.result === "failed")).join("") || "<li>没有</li>"}</ul>
+      <b>尚未实测 ${p.untested.length} 项</b><ul class="tm-points">${p.untested.map(c => li(c, true)).join("") || "<li>没有</li>"}</ul><small>尚未实测的项会原样交给质量成员，不会被记成通过。</small>`);
+  }
+  function productHead(w, p, old) {
+    const latest = latestProduct(w);
+    return `<section class="tm-banner ${p.verdict === "已完成" && !p.changed ? "ok" : "wa"} tm-wide">${icon(p.verdict === "已完成" ? "check" : "warn")}<div><h2>${p.verdict === "超出设计" ? `成品第 ${p.n} 版超出了已批准的设计，等你决定` : p.verdict === "已完成" ? (old ? `成品第 ${p.n} 版（旧版）` : `成品第 ${p.n} 版已交付，等你体验`) : `成品第 ${p.n} 版没有做完`}</h2>
+      <p>按设计第 ${p.design} 版　·　交付人 ${esc(p.member)}　·　${esc(dayText(p.at))}${p.digest ? "　·　版本摘要 " + esc(dg(p.digest)) : ""}</p>
+      ${p.changed ? `<div class="tm-tip warn" role="alert">研发副本在交付后改过（现在 ${esc(dg(p.now || ""))}），和你体验的不是同一版，不能按它送测。请反馈修改，让研发重新交一版。</div>` : ""}
+      ${old ? `<div class="tm-tip warn">这是第 ${p.n} 版，已经有第 ${latest.n} 版。旧版的「通过体验，交给测试」已失效。 ${btn("pvview:0", "看第 " + latest.n + " 版", "link")}</div>` : ""}
+      ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
+  }
+  function productHistory(w) {
+    const rows = [...(w.products || [])].reverse().map(p => `<div class="tm-line tm-pair"><span>成品第 ${p.n} 版<small>${esc(p.member)} · ${esc(dayText(p.at))}${p.digest ? " · " + esc(dg(p.digest)) : ""} · ${(p.marks || []).filter(k => k.sent).length} 条反馈</small></span>
+      <b>${esc(p.decision ? ({ revise: "已反馈修改", approve: "已通过体验", redesign: "已交回产品" })[p.decision.kind] + " · " + ({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[p.decision.channel] + " " + dayText(p.decision.at) : p === latestProduct(w) ? "当前版本" : "—")}</b>${p !== latestProduct(w) ? btn("pvview:" + p.n, "看第 " + p.n + " 版", "link") : ""}</div>`).join("");
+    return box("成品版本记录", rows);
+  }
+  // The version before with the owner's marks next to this one's same picture.
+  function compareBox(w, prev, p) {
+    const sent = (prev.marks || []).filter(k => k.sent);
+    const files = [...new Set(sent.map(k => k.path))];
+    const pairs = files.map(f => {
+      const a = (prev.media || []).find(m => m.file === f), name = f.split("/").at(-1);
+      const b = pics(p).find(m => m.file.split("/").at(-1) === name) || pics(p).find(m => m.n === a?.n);
+      return `<div class="tm-compare"><figure>${a ? markedPic(w, a, sent.filter(k => k.path === f), [], false) : `<div class="tm-missing">找不到原图</div>`}<figcaption>第 ${prev.n} 版 · 你的标注</figcaption></figure>
+        <figure>${b ? markedPic(w, b, [], [], false) : `<div class="tm-missing">这一版没有同一画面的截图</div>`}<figcaption>第 ${p.n} 版 · 同一画面</figcaption></figure></div>`;
+    }).join("");
+    return box(`修改前后对照：第 ${prev.n} 版 → 第 ${p.n} 版`, pairs || `<small>上一版的反馈没有在图上标注。</small>`);
+  }
+  function feedbackList(p, title, sentOnly) {
+    const list = (p.marks || []).filter(k => !sentOnly || k.sent);
+    if (!list.length) return "";
+    return box(title, `<ol class="tm-points">${list.map((k, i) => `<li>${esc(k.text || "（只有标注）")}<small>${esc(k.path.split("/").at(-1))} · ${(k.shapes || []).map(s => (s.kind === "box" ? "框选" : "箭头") + " (" + s.x1.toFixed(2) + "," + s.y1.toFixed(2) + ")→(" + s.x2.toFixed(2) + "," + s.y2.toFixed(2) + ")").join("；")} · ${k.sent ? "已发给研发" : "未发送"}</small>${!k.sent && !sentOnly ? btn("pvdel:" + k.id, "删掉", "link") : ""}</li>`).join("")}</ol>`);
+  }
+  function productDetail(w, headHTML) {
+    const st = pvOf(), latest = latestProduct(w);
+    const p = st.view && st.view !== latest.n ? w.products.find(x => x.n === st.view) : latest;
+    const old = p !== latest, live = !old && w.state === "pending";
+    const prev = w.products.find(x => x.n === p.n - 1);
+    const report = showReport && w.evidence?.text && !old ? box("交付说明", `<pre class="tm-pre">${esc(w.evidence.text)}</pre>`) : "";
+    const summary = box(p.n > 1 ? "本版改动" : "改动摘要", `<ul class="tm-points">${(p.summary || []).map(t => `<li>${esc(t)}</li>`).join("") || "<li>研发没有写改动摘要。</li>"}</ul>${p.howto ? `<small>怎么体验：${esc(p.howto)}</small>` : ""}` +
+      (prev?.decision?.kind === "revise" ? `<div class="tm-ok">${icon("check")}回应你对第 ${prev.n} 版的 ${(prev.marks || []).filter(k => k.sent).length} 条反馈</div>` : ""), prev?.decision?.kind === "revise" ? btn("pvorig", st.orig ? "收起原反馈" : "查看原反馈", "link") : "");
+    const orig = st.orig && prev ? feedbackList(prev, `第 ${prev.n} 版的原反馈`, true) : "";
+    const cmp = prev?.decision?.kind === "revise" ? compareBox(w, prev, p) : "";
+    const hist = st.hist ? productHistory(w) : "";
+    if (old) {
+      return headHTML + productHead(w, p, true) + `<div class="tm-split"><div>${mediaBox(w, p, false)}${cmp}</div><aside>${summary}${feedbackList(p, "这一版的反馈", false)}${selfBox(p)}
+        <section><button type="button" class="b" disabled>通过体验，交给测试（第 ${p.n} 版，已失效）</button><small>已经有第 ${latest.n} 版，旧版不能送测。</small>${btn("pvview:0", "去第 " + latest.n + " 版", "link")}</section></aside></div>` + hist;
+    }
+    if (p.verdict === "超出设计") {
+      return headHTML + productHead(w, p) + `<div class="tm-split"><div>${summary}${report}</div><aside>${selfBox(p)}<section><h2>交回产品改设计</h2><label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="补充说明（可选），例如：短信渠道先不做。">${esc(st.overall)}</textarea></label><small>研发不会继续；产品成员按你的意见出下一版设计，仍由你审核。</small></section></aside></div>` + hist +
+        foot("这一版不当成新版，不能送测。", btn("pvrevise", "让研发按已批准的设计重做") + btn("pvredesign", "交回产品改设计", "pri"));
+    }
+    const drafts = (p.marks || []).filter(k => !k.sent);
+    const qa = w.tester, devA = w.next, hand = manual(w) || !!team.ide_visible;
+    const markPanel = live ? `<section><h2>反馈修改</h2><small>在左边的截图上框选或画箭头，再写一句要改什么，点「添加这条反馈」。可以加多条、换别的截图。</small>
+      <label class="tm-area"><textarea data-nf="pvtext" rows="3" maxlength="500" placeholder="例如：权限说明要放在按钮上方。">${esc(st.text)}</textarea></label>
+      <div class="tm-row">${btn("pvadd", "添加这条反馈", "", !st.pending.length && !st.text.trim())}</div></section>` + feedbackList(p, "这一版的反馈（" + drafts.length + " 条未发送）", false) : "";
+    const send = st.send ? `<section class="tm-sendbox" role="dialog" aria-label="发送前预览"><h2>发送前预览</h2>${pair("接收人", devA ? devA.name + "（研发成员 · " + tools[devA.tool] + "）" : "这个模块没有研发成员")}
+      ${pair("要带的材料", drafts.length + " 条标注（原图与 SHA-256、按原图比例的坐标、文字）" + (st.overall.trim() ? " + 一段整体意见" : ""))}${pair("不带", "需求讨论、产品成员的私聊、其他会话记录")}${pair("下一步", "研发在原需求下出第 " + (p.n + 1) + " 版，第 " + p.n + " 版和反馈都保留")}
+      <label class="tm-area"><textarea data-nf="pvoverall" rows="3" maxlength="1000" placeholder="整体意见（可选）">${esc(st.overall)}</textarea></label><div class="tm-row">${btn("pvsendcancel", "返回")}${btn("pvsend", "发送给研发", "pri", !devA || (!drafts.length && !st.overall.trim()))}</div></section>` : "";
+    const passBox = live ? box(hand ? "通过后手动交给" : "通过后自动交给", qa ? person(qa, tools[qa.tool] + " · " + memberModel(qa)) + `<small>${hand ? "只生成测试交接指令，由你在 IDE 里发送，不启动任何 AI。" : "质量成员在自己的独立会话里测试，不用研发的会话。"}测试的是你体验的这一版（摘要 ${esc(dg(p.digest))}），不是项目当前的代码。</small>` :
+      tip("这个模块还没有质量成员，通过体验前请先添加。", "warn") + btn("members", "去成员与会话", "link")) : "";
+    const state = !live ? tip("这一版现在是「" + w.label + "」。", "") : "";
+    return headHTML + productHead(w, p) + `<div class="tm-split"><div>${mediaBox(w, p, live)}${cmp}${report}</div><aside>${summary}${live ? tryBox(p) : ""}${orig}${selfBox(p)}${markPanel}${send}${passBox}${state}</aside></div>` + hist +
+      (live ? foot(`仅送测第 ${p.n} 版，不含发布授权。体验通过不等于质量通过。`, btn("pvopen", "发送反馈（" + (drafts.length + (st.pending.length || st.text.trim() ? 1 : 0)) + " 条）", "", !drafts.length && !st.pending.length && !st.text.trim() && !st.overall.trim() && !st.send) + btn("pvpass", (hand ? "通过并生成测试指令" : "通过体验，交给测试") + " · 第 " + p.n + " 版", "pri", !qa || p.changed || !p.digest) + btn("wact:close", "结束需求", "link")) : "");
+  }
+  // The test step: who tests which version, that it carries no release
+  // authorisation, pause and stop, and the record of the pass.
+  function testDetail(w, headHTML) {
+    const p = (w.products || []).find(x => x.decision?.kind === "approve") || latestProduct(w), r = w.run || {}, hand = manual(w);
+    const rec = p?.decision ? `通过体验：成品第 ${p.n} 版 · ${({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[p.decision.channel]} · ${dayText(p.decision.at)}` : "";
+    const scope = box("送测范围", pair("版本", p ? `成品第 ${p.n} 版（摘要 ${dg(p.digest)}）` : "") + pair("测试副本", w.snapshot ? tilde(w.snapshot) : "准备中") + pair("体验记录", rec) +
+      `<div class="tm-tip warn">${icon("lock")}本次不含上线授权：体验通过不等于质量通过，测试结论也不授权合并、发布或放宽权限。</div>`);
+    const order = box("质量成员的顺序", `<ol class="tm-next"><li class="done"><i>1</i>先读验收依据，写检查清单</li><li><i>2</i>再读研发自测（尚未实测 ${p?.untested?.length || 0} 项保持原状）</li><li><i>3</i>在测试副本里逐项实测</li></ol>`);
+    let banner;
+    if (w.state === "ready" && hand) banner = `<section class="tm-banner ac tm-wide">${icon("doc")}<div><h2>测试交接指令已生成，待你发送</h2><p>没有启动任何 AI。复制后在 IDE 里打开质量成员的会话发送，复制不算派发。</p>${near()}</div><div class="tm-row">${btn("wcopy", "复制交接指令", "pri")}${btn("wact:start", "我已在 IDE 开始")}</div></section>`;
+    else if (w.state === "ready" || w.state === "running") banner = `<section class="tm-banner ${w.state === "running" ? "ok" : w.reason ? "wa" : "ac"} tm-wide">${icon(w.state === "running" ? "check" : "pulse")}<div><h2>${w.state === "running" ? "测试已开始" : w.reason ? "测试还没有开始" : "已交给测试，正在准备开始"}</h2><p>${esc(w.reason || "「" + w.step.member.name + "」在独立会话里测试成品第 " + (p?.n || "") + " 版。本次不含上线授权。")}</p>${near()}</div>
+      <div class="tm-row">${w.state === "running" ? (r.pause_after ? `<span class="pill">已要求本轮后暂停</span>` : btn("wact:pause", "本轮后暂停")) + btn("wact:stop", "立即停止", "k-danger") : w.reason ? btn("wact:dispatch", "再试一次", "pri") : btn("wact:pause", "本轮后暂停")}</div></section>`;
+    else if (w.state === "unclear") banner = `<section class="tm-banner wa tm-wide">${icon("warn")}<div><h2>测试发出后结果未知</h2><p>${esc(w.reason || "")}未确认前不会重新派发。</p>${near()}</div><div class="tm-row">${btn("alllog", "查看记录", "pri")}${btn("wreport:file", "从任务目录读取报告")}</div></section>`;
+    else if (w.state === "pending") banner = `<section class="tm-banner ${w.evidence?.failed ? "wa" : "ok"} tm-wide">${icon("check")}<div><h2>质量成员交了测试报告</h2><p>${esc(w.reason || "")}</p>${near()}</div><div class="tm-row">${btn("wact:close", "结束需求", "link")}</div></section>`;
+    if (!banner) return null;
+    return headHTML + banner + `<div class="tm-split"><div>${w.state === "pending" ? evidenceBox(w) : timelineBox(w, "测试动态")}${w.state === "ready" && hand && w.instruction ? box("交接指令", needHandover(w, false)) : ""}</div><aside>${scope}${order}${memberBox(w, "质量成员")}</aside></div>` +
+      `<div class="tm-tip">${icon("info")}P2.3.4 的自动修复和上线评估不在这一步。</div>`;
+  }
+  async function productDecide(kind, extra) {
+    const p = latestProduct(work);
+    await perform("pv" + kind, async () => {
+      let r;
+      try { r = await wpost({ op: "product", product: { task: work.id, step: p.step, kind, request: rid(), ...extra } }); }
+      finally { await loadWork(work.id).catch(() => {}); }
+      pv = null;
+      note = r.done ? r.text : r.text;
+    });
+  }
+  async function saveMark(m, saved) {
+    await perform("pvadd", async () => {
+      try { await wpost({ op: "mark", mark: { task: work.id, step: latestProduct(work).step, request: rid(), ...m } }); }
+      finally { await loadWork(work.id).catch(() => {}); }
+      if (saved) saved(); // inside perform: the redraw after it shows the cleared draft
+    });
+  }
+  function productKey(key, val) {
+    const st = pvOf();
+    switch (key) {
+      case "pvsel": st.sel = Number(val); st.pending = []; return true;
+      case "pvtool": st.tool = val; return true;
+      case "pvundo": st.pending.pop(); return true;
+      case "pvclear": {
+        const had = st.pending.length; st.pending = [];
+        if (!had && confirm("清除这张图上还没发送的全部标注？已发送的反馈不受影响。")) { const cur = pics(latestProduct(work))[st.sel]; const ids = (latestProduct(work).marks || []).filter(k => !k.sent && k.path === cur?.file).map(k => k.id); return perform("pvclear", async () => { for (const id of ids) await wpost({ op: "mark", mark: { task: work.id, step: latestProduct(work).step, request: rid(), remove: true, id } }); await loadWork(work.id); }); }
+        return true;
+      }
+      case "pvadd": { const cur = pics(latestProduct(work))[st.sel]; const shapes = st.pending; return saveMark({ path: cur?.file || "", shapes, text: st.text }, () => { st.pending = []; st.text = ""; note = "已添加一条反馈，还没发送。等你发送前不调用模型。"; }); }
+      case "pvdel": return perform("pvdel", async () => { await wpost({ op: "mark", mark: { task: work.id, step: latestProduct(work).step, request: rid(), remove: true, id: Number(val) } }); await loadWork(work.id); });
+      case "pvopen": {
+        // A drawing or sentence not yet added is feedback too: keep it.
+        if (!st.pending.length && !st.text.trim()) { st.send = true; return true; }
+        const cur = pics(latestProduct(work))[st.sel];
+        return saveMark({ path: cur?.file || "", shapes: st.pending, text: st.text }, () => { st.pending = []; st.text = ""; st.send = true; });
+      }
+      case "pvsendcancel": st.send = false; return true;
+      case "pvsend": return productDecide("revise", { text: st.overall });
+      case "pvrevise": st.send = true; return true;
+      case "pvredesign": if (!confirm("把这一版交回产品成员改设计？研发不会继续，下一版设计仍由你审核。")) return true; return productDecide("redesign", { text: st.overall });
+      case "pvpass": {
+        const p = latestProduct(work), hand = manual(work) || !!team.ide_visible;
+        if (!confirm(`通过成品第 ${p.n} 版的体验，交给「${work.tester?.name}」测试？\n锁定这一版（摘要 ${dg(p.digest)}）作为送测内容。体验通过不等于质量通过，不含合并、发布或上线授权。` + ((latestProduct(work).marks || []).some(k => !k.sent) || st.pending.length || st.text.trim() ? "\n\n注意：还有没发送的反馈，通过后不会发给研发。" : "") + (hand ? "\n只生成测试交接指令，由你在 IDE 里发送。" : "\n质量成员会在独立会话里自动开始，可能使用额度。"))) return true;
+        return productDecide("approve", {});
+      }
+      case "pvview": st.view = Number(val); return true;
+      case "pvhist": st.hist = !st.hist; return true;
+      case "pvorig": st.orig = !st.orig; return true;
+    }
+    return false;
+  }
+  // The pins sit where their mark is, in % of the picture (set through the
+  // CSSOM: the console's CSP allows no inline style attributes).
+  new MutationObserver(() => document.querySelectorAll(".tm-pin[data-x]").forEach(b => { b.style.left = b.dataset.x * 100 + "%"; b.style.top = b.dataset.y * 100 + "%"; b.removeAttribute("data-x"); })).observe(document.documentElement, { childList: true, subtree: true });
+  // A recording the browser cannot decode: say why, point at the pictures.
+  document.addEventListener("error", e => {
+    const v = e.target;
+    if (v?.tagName !== "VIDEO" || !v.closest(".tm-thumb")) return;
+    const d = document.createElement("div");
+    d.className = "tm-missing"; d.setAttribute("role", "status");
+    d.textContent = "录屏放不了：文件损坏或编码浏览器不支持。先看截图。";
+    v.replaceWith(d);
+  }, true);
+  // Drawing on the picture: fractions of its own box.
+  let drag = null;
+  const frac = (el, e) => { const r = el.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  document.addEventListener("pointerdown", e => {
+    const el = e.target.closest?.(".tm-mark.edit");
+    if (!el || busy) return;
+    e.preventDefault();
+    const [x, y] = frac(el, e);
+    drag = { el, x, y, kind: pvOf().tool };
+    el.setPointerCapture?.(e.pointerId);
+  });
+  document.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const [x, y] = frac(drag.el, e);
+    drag.el.querySelector(".tm-live").innerHTML = shapeSVG({ kind: drag.kind, x1: drag.x, y1: drag.y, x2: x, y2: y }, "new");
+  });
+  document.addEventListener("pointerup", e => {
+    if (!drag) return;
+    const [x, y] = frac(drag.el, e), d = drag; drag = null;
+    if (Math.abs(x - d.x) < 0.005 && Math.abs(y - d.y) < 0.005) { d.el.querySelector(".tm-live").innerHTML = ""; return; }
+    const st = pvOf();
+    if (st.pending.length >= 20) { error = "一张图最多 20 个标注。"; draw(); return; }
+    st.pending.push({ kind: d.kind, x1: d.x, y1: d.y, x2: x, y2: y });
+    draw();
+  });
   async function needDecide(kind, extra) {
     const d = curDesign(work);
     await perform("n" + kind, async () => {
@@ -1163,7 +1391,7 @@
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
       case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null;
-        review = null; viewing = 0; answers = null; history = false; need = null; return perform("reload", () => loadWork(Number(val)));
+        review = null; viewing = 0; answers = null; history = false; need = null; pv = null; return perform("reload", () => loadWork(Number(val)));
       case "needNew": reset(); created = false; mode = "need"; verify = null; startNeed(); break;
       case "npick": need.pickMember = !need.pickMember; break;
       case "nunfile": need.files.splice(Number(val), 1); break;
@@ -1179,6 +1407,7 @@
         });
       }
       case "nhistory": history = !history; break;
+      default: if (key.startsWith("pv")) { const r = productKey(key, val); if (r && r.then) return r; if (r) break; }
       case "nview": viewing = Number(val); review = null; break;
       case "nrevise": review = { screen: "", text: "" }; break;
       case "nrcancel": review = null; break;
@@ -1313,6 +1542,8 @@
       const k=el.dataset.nf;
       if(k==="rtext"&&review){ const was=!!review.text.trim(); review.text=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="rtext"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="extra"){ need=need||{}; need.extra=el.value; return; }
+      if(k==="pvtext"){ const st=pvOf(); const was=!!st.text.trim(); st.text=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="pvtext"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
+      if(k==="pvoverall"){ const st=pvOf(); const was=!!st.overall.trim(); st.overall=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="pvoverall"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="goal"&&need){ const was=!!need.goal.trim(); need.goal=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="goal"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
     }
     if(el.closest(".tm")&&el.dataset.wr){

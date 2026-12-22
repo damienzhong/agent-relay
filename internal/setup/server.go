@@ -27,7 +27,7 @@ const SessionCookie = "agentrelay_setup"
 // CSRFHeader carries the session's anti-forgery token on every write.
 const CSRFHeader = "X-AgentRelay-CSRF"
 
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // ServerOptions sets the token lifetimes; zero values use the defaults.

@@ -87,7 +87,7 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		}
 		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这个按钮现在用不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
 		if f := h.s.cfg.TeamTask; f != nil {
-			title, text, more := f(ctx, a.Number, a.Word, h.ev.DedupKey)
+			title, text, more := f(ctx, a.Number, a.Word, h.ev.DedupKey, h.chat.BindingID)
 			if title != "" {
 				r.Reason = title
 			}

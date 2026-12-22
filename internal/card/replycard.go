@@ -72,6 +72,8 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
+	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
+	scheduler.NoticeTeamResend:        {"附件没有送达", replyWarn},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -192,6 +194,51 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				approve = "批准并生成指令"
 			}
 			c.Buttons = []im.Button{team("查看设计稿", "design", false), team("提出修改", "revise", false), team(approve, "approve", true)}
+			if r.ButtonText != "" {
+				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				if r.Reason != "" {
+					c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+				}
+			}
+		case scheduler.NoticeTeamResend:
+			// One file of a product version: 重新发送原件 names the version
+			// and the file, and sends only it again (no AI).
+			if r.Reason != "" {
+				c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			version, file := r.Count/scheduler.TeamDesignStep, r.Count%scheduler.TeamDesignStep
+			c.Buttons = []im.Button{
+				{Text: "查看成品", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "preview-v" + strconv.Itoa(version)}},
+				{Text: "重新发送原件", Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "resend-v" + strconv.Itoa(version) + "-" + strconv.Itoa(file)}},
+			}
+			if r.ButtonText != "" {
+				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				if r.Reason != "" {
+					c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+				}
+			}
+		case scheduler.NoticeTeamProduct:
+			// A need's product version: the buttons name it, so an old
+			// card's tap changes nothing.
+			if r.Reason != "" {
+				c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			version := strconv.Itoa(r.Count / scheduler.TeamDesignStep)
+			team := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option + "-v" + version}}
+			}
+			c.Buttons = []im.Button{team("查看成品", "preview", false), team("反馈修改", "feedback", false)}
+			if r.Count&scheduler.TeamNoPass == 0 {
+				pass := "通过体验，交给测试 v" + version
+				if r.Count&scheduler.TeamManual != 0 {
+					pass = "通过并生成测试指令 v" + version
+				}
+				c.Buttons = append(c.Buttons, team(pass, "pass", true))
+			} else {
+				c.Status = replyWarn
+			}
 			if r.ButtonText != "" {
 				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
 				if r.Reason != "" {

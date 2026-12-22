@@ -12,7 +12,10 @@ import (
 func TestTeamTaskButton(t *testing.T) {
 	f := newFixture(t, "lark", "kiro")
 	var calls []string
-	f.s.cfg.TeamTask = func(_ context.Context, id int64, option, request string) (string, string, bool) {
+	f.s.cfg.TeamTask = func(_ context.Context, id int64, option, request string, binding int64) (string, string, bool) {
+		if binding == 0 {
+			t.Errorf("tap without its binding")
+		}
 		calls = append(calls, option)
 		if id != 18 || request == "" {
 			t.Errorf("task %d request %q", id, request)

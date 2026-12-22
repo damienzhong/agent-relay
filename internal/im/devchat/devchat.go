@@ -109,8 +109,11 @@ type Server struct {
 	byID     map[string]*Message
 	byKey    map[string]*Message // outbound idempotency keys, per style: "<channel>/<key>"
 	files    map[string][]byte   // resource key or message ID -> bytes
-	done     chan struct{}
-	once     sync.Once
+	// failFiles: the next file sends of a style that fail (POST
+	// /api/fail), to walk through an upload that does not arrive.
+	failFiles map[im.ID]int
+	done      chan struct{}
+	once      sync.Once
 }
 
 // New listens and returns the Server; Run serves the API.

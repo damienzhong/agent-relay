@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,7 +23,15 @@ const (
 	PhoneApprove = "approve"
 )
 
-var designOptionRE = regexp.MustCompile(`^(design|revise|approve)-v([1-9][0-9]{0,2})$`)
+// Phone options of a product card (P2.3.3), with the product version:
+// preview-v1, feedback-v1, pass-v1.
+const (
+	PhonePreview  = "preview"
+	PhoneFeedback = "feedback"
+	PhonePass     = "pass"
+)
+
+var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass)-v([1-9][0-9]{0,2})$`)
 
 // DesignOption is the option of a design card's button for version.
 func DesignOption(option string, version int) string { return option + "-v" + strconv.Itoa(version) }
@@ -126,6 +133,9 @@ func DesignCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 
 // needPhone answers a design card's button.
 func needPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, option string, version int, request string) (string, string, error) {
+	if option == PhonePreview || option == PhoneFeedback || option == PhonePass {
+		return productPhone(ctx, db, env, w, title, option, version, request)
+	}
 	where := "回到电脑后打开 AgentRelay 控制台，在「AI 团队 → 协作任务 → " + Code(w.ID) + "」里"
 	designs, err := designsOf(ctx, db, w, env.Handoff)
 	if err != nil {
@@ -165,9 +175,6 @@ func needPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, option 
 		}
 		if len(d.Checks) > 0 {
 			b.WriteString("**研发验收要点**：" + strings.Join(d.Checks, "；") + "\n")
-		}
-		if len(d.Screens) > 0 {
-			b.WriteString("设计稿在：" + filepath.Dir(d.Path) + "\n")
 		}
 		b.WriteString(where + "能看到设计稿大图。")
 		if version < latest {

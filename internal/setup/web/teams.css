@@ -206,3 +206,26 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-link{color:#2b5cf6;font-weight:600;font-size:14px}
 .tm-design .tm-row small{color:#64748b}
 .tm-banner .tm-ico-doc{color:#2b5cf6;width:26px;height:26px}
+/* P2.3.3 成品页：标注层按原图比例叠在图上（viewBox 0..1），缩放和换屏宽都对得上 */
+.tm-stage{display:grid;gap:8px;justify-items:center;background:#f5f8fc;border-radius:12px;padding:20px}
+.tm-mark{position:relative;display:inline-block;max-width:100%;line-height:0;touch-action:none}
+.tm-mark img{max-width:100%;max-height:640px;display:block;border:1px solid #dde3ec;border-radius:14px;background:white;user-select:none}
+.tm-mark svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.tm-mark.edit{cursor:crosshair}
+.tm-mark rect,.tm-mark line{fill:rgba(234,88,12,.08);stroke:#ea580c;stroke-width:2.5}
+.tm-mark .sent{stroke:#64748b;fill:rgba(100,116,139,.06)}
+.tm-mark .new{stroke:#2563eb;fill:rgba(37,99,235,.08);stroke-dasharray:6 4}
+.tm-pin{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:#ea580c;color:white;font:600 12px/22px system-ui;text-align:center}
+.tm-thumbs{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.tm-thumb{margin:0;display:grid;gap:6px;justify-items:center;font-size:13px}
+.tm-thumb img,.tm-thumb video{width:120px;max-height:220px;object-fit:contain;border:1px solid #dde3ec;border-radius:10px;background:white}
+.tm-thumb video{width:220px}
+.tm-thumb.on img{outline:3px solid #2563eb}
+.tm-thumb.bad .tm-missing{width:160px;padding:16px;font-size:13px}
+.tm-pick{padding:0;border:0;background:none;cursor:pointer}
+.tm-tools{flex-wrap:wrap;margin:8px 0}
+.tm-compare{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:12px}
+.tm-compare figure{margin:0;display:grid;gap:6px;justify-items:center}
+.tm-compare .tm-mark img{max-height:420px}
+.tm-sendbox{border:2px solid #2563eb}
+@media (max-width:720px){.tm-compare{grid-template-columns:1fr}.tm-mark img{max-height:480px}}

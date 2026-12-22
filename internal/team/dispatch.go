@@ -197,6 +197,28 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 		}
 		dir := filepath.Join(env.Handoff, needDir(w))
 		j.WriteDir, j.Writable, j.Keep = dir, []string{dir}, []string{dir}
+		if w.Step.Kind == StepTest {
+			rel, ok := snapshotOf(env.Handoff, w)
+			if !ok {
+				return j, "找不到测试副本了，请点「换一次尝试」重新复制。", nil
+			}
+			// What the owner passed must still be what the developer
+			// delivered; the tester reads its own copy of it.
+			n, sum, devCopy, err := productOfTest(ctx, db, w)
+			if err != nil {
+				var bad Invalid
+				if errors.As(err, &bad) {
+					return j, string(bad), nil
+				}
+				return nil, "", err
+			}
+			if _, now, ok := changesOf(env.Handoff, devCopy); !ok || now != sum {
+				return j, fmt.Sprintf("成品第 %d 版的研发副本在通过体验后改过或不见了，送测内容和你体验的不一样了，没有交给测试。", n), nil
+			}
+			w.Snapshot = filepath.Join(env.Handoff, rel)
+			j.Snapshot = w.Snapshot
+			j.Keep = append(j.Keep, w.Snapshot)
+		}
 		if w.Step.Kind == StepDevelop {
 			rel, ok := snapshotOf(env.Handoff, w)
 			if !ok {
@@ -235,6 +257,17 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	j.Session, j.Own = cur.Session, cur.Session == ""
 	if j.Own {
 		j.Session = own
+	}
+	if w.SourceKind == "need" && w.Step.Kind == StepTest && j.Session != "" {
+		// The tester never continues a session the developer used.
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM team_run r JOIN team_attempt a ON a.id=r.attempt_id JOIN team_step s ON s.id=a.step_id
+ WHERE r.task_id=? AND s.kind='develop' AND r.tool=? AND r.session_id=?`, w.ID, cur.Tool, j.Session).Scan(&n); err != nil {
+			return nil, "", err
+		}
+		if n > 0 {
+			return j, "质量成员的会话是研发在这个需求里用过的，测试要在独立会话里做。请在「成员与会话」里给质量成员换一个会话，或改成专属会话。", nil
+		}
 	}
 	if err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE task_id=?", id).Scan(&j.Used); err != nil {
 		return nil, "", err
@@ -548,10 +581,12 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 	var reportSum, verdict, bad string
 	const origin = "executed"
 	var screens []Screen
+	var prod productRec
 	if live && e.Kind == "done" {
 		report, reportSum, verdict, bad = collect(w, env, e.Reply)
 		if bad == "" {
 			screens = designRecords(env, w, string(report))
+			prod = productRecord(env, w, string(report))
 		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -598,6 +633,9 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 			res.Text = "AgentRelay 执行完了这一步" + cost + "，收到验收报告，结论「" + verdict + "」，已核对任务、步骤、尝试、验收人和版本。" + hint
 			if w.SourceKind == "need" {
 				if err := recordDesign(ctx, tx, w, string(report), screens, origin, now); err != nil {
+					return Result{}, err
+				}
+				if err := recordProduct(ctx, tx, w, prod, origin, now); err != nil {
 					return Result{}, err
 				}
 				reason, res.Text = needReason(w, verdict, "AgentRelay 执行"), needReported(w, verdict, cost, true)+hint
