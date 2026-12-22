@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,8 +29,14 @@ import (
 // a turn that ended without a usable report), unclear (待核对: sent, the
 // outcome unknown), paused and cancelled.
 
-// FlowAcceptance is the version of the flow this code runs.
-const FlowAcceptance = 1
+// FlowAcceptance is the version of the flow this code runs. Flow 2
+// (P2.3.1) asks the report for a table of checks and their evidence; a
+// task of flow 1 keeps its package as it was.
+const FlowAcceptance = 2
+
+// dedupeFlow is the flow in the identity of an acceptance (Dedupe): still
+// 1, so a note sent before flow 2 is still found when it is sent again.
+const dedupeFlow = 1
 
 // States that still hold a member, a module or a team.
 const activeSQL = "('draft','review','ready','running','waiting','unclear','pending','paused')"
@@ -51,9 +58,19 @@ type Work struct {
 	Round        int      `json:"round"`
 	Flow         int      `json:"flow"`
 	Deliverables []string `json:"deliverables"`
-	State        string   `json:"state"`
-	PausedFrom   string   `json:"paused_from"`
-	Reason       string   `json:"reason"`
+	// SourceKind: note (an imported handoff note) or commit (a local commit
+	// the owner picked, P2.3.1). Goal is what the owner wants checked;
+	// Branch and CommitAt describe the commit.
+	SourceKind string `json:"source_kind"`
+	Goal       string `json:"goal"`
+	Branch     string `json:"branch"`
+	CommitAt   int64  `json:"commit_at"`
+	// Mode is how the task's attempts are carried: auto (AgentRelay
+	// dispatches them) or manual (the owner starts them in the IDE).
+	Mode       string `json:"mode"`
+	State      string `json:"state"`
+	PausedFrom string `json:"paused_from"`
+	Reason     string `json:"reason"`
 	// Hold: in 自动开始, the task could not start and waits for the owner's
 	// 再试一次 (a queue behind another task's run does not hold).
 	Hold     bool  `json:"hold"`
@@ -74,6 +91,12 @@ type Work struct {
 	Package     string `json:"package,omitempty"`
 	Report      string `json:"report,omitempty"`
 	Instruction string `json:"instruction,omitempty"`
+	// Snapshot is the exported copy of the commit the reviewer works in
+	// (a commit task, once it is exported).
+	Snapshot string `json:"snapshot,omitempty"`
+	// Evidence is the report's checks and their evidence (a detail; in the
+	// list only the counts, of a pending task).
+	Evidence *Evidence `json:"evidence,omitempty"`
 }
 
 type Step struct {
@@ -92,6 +115,10 @@ type Attempt struct {
 	N     int    `json:"n"`
 	Mode  string `json:"mode"`
 	State string `json:"state"`
+	// Marked is when the owner marked this attempt started in the IDE
+	// (我已在 IDE 开始; detail only): AgentRelay cannot know when a
+	// hand-carried attempt really started.
+	Marked int64 `json:"marked,omitempty"`
 }
 
 type Event struct {
@@ -121,6 +148,9 @@ type Env struct {
 	Now     func() time.Time
 	// Member checks the member's current configuration ("" is usable).
 	Member func(context.Context, Member) string
+	// Export writes the files of commit, a full commit of the project, as
+	// a tar stream (git archive); nil when the project has no git.
+	Export func(ctx context.Context, commit string, w io.Writer) error
 }
 
 func (e Env) now() int64 {
@@ -153,6 +183,8 @@ type Intake struct {
 	Deliverables []string `json:"deliverables"`
 	Draft        bool     `json:"draft"`
 	Request      string   `json:"request"`
+	// Manual: the owner starts it in the IDE (only an instruction to copy).
+	Manual bool `json:"manual"`
 	// Local is set by the caller when the commit was found in the
 	// project's own repository; the remote stays unverified.
 	Local bool `json:"-"`
@@ -171,7 +203,7 @@ func Code(id int64) string { return fmt.Sprintf("T-%d", id) }
 // names, times, absolute paths and clicks are not part of it.
 func Dedupe(teamID, moduleID int64, source, version, basis string, round int) string {
 	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%s\x00%d\x00%d", teamID, moduleID, norm(source), strings.ToLower(version), norm(basis), round, FlowAcceptance)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%s\x00%d\x00%d", teamID, moduleID, norm(source), strings.ToLower(version), norm(basis), round, dedupeFlow)))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -258,127 +290,6 @@ func drift(snap Member, now *Member) string {
 	return ""
 }
 
-// Create records a task and, unless it is a draft, publishes the package.
-// The same acceptance again opens the original task (existing=true).
-func Create(ctx context.Context, db *sql.DB, env Env, in Intake, read func() (string, []byte, string, error)) (int64, bool, error) {
-	if !requestRE.MatchString(in.Request) {
-		return 0, false, Invalid("请求无效，请刷新页面后重试。")
-	}
-	// A repeated request opens what it created, whatever changed since.
-	var seen int64
-	if err := db.QueryRowContext(ctx, "SELECT task_id FROM team_event WHERE source_event=?", in.Request).Scan(&seen); err == nil {
-		return seen, true, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
-	}
-	if err := in.clean(); err != nil {
-		return 0, false, err
-	}
-	if err := env.Folder(); err != nil {
-		return 0, false, err
-	}
-	rel, _, sum, err := read()
-	if err != nil {
-		return 0, false, err
-	}
-	if in.SHA != sum {
-		return 0, false, Invalid("送验单在预览之后改过，请重新读取并核对。")
-	}
-	kind := "commit"
-	if in.Version == "" {
-		in.Version, kind, in.Local = "sha256:"+sum, "digest", false
-	}
-	check := "pending"
-	if in.Local {
-		check = "local"
-	}
-	key := Dedupe(in.TeamID, in.ModuleID, in.Source, in.Version, in.Basis, in.Round)
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, false, err
-	}
-	defer tx.Rollback()
-	var id int64
-	if err := tx.QueryRowContext(ctx, "SELECT task_id FROM team_event WHERE source_event=?", in.Request).Scan(&id); err == nil {
-		return id, true, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
-	}
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=? AND state<>'cancelled'", key).Scan(&id); err == nil {
-		return id, true, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
-	}
-	// A cancelled acceptance may be sent again; the new task names it.
-	var replaces int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM team_task WHERE dedupe=? AND state='cancelled'", key).Scan(&replaces); err != nil {
-		return 0, false, err
-	}
-	a, err := memberIn(ctx, tx, in.TeamID, in.ModuleID, in.MemberID)
-	if err != nil {
-		return 0, false, err
-	}
-	if a == nil || a.Role != "qa" {
-		return 0, false, Invalid("请选择这个模块里的独立验收成员。")
-	}
-	if env.Member != nil {
-		if p := env.Member(ctx, *a); p != "" {
-			return 0, false, Invalid(p)
-		}
-	}
-	snap, _ := json.Marshal(a)
-	items, _ := json.Marshal(in.Deliverables)
-	state := "review"
-	if in.Draft {
-		state = "draft"
-	}
-	now := env.now()
-	var prev any
-	if replaces != 0 {
-		prev = replaces
-	}
-	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, rel, sum, in.Version, kind, check, in.Basis, in.Round, FlowAcceptance, string(items), key, prev, state, now, now)
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			tx.Rollback()
-			// Another request created the same acceptance first.
-			if e := db.QueryRowContext(ctx, "SELECT id FROM team_task WHERE dedupe=? AND state<>'cancelled'", key).Scan(&id); e == nil {
-				return id, true, nil
-			}
-		}
-		return 0, false, err
-	}
-	id, _ = r.LastInsertId()
-	r, err = tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`, id, "acceptance", a.ID, string(snap), in.Round, in.Version)
-	if err != nil {
-		return 0, false, err
-	}
-	step, _ := r.LastInsertId()
-	text := "接收送验单 " + rel + "，送验版本 " + short(in.Version) + "，第 " + fmt.Sprint(in.Round) + " 轮，验收人「" + a.Name + "」。"
-	if replaces != 0 {
-		text += "同一版本的 " + Code(replaces) + " 已取消，这是重新送验。"
-	}
-	if in.Draft {
-		text = "存为草稿：" + text
-	}
-	if err := event(ctx, tx, id, step, 0, "created", in.Request, text, now); err != nil {
-		return 0, false, err
-	}
-	if !in.Draft {
-		if err := newAttempt(ctx, tx, id, step, now); err != nil {
-			return 0, false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, false, err
-	}
-	if !in.Draft {
-		prepare(ctx, db, env, id)
-	}
-	return id, false, nil
-}
-
 func short(v string) string {
 	v = strings.TrimPrefix(v, "sha256:")
 	if len(v) > 7 {
@@ -410,9 +321,18 @@ func newAttempt(ctx context.Context, tx *sql.Tx, task, step int64, now int64) er
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(n),0)+1 FROM team_attempt WHERE step_id=?", step).Scan(&n); err != nil {
 		return err
 	}
-	// Since P2.2 every new attempt is dispatched by AgentRelay ('auto');
-	// 'manual' ones are P2.1's, carried by hand.
-	if _, err := tx.ExecContext(ctx, "INSERT INTO team_attempt(step_id,n,mode,state,created_at) VALUES(?,?,'auto','prepared',?)", step, n, now); err != nil {
+	// Since P2.2 a new attempt is dispatched by AgentRelay ('auto'), unless
+	// the task is carried by hand (P2.3.1: the owner starts it in the IDE;
+	// P2.1's tasks were all manual).
+	// A team that wants the work seen in the IDE turns the task manual.
+	if _, err := tx.ExecContext(ctx, "UPDATE team_task SET mode='manual' WHERE id=? AND (SELECT ide_visible FROM ai_team a WHERE a.id=team_task.team_id)=1", task); err != nil {
+		return err
+	}
+	var mode string
+	if err := tx.QueryRowContext(ctx, "SELECT mode FROM team_task WHERE id=?", task).Scan(&mode); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO team_attempt(step_id,n,mode,state,created_at) VALUES(?,?,?,'prepared',?)", step, n, mode, now); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE team_step SET state='waiting_start' WHERE id=?", step)
@@ -500,6 +420,17 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	var src []byte
 	if _, b, sum, err := ReadFile(env.Handoff, sourceOf(w)); err == nil && sum == w.SourceSHA {
 		src = b
+	} else if w.SourceKind == "commit" {
+		// AgentRelay wrote it from the task's own fields.
+		materials, err := materialsOf(ctx, db, id)
+		if err != nil {
+			return
+		}
+		src = []byte(commitSource(w, materials))
+		if digest(src) != w.SourceSHA {
+			fail("验收材料和创建任务时不一样了，请取消这个任务后重新新建。", false)
+			return
+		}
 	} else {
 		_, b, sum, err := ReadFile(env.Handoff, w.SourceFile)
 		if err != nil {
@@ -516,6 +447,16 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail("写不进任务目录："+err.Error(), false)
 		return
 	}
+	if w.SourceKind == "commit" {
+		// The reviewer works in an exported copy of the commit, never in
+		// the project's work tree (which may hold uncommitted changes).
+		rel, err := exportSnapshot(ctx, env, w)
+		if err != nil {
+			fail(err.Error(), false)
+			return
+		}
+		w.Snapshot = filepath.Join(env.Handoff, rel)
+	}
 	pkg := packageText(w, env.Handoff, env.Places.Project)
 	pkgSum, existed, err := Publish(env.Handoff, packageOf(w), []byte(pkg))
 	if err != nil {
@@ -528,7 +469,11 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	}
 	defer tx.Rollback()
 	t := env.now()
-	if err := artifact(ctx, tx, id, 0, 0, "source", sourceOf(w), w.SourceSHA, int64(len(src)), "imported", false, t); err != nil {
+	origin := "imported"
+	if w.SourceKind == "commit" {
+		origin = "generated"
+	}
+	if err := artifact(ctx, tx, id, 0, 0, "source", sourceOf(w), w.SourceSHA, int64(len(src)), origin, false, t); err != nil {
 		return
 	}
 	if err := artifact(ctx, tx, id, w.Step.ID, w.Step.Attempt.ID, "package", packageOf(w), pkgSum, int64(len(pkg)), "generated", false, t); err != nil {
@@ -567,6 +512,9 @@ func artifact(ctx context.Context, tx *sql.Tx, task, step, attempt int64, kind, 
 }
 
 func versionNote(w *Work) string {
+	if w.SourceKind == "commit" {
+		return "本地提交，只核对本地版本，远端没有核对"
+	}
 	if w.VersionKind == "digest" {
 		return "送验单内容摘要，没有提交号"
 	}
@@ -602,6 +550,7 @@ func packageText(w *Work, handoff, project string) string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	auto := w.Step.Attempt.Mode != "manual"
+	commit := w.SourceKind == "commit"
 	p("# 独立验收任务包 · %s · 第 %d 轮", Code(w.ID), w.Round)
 	p("")
 	if auto {
@@ -617,13 +566,28 @@ func packageText(w *Work, handoff, project string) string {
 	p("- 尝试：A-%d", w.Step.Attempt.ID)
 	p("- 验收人：%s（%s）", a.Name, memberLine(a))
 	p("- 工作项：%s", w.Source)
-	if auto && project != "" {
+	if (auto || commit) && project != "" {
 		p("- 项目：%s", project)
 	}
 	p("- 送验版本：%s（%s）", w.Version, versionNote(w))
-	p("- 验收依据：%s", w.Basis)
+	if commit && w.Snapshot != "" {
+		p("- 版本副本：%s（AgentRelay 从这个提交导出，只有这个提交里的文件；工作区里没有提交的改动不在里面）", w.Snapshot)
+	}
+	if !commit {
+		p("- 验收依据：%s", w.Basis)
+	}
 	p("- 流程版本：%d", w.Flow)
 	p("")
+	if commit {
+		p("## 验收目标")
+		p("")
+		p("主人写的，原样照录：")
+		p("")
+		for _, l := range strings.Split(w.Goal, "\n") {
+			p("> %s", strings.TrimRight(l, " \t"))
+		}
+		p("")
+	}
 	p("## 交付物")
 	p("")
 	for _, d := range w.Deliverables {
@@ -632,13 +596,23 @@ func packageText(w *Work, handoff, project string) string {
 	p("")
 	p("## 顺序")
 	p("")
-	p("1. 先读验收依据（%s），写下检查清单。", w.Basis)
-	p("2. 清单写好后，再看研发的送验材料：%s", filepath.Join(handoff, sourceOf(w)))
-	p("3. 逐项核对送验版本 %s 是否满足清单，记录问题和复现步骤。", w.Version)
+	switch {
+	case commit:
+		p("1. 先读上面的验收目标，写下检查清单，每一项都会写进报告的「检查项与证据」。")
+		p("2. 清单写好后，再看验收材料：%s", filepath.Join(handoff, sourceOf(w)))
+		p("3. 在版本副本里逐项核对，能实际运行的就实际运行（实测），记录做了什么、看到了什么；做不到的写明缺什么。")
+	default:
+		p("1. 先读验收依据（%s），写下检查清单。", w.Basis)
+		p("2. 清单写好后，再看研发的送验材料：%s", filepath.Join(handoff, sourceOf(w)))
+		p("3. 逐项核对送验版本 %s 是否满足清单，记录问题和复现步骤。", w.Version)
+	}
 	p("")
 	p("## 权限")
 	p("")
-	if auto && project != "" {
+	switch {
+	case commit && w.Snapshot != "":
+		p("- 只在版本副本 %s 里读代码、跑命令。项目 %s 的工作区可能有没提交的改动，不在这次范围：不要在那里跑命令、改文件或切换分支。", w.Snapshot, project)
+	case auto && project != "":
 		p("- 只在项目 %s 里读代码、跑命令；会话在上级文件夹打开时，先 cd 到项目里，不读、不改项目以外的文件（交接目录里的任务包和送验材料除外）。", project)
 	}
 	p("- 只写这份报告：%s", filepath.Join(handoff, reportOf(w)))
@@ -654,8 +628,19 @@ func packageText(w *Work, handoff, project string) string {
 	p("## 报告格式")
 	p("")
 	b.WriteString(headerFormat(w))
+	if w.Flow >= 2 {
+		p("")
+		b.WriteString(evidenceFormat)
+	}
 	return b.String()
 }
+
+// evidenceFormat asks a report of flow 2 for its checks, one row each, so
+// what was run, simulated, failed or not verified is told apart.
+const evidenceFormat = "开头几行之后，写一节「检查项与证据」，一项检查一行：\n\n" +
+	"```\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 一项检查 | 实测通过 | 做了什么、看到了什么 |\n```\n\n" +
+	"「结果」只写这几个词之一：实测通过（真的运行过，看到了结果）、模拟通过（只读代码、跑替身或模拟数据）、失败（实际结果不对）、未验证（没条件做，写明缺什么）。" +
+	"做的过程中可以先写「执行中」「待执行」，做完改成上面四个之一。没有实际运行过的不要写「实测通过」。\n"
 
 // headerFormat is the 报告格式 section's text: the header lines a report
 // starts with, as the package and the request to fix them give it.
@@ -684,7 +669,10 @@ func headerFormat(w *Work) string {
 func Prompt(w *Work, handoff, project string, m Member) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID))
-	if project != "" {
+	switch {
+	case w.SourceKind == "commit" && w.Snapshot != "":
+		fmt.Fprintf(&b, "版本副本：%s（这次要验收的提交，AgentRelay 已经导出好）。先 cd 到版本副本里，在那里读代码、跑命令。项目 %s 的工作区可能有没提交的改动，不在这次范围：不要在那里跑命令、改文件或切换分支。\n", w.Snapshot, project)
+	case project != "":
 		fmt.Fprintf(&b, "项目：%s。只在这个项目里工作：先 cd 到项目里再跑命令，不读、不改项目以外的文件（交接目录里的任务包和送验材料除外）。\n", project)
 	}
 	if r := strings.TrimSpace(m.Prompt); r != "" {
@@ -696,6 +684,17 @@ func Prompt(w *Work, handoff, project string, m Member) string {
 }
 
 func instruction(w *Work, handoff string) string {
+	if w.Flow >= 2 {
+		read := "先读验收依据、写检查清单，再看研发的送验材料。"
+		if w.SourceKind == "commit" {
+			read = "先读任务包里的验收目标、写检查清单，再在版本副本里逐项核对。"
+		}
+		return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 第 %d 轮的独立验收。\n"+
+			"先读任务包：%s\n%s\n"+
+			"报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、验收人、送验版本和结论，再写「检查项与证据」，每一项写明实测通过、模拟通过、失败或未验证。\n"+
+			"只写这份报告，不改业务代码，不推送、不合并。",
+			w.Step.Member.Name, Code(w.ID), w.Round, filepath.Join(handoff, packageOf(w)), read, filepath.Join(handoff, reportOf(w)))
+	}
 	return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 第 %d 轮的独立验收。\n"+
 		"先读任务包：%s\n先读验收依据、写检查清单，再看研发的送验材料。\n"+
 		"报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、验收人、送验版本和结论。\n"+
@@ -704,7 +703,7 @@ func instruction(w *Work, handoff string) string {
 }
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
- t.basis,t.round,t.flow,t.deliverables,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
+ t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
  s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
  FROM team_task t JOIN team_step s ON s.task_id=t.id LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
@@ -715,7 +714,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var a Attempt
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
-		&w.Basis, &w.Round, &w.Flow, &items, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
+		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
 		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
 		return nil, err
 	}
@@ -741,8 +740,12 @@ func load(ctx context.Context, q querier, id int64) (*Work, error) {
 	return w, err
 }
 
-// ListWork lists a team's tasks, newest first.
-func ListWork(ctx context.Context, db *sql.DB, teamID int64) ([]Work, error) {
+// ListWork lists a team's tasks, newest first. A task waiting for the
+// owner (pending) carries the counts of its evidence read from handoff,
+// without the report's text or rows, so the list says what the detail
+// says (a failure, a gap, 需要产品决策) and never the report's own
+// conclusion alone; without handoff it carries none.
+func ListWork(ctx context.Context, db *sql.DB, teamID int64, handoff string) ([]Work, error) {
 	rows, err := db.QueryContext(ctx, workSelect+" WHERE t.team_id=? ORDER BY t.id DESC", teamID)
 	if err != nil {
 		return nil, err
@@ -761,8 +764,18 @@ func ListWork(ctx context.Context, db *sql.DB, teamID int64) ([]Work, error) {
 	}
 	rows.Close()
 	for i := range out {
-		if out[i].Run, err = lastRun(ctx, db, out[i].ID); err != nil {
+		w := &out[i]
+		if w.Run, err = lastRun(ctx, db, w.ID); err != nil {
 			return nil, err
+		}
+		if w.State != "pending" {
+			continue
+		}
+		if w.Evidence, err = evidenceOf(ctx, db, w, handoff); err != nil {
+			return nil, err
+		}
+		if e := w.Evidence; e != nil {
+			e.Checks, e.Text, e.Path = []Check{}, "", ""
 		}
 	}
 	return out, nil
@@ -791,6 +804,13 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 		w.Events = append(w.Events, e)
 	}
 	rows.Close()
+	if w.Step != nil && w.Step.Attempt != nil {
+		a := w.Step.Attempt
+		err := db.QueryRowContext(ctx, "SELECT at FROM team_event WHERE task_id=? AND attempt_id=? AND kind='start' ORDER BY id DESC LIMIT 1", id, a.ID).Scan(&a.Marked)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+	}
 	arts, err := db.QueryContext(ctx, "SELECT id,kind,path,sha256,size,origin,late,at FROM team_artifact WHERE task_id=? ORDER BY id", id)
 	if err != nil {
 		return nil, err
@@ -805,6 +825,12 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 		w.Artifacts = append(w.Artifacts, a)
 	}
 	w.Handoff = handoff
+	if rel, ok := snapshotOf(handoff, w); ok {
+		w.Snapshot = filepath.Join(handoff, rel)
+	}
+	if w.Evidence, err = evidenceOf(ctx, db, w, handoff); err != nil {
+		return nil, err
+	}
 	if w.Step.Attempt != nil && handoff != "" && w.Step.Attempt.State != "abandoned" {
 		w.Package, w.Report = filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, reportOf(w))
 		if w.State == "ready" || w.State == "waiting" {
@@ -822,6 +848,8 @@ type Action struct {
 	Request  string `json:"request"`
 	Text     string `json:"text"`      // a pasted report
 	FromFile bool   `json:"from_file"` // read the report from the task folder
+	// Checks are what the owner hands in by hand (evidence, 安排补验).
+	Checks []ManualCheck `json:"checks,omitempty"`
 }
 
 // verdicts are the only conclusions a report may state, as the whole value.
@@ -1176,6 +1204,18 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		text = "你处理完了验收结论，任务结束。"
+	case "evidence":
+		if w.Revision != a.Revision {
+			return Conflict
+		}
+		t, err := addEvidence(ctx, tx, env, w, a.Checks, now)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE team_task SET revision=revision+1,updated_at=? WHERE id=? AND revision=?", now, w.ID, a.Revision); err != nil {
+			return err
+		}
+		text = t
 	case "report":
 		late := w.State == "cancelled" || w.Step.Attempt.State == "abandoned"
 		if !late {

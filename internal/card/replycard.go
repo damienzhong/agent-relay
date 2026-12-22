@@ -68,6 +68,9 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeWorkSiteWriteProd: {"AI 想在生产环境的工作站点上做写操作", replyError},
 	scheduler.NoticeWorkSiteWriteDone: {"工作站点写操作", replyInfo},
 	scheduler.NoticeTeam:              {"AI 团队", replyInfo},
+	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
+	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
+	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -133,6 +136,41 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		switch r.Word {
 		case scheduler.NoticeProxyDown:
 			c.Buttons = fallbackButtons(r.Choices, r.Reason)
+		case scheduler.NoticeTeamResult, scheduler.NoticeTeamReply, scheduler.NoticeTeamSupplement:
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			if r.Word == scheduler.NoticeTeamSupplement {
+				c.Title = "安排补验 · " + c.Title
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			team := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch {
+			case r.Word == scheduler.NoticeTeamResult:
+				// Green only for a clean pass; orange for an open point,
+				// red for 退回 or a failed check.
+				c.Status = replyOK
+				switch {
+				case r.Count&scheduler.TeamProblem != 0:
+					c.Status = replyError
+				case r.Count&(scheduler.TeamGaps|scheduler.TeamCaution) != 0:
+					c.Status = replyWarn
+				}
+				c.Buttons = []im.Button{team("查看证据", im.OptionEvidence, false)}
+				if r.Count&scheduler.TeamGaps != 0 {
+					c.Buttons = append(c.Buttons, team("安排补验", im.OptionSupplement, true))
+				}
+				// The body says to tap the buttons; drawn without them
+				// (DingTalk's fallback) it is the notice's own text, which
+				// names only what can be done on the computer.
+				if r.ButtonText != "" {
+					c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				}
+			case r.Word == scheduler.NoticeTeamSupplement:
+				c.Buttons = []im.Button{team("查看样例与验证步骤", im.OptionSteps, true), team("稍后处理", im.OptionLater, false)}
+			}
 		case scheduler.NoticeWorkSiteWrite, scheduler.NoticeWorkSiteWriteProd:
 			id := strconv.FormatInt(r.Number, 10)
 			c.Buttons = []im.Button{

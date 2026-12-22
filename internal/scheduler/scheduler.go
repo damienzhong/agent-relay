@@ -121,6 +121,11 @@ type Config struct {
 	// WorkSiteWrite answers a work site write from this Mac (允许 / 不允许
 	// in the notification chat) and says what happened; nil: there are none.
 	WorkSiteWrite func(ctx context.Context, id int64, approve bool) string
+	// TeamTask answers a button of an AI team result card (查看证据,
+	// 安排补验 …, option is one of im.TeamOption's) for collaboration task
+	// id: the reply's title and text, and whether it offers the steps and
+	// 稍后处理. request is the event's dedup key. Nil: there are none.
+	TeamTask func(ctx context.Context, id int64, option, request string) (title, text string, more bool)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

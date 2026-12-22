@@ -272,6 +272,24 @@ const (
 	// NoticeTeam: an AI team collaboration task started, ended or could
 	// not start (internal/teamrun).
 	NoticeTeam = "team"
+	// NoticeTeamResult: an acceptance's report was accepted; Reason is the
+	// title (project and task), Number the collaboration task, Count the
+	// TeamGaps (checks are missing: 安排补验 is offered), TeamCaution and
+	// TeamProblem bits (the card is orange or red, not green: the report is
+	// not a clean pass). Text is the notice for a chat without buttons,
+	// ButtonText the card's body with its buttons. NoticeTeamReply is the
+	// answer to one of its buttons; NoticeTeamSupplement the answer to
+	// 安排补验, with 查看样例与验证步骤 and 稍后处理.
+	NoticeTeamResult     = "team_result"
+	NoticeTeamReply      = "team_reply"
+	NoticeTeamSupplement = "team_supplement"
+)
+
+// The bits of Reply.Count of a NoticeTeamResult.
+const (
+	TeamGaps    = 1
+	TeamCaution = 2
+	TeamProblem = 4
 )
 
 // Reply is a text reply in the chat.
@@ -299,6 +317,10 @@ type Reply struct {
 	// Choices are a notice's model buttons (NoticeProxyDown); Word of a
 	// ReplyProxyModel or the notice's Reason is the model chosen now.
 	Choices []string
+	// ButtonText is the body of a NoticeTeamResult's card drawn with its
+	// buttons; Text is the notice everywhere else (a text reply, a card
+	// without buttons). "": Text is the card's body too.
+	ButtonText string
 }
 
 // SessionList is the answer to /list (R9.1). Text is the whole list as a

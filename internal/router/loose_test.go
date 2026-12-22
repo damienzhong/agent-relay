@@ -101,3 +101,19 @@ func TestWorkSiteWriteAnswers(t *testing.T) {
 		t.Errorf("a wrong option %+v", a)
 	}
 }
+
+func TestTeamTaskButtons(t *testing.T) {
+	cb := func(id, opt string) Action {
+		return Parse(im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: im.CallbackTeam, ID: id, Option: opt}}, nil)
+	}
+	for _, opt := range []string{im.OptionEvidence, im.OptionSupplement, im.OptionSteps, im.OptionLater} {
+		if a := cb("18", opt); a.Kind != TeamTask || a.Number != 18 || a.Word != opt || a.Source != SourceButton {
+			t.Errorf("%s %+v", opt, a)
+		}
+	}
+	for _, bad := range [][2]string{{"18", im.OptionApprove}, {"x", im.OptionEvidence}, {"0", im.OptionEvidence}} {
+		if a := cb(bad[0], bad[1]); a.Kind != Ignore {
+			t.Errorf("%v %+v", bad, a)
+		}
+	}
+}

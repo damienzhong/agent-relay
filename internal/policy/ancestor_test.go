@@ -321,3 +321,48 @@ func TestDeleteTmp(t *testing.T) {
 		{name: "team rm -rf /private/tmp/*", in: "rm -rf /private/tmp/*", want: Ask, rule: T},
 	})
 }
+
+// Env.Kept (an AI team dispatch's copy of the commit under review) is not
+// deleted or moved away as a whole, nor is a folder containing it, even
+// when it lies in TempDir or a MoreTemp folder (/private/tmp, written as
+// /tmp too); what is inside it is still a temporary folder's.
+func TestDeleteKept(t *testing.T) {
+	K := RuleDeleteKept
+	for _, where := range []struct{ name, handoff string }{
+		{"in TempDir", "{tmp}/a/handoff"},
+		{"in /private/tmp", "/private/tmp/ar-kept-x/handoff"},
+		{"in /tmp", "/tmp/ar-kept-y/handoff"},
+	} {
+		t.Run(where.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.env.Loose = true
+			h := f.expand(where.handoff)
+			snap := h + "/agentrelay/T-1/r1/snapshot-a7c41e2"
+			f.env.MoreTemp = []string{"/private/tmp", snap}
+			f.env.Kept = []string{snap}
+			p, err := New(f.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.p = p
+			run(t, f, []tc{
+				{name: "build in the copy", in: "cd " + snap + " && mkdir -p build && go test ./... && rm -rf build", want: Allow},
+				{name: "rm -rf in the copy", in: "rm -rf " + snap + "/build", want: Allow},
+				{name: "rm -rf the copy's files", in: "rm -rf " + snap + "/*", want: Allow},
+				{name: "delete tool in the copy", kind: KindDelete, in: snap + "/build/app", want: Allow},
+				{name: "rm -rf the copy", in: "rm -rf " + snap, want: Deny, rule: K},
+				{name: "rm -rf the copy/", in: "rm -rf " + snap + "/", want: Deny, rule: K},
+				{name: "rm -rf copy/..", in: "rm -rf " + snap + "/build/../", want: Deny, rule: K},
+				{name: "cd copy && rm -rf .", in: "cd " + snap + " && rm -rf .", want: Deny, rule: K},
+				{name: "rm -rf the round", in: "rm -rf " + h + "/agentrelay/T-1/r1", want: Deny, rule: K},
+				{name: "rm -rf the handoff", in: "rm -rf " + h, want: Deny, rule: K},
+				{name: "rm -rf over it by a wildcard", in: "rm -rf " + h + "/agentrelay/*", want: Deny, rule: K},
+				{name: "mv the copy away", in: "mv " + snap + " {tmp}/gone", want: Deny, rule: K},
+				{name: "find over it -delete", in: "find " + h + " -delete", want: Deny, rule: K},
+				{name: "delete tool on the copy", kind: KindDelete, in: snap, want: Deny, rule: K},
+				{name: "delete tool on the handoff", kind: KindDelete, in: h, want: Deny, rule: K},
+				{name: "a folder next to it", in: "rm -rf " + h + "/agentrelay/T-2", want: Allow},
+			})
+		})
+	}
+}

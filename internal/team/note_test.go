@@ -57,6 +57,13 @@ func TestParseNoteDeliverables(t *testing.T) {
 		{"indented list", "交付物：\n  1. a\n     - s\n  2. b\n1. c\n", []string{"a；s", "b", "c"}},
 		{"under a heading", "## 交付物\n\n- 甲\n    1. 乙\n- 丙\n", []string{"甲；乙", "丙"}},
 		{"not after the list", "交付物：\n1. a\n\n正文\n  - 别的\n", []string{"a"}},
+		// Full-width spaces indent like spaces; nothing after them is lost.
+		{"full-width indent", "交付物：\n1. a\n\u3000\u3000- sub\n2. b\n\u3000\u3000\u3000\u3000- deep\n3. c\n", []string{"a；sub", "b；deep", "c"}},
+		{"full-width list", "交付物：\n\u3000\u30001. a\n\u3000\u30002. b\n", []string{"a", "b"}},
+		// An indented line under an item continues it.
+		{"continued", "交付物：\n1. 导出报表时\n   保留中文列名\n2. Export keeps\n   the header\n3. c\n", []string{"导出报表时保留中文列名", "Export keeps the header", "c"}},
+		{"continued after a blank line", "交付物：\n- a\n\n  续行\n- b\n", []string{"a续行", "b"}},
+		{"a field ends the list", "交付物：\n1. a\n轮次：2\n- 不是交付物\n", []string{"a"}},
 	} {
 		n := ParseNote(c.text)
 		if strings.Join(n.Deliverables, "|") != strings.Join(c.want, "|") || len(n.Warnings) != 0 {
@@ -74,6 +81,12 @@ func TestParseNoteDeliverables(t *testing.T) {
 	if len(n.Deliverables) != 3 || n.Deliverables[0] != "短" || len([]rune(n.Deliverables[1])) != 200 || !strings.HasSuffix(n.Deliverables[1], "…") ||
 		!strings.Contains(n.Deliverables[1], "；子") || n.Deliverables[2] != "末" || len(n.Warnings) != 1 || !strings.Contains(n.Warnings[0], "第 2 项") {
 		t.Fatalf("long joined %q %q", n.Deliverables, n.Warnings)
+	}
+	// A line right under an item without indent: taken as its
+	// continuation (nothing dropped), and told.
+	n = ParseNote("交付物：\n1. 导出报表\n时保留中文列名\n2. 第二项\n")
+	if strings.Join(n.Deliverables, "|") != "导出报表时保留中文列名|第二项" || len(n.Warnings) != 1 || !strings.Contains(n.Warnings[0], "第 1 项") || !strings.Contains(n.Warnings[0], "续行") {
+		t.Fatalf("lazy continuation %q %q", n.Deliverables, n.Warnings)
 	}
 	var b strings.Builder
 	b.WriteString("交付物：\n")

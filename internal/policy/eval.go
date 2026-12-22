@@ -186,6 +186,11 @@ func (e *eval) argPath(path, cwd, prog string) {
 //
 // The same fixed part being /tmp or /private/tmp ("/tmp", "/tmp/*",
 // find /tmp -delete) records RuleDeleteTmp.
+//
+// A folder of Env.Kept, or a folder strictly containing one, by the same
+// forms, records RuleDeleteKept, wherever it lies (also in a temporary
+// folder); a wildcard inside it ("<copy>/*", "<copy>/build/*") is its
+// files.
 func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 	abs, ok := e.p.expand(path, cwd)
 	if !ok {
@@ -204,6 +209,19 @@ func (e *eval) ancestorDelete(path, cwd, prog string, self bool) {
 			}
 			e.hit(Ask, RuleDeleteTmp, target)
 			break
+		}
+	}
+kept:
+	for _, f := range forms {
+		for _, k := range e.p.roots.kept {
+			if k.isAncestorOf(f) || self && !glob && k.is(f) {
+				target := k.name
+				if prog != "" {
+					target = prog + ": " + target
+				}
+				e.hit(Deny, RuleDeleteKept, target)
+				break kept
+			}
 		}
 	}
 	for _, f := range forms {

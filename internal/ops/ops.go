@@ -704,6 +704,23 @@ func (o *Ops) Ask(ctx context.Context, kind, text string, id int64) bool {
 	return ok
 }
 
+// Titled posts a notice of kind with its own title (an AI team result
+// card: number is the collaboration task, count its scheduler.Team* bits)
+// in the notification chat; text is the notice for a chat without
+// buttons, buttonText the card's body with its buttons. false: there is
+// no notification chat.
+func (o *Ops) Titled(ctx context.Context, kind, title, text, buttonText string, number int64, count int) bool {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Reason: title, Text: text, ButtonText: buttonText,
+			Number: number, Count: count})
+	}
+	return ok
+}
+
 // send posts text, a notice of kind (scheduler.Notice*), in the
 // notification chat when there is one.
 func (o *Ops) send(ctx context.Context, kind, text string) {

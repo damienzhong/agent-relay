@@ -183,9 +183,14 @@ func replyWord(b im.Button) string {
 // (the fallback after a template error): the buttons that can still be
 // used become one line of long-press reply hints after the body. A
 // verification button has no reply; its card says to go back to the setup
-// page instead.
+// page instead. A card with a Plain body (an AI team result card) shows
+// it instead of Body: it already says what to do on the computer.
 func WithoutButtons(c im.Card) im.Card {
-	var words []string
+	if c.Plain != "" {
+		c.Body, c.Plain, c.Buttons = c.Plain, "", nil
+		return c
+	}
+	var words, team []string
 	verify := false
 	for _, b := range c.Buttons {
 		if b.Disabled {
@@ -193,6 +198,10 @@ func WithoutButtons(c im.Card) im.Card {
 		}
 		if b.Callback.Object == im.CallbackVerify {
 			verify = true
+			continue
+		}
+		if b.Callback.Object == im.CallbackTeam {
+			team = append(team, b.Text) // no reply word: it is answered on the computer
 			continue
 		}
 		if w := replyWord(b); w != "" {
@@ -205,6 +214,10 @@ func WithoutButtons(c im.Card) im.Card {
 		hint = "长按这张卡片回复" + strings.Join(words, "或")
 	case verify:
 		hint = "按钮现在不能用，回到引导页看结果。"
+	case len(team) > 0:
+		// An AI team card's buttons have no reply words: name the ones it
+		// had and where to do the same on the computer.
+		hint = "这个聊天里的卡片没有按钮：" + strings.Join(team, "、") + "请回到电脑，在「AI 团队 → 协作任务」里处理。"
 	}
 	if hint != "" {
 		if c.Body != "" {

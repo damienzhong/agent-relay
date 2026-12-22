@@ -103,6 +103,11 @@ type workRequest struct {
 	File   string       `json:"file"`
 	Intake *team.Intake `json:"intake"`
 	Action *team.Action `json:"action"`
+	// 验证已有成果: the branch to list, the commit to show, the commit
+	// picked with its goal.
+	Branch string             `json:"branch"`
+	Commit string             `json:"commit"`
+	Pick   *team.CommitIntake `json:"pick"`
 }
 
 type workCheck struct {
@@ -203,7 +208,7 @@ func (s *Service) places(project string) team.Places {
 }
 
 func (s *Service) workEnv(t teamRow) team.Env {
-	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem}
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project)}
 }
 
 // memberProblem is a member's live configuration check: a Kiro model
@@ -247,10 +252,15 @@ func (s *Service) commit(ctx context.Context, project, v string) (string, bool) 
 }
 
 func (s *Service) workList(ctx context.Context, tid int64) (any, error) {
-	if _, err := s.teamRow(ctx, tid); err != nil {
+	t, err := s.teamRow(ctx, tid)
+	if err != nil {
 		return nil, err
 	}
-	return team.ListWork(ctx, s.db, tid)
+	handoff := t.Handoff
+	if team.HandoffProblem(handoff, s.places(t.Project)) != "" {
+		handoff = "" // as workDetail: nothing is read from a folder that no longer qualifies
+	}
+	return team.ListWork(ctx, s.db, tid, handoff)
 }
 
 func (s *Service) workDetail(ctx context.Context, tid, id int64) (any, error) {
@@ -301,6 +311,17 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 	switch req.Op {
 	case "preview":
 		return s.workPreview(ctx, t, env, req)
+	case "commits":
+		return s.commits(ctx, t, req.Branch)
+	case "show":
+		return s.showCommit(ctx, t, req.Commit)
+	case "info":
+		return s.intakeInfo(ctx, t, req.Module)
+	case "pick":
+		if req.Pick == nil {
+			return nil, team.Invalid("请先选一个提交，写下想验收什么。")
+		}
+		return s.createCommit(ctx, t, env, req.Module, *req.Pick)
 	case "create":
 		if req.Intake == nil {
 			return nil, team.Invalid("请先读取并核对送验单。")

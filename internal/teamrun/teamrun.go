@@ -61,6 +61,9 @@ type Config struct {
 	// Notice posts a line to the owner's notification chat (the phone);
 	// nil posts nothing.
 	Notice func(ctx context.Context, text string)
+	// Result posts the card of a task whose report was accepted (the
+	// checks, the gaps and 安排补验); nil posts the plain notice instead.
+	Result func(ctx context.Context, c team.Card)
 	Logf   func(format string, args ...any)
 	Now    func() time.Time
 	// Limit replaces the Limit; RetryAfter is the wait before an
@@ -383,6 +386,17 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	// A commit to compare against is exported there, never into the
 	// project or its .git.
 	pe.MoreTemp, pe.ExportsToTemp = []string{sharedTmp}, true
+	if job.Snapshot != "" {
+		// The copy of the commit under review is the reviewer's to build
+		// and test in, like a temporary folder (its commands may write and
+		// delete inside it; the file tools still only write the report).
+		// The copy itself, and any folder containing it, is not deleted or
+		// moved away, also when the handoff folder lies in $TMPDIR or /tmp.
+		if real, err := filepath.EvalSymlinks(job.Snapshot); err == nil {
+			pe.MoreTemp = append(pe.MoreTemp, real)
+		}
+		pe.Kept = []string{job.Snapshot}
+	}
 	// Kiro's output logs of this dispatch's own session (tool-outputs)
 	// may be read; the session of a new 专属会话 is known once it starts.
 	outputs := func(sid string) []string {
@@ -398,6 +412,9 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		return outcome{claimed: true}
 	}
 	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp}}
+	if job.Snapshot != "" {
+		j.kept = []string{job.Snapshot}
+	}
 	j.sid = job.Session
 	j.rebuild = func(sid string) (*policy.Policy, error) {
 		e := pe
@@ -569,7 +586,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		}
 		where = findText(ws.folder, sid)
 	}
-	r.ended(bg, job, out, e, j.refused, where)
+	r.ended(bg, env, job, out, e, j.refused, where)
 	return outcome{claimed: true}
 }
 
@@ -629,7 +646,22 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 	r.notice(ctx, text)
 }
 
-func (r *Runner) ended(ctx context.Context, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
+func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
+	if out.State == "pending" && r.cfg.Result != nil {
+		// The report was accepted: the card of its checks and gaps.
+		c, err := team.ResultCard(ctx, r.cfg.DB, env, job.Work.ID)
+		if err == nil {
+			if refused > 0 {
+				c.Add(fmt.Sprintf("有 %d 个动作超出团队权限，已拦下。", refused))
+			}
+			if where != "" {
+				c.Add("**到哪里找**：" + where)
+			}
+			r.cfg.Result(context.WithoutCancel(ctx), c)
+			return
+		}
+		r.cfg.Logf("teamrun: result card %s: %v", job.Work.Code, err)
+	}
 	head := map[string]string{"pending": "做完了", "waiting": "做完了，报告待回填", "paused": "停下了", "unclear": "结果待核对"}[out.State]
 	if head == "" {
 		head = "结束了"

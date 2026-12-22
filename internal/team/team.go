@@ -14,12 +14,16 @@ import (
 )
 
 type Team struct {
-	ID       int64    `json:"id"`
-	Revision int64    `json:"revision"`
-	Name     string   `json:"name"`
-	Project  string   `json:"project"`
-	Handoff  string   `json:"handoff"`
-	Modules  []Module `json:"modules"`
+	ID       int64  `json:"id"`
+	Revision int64  `json:"revision"`
+	Name     string `json:"name"`
+	Project  string `json:"project"`
+	Handoff  string `json:"handoff"`
+	// IDEVisible: the owner wants to watch the work in the IDE as it goes;
+	// tasks are then handed over by hand only (an instruction to copy),
+	// never dispatched by AgentRelay in the background.
+	IDEVisible bool     `json:"ide_visible"`
+	Modules    []Module `json:"modules"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
@@ -78,6 +82,11 @@ type Change struct {
 	// that is not added yet; it is added as a project first, as 「连接」
 	// adds one.
 	AddProject bool `json:"add_project,omitempty"`
+	// IDEVisible (create, edit): see Team.IDEVisible.
+	IDEVisible bool `json:"ide_visible,omitempty"`
+	// AutoHandoff (create): with no Handoff, the console prepares the
+	// project's own handoff folder outside the project.
+	AutoHandoff bool `json:"auto_handoff,omitempty"`
 }
 
 // busyErr refuses removing what an active collaboration task still holds.
@@ -99,7 +108,7 @@ const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
 type CheckBinding func(context.Context, *sql.Tx, string, Member) error
 
 func List(ctx context.Context, db *sql.DB) ([]Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,
  COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
  COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
  COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
@@ -114,7 +123,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 		var t Team
 		var m Module
 		var a Member
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].ID != t.ID {
@@ -184,7 +193,7 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		if c.Project == "" {
 			return Invalid("请选择项目目录。")
 		}
-		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff) VALUES(?,?,?)", c.Name, c.Project, c.Handoff)
+		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible) VALUES(?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible)
 		if err != nil {
 			return err
 		}
@@ -201,7 +210,7 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 	}
 	switch c.Action {
 	case "edit":
-		return exec("UPDATE ai_team SET name=?,handoff=? WHERE id=?", c.Name, c.Handoff, c.TeamID)
+		return exec("UPDATE ai_team SET name=?,handoff=?,ide_visible=? WHERE id=?", c.Name, c.Handoff, c.IDEVisible, c.TeamID)
 	case "delete":
 		if code, err := activeWork(ctx, tx, "t.team_id=?", c.TeamID); err != nil || code != "" {
 			return busyErr(code, err, "删除团队")

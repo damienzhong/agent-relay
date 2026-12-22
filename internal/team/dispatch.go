@@ -129,6 +129,9 @@ type Job struct {
 	Handoff string
 	Prompt  string
 	Report  string // the report's absolute path
+	// Snapshot is the exported copy of the commit the reviewer works in
+	// (a commit task; "" otherwise).
+	Snapshot string
 	// Used and Today are the credits this task's dispatches and the
 	// member's dispatches since dayStart used.
 	Used, Today float64
@@ -149,16 +152,29 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	}
 	j := &Job{Work: w, Handoff: env.Handoff}
 	var own string
-	err = db.QueryRowContext(ctx, `SELECT t.project,COALESCE(a.own_session,'') FROM ai_team t LEFT JOIN team_member a ON a.id=? WHERE t.id=?`, w.Step.MemberID, w.TeamID).
-		Scan(&j.Project, &own)
+	var visible bool
+	err = db.QueryRowContext(ctx, `SELECT t.project,t.ide_visible,COALESCE(a.own_session,'') FROM ai_team t LEFT JOIN team_member a ON a.id=? WHERE t.id=?`, w.Step.MemberID, w.TeamID).
+		Scan(&j.Project, &visible, &own)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, "团队已被删除。", nil
 	}
 	if err != nil {
 		return nil, "", err
 	}
+	if visible {
+		// Never fall back to the background for a team that wants it seen.
+		return j, "团队设置要求在 IDE 里看得到过程，AgentRelay 不在后台开始。请点「换一次尝试」改为在 IDE 里手动开始。", nil
+	}
 	if err := env.Folder(); err != nil {
 		return j, err.Error(), nil
+	}
+	if w.SourceKind == "commit" {
+		rel, ok := snapshotOf(env.Handoff, w)
+		if !ok {
+			return j, "找不到这次要验收的版本副本了，请点「换一次尝试」重新导出。", nil
+		}
+		w.Snapshot = filepath.Join(env.Handoff, rel)
+		j.Snapshot = w.Snapshot
 	}
 	cur, err := memberIn(ctx, db, w.TeamID, w.ModuleID, w.Step.MemberID)
 	if err != nil {
