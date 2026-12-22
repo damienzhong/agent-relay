@@ -345,7 +345,11 @@ type outcome struct {
 func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws workspace, auto bool) outcome {
 	db := r.cfg.DB
 	m := job.Member
-	plan := team.Plan{Tool: m.Tool, Session: job.Session, WriteDir: job.Project, Auto: auto}
+	writeDir := job.Project
+	if job.WriteDir != "" {
+		writeDir = job.WriteDir
+	}
+	plan := team.Plan{Tool: m.Tool, Session: job.Session, WriteDir: writeDir, Auto: auto}
 	run, busy, err := team.Claim(ctx, db, env, job, plan)
 	if err != nil {
 		r.cfg.Logf("teamrun: claim %s: %v", job.Work.Code, err)
@@ -397,6 +401,14 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		}
 		pe.Kept = []string{job.Snapshot}
 	}
+	// A need's step folder (and the developer's copy in it) is written by
+	// its commands and file tools, but is never deleted or moved away.
+	for _, d := range job.Writable {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			pe.MoreTemp = append(pe.MoreTemp, real)
+		}
+	}
+	pe.Kept = append(pe.Kept, job.Keep...)
 	// Kiro's output logs of this dispatch's own session (tool-outputs)
 	// may be read; the session of a new 专属会话 is known once it starts.
 	outputs := func(sid string) []string {
@@ -415,6 +427,8 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	if job.Snapshot != "" {
 		j.kept = []string{job.Snapshot}
 	}
+	j.writable = append(j.writable, job.Writable...)
+	j.roots = job.Keep
 	j.sid = job.Session
 	j.rebuild = func(sid string) (*policy.Policy, error) {
 		e := pe
@@ -647,7 +661,21 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 }
 
 func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
-	if out.State == "pending" && r.cfg.Result != nil {
+	need := job.Work.SourceKind == "need"
+	if need && out.State == "pending" && job.Work.Step.Kind == team.StepDesign && r.cfg.Result != nil {
+		// A design version (or the product member's questions) waits for
+		// the owner: the design card, its buttons naming the version.
+		c, err := team.DesignCard(ctx, r.cfg.DB, env, job.Work.ID)
+		if err == nil {
+			if refused > 0 {
+				c.Add(fmt.Sprintf("有 %d 个动作超出团队权限，已拦下。", refused))
+			}
+			r.cfg.Result(context.WithoutCancel(ctx), c)
+			return
+		}
+		r.cfg.Logf("teamrun: design card %s: %v", job.Work.Code, err)
+	}
+	if !need && out.State == "pending" && r.cfg.Result != nil {
 		// The report was accepted: the card of its checks and gaps.
 		c, err := team.ResultCard(ctx, r.cfg.DB, env, job.Work.ID)
 		if err == nil {
@@ -663,6 +691,9 @@ func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out tea
 		r.cfg.Logf("teamrun: result card %s: %v", job.Work.Code, err)
 	}
 	head := map[string]string{"pending": "做完了", "waiting": "做完了，报告待回填", "paused": "停下了", "unclear": "结果待核对"}[out.State]
+	if need && out.State == "pending" {
+		head = "研发交付了，等你体验"
+	}
 	if head == "" {
 		head = "结束了"
 	}

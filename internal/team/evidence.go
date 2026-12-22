@@ -314,9 +314,18 @@ func evidenceOf(ctx context.Context, q querier, w *Work, handoff string) (*Evide
 	if handoff == "" || w.Step == nil || w.Step.Attempt == nil {
 		return nil, nil
 	}
+	// A need's evidence is its developer's self-test (the design steps
+	// have none).
+	step := int64(0)
+	if w.SourceKind == "need" {
+		if w.Step.Kind != StepDevelop {
+			return nil, nil
+		}
+		step = w.Step.ID
+	}
 	var e Evidence
 	var path, sum string
-	err := q.QueryRowContext(ctx, `SELECT path,sha256 FROM team_artifact WHERE task_id=? AND kind='report' AND late=0 ORDER BY id DESC LIMIT 1`, w.ID).Scan(&path, &sum)
+	err := q.QueryRowContext(ctx, `SELECT path,sha256 FROM team_artifact WHERE task_id=? AND kind='report' AND late=0 AND (?=0 OR step_id=?) ORDER BY id DESC LIMIT 1`, w.ID, step, step).Scan(&path, &sum)
 	switch {
 	case err == sql.ErrNoRows:
 		if w.State != "running" {

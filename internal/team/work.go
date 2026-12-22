@@ -97,6 +97,15 @@ type Work struct {
 	// Evidence is the report's checks and their evidence (a detail; in the
 	// list only the counts, of a pending task).
 	Evidence *Evidence `json:"evidence,omitempty"`
+	// A need: Label is its state as the console names it (等你审核, 研发中…);
+	// in a detail its design versions (oldest first), what the developer
+	// left in the isolated copy, and for a design waiting for the owner
+	// the developer an approval goes to and why it could not start.
+	Label       string    `json:"label,omitempty"`
+	Designs     []Design  `json:"designs,omitempty"`
+	Delivery    *Delivery `json:"delivery,omitempty"`
+	Next        *Member   `json:"next,omitempty"`
+	NextProblem string    `json:"next_problem,omitempty"`
 }
 
 type Step struct {
@@ -151,6 +160,9 @@ type Env struct {
 	// Export writes the files of commit, a full commit of the project, as
 	// a tar stream (git archive); nil when the project has no git.
 	Export func(ctx context.Context, commit string, w io.Writer) error
+	// Head is the project's current full commit (a need's isolated copy
+	// for the developer is exported from it); nil when there is no git.
+	Head func(ctx context.Context) (string, error)
 }
 
 func (e Env) now() int64 {
@@ -275,17 +287,27 @@ func memberIn(ctx context.Context, q querier, teamID, moduleID, id int64) (*Memb
 // drift says why the member no longer matches the snapshot ("" when the
 // role, tool, session, model and effort are the same).
 func drift(snap Member, now *Member) string {
+	who := map[string]string{"product": "产品成员", "dev": "研发成员"}[snap.Role]
+	if who == "" {
+		who = "验收成员"
+	}
+	role := snap.Role
+	if role == "" {
+		role = "qa"
+	}
 	switch {
 	case now == nil:
-		return "验收成员已被移除。"
-	case now.Role != "qa":
+		return who + "已被移除。"
+	case now.Role != role && role == "qa":
 		return "验收成员的角色改了，不再是独立验收。"
+	case now.Role != role:
+		return who + "的角色改了。"
 	case now.Tool != snap.Tool:
-		return "验收成员换了 AI 工具。"
+		return who + "换了 AI 工具。"
 	case now.Session != snap.Session:
-		return "验收成员的会话绑定改了。"
+		return who + "的会话绑定改了。"
 	case now.Model != snap.Model || now.Effort != snap.Effort:
-		return "验收成员的模型或思考强度改了。"
+		return who + "的模型或思考强度改了。"
 	}
 	return ""
 }
@@ -341,6 +363,9 @@ func newAttempt(ctx context.Context, tx *sql.Tx, task, step int64, now int64) er
 
 // paths of a task's files, relative to the handoff folder.
 func dirOf(w *Work) string {
+	if w.SourceKind == "need" && w.Step != nil {
+		return needDir(w)
+	}
 	return filepath.Join("agentrelay", Code(w.ID), fmt.Sprintf("r%d", w.Round))
 }
 func sourceOf(w *Work) string { return filepath.Join(dirOf(w), "source-handoff.md") }
@@ -418,7 +443,21 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	// note the first time (it must still be the previewed content), from
 	// the snapshot afterwards.
 	var src []byte
-	if _, b, sum, err := ReadFile(env.Handoff, sourceOf(w)); err == nil && sum == w.SourceSHA {
+	srcSum := w.SourceSHA
+	if w.SourceKind == "need" {
+		// AgentRelay writes it from the need, the decisions and (for the
+		// developer) the approved version only.
+		text, err := needSource(ctx, db, w, env.Handoff)
+		if err != nil {
+			var bad Invalid
+			if errors.As(err, &bad) {
+				fail(string(bad), false)
+			}
+			return
+		}
+		src = []byte(text)
+		srcSum = digest(src)
+	} else if _, b, sum, err := ReadFile(env.Handoff, sourceOf(w)); err == nil && sum == w.SourceSHA {
 		src = b
 	} else if w.SourceKind == "commit" {
 		// AgentRelay wrote it from the task's own fields.
@@ -447,9 +486,11 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail("写不进任务目录："+err.Error(), false)
 		return
 	}
-	if w.SourceKind == "commit" {
+	if w.SourceKind == "commit" || w.SourceKind == "need" && w.Step.Kind == StepDevelop {
 		// The reviewer works in an exported copy of the commit, never in
-		// the project's work tree (which may hold uncommitted changes).
+		// the project's work tree (which may hold uncommitted changes);
+		// so does a need's developer, in a copy of the project's commit
+		// when the design was approved.
 		rel, err := exportSnapshot(ctx, env, w)
 		if err != nil {
 			fail(err.Error(), false)
@@ -470,10 +511,14 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	defer tx.Rollback()
 	t := env.now()
 	origin := "imported"
-	if w.SourceKind == "commit" {
+	if w.SourceKind == "commit" || w.SourceKind == "need" {
 		origin = "generated"
 	}
-	if err := artifact(ctx, tx, id, 0, 0, "source", sourceOf(w), w.SourceSHA, int64(len(src)), origin, false, t); err != nil {
+	srcStep := int64(0)
+	if w.SourceKind == "need" {
+		srcStep = w.Step.ID
+	}
+	if err := artifact(ctx, tx, id, srcStep, 0, "source", sourceOf(w), srcSum, int64(len(src)), origin, false, t); err != nil {
 		return
 	}
 	if err := artifact(ctx, tx, id, w.Step.ID, w.Step.Attempt.ID, "package", packageOf(w), pkgSum, int64(len(pkg)), "generated", false, t); err != nil {
@@ -489,6 +534,17 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	text := "已生成验收任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）。自动开始：验收成员的工具连上、会话空闲时，AgentRelay 在成员的会话里开始。"
 	if w.Step.Attempt.Mode == "manual" {
 		text = "已生成验收任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）。这是手动交接的任务：复制交接指令发给验收成员，复制不算派发。"
+	}
+	if w.SourceKind == "need" {
+		what, who := fmt.Sprintf("设计任务包（第 %d 版，尝试 A-%d）", w.Step.Round, w.Step.Attempt.ID), "产品成员"
+		if w.Step.Kind == StepDevelop {
+			v, _ := devBase(w.Step)
+			what, who = fmt.Sprintf("研发任务包（设计第 %d 版，尝试 A-%d）和独立副本", v, w.Step.Attempt.ID), "研发成员"
+		}
+		text = "已生成" + what + "。自动开始：" + who + "的工具连上、会话空闲时，AgentRelay 在成员的会话里开始。"
+		if w.Step.Attempt.Mode == "manual" {
+			text = "已生成" + what + "。这是手动交接：复制交接指令发给" + who + "，复制不算派发，AgentRelay 不在后台启动会话。"
+		}
 	}
 	if existed {
 		text = "核对通过，任务包（尝试 A-" + fmt.Sprint(w.Step.Attempt.ID) + "）内容没有变化，沿用原来的交接指令。"
@@ -546,6 +602,9 @@ func memberLine(a Member) string {
 // packageText is the acceptance package. project (an AgentRelay attempt)
 // is where the reviewer works, written into the package.
 func packageText(w *Work, handoff, project string) string {
+	if w.SourceKind == "need" {
+		return needPackage(w, handoff, project)
+	}
 	a := w.Step.Member
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -645,6 +704,9 @@ const evidenceFormat = "开头几行之后，写一节「检查项与证据」�
 // headerFormat is the 报告格式 section's text: the header lines a report
 // starts with, as the package and the request to fix them give it.
 func headerFormat(w *Work) string {
+	if w.SourceKind == "need" {
+		return needHeaderFormat(w)
+	}
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("报告开头保留下面几行（冒号后照填），再写检查清单和逐项结果：")
@@ -667,6 +729,9 @@ func headerFormat(w *Work) string {
 // dispatches the task (an auto attempt): the role, the package and the
 // report, the same rules as the copied instruction.
 func Prompt(w *Work, handoff, project string, m Member) string {
+	if w.SourceKind == "need" {
+		return needPrompt(w, handoff, project, m)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID))
 	switch {
@@ -684,6 +749,9 @@ func Prompt(w *Work, handoff, project string, m Member) string {
 }
 
 func instruction(w *Work, handoff string) string {
+	if w.SourceKind == "need" {
+		return needInstruction(w, handoff)
+	}
 	if w.Flow >= 2 {
 		read := "先读验收依据、写检查清单，再看研发的送验材料。"
 		if w.SourceKind == "commit" {
@@ -705,7 +773,7 @@ func instruction(w *Work, handoff string) string {
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
  t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
  s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
- FROM team_task t JOIN team_step s ON s.task_id=t.id LEFT JOIN team_module m ON m.id=t.module_id
+ FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id) LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
 
 func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
@@ -725,6 +793,9 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 		s.Attempt = &a
 	}
 	w.Step = &s
+	if w.SourceKind == "need" {
+		w.Label = needStateName(&w)
+	}
 	return &w, nil
 }
 
@@ -831,6 +902,20 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 	if w.Evidence, err = evidenceOf(ctx, db, w, handoff); err != nil {
 		return nil, err
 	}
+	if w.SourceKind == "need" {
+		if w.Designs, err = designsOf(ctx, db, w, handoff); err != nil {
+			return nil, err
+		}
+		w.Delivery = deliveryOf(handoff, w)
+		if w.Step.Kind == StepDesign && w.State != "cancelled" && w.State != "closed" {
+			if w.Next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
+				return nil, err
+			}
+			if w.Next == nil {
+				w.NextProblem = "这个模块还没有研发成员。"
+			}
+		}
+	}
 	if w.Step.Attempt != nil && handoff != "" && w.Step.Attempt.State != "abandoned" {
 		w.Package, w.Report = filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, reportOf(w))
 		if w.State == "ready" || w.State == "waiting" {
@@ -887,16 +972,22 @@ type headerCheck struct {
 	// report for it, only its header needs fixing, when there is no
 	// mismatch.
 	matched int
+	// content: what is wrong is in the body (a need's design), not only
+	// the header's form.
+	content bool
 }
 
 // fixable reports whether only the header's form is wrong (a missing
 // line, a conclusion that is not one of verdicts) in what is this
 // attempt's report: asking the member to fix the header is enough.
 func (c headerCheck) fixable() bool {
-	return len(c.bad) > 0 && !c.mismatch && c.matched >= 2
+	return len(c.bad) > 0 && !c.mismatch && !c.content && c.matched >= 2
 }
 
 func checkReport(w *Work, text string) headerCheck {
+	if w.SourceKind == "need" {
+		return checkNeedReport(w, text)
+	}
 	var c headerCheck
 	fields := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
@@ -1006,6 +1097,10 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		if reportSum == "" {
 			reportSum = digest(report)
 		}
+	}
+	var screens []Screen
+	if a.Kind == "report" {
+		screens = designRecords(env, w, string(report))
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1204,6 +1299,9 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		text = "你处理完了验收结论，任务结束。"
+		if w.SourceKind == "need" {
+			text = "你结束了这个需求。成果和全部记录都保留。"
+		}
 	case "evidence":
 		if w.Revision != a.Revision {
 			return Conflict
@@ -1219,7 +1317,11 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	case "report":
 		late := w.State == "cancelled" || w.Step.Attempt.State == "abandoned"
 		if !late {
-			if err := move([]string{"waiting", "ready", "unclear"}, "pending", "验收结论："+verdict+"（手动回填，只供你核对）"); err != nil {
+			reason := "验收结论：" + verdict + "（手动回填，只供你核对）"
+			if w.SourceKind == "need" {
+				reason = needReason(w, verdict, "手动回填")
+			}
+			if err := move([]string{"waiting", "ready", "unclear"}, "pending", reason); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE team_attempt SET state='reported' WHERE id=?", attempt); err != nil {
@@ -1229,6 +1331,9 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 				return err
 			}
 			text = "收到手动回填的验收报告，结论「" + verdict + "」，已核对任务、步骤、尝试、验收人和版本。没有可信的执行证据，只供你核对，不会触发任何授权。"
+			if w.SourceKind == "need" {
+				text = needReported(w, verdict, "", false) + "没有可信的执行证据。"
+			}
 		} else {
 			kind = "late_report"
 			text = "任务已取消，迟到的报告（结论「" + verdict + "」）只记入历史。"
@@ -1245,6 +1350,11 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 		if err := artifact(ctx, tx, w.ID, step, attempt, "report", path, reportSum, int64(len(report)), "manual", late, now); err != nil {
 			return err
+		}
+		if !late {
+			if err := recordDesign(ctx, tx, w, string(report), screens, "manual", now); err != nil {
+				return err
+			}
 		}
 	default:
 		return Invalid("无法识别这项操作。")

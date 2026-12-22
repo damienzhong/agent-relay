@@ -38,6 +38,14 @@ func (s *Service) SetTeamRunner(r TeamRunner) {
 	s.mu.Unlock()
 }
 
+// WakeTeam tells the team runner to look for work (a decision on the
+// phone may have made a step ready).
+func (s *Service) WakeTeam() {
+	if r := s.runner(); r != nil {
+		r.Wake()
+	}
+}
+
 func (s *Service) runner() TeamRunner {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,6 +116,9 @@ type workRequest struct {
 	Branch string             `json:"branch"`
 	Commit string             `json:"commit"`
 	Pick   *team.CommitIntake `json:"pick"`
+	// 交给 AI 团队: the need, and a decision on a design version.
+	Need   *team.NeedIntake `json:"need"`
+	Decide *team.Decide     `json:"decide"`
 }
 
 type workCheck struct {
@@ -208,7 +219,7 @@ func (s *Service) places(project string) team.Places {
 }
 
 func (s *Service) workEnv(t teamRow) team.Env {
-	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project)}
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project)}
 }
 
 // memberProblem is a member's live configuration check: a Kiro model
@@ -343,6 +354,16 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 			r.Wake()
 		}
 		return map[string]any{"id": id, "existing": existing}, nil
+	case "need":
+		if req.Need == nil {
+			return nil, team.Invalid("请写一句想让团队完成什么。")
+		}
+		return s.createNeed(ctx, t, env, req.Module, *req.Need)
+	case "decide":
+		if req.Decide == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		return s.decideDesign(ctx, t, env, *req.Decide)
 	case "act":
 		if req.Action == nil {
 			return nil, team.Invalid("无法识别这项操作。")

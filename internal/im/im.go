@@ -7,6 +7,7 @@ package im
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"sync"
 )
@@ -91,8 +92,12 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater
+	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o)
 }
+
+// designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,
+// 提出修改 and 批准, each naming the design version (approve-v2).
+var designOptionRE = regexp.MustCompile(`^(design|revise|approve)-v[1-9][0-9]{0,2}$`)
 
 // Event is a normalized inbound event. The adapter fills the identity
 // fields from the platform event itself (never from text the sender

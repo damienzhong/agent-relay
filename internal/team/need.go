@@ -1,0 +1,1383 @@
+package team
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Needs (P2.3.2): the owner writes one sentence, the product member turns
+// it into a plan, acceptance points and static designs (design steps, one
+// per version), the owner asks for changes, answers the product member's
+// questions or approves one version, and only the approved version goes to
+// the dev member, who works in an isolated copy of the project (a develop
+// step). A need is a team_task (source_kind 'need') whose current step is
+// its latest one. Deciding is shared by the phone and the console
+// (team_decision, one per design version). Nothing here starts an AI: the
+// team runner dispatches a ready auto attempt as for an acceptance.
+
+// FlowNeed is the flow of a need's packages.
+const FlowNeed = 3
+
+// Step kinds of a need.
+const (
+	StepDesign  = "design"
+	StepDevelop = "develop"
+)
+
+// NeedIntake is a need the owner hands to the team (交给 AI 团队).
+type NeedIntake struct {
+	TeamID   int64  `json:"team"`
+	ModuleID int64  `json:"module"`
+	MemberID int64  `json:"member"` // the product member who takes it first
+	Goal     string `json:"goal"`
+	// Manual: the owner starts each step in the IDE (only instructions).
+	Manual    bool       `json:"manual"`
+	Draft     bool       `json:"draft"`
+	Request   string     `json:"request"`
+	Materials []Material `json:"materials"`
+}
+
+// needTitle is the first sentence of goal, short enough for a title.
+func needTitle(goal string) string {
+	t := oneLine(goal)
+	if i := strings.IndexAny(t, "。！？!?；;"); i > 0 {
+		t = t[:i]
+	}
+	t = strings.TrimSpace(strings.TrimRight(t, "，,、 "))
+	if t == "" {
+		t = "新需求"
+	}
+	return clipRunes(t, 30)
+}
+
+// CreateNeed records a need for the module's product member and, unless
+// it is a draft, publishes the first design package. The same goal again
+// (not cancelled) opens the original need.
+func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, bool, error) {
+	if !requestRE.MatchString(n.Request) {
+		return 0, false, Invalid("请求无效，请刷新页面后重试。")
+	}
+	if id, ok, err := requested(ctx, db, n.Request); ok || err != nil {
+		return id, ok, err
+	}
+	n.Goal = strings.TrimSpace(strings.ReplaceAll(n.Goal, "\r\n", "\n"))
+	if n.Goal == "" || utf8.RuneCountInString(n.Goal) > MaxGoal {
+		return 0, false, Invalid(fmt.Sprintf("请写一句想让团队完成什么，最多 %d 个字。", MaxGoal))
+	}
+	if !printable(strings.NewReplacer("\n", " ", "\t", " ").Replace(n.Goal)) {
+		return 0, false, Invalid("需求里有看不见的控制字符，请删掉后再试。")
+	}
+	if len(n.Materials) > maxMaterials {
+		return 0, false, Invalid(fmt.Sprintf("附件最多 %d 个。", maxMaterials))
+	}
+	if err := env.Folder(); err != nil {
+		return 0, false, err
+	}
+	for _, m := range n.Materials {
+		if err := checkMaterial(env, n.Request, m); err != nil {
+			return 0, false, err
+		}
+	}
+	in := Intake{TeamID: n.TeamID, ModuleID: n.ModuleID, MemberID: n.MemberID, Title: needTitle(n.Goal), Source: "需求",
+		Version: "sha256:" + digest([]byte(n.Goal)), Basis: clipRunes(oneLine(n.Goal), 200), Round: 1,
+		Deliverables: []string{"方案与研发验收要点", "静态设计稿"}, Draft: n.Draft, Request: n.Request, Manual: n.Manual}
+	if !label(in.Title) {
+		in.Title = "新需求"
+	}
+	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
+		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: "design-v1", flow: FlowNeed}
+	t.sum = digest([]byte(n.Goal))
+	t.text = "提出需求「" + clipRunes(oneLine(n.Goal), 80) + "」，交给产品成员整理方案、研发验收要点和静态设计稿。批准设计之前不会开始研发"
+	return create(ctx, db, env, t)
+}
+
+// needDir is where a need's step keeps its files, relative to the handoff
+// folder: design-v<n> for a design version, develop-r<n> for a develop
+// step.
+func needDir(w *Work) string {
+	name := fmt.Sprintf("design-v%d", w.Step.Round)
+	if w.Step.Kind == StepDevelop {
+		name = fmt.Sprintf("develop-r%d", w.Step.Round)
+	}
+	return filepath.Join("agentrelay", Code(w.ID), name)
+}
+
+// devBase is the approved design version and the commit the develop step
+// works from (its input_version is design-v<n>@<commit>).
+func devBase(s *Step) (int, string) {
+	v, commit, _ := strings.Cut(s.Input, "@")
+	n, _ := strconv.Atoi(strings.TrimPrefix(v, "design-v"))
+	return n, commit
+}
+
+// copyNames are the folders the develop step's isolated copy may use.
+func copyNames(w *Work) []string {
+	base := filepath.Join(needDir(w), "work")
+	out := []string{base}
+	for i := 2; i <= 9; i++ {
+		out = append(out, fmt.Sprintf("%s-%d", base, i))
+	}
+	return out
+}
+
+// needWant are the header lines of a need step's report and its
+// conclusions.
+func needWant(w *Work) ([]struct{ key, value string }, []string) {
+	who, verdicts := "设计人", []string{"设计完成", "需要你决定"}
+	version := w.Step.Round
+	if w.Step.Kind == StepDevelop {
+		who, verdicts = "研发人", []string{"已完成", "未完成"}
+		version, _ = devBase(w.Step)
+	}
+	return []struct{ key, value string }{
+		{"任务", Code(w.ID)}, {"步骤", fmt.Sprintf("S-%d", w.Step.ID)}, {"尝试", fmt.Sprintf("A-%d", w.Step.Attempt.ID)},
+		{who, w.Step.Member.Name}, {"设计版本", fmt.Sprintf("第 %d 版", version)},
+	}, verdicts
+}
+
+// checkNeedReport is checkReport for a need step: the header, then what a
+// design (acceptance points, the screens it names) or a question needs.
+func checkNeedReport(w *Work, text string) headerCheck {
+	var c headerCheck
+	fields := reportFields(text)
+	want, verdicts := needWant(w)
+	squash := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	for _, f := range want {
+		got := fields[f.key]
+		switch {
+		case got == "":
+			c.bad = append(c.bad, "缺少「"+f.key+"」")
+		case squash(got) != squash(f.value) && squash(strings.Fields(got)[0]) != squash(f.value):
+			c.bad = append(c.bad, "「"+f.key+"」是 "+clip(got, 80)+"，应为 "+f.value)
+			c.mismatch = true
+		default:
+			c.matched++
+		}
+	}
+	for _, v := range verdicts {
+		if fields["结论"] == v {
+			c.verdict = v
+		}
+	}
+	if c.verdict == "" {
+		c.bad = append(c.bad, "「结论」只能写「"+strings.Join(verdicts, "」「")+"」中的一个，不要加别的字")
+		return c
+	}
+	if w.Step.Kind != StepDesign || len(c.bad) > 0 {
+		return c
+	}
+	d := parseDesign(text)
+	switch c.verdict {
+	case "设计完成":
+		if len(d.Checks) == 0 {
+			c.bad, c.content = append(c.bad, "「研发验收要点」是空的，至少写一条研发做完后要核对的点"), true
+		}
+	case "需要你决定":
+		if len(d.Questions) == 0 {
+			c.bad, c.content = append(c.bad, "结论是「需要你决定」，但「需要你决定」一节没有问题和选项"), true
+		}
+		for _, q := range d.Questions {
+			if len(q.Options) < 2 {
+				c.bad, c.content = append(c.bad, "问题「"+clip(q.Q, 40)+"」至少要有两个选项"), true
+			}
+		}
+	}
+	return c
+}
+
+// reportFields are a report's 「键：值」 lines, the first of each key.
+func reportFields(text string) map[string]string {
+	fields := map[string]string{}
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if m := fieldRE.FindStringSubmatch(line); m != nil {
+			k := bare(m[1])
+			if _, seen := fields[k]; !seen {
+				fields[k] = bare(m[2])
+			}
+		}
+	}
+	return fields
+}
+
+// Design is one design version as the product member delivered it.
+type Design struct {
+	Version int    `json:"version"`
+	Step    int64  `json:"step"`
+	Attempt int64  `json:"attempt"`
+	Member  string `json:"member"`
+	Tool    string `json:"tool"`
+	Model   string `json:"model"`
+	// Kind: design (a plan and screens) or question (需要你决定 first).
+	Kind      string     `json:"kind"`
+	Title     string     `json:"title,omitempty"`
+	Changes   string     `json:"changes"`
+	Points    []string   `json:"points"`
+	Checks    []string   `json:"checks"`
+	Screens   []Screen   `json:"screens"`
+	Questions []Question `json:"questions"`
+	Note      string     `json:"note,omitempty"`
+	Path      string     `json:"path"`
+	SHA       string     `json:"sha256"`
+	At        int64      `json:"at"`
+	Origin    string     `json:"origin"`
+	// Changed: the report file is not the one accepted.
+	Changed  bool      `json:"changed,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	Decision *Decision `json:"decision,omitempty"`
+}
+
+// Screen is one static design of a version.
+type Screen struct {
+	N    string `json:"n"`
+	Name string `json:"name"`
+	File string `json:"file"` // relative to the handoff folder ("" when missing)
+	// SHA: as delivered (recorded in team_screen); the file's own when
+	// not recorded.
+	SHA string `json:"sha256,omitempty"`
+	// Problem: why the screen cannot be approved as delivered (replaced
+	// after delivery, or not recorded); Found is the file's SHA-256 now.
+	Problem string `json:"problem,omitempty"`
+	Found   string `json:"found,omitempty"`
+}
+
+// Question is one thing the product member asks before designing.
+type Question struct {
+	Q       string   `json:"q"`
+	Options []Option `json:"options"`
+}
+
+// Option is one answer to a question.
+type Option struct {
+	Label       string `json:"label"`
+	Desc        string `json:"desc"`
+	Recommended bool   `json:"recommended"`
+}
+
+// Decision is the owner's decision on a design version.
+type Decision struct {
+	Kind    string   `json:"kind"`
+	Channel string   `json:"channel"`
+	Text    string   `json:"text,omitempty"`
+	Screen  string   `json:"screen,omitempty"`
+	Answers []Answer `json:"answers,omitempty"`
+	// Pinned: the screens approved (their SHA-256), for the developer.
+	Pinned []Screen `json:"pinned,omitempty"`
+	At     int64    `json:"at"`
+}
+
+// Answer is the owner's choice for one question.
+type Answer struct {
+	Q string `json:"q"`
+	A string `json:"a"`
+}
+
+var (
+	screenFileRE = regexp.MustCompile(`(?i)([\p{L}\p{N}._-]+\.(png|jpe?g|webp|gif|svg))`)
+	screenExts   = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
+	numberRE     = regexp.MustCompile(`^\d{1,2}[.、)）]\s*`)
+	recommendRE  = regexp.MustCompile(`[（(]\s*推荐\s*[)）]|【推荐】|\s+推荐$`)
+)
+
+// ScreenType is the content type of a design screen file ("" when it is
+// not one).
+func ScreenType(name string) string { return screenExts[strings.ToLower(filepath.Ext(name))] }
+
+const maxScreens = 8
+
+// parseDesign reads a design report's sections: 本轮变化, 方案要点, 研发验收
+// 要点, 设计稿 (a table or list naming the screen files) and 需要你决定
+// (questions, each with options).
+func parseDesign(text string) Design {
+	var d Design
+	fields := reportFields(text)
+	d.Title = clipRunes(oneLine(fields["需求名称"]), 30)
+	d.Note = clipRunes(oneLine(fields["补充"]), 200)
+	if fields["结论"] == "需要你决定" {
+		d.Kind = "question"
+	} else {
+		d.Kind = "design"
+	}
+	section := ""
+	var q *Question
+	var changes []string
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "## ") || line == "##" {
+			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			switch {
+			case strings.Contains(h, "变化") || strings.Contains(h, "改了什么"):
+				section = "changes"
+			case strings.Contains(h, "验收"):
+				section = "checks"
+			case strings.Contains(h, "设计稿") || strings.Contains(h, "画面"):
+				section = "screens"
+			case strings.Contains(h, "决定") || strings.Contains(h, "确认") || strings.Contains(h, "问题"):
+				section = "questions"
+			case strings.Contains(h, "方案") || strings.Contains(h, "要点"):
+				section = "points"
+			default:
+				section = ""
+			}
+			q = nil
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		item := strings.TrimSpace(strings.TrimLeft(line, "-*•·"))
+		if section != "screens" {
+			item = numberRE.ReplaceAllString(item, "")
+		}
+		item = clipRunes(bare(item), 300)
+		switch section {
+		case "changes":
+			changes = append(changes, item)
+		case "points":
+			if len(d.Points) < 12 && !strings.HasPrefix(line, "|") {
+				d.Points = append(d.Points, item)
+			}
+		case "checks":
+			if len(d.Checks) < 20 && !strings.HasPrefix(line, "|") {
+				d.Checks = append(d.Checks, item)
+			}
+		case "screens":
+			if s, ok := screenLine(line); ok && len(d.Screens) < maxScreens {
+				d.Screens = append(d.Screens, s)
+			}
+		case "questions":
+			if strings.HasPrefix(line, "###") || (!strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "*")) {
+				t := strings.TrimSpace(strings.TrimLeft(line, "#"))
+				t = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(t, "问题："), "问题:"))
+				if t != "" && len(d.Questions) < 3 {
+					d.Questions = append(d.Questions, Question{Q: clipRunes(bare(t), 120)})
+					q = &d.Questions[len(d.Questions)-1]
+				}
+				continue
+			}
+			if q != nil && len(q.Options) < 4 {
+				o := Option{}
+				label, desc, _ := strings.Cut(item, "：")
+				if desc == "" {
+					label, desc, _ = strings.Cut(item, ":")
+				}
+				if recommendRE.MatchString(label) {
+					o.Recommended = true
+					label = recommendRE.ReplaceAllString(label, "")
+				}
+				o.Label, o.Desc = clipRunes(bare(label), 40), clipRunes(strings.TrimSpace(desc), 120)
+				if o.Label != "" {
+					q.Options = append(q.Options, o)
+				}
+			}
+		}
+	}
+	d.Changes = clipRunes(strings.Join(changes, "\n"), 600)
+	if d.Kind == "question" {
+		d.Screens = nil
+	}
+	return d
+}
+
+// screenLine reads one screen of the 设计稿 section: a table row
+// (| 01 | 成员页入口 | 01-members.png |) or a list item naming the file.
+func screenLine(line string) (Screen, bool) {
+	var cs []string
+	if strings.HasPrefix(line, "|") {
+		cs = cells(line)
+		if separator(cs) {
+			return Screen{}, false
+		}
+	} else {
+		cs = []string{strings.TrimSpace(strings.TrimLeft(line, "-*•·"))}
+	}
+	var s Screen
+	var rest []string
+	for _, c := range cs {
+		c = bare(strings.Trim(c, "`"))
+		if f := screenFileRE.FindString(c); f != "" && s.File == "" {
+			s.File = f
+			if c = strings.TrimSpace(strings.Replace(c, f, "", 1)); c != "" {
+				rest = append(rest, strings.Trim(c, "：:（）() "))
+			}
+			continue
+		}
+		if c != "" {
+			rest = append(rest, c)
+		}
+	}
+	if s.File == "" {
+		return Screen{}, false
+	}
+	if len(rest) > 0 && len([]rune(rest[0])) <= 3 && strings.Trim(rest[0], "0123456789") == "" {
+		s.N, rest = rest[0], rest[1:]
+	}
+	s.Name = clipRunes(strings.Join(rest, " "), 40)
+	if s.Name == "" {
+		s.Name = strings.TrimSuffix(s.File, filepath.Ext(s.File))
+	}
+	return s, true
+}
+
+// designScreens resolves the screens of a design version in its folder:
+// each must be an image file directly in it. It returns them with their
+// path relative to the handoff folder and their SHA-256, and what is
+// wrong.
+func designScreens(handoff, dir string, screens []Screen) ([]Screen, []string) {
+	var out []Screen
+	var bad []string
+	for i, s := range screens {
+		if s.N == "" {
+			s.N = fmt.Sprintf("%02d", i+1)
+		}
+		rel := filepath.Join(dir, filepath.Base(s.File))
+		if ScreenType(rel) == "" {
+			bad = append(bad, "设计稿 "+s.File+" 不是图片")
+			continue
+		}
+		sum, _, err := fileSum(handoff, rel)
+		if err != nil {
+			bad = append(bad, "找不到设计稿 "+s.File+"（要放在 "+dir+" 里）")
+			s.File = ""
+			out = append(out, s)
+			continue
+		}
+		s.File, s.SHA = rel, sum
+		out = append(out, s)
+	}
+	return out, bad
+}
+
+// designsOf are the design versions of a need, oldest first, with the
+// owner's decision on each.
+func designsOf(ctx context.Context, q querier, w *Work, handoff string) ([]Design, error) {
+	rows, err := q.QueryContext(ctx, `SELECT s.id,s.round,s.member,COALESCE(r.attempt_id,0),COALESCE(r.path,''),COALESCE(r.sha256,''),COALESCE(r.at,0),COALESCE(r.origin,'')
+ FROM team_step s LEFT JOIN team_artifact r ON r.id=(SELECT MAX(id) FROM team_artifact WHERE step_id=s.id AND kind='report' AND late=0)
+ WHERE s.task_id=? AND s.kind='design' ORDER BY s.round`, w.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Design
+	for rows.Next() {
+		var d Design
+		var snap string
+		if err := rows.Scan(&d.Step, &d.Version, &snap, &d.Attempt, &d.Path, &d.SHA, &d.At, &d.Origin); err != nil {
+			return nil, err
+		}
+		var m Member
+		_ = json.Unmarshal([]byte(snap), &m)
+		d.Member, d.Tool, d.Model = m.Name, m.Tool, m.Model
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		d := &out[i]
+		var dec Decision
+		var answers string
+		err := q.QueryRowContext(ctx, "SELECT kind,channel,text,screen,answers,at FROM team_decision WHERE step_id=?", d.Step).Scan(&dec.Kind, &dec.Channel, &dec.Text, &dec.Screen, &answers, &dec.At)
+		if err == nil {
+			if dec.Kind == "approve" {
+				_ = json.Unmarshal([]byte(answers), &dec.Pinned)
+			} else {
+				_ = json.Unmarshal([]byte(answers), &dec.Answers)
+			}
+			d.Decision = &dec
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if d.Path == "" || handoff == "" {
+			continue
+		}
+		rel, b, sum, rerr := ReadFile(handoff, d.Path)
+		if rerr != nil {
+			d.Changed = true
+			continue
+		}
+		if sum != d.SHA {
+			d.Changed = true
+		}
+		text := string(b)
+		p := parseDesign(text)
+		p.Version, p.Step, p.Attempt, p.Member, p.Tool, p.Model = d.Version, d.Step, d.Attempt, d.Member, d.Tool, d.Model
+		p.Path, p.SHA, p.At, p.Origin, p.Changed, p.Decision = filepath.Join(handoff, rel), d.SHA, d.At, d.Origin, d.Changed, d.Decision
+		p.Screens, _ = designScreens(handoff, filepath.Dir(rel), p.Screens)
+		if p.Screens, err = deliveredScreens(ctx, q, p.Step, p.Screens); err != nil {
+			return nil, err
+		}
+		if len(text) > maxText {
+			text = strings.ToValidUTF8(text[:maxText], "") + "\n…（后面还有，打开报告文件看全文）"
+		}
+		p.Text = text
+		*d = p
+	}
+	return out, nil
+}
+
+// deliveredScreens checks the screens of a design version, as read now,
+// against those recorded when it was delivered: each keeps its delivered
+// SHA-256, and one replaced since or never recorded says so (Problem).
+// A missing file (File "") is left as it is.
+func deliveredScreens(ctx context.Context, q querier, step int64, screens []Screen) ([]Screen, error) {
+	if len(screens) == 0 {
+		return screens, nil
+	}
+	rows, err := q.QueryContext(ctx, "SELECT path,sha256 FROM team_screen WHERE step_id=?", step)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	at := map[string]string{}
+	for rows.Next() {
+		var path, sum string
+		if err := rows.Scan(&path, &sum); err != nil {
+			return nil, err
+		}
+		at[path] = sum
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range screens {
+		s := &screens[i]
+		if s.File == "" {
+			continue
+		}
+		sum, ok := at[s.File]
+		switch {
+		case !ok:
+			s.Problem, s.Found = "unrecorded", s.SHA
+		case sum != s.SHA:
+			s.Problem, s.Found, s.SHA = "replaced", s.SHA, sum
+		}
+	}
+	return screens, nil
+}
+
+// screenProblem says why a screen cannot be approved ("" when it can).
+func screenProblem(round int, s Screen) string {
+	switch {
+	case s.File == "":
+		return fmt.Sprintf("第 %d 版设计稿「%s」的文件不见了", round, s.Name)
+	case s.Problem == "replaced":
+		return fmt.Sprintf("第 %d 版设计稿「%s」在交付后被替换了（交付时 SHA-256 %s，现在 %s）", round, s.Name, short(s.SHA), short(s.Found))
+	case s.Problem != "":
+		return fmt.Sprintf("第 %d 版设计稿「%s」没有交付记录，无法核对", round, s.Name)
+	}
+	return ""
+}
+
+// Channels a decision comes from.
+var channelNames = map[string]string{"console": "控制台", "phone": "手机", "lark": "飞书", "dingtalk": "钉钉"}
+
+// Decide is the owner's decision on a design version, from the console or
+// the phone.
+type Decide struct {
+	Task    int64             `json:"task"`
+	Step    int64             `json:"step"` // the design version's step
+	Kind    string            `json:"kind"` // approve, revise or answer
+	Request string            `json:"request"`
+	Text    string            `json:"text"`   // revise: the feedback; answer: anything else
+	Screen  string            `json:"screen"` // revise: the screen it is about
+	Answers map[string]string `json:"answers"`
+	Channel string            `json:"-"`
+}
+
+// Decided is what a decision did. Done is false when it did nothing: the
+// version was decided on before, is an old one, or the need moved on;
+// Text says what happened and Latest is the current design version.
+type Decided struct {
+	Done   bool   `json:"done"`
+	Text   string `json:"text"`
+	Latest int    `json:"latest"`
+}
+
+func decisionWord(kind string) string {
+	return map[string]string{"approve": "批准", "revise": "提出修改", "answer": "回答问题"}[kind]
+}
+
+// DecideDesign records the owner's decision on a design version and
+// starts what follows: the develop step (approve) or the next design
+// version (revise, answer). Each design version takes one decision: an old
+// version, a repeated tap or the other end deciding first does nothing
+// and says so. Approving authorises developing that version only, never
+// pushing, merging or releasing.
+func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Decide) (Decided, error) {
+	if !requestRE.MatchString(d.Request) {
+		return Decided{}, Invalid("请求无效，请刷新页面后重试。")
+	}
+	if channelNames[d.Channel] == "" {
+		d.Channel = "console"
+	}
+	if d.Kind != "approve" && d.Kind != "revise" && d.Kind != "answer" {
+		return Decided{}, Invalid("无法识别这项操作。")
+	}
+	w, err := load(ctx, db, d.Task)
+	if err != nil {
+		return Decided{}, err
+	}
+	if teamID != 0 && w.TeamID != teamID {
+		return Decided{}, Invalid("找不到这个协作任务，请刷新。")
+	}
+	if w.SourceKind != "need" {
+		return Decided{}, Invalid("这个任务没有设计稿可以审核。")
+	}
+	latest, err := latestDesign(ctx, db, w.ID)
+	if err != nil {
+		return Decided{}, err
+	}
+	var seen int64
+	if err := db.QueryRowContext(ctx, "SELECT step_id FROM team_decision WHERE request=?", d.Request).Scan(&seen); err == nil {
+		// The same request again (a repeated delivery, a second click):
+		// what it did then.
+		var round int
+		_ = db.QueryRowContext(ctx, "SELECT round FROM team_step WHERE id=?", seen).Scan(&round)
+		t, _, err := decidedBefore(ctx, db, seen, round, latest)
+		return Decided{Done: true, Text: strings.Replace(t, "，这次没有再做", "", 1), Latest: latest}, err
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return Decided{}, err
+	}
+	var round int
+	var kind string
+	err = db.QueryRowContext(ctx, "SELECT round,kind FROM team_step WHERE id=? AND task_id=?", d.Step, w.ID).Scan(&round, &kind)
+	if errors.Is(err, sql.ErrNoRows) || kind != StepDesign {
+		return Decided{}, Invalid("找不到这一版设计稿，请刷新。")
+	}
+	if err != nil {
+		return Decided{}, err
+	}
+	if t, ok, err := decidedBefore(ctx, db, d.Step, round, latest); ok || err != nil {
+		return Decided{Text: t, Latest: latest}, err
+	}
+	if d.Step != w.Step.ID || round != latest {
+		return Decided{Text: fmt.Sprintf("这是第 %d 版，已经有第 %d 版了。旧版不能再批准，本次操作没有启动研发。", round, latest), Latest: latest}, nil
+	}
+	if w.State != "pending" || w.Step.State != "reported" {
+		return Decided{Text: fmt.Sprintf("第 %d 版现在是「%s」，还不能做这一步。", round, needStateName(w)), Latest: latest}, nil
+	}
+	if err := env.Folder(); err != nil {
+		return Decided{}, err
+	}
+	designs, err := designsOf(ctx, db, w, env.Handoff)
+	if err != nil {
+		return Decided{}, err
+	}
+	var cur *Design
+	for i := range designs {
+		if designs[i].Step == d.Step {
+			cur = &designs[i]
+		}
+	}
+	if cur == nil || cur.SHA == "" {
+		return Decided{}, Invalid("读不到这一版的设计报告，请刷新。")
+	}
+	if cur.Changed {
+		return Decided{}, Invalid("第 " + strconv.Itoa(round) + " 版的设计报告在交付后改过或不见了，不能按它批准。请提出修改，让产品成员重新交一版。")
+	}
+	var nextMember *Member
+	var base, text, answers string
+	switch d.Kind {
+	case "approve":
+		if cur.Kind != "design" {
+			return Decided{}, Invalid("产品成员还在等你回答问题，这一版还没有设计稿可以批准。")
+		}
+		for _, s := range cur.Screens {
+			if p := screenProblem(round, s); p != "" {
+				return Decided{}, Invalid(p + "，不能按它批准，本次没有启动研发。请提出修改，让产品成员重新交一版。")
+			}
+		}
+		if nextMember, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
+			return Decided{}, err
+		}
+		if nextMember == nil {
+			return Decided{}, Invalid("这个模块还没有研发成员，没法交给研发。请先在「成员与会话」里添加研发成员，再批准。")
+		}
+		if env.Member != nil {
+			if p := env.Member(ctx, *nextMember); p != "" {
+				return Decided{}, Invalid("研发成员现在用不了：" + p)
+			}
+		}
+		if env.Head == nil {
+			return Decided{}, Invalid("读不到项目的 git，AgentRelay 没法为研发准备独立副本，所以不能交给研发。请确认项目是 git 仓库。")
+		}
+		head, err := env.Head(ctx)
+		if err != nil || !fullCommitRE.MatchString(head) {
+			return Decided{}, Invalid("读不到项目当前的提交，AgentRelay 没法为研发准备独立副本。请确认项目是有提交记录的 git 仓库。")
+		}
+		base = head
+		b, _ := json.Marshal(cur.Screens)
+		answers = string(b)
+		text = fmt.Sprintf("你在%s批准了设计第 %d 版，交给「%s」在独立副本里实现。本次只授权按这一版开发，推送、合并和发布仍需另行授权。", channelNames[d.Channel], round, nextMember.Name)
+	case "revise":
+		d.Text = strings.TrimSpace(d.Text)
+		if d.Text == "" || utf8.RuneCountInString(d.Text) > 1000 || !printable(strings.ReplaceAll(d.Text, "\n", " ")) {
+			return Decided{}, Invalid("请写清楚要改什么，最多 1000 个字。")
+		}
+		screen := ""
+		if d.Screen != "" {
+			for _, s := range cur.Screens {
+				if s.N == d.Screen {
+					screen = s.N + " " + s.Name
+				}
+			}
+			if screen == "" {
+				return Decided{}, Invalid("找不到这个画面，请重新选择反馈位置。")
+			}
+		}
+		d.Screen = screen
+		if nextMember, err = sameMember(ctx, db, w); err != nil {
+			return Decided{}, err
+		}
+		where := ""
+		if screen != "" {
+			where = "（画面 " + screen + "）"
+		}
+		text = fmt.Sprintf("你在%s对第 %d 版提出了修改%s：%s。产品成员会交第 %d 版，下一版仍由你审核，研发不会开始。", channelNames[d.Channel], round, where, clipRunes(oneLine(d.Text), 200), round+1)
+	case "answer":
+		if cur.Kind != "question" {
+			return Decided{}, Invalid("这一版没有要你回答的问题。")
+		}
+		var list []Answer
+		var said []string
+		for _, q := range cur.Questions {
+			a := strings.TrimSpace(d.Answers[q.Q])
+			ok := false
+			for _, o := range q.Options {
+				ok = ok || o.Label == a
+			}
+			if !ok {
+				return Decided{}, Invalid("请为「" + clip(q.Q, 40) + "」选一个选项。")
+			}
+			list = append(list, Answer{Q: q.Q, A: a})
+			said = append(said, "「"+clip(q.Q, 40)+"」选了「"+a+"」")
+		}
+		d.Text = strings.TrimSpace(d.Text)
+		if utf8.RuneCountInString(d.Text) > 1000 || !printable(strings.ReplaceAll(d.Text, "\n", " ")) {
+			return Decided{}, Invalid("补充要求最多 1000 个字。")
+		}
+		b, _ := json.Marshal(list)
+		answers = string(b)
+		if nextMember, err = sameMember(ctx, db, w); err != nil {
+			return Decided{}, err
+		}
+		text = "你在" + channelNames[d.Channel] + "回答了产品成员的问题：" + strings.Join(said, "，") + "。"
+		if d.Text != "" {
+			text += "补充：" + clipRunes(oneLine(d.Text), 200) + "。"
+		}
+		text += "你的选择会写进验收要求，产品成员接着出设计稿。"
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return Decided{}, err
+	}
+	defer tx.Rollback()
+	now := env.now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO team_decision(task_id,step_id,kind,channel,request,report_sha,text,screen,answers,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+		w.ID, d.Step, d.Kind, d.Channel, d.Request, cur.SHA, d.Text, d.Screen, answers, now); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			tx.Rollback()
+			t, _, err := decidedBefore(ctx, db, d.Step, round, latest)
+			return Decided{Text: t, Latest: latest}, err
+		}
+		return Decided{}, err
+	}
+	r, err := tx.ExecContext(ctx, "UPDATE team_task SET state='review',reason='',hold=0,revision=revision+1,updated_at=? WHERE id=? AND state='pending'", now, w.ID)
+	if err != nil {
+		return Decided{}, err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return Decided{}, Conflict
+	}
+	snap, _ := json.Marshal(nextMember)
+	stepKind, stepRound, input := StepDesign, round+1, fmt.Sprintf("design-v%d", round+1)
+	if d.Kind == "approve" {
+		stepKind, input = StepDevelop, fmt.Sprintf("design-v%d@%s", round, base)
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*)+1 FROM team_step WHERE task_id=? AND kind='develop'", w.ID).Scan(&stepRound); err != nil {
+			return Decided{}, err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`,
+		w.ID, stepKind, nextMember.ID, string(snap), stepRound, input)
+	if err != nil {
+		return Decided{}, err
+	}
+	step, _ := res.LastInsertId()
+	if err := newAttempt(ctx, tx, w.ID, step, now); err != nil {
+		return Decided{}, err
+	}
+	kind = map[string]string{"approve": "approved", "revise": "revise", "answer": "answered"}[d.Kind]
+	if err := event(ctx, tx, w.ID, d.Step, 0, kind, d.Request, text, now); err != nil {
+		return Decided{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Decided{}, err
+	}
+	prepare(ctx, db, env, w.ID)
+	if d.Kind != "approve" {
+		latest = round + 1
+	}
+	return Decided{Done: true, Text: text, Latest: latest}, nil
+}
+
+// decidedBefore says how a design version was decided on before, ok false
+// when it was not.
+func decidedBefore(ctx context.Context, db *sql.DB, step int64, round, latest int) (string, bool, error) {
+	var kind, channel string
+	var at int64
+	err := db.QueryRowContext(ctx, "SELECT kind,channel,at FROM team_decision WHERE step_id=?", step).Scan(&kind, &channel, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	t := fmt.Sprintf("第 %d 版已经在%s%s过了（%s），这次没有再做。", round, channelNames[channel], decisionWord(kind), time.UnixMilli(at).Format("01-02 15:04"))
+	if kind == "approve" {
+		t += "研发只按那次批准开始一次。"
+	} else if latest > round {
+		t += fmt.Sprintf("请看第 %d 版。", latest)
+	}
+	return t, true, nil
+}
+
+// latestDesign is the newest design version of a need (0 when none).
+func latestDesign(ctx context.Context, q querier, task int64) (int, error) {
+	var n int
+	err := q.QueryRowContext(ctx, "SELECT COALESCE(MAX(round),0) FROM team_step WHERE task_id=? AND kind='design'", task).Scan(&n)
+	return n, err
+}
+
+// memberOfRole is the first member of the module with role (nil when
+// none).
+func memberOfRole(ctx context.Context, q querier, teamID, moduleID int64, role string) (*Member, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT a.id FROM team_member a JOIN team_module m ON m.id=a.module_id WHERE m.id=? AND m.team_id=? AND a.role=? ORDER BY a.id LIMIT 1`, moduleID, teamID, role).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return memberIn(ctx, q, teamID, moduleID, id)
+}
+
+// sameMember is the design step's member as configured now, for the next
+// version: it must still be the module's product member.
+func sameMember(ctx context.Context, q querier, w *Work) (*Member, error) {
+	m, err := memberIn(ctx, q, w.TeamID, w.ModuleID, w.Step.MemberID)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil || m.Role != "product" {
+		if m, err = memberOfRole(ctx, q, w.TeamID, w.ModuleID, "product"); err != nil {
+			return nil, err
+		}
+		if m == nil {
+			return nil, Invalid("这个模块没有产品成员了，没法出下一版。请先在「成员与会话」里添加产品成员。")
+		}
+	}
+	return m, nil
+}
+
+// needStateName is how the console names a need's state.
+func needStateName(w *Work) string {
+	design := w.Step != nil && w.Step.Kind == StepDesign
+	switch w.State {
+	case "draft":
+		return "草稿"
+	case "review":
+		return "待核对"
+	case "ready":
+		if w.Step != nil && w.Step.Attempt != nil && w.Step.Attempt.Mode == "manual" {
+			return "待你发送"
+		}
+		if design {
+			return "等产品开始"
+		}
+		return "等研发开始"
+	case "running", "waiting":
+		if design {
+			return "设计中"
+		}
+		return "研发中"
+	case "pending":
+		if design {
+			return "等你审核"
+		}
+		return "等你体验"
+	}
+	return stateNames[w.State]
+}
+
+// needSource is the source of a need step, written by AgentRelay: for a
+// design version the goal, the attachments and what the owner said about
+// the versions before; for the develop step only the approved version,
+// its acceptance points, the attachments and the scope (no discussion).
+func needSource(ctx context.Context, q querier, w *Work, handoff string) (string, error) {
+	materials, err := materialsOf(ctx, q, w.ID)
+	if err != nil {
+		return "", err
+	}
+	designs, err := designsOf(ctx, q, w, handoff)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	quote := func(s string) {
+		for _, l := range strings.Split(s, "\n") {
+			p("> %s", strings.TrimRight(l, " \t"))
+		}
+	}
+	if w.Step.Kind == StepDevelop {
+		v, base := devBase(w.Step)
+		approved, err := approvedDesign(designs, w)
+		if err != nil {
+			return "", err
+		}
+		p("# 研发交接 · %s · 设计第 %d 版", w.Title, v)
+		p("")
+		p("> AgentRelay 根据主人批准的设计生成。只按这一版实现；需求讨论和产品成员的私聊不在这里。")
+		p("")
+		p("- 批准的设计报告：%s（SHA-256 %s）", approved.Path, short(approved.SHA))
+		p("- 项目当时的提交：%s（独立副本从这个提交导出，工作区里没提交的改动不在副本里）", base)
+		p("")
+		p("## 研发验收要点")
+		p("")
+		for _, c := range approved.Checks {
+			p("- %s", c)
+		}
+		if len(approved.Points) > 0 {
+			p("")
+			p("## 方案要点")
+			p("")
+			for _, c := range approved.Points {
+				p("- %s", c)
+			}
+		}
+		if len(approved.Screens) > 0 {
+			p("")
+			p("## 静态设计稿")
+			p("")
+			for _, s := range approved.Screens {
+				p("- %s %s：%s（SHA-256 %s）", s.N, s.Name, filepath.Join(handoff, s.File), short(s.SHA))
+			}
+		}
+		p("")
+		p("## 范围")
+		p("")
+		p("- 只实现批准的第 %d 版；和设计不一致、或要扩大范围的，写进交付说明，不要自己决定。", v)
+		p("- 批准只授权开发：不推送、不合并、不发布，不改项目工作区里的文件。")
+	} else {
+		p("# 需求 · %s · 设计第 %d 版", w.Title, w.Step.Round)
+		p("")
+		p("> AgentRelay 根据主人的需求生成。")
+		p("")
+		p("## 主人的需求")
+		p("")
+		quote(w.Goal)
+		for _, d := range designs {
+			if d.Decision == nil || d.Version >= w.Step.Round {
+				continue
+			}
+			p("")
+			switch d.Decision.Kind {
+			case "revise":
+				p("## 对第 %d 版的修改意见", d.Version)
+				p("")
+				p("- 上一版报告：%s", d.Path)
+				if d.Decision.Screen != "" {
+					p("- 反馈位置：画面 %s", d.Decision.Screen)
+				}
+				p("")
+				quote(d.Decision.Text)
+			case "answer":
+				p("## 主人对第 %d 版问题的回答", d.Version)
+				p("")
+				for _, a := range d.Decision.Answers {
+					p("- %s → %s", a.Q, a.A)
+				}
+				if d.Decision.Text != "" {
+					p("- 补充：%s", oneLine(d.Decision.Text))
+				}
+			}
+		}
+	}
+	if len(materials) > 0 {
+		p("")
+		p("## 主人的附件")
+		p("")
+		for _, m := range materials {
+			p("- %s（%d 字节，SHA-256 %s）", filepath.Join(handoff, m.Path), m.Size, short(m.SHA))
+		}
+	}
+	return b.String(), nil
+}
+
+// approvedDesign is the design version a develop step works from, checked
+// against what the owner approved: the approval's own record, the report
+// as accepted and every screen as pinned at the approval. Anything
+// changed or missing since is an Invalid: the developer only works from
+// what was approved. It is checked when the package is made and again
+// right before each dispatch (the package is made at the approval, the
+// dispatch may be much later).
+func approvedDesign(designs []Design, w *Work) (*Design, error) {
+	v, _ := devBase(w.Step)
+	var approved *Design
+	for i := range designs {
+		if designs[i].Version == v {
+			approved = &designs[i]
+		}
+	}
+	if approved == nil || approved.Decision == nil || approved.Decision.Kind != "approve" {
+		return nil, Invalid(fmt.Sprintf("找不到批准的第 %d 版设计。", v))
+	}
+	if approved.Changed {
+		return nil, Invalid(fmt.Sprintf("批准的第 %d 版设计报告在批准后改过或不见了。研发只按批准时的内容做，请取消这个需求后重新提出，或恢复原文件。", v))
+	}
+	pinned := map[string]string{}
+	for _, s := range approved.Decision.Pinned {
+		pinned[s.File] = s.SHA
+	}
+	for _, s := range approved.Screens {
+		if s.File == "" || s.Problem != "" || pinned[s.File] != s.SHA {
+			return nil, Invalid(fmt.Sprintf("批准的第 %d 版设计稿「%s」在批准后改过或不见了。研发只按批准时的内容做，请恢复原文件。", v, s.Name))
+		}
+	}
+	return approved, nil
+}
+
+// needPackage is a need step's package.
+func needPackage(w *Work, handoff, project string) string {
+	a := w.Step.Member
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	auto := w.Step.Attempt.Mode != "manual"
+	dir := filepath.Join(handoff, needDir(w))
+	report := filepath.Join(handoff, reportOf(w))
+	if w.Step.Kind == StepDevelop {
+		v, _ := devBase(w.Step)
+		p("# 研发任务包 · %s · 设计第 %d 版", Code(w.ID), v)
+	} else {
+		p("# 设计任务包 · %s · 第 %d 版", Code(w.ID), w.Step.Round)
+	}
+	p("")
+	if auto {
+		p("> AgentRelay 生成。AgentRelay 会在成员的会话里自动开始这一步，按团队配置的权限、模型和预算执行。")
+	} else {
+		p("> AgentRelay 生成。这是手动交接：复制指令不等于已派发，AgentRelay 不会启动或唤醒任何 AI 会话，也无法强制控制用量。")
+	}
+	p("")
+	p("## 任务")
+	p("")
+	p("- 任务：%s　%s", Code(w.ID), w.Title)
+	if w.Step.Kind == StepDevelop {
+		p("- 步骤：S-%d（研发实现）", w.Step.ID)
+	} else {
+		p("- 步骤：S-%d（产品与设计）", w.Step.ID)
+	}
+	p("- 尝试：A-%d", w.Step.Attempt.ID)
+	p("- 成员：%s（%s）", a.Name, memberLine(a))
+	p("- 项目：%s", project)
+	p("- 流程版本：%d", w.Flow)
+	p("")
+	p("## 先读")
+	p("")
+	p("- %s", filepath.Join(handoff, sourceOf(w)))
+	p("")
+	if w.Step.Kind == StepDevelop {
+		copy := w.Snapshot
+		p("## 怎么做")
+		p("")
+		p("1. 先读上面的研发交接，逐条看研发验收要点和设计稿。")
+		p("2. 在独立副本 %s 里实现，只在那里改文件、跑命令。项目 %s 的工作区可能有主人没提交的改动：不要在那里改文件、跑命令或切换分支。", copy, project)
+		p("3. 能实际运行的自测就实际运行，记下做了什么、看到了什么。")
+		p("4. 把交付说明写到 %s。", report)
+		p("")
+		p("## 权限")
+		p("")
+		p("- 可以改：独立副本 %s 里的文件，以及交付说明。", copy)
+		p("- 不推送、不合并、不发布，不改项目工作区，不删除独立副本本身。")
+		p("")
+		p("## 交付说明格式")
+		p("")
+	} else {
+		p("## 怎么做")
+		p("")
+		p("1. 先读需求和主人的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
+		p("2. 没有要问的，就整理方案要点、研发验收要点，画静态设计稿。设计稿是图片（PNG、JPG、WebP 或 SVG），放在 %s 里，最多 %d 张；小改动可以只写文字方案。", dir, maxScreens)
+		p("3. 把设计报告写到 %s。", report)
+		p("")
+		p("## 权限")
+		p("")
+		p("- 只写 %s 这个文件夹里的设计报告和设计稿。", dir)
+		p("- 不改项目代码，不推送，不合并，不发布，不开始研发。")
+		p("")
+		p("## 设计报告格式")
+		p("")
+	}
+	b.WriteString(needHeaderFormat(w))
+	return b.String()
+}
+
+// needHeaderFormat is the format part of a need step's package (also the
+// request to fix a header).
+func needHeaderFormat(w *Work) string {
+	want, verdicts := needWant(w)
+	var b strings.Builder
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	p("报告开头保留下面几行（冒号后照填）：")
+	p("")
+	p("```")
+	for _, f := range want {
+		p("%s：%s", f.key, f.value)
+	}
+	p("结论：%s", strings.Join(verdicts, "、")+" 选一个")
+	if w.Step.Kind == StepDesign && w.Step.Round == 1 {
+		p("需求名称：（可选）十个字左右的名字")
+	}
+	p("补充：（可选）一句话说明")
+	p("```")
+	p("")
+	if w.Step.Kind == StepDevelop {
+		p("然后写这几节：")
+		p("")
+		p("```")
+		p("## 改动摘要")
+		p("- 改了什么，在哪些文件")
+		p("")
+		p("## 自测检查项")
+		p("")
+		p("| 检查内容 | 结果 | 验证记录 |")
+		p("|---|---|---|")
+		p("| 一条研发验收要点 | 实测通过 | 做了什么、看到了什么 |")
+		p("")
+		p("## 怎么体验")
+		p("- 主人怎么打开、运行或查看成品")
+		p("```")
+		p("")
+		p("「结果」只写：实测通过、模拟通过、失败、未验证。没有实际运行过的不要写「实测通过」。没做完就把结论写「未完成」，说明卡在哪里。")
+		return b.String()
+	}
+	p("结论是「设计完成」时，写这几节：")
+	p("")
+	p("```")
+	if w.Step.Round > 1 {
+		p("## 本轮变化")
+		p("- 这一版相对上一版改了什么，怎么回应了主人的意见")
+		p("")
+	}
+	p("## 方案要点")
+	p("- 一两句话一条")
+	p("")
+	p("## 研发验收要点")
+	p("- 研发做完后要核对的点，一条一行")
+	p("")
+	p("## 设计稿")
+	p("| 编号 | 画面 | 文件 |")
+	p("|---|---|---|")
+	p("| 01 | 画面名称 | 01-name.png |")
+	p("```")
+	p("")
+	p("结论是「需要你决定」时，只写问题，不画设计稿：")
+	p("")
+	p("```")
+	p("## 需要你决定")
+	p("### 一个问题？")
+	p("- 选项一（推荐）：选了会怎样")
+	p("- 选项二：选了会怎样")
+	p("```")
+	return b.String()
+}
+
+// needInstruction is the instruction of a need step (copied or sent).
+func needInstruction(w *Work, handoff string) string {
+	if w.Step.Kind == StepDevelop {
+		v, _ := devBase(w.Step)
+		return fmt.Sprintf("请以研发成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的研发实现：只按主人批准的设计第 %d 版实现。\n"+
+			"先读任务包：%s\n在独立副本 %s 里改文件、跑命令，不改项目工作区里的文件。\n"+
+			"交付说明写到：%s，开头按任务包里的格式填写任务、步骤、尝试、研发人、设计版本和结论，再写改动摘要、自测检查项和怎么体验。\n"+
+			"不推送、不合并、不发布。",
+			w.Step.Member.Name, Code(w.ID), v, filepath.Join(handoff, packageOf(w)), w.Snapshot, filepath.Join(handoff, reportOf(w)))
+	}
+	return fmt.Sprintf("请以产品成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的设计第 %d 版。\n"+
+		"先读任务包：%s\n先想清楚有没有必须由主人决定的问题：有就一次问完，没有就整理方案、研发验收要点，画静态设计稿（图片放在 %s 里）。\n"+
+		"设计报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、设计人、设计版本和结论。\n"+
+		"只写这个文件夹，不改项目代码，不开始研发。",
+		w.Step.Member.Name, Code(w.ID), w.Step.Round, filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, needDir(w)), filepath.Join(handoff, reportOf(w)))
+}
+
+// needPrompt is what AgentRelay sends into the member's session for a need
+// step.
+func needPrompt(w *Work, handoff, project string, m Member) string {
+	var b strings.Builder
+	step := "产品与设计"
+	if w.Step.Kind == StepDevelop {
+		step = "研发实现"
+	}
+	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「%s」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID), step)
+	if w.Step.Kind == StepDevelop {
+		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里改文件、跑命令。项目 %s 的工作区可能有主人没提交的改动：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
+	} else {
+		fmt.Fprintf(&b, "项目：%s。可以读项目里的代码了解现状，但不要改它。\n", project)
+	}
+	if r := strings.TrimSpace(m.Prompt); r != "" {
+		fmt.Fprintf(&b, "\n你的角色（%s）：\n%s\n\n", m.Name, r)
+	}
+	b.WriteString(needInstruction(w, handoff))
+	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等主人回复。")
+	return b.String()
+}
+
+// needReason is the reason of a need step whose report was accepted.
+func needReason(w *Work, verdict, how string) string {
+	if w.Step.Kind == StepDevelop {
+		if verdict == "未完成" {
+			return "研发交付说明：未完成（" + how + "）。请看交付说明里卡在哪里。"
+		}
+		return "研发已交付（" + how + "），等你体验。不会自动送测。"
+	}
+	if verdict == "需要你决定" {
+		return fmt.Sprintf("产品成员有问题要你决定（第 %d 版，%s）。", w.Step.Round, how)
+	}
+	return fmt.Sprintf("设计第 %d 版已交付（%s），等你审核。", w.Step.Round, how)
+}
+
+// needReported is the event text of a need step's accepted report.
+func needReported(w *Work, verdict, cost string, executed bool) string {
+	by := "手动回填的"
+	if executed {
+		by = "AgentRelay 执行完了这一步" + cost + "，收到"
+	} else {
+		by = "收到" + by
+	}
+	switch {
+	case w.Step.Kind == StepDevelop:
+		return by + "研发交付说明，结论「" + verdict + "」，已核对任务、步骤、尝试、研发人和设计版本。等你体验，不会自动送测，也没有推送或合并。"
+	case verdict == "需要你决定":
+		return by + fmt.Sprintf("产品成员的问题（第 %d 版），等你回答；等待期间不调用模型。", w.Step.Round)
+	}
+	return by + fmt.Sprintf("设计第 %d 版，已核对任务、步骤、尝试、设计人和版本。等你审核；批准前不会开始研发。", w.Step.Round)
+}
+
+// designRecords are the screens of an accepted design report to record as
+// artifacts (read before the transaction).
+func designRecords(env Env, w *Work, text string) []Screen {
+	if w.SourceKind != "need" || w.Step.Kind != StepDesign {
+		return nil
+	}
+	d := parseDesign(text)
+	screens, _ := designScreens(env.Handoff, needDir(w), d.Screens)
+	var out []Screen
+	for _, s := range screens {
+		if s.File != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// recordDesign records the screens and, on the first version, the name
+// the product member gave the need, in the report's transaction.
+func recordDesign(ctx context.Context, tx *sql.Tx, w *Work, text string, screens []Screen, origin string, now int64) error {
+	if w.SourceKind != "need" || w.Step.Kind != StepDesign {
+		return nil
+	}
+	for _, s := range screens {
+		if err := artifact(ctx, tx, w.ID, w.Step.ID, w.Step.Attempt.ID, "design", s.File, s.SHA, 0, origin, false, now); err != nil {
+			return err
+		}
+		// Per version and path (team_artifact keeps one per content): the
+		// basis for showing and approving this version's screens.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO team_screen(task_id,step_id,attempt_id,path,sha256,at) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(step_id,path) DO UPDATE SET attempt_id=excluded.attempt_id,sha256=excluded.sha256,at=excluded.at`,
+			w.ID, w.Step.ID, w.Step.Attempt.ID, s.File, s.SHA, now); err != nil {
+			return err
+		}
+	}
+	if t := parseDesign(text).Title; w.Step.Round == 1 && label(t) {
+		_, err := tx.ExecContext(ctx, "UPDATE team_task SET title=? WHERE id=?", t, w.ID)
+		return err
+	}
+	return nil
+}
+
+// Delivery is what the develop step left in its isolated copy.
+type Delivery struct {
+	Copy    string   `json:"copy"`
+	Base    string   `json:"base"`
+	Version int      `json:"version"`
+	Changed []string `json:"changed"`
+	More    int      `json:"more,omitempty"` // changed files not listed
+}
+
+// deliveryOf compares the develop step's copy with what was exported.
+func deliveryOf(handoff string, w *Work) *Delivery {
+	if w.SourceKind != "need" || w.Step.Kind != StepDevelop || handoff == "" {
+		return nil
+	}
+	v, base := devBase(w.Step)
+	rel, ok := copyAt(handoff, copyNames(w), base)
+	if !ok {
+		return nil
+	}
+	d := &Delivery{Copy: filepath.Join(handoff, rel), Base: base, Version: v, Changed: []string{}}
+	var manifest map[string]string
+	if _, b, _, err := ReadFile(handoff, manifestOf(rel)); err == nil {
+		_ = json.Unmarshal(b, &manifest)
+	}
+	if manifest == nil {
+		return d
+	}
+	seen := map[string]bool{}
+	var changed []string
+	root := filepath.Join(handoff, rel)
+	files := 0
+	_ = filepath.WalkDir(root, func(path string, e os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name, _ := filepath.Rel(root, path)
+		if e.IsDir() {
+			if b := e.Name(); path != root && (b == ".git" || b == "node_modules" || b == "build" || b == ".dart_tool") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if files++; files > 20000 || !e.Type().IsRegular() {
+			return nil
+		}
+		seen[name] = true
+		sum, _, err := fileSum(root, name)
+		if old, ok := manifest[name]; !ok {
+			changed = append(changed, "新增 "+name)
+		} else if err == nil && sum != old {
+			changed = append(changed, "修改 "+name)
+		}
+		return nil
+	})
+	for name := range manifest {
+		if !seen[name] {
+			changed = append(changed, "删除 "+name)
+		}
+	}
+	sort.Strings(changed)
+	if len(changed) > 50 {
+		d.More, changed = len(changed)-50, changed[:50]
+	}
+	d.Changed = append(d.Changed, changed...)
+	return d
+}

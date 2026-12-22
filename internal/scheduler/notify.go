@@ -280,7 +280,13 @@ const (
 	// ButtonText the card's body with its buttons. NoticeTeamReply is the
 	// answer to one of its buttons; NoticeTeamSupplement the answer to
 	// 安排补验, with 查看样例与验证步骤 and 稍后处理.
-	NoticeTeamResult     = "team_result"
+	NoticeTeamResult = "team_result"
+	// NoticeTeamDesign: a need's design version waits for the owner
+	// (P2.3.2); Reason is the title, Number the collaboration task, Count
+	// the version times TeamDesignStep plus the TeamManual (approving
+	// only makes an IDE instruction) and TeamQuestion (questions first,
+	// answered on the computer: no buttons) bits.
+	NoticeTeamDesign     = "team_design"
 	NoticeTeamReply      = "team_reply"
 	NoticeTeamSupplement = "team_supplement"
 )
@@ -290,6 +296,10 @@ const (
 	TeamGaps    = 1
 	TeamCaution = 2
 	TeamProblem = 4
+	// A NoticeTeamDesign's Count.
+	TeamManual     = 1
+	TeamQuestion   = 2
+	TeamDesignStep = 16
 )
 
 // Reply is a text reply in the chat.

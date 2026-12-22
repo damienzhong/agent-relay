@@ -71,6 +71,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
+	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -170,6 +171,32 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				}
 			case r.Word == scheduler.NoticeTeamSupplement:
 				c.Buttons = []im.Button{team("查看样例与验证步骤", im.OptionSteps, true), team("稍后处理", im.OptionLater, false)}
+			}
+		case scheduler.NoticeTeamDesign:
+			// A need's design version: the buttons name it, so an old
+			// card's tap changes nothing.
+			if r.Reason != "" {
+				c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			version := r.Count / scheduler.TeamDesignStep
+			if r.Count&scheduler.TeamQuestion != 0 {
+				c.Title, c.Status = "有问题等你决定", replyWarn
+				break
+			}
+			team := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option + "-v" + strconv.Itoa(version)}}
+			}
+			approve := "批准设计并开发"
+			if r.Count&scheduler.TeamManual != 0 {
+				approve = "批准并生成指令"
+			}
+			c.Buttons = []im.Button{team("查看设计稿", "design", false), team("提出修改", "revise", false), team(approve, "approve", true)}
+			if r.ButtonText != "" {
+				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				if r.Reason != "" {
+					c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+				}
 			}
 		case scheduler.NoticeWorkSiteWrite, scheduler.NoticeWorkSiteWriteProd:
 			id := strconv.FormatInt(r.Number, 10)

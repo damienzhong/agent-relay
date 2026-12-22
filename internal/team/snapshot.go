@@ -3,7 +3,10 @@ package team
 import (
 	"archive/tar"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -43,11 +46,23 @@ func doneMark(rel string) string { return rel + ".done" }
 // snapshotOf is the finished copy of w's commit, relative to the handoff
 // folder; false when there is none yet.
 func snapshotOf(handoff string, w *Work) (string, bool) {
-	if handoff == "" || w.SourceKind != "commit" {
+	if handoff == "" {
 		return "", false
 	}
-	for _, rel := range snapshotNames(w) {
-		if _, b, _, err := ReadFile(handoff, doneMark(rel)+".txt"); err == nil && strings.TrimSpace(string(b)) == w.Version {
+	if w.SourceKind == "need" && w.Step != nil && w.Step.Kind == StepDevelop {
+		_, base := devBase(w.Step)
+		return copyAt(handoff, copyNames(w), base)
+	}
+	if w.SourceKind != "commit" {
+		return "", false
+	}
+	return copyAt(handoff, snapshotNames(w), w.Version)
+}
+
+// copyAt is the finished copy of commit among names, false when none.
+func copyAt(handoff string, names []string, commit string) (string, bool) {
+	for _, rel := range names {
+		if _, b, _, err := ReadFile(handoff, doneMark(rel)+".txt"); err == nil && strings.TrimSpace(string(b)) == commit {
 			if fi, err := os.Lstat(filepath.Join(handoff, rel)); err == nil && fi.IsDir() {
 				return rel, true
 			}
@@ -62,10 +77,24 @@ func exportSnapshot(ctx context.Context, env Env, w *Work) (string, error) {
 	if rel, ok := snapshotOf(env.Handoff, w); ok {
 		return rel, nil
 	}
+	if w.SourceKind == "need" {
+		_, base := devBase(w.Step)
+		return exportAt(ctx, env, copyNames(w), base, needDir(w))
+	}
+	return exportAt(ctx, env, snapshotNames(w), w.Version, dirOf(w))
+}
+
+// manifestOf is where the SHA-256 of each file of a copy, as exported,
+// is kept (next to it, outside it).
+func manifestOf(rel string) string { return rel + ".base.txt" }
+
+// exportAt exports commit into the first free name of names (in dir) and
+// keeps the manifest of what it wrote.
+func exportAt(ctx context.Context, env Env, names []string, commit, dir string) (string, error) {
 	if env.Export == nil {
 		return "", Invalid("读不到项目的 git，没能导出这个提交。请确认项目是 git 仓库，并且这台 Mac 装了 git。")
 	}
-	for _, rel := range snapshotNames(w) {
+	for _, rel := range names {
 		dst := filepath.Join(env.Handoff, rel)
 		if _, err := os.Lstat(dst); err == nil {
 			continue // taken (an unfinished copy stays as it is)
@@ -81,11 +110,12 @@ func exportSnapshot(ctx context.Context, env Env, w *Work) (string, error) {
 		pr, pw := io.Pipe()
 		done := make(chan error, 1)
 		go func() {
-			err := env.Export(ctx, w.Version, pw)
+			err := env.Export(ctx, commit, pw)
 			pw.CloseWithError(err)
 			done <- err
 		}()
-		xerr := extract(pr, dst)
+		manifest := map[string]string{}
+		xerr := extract(pr, dst, manifest)
 		if xerr == nil {
 			// The archive's padding after its end marker.
 			_, _ = io.Copy(io.Discard, io.LimitReader(pr, 1<<20))
@@ -93,24 +123,29 @@ func exportSnapshot(ctx context.Context, env Env, w *Work) (string, error) {
 		pr.CloseWithError(errors.New("stopped"))
 		gerr := <-done
 		if xerr != nil {
-			return "", Invalid("没能导出提交 " + short(w.Version) + "：" + xerr.Error())
+			return "", Invalid("没能导出提交 " + short(commit) + "：" + xerr.Error())
 		}
 		if gerr != nil {
-			return "", Invalid("没能导出提交 " + short(w.Version) + "：" + gerr.Error())
+			return "", Invalid("没能导出提交 " + short(commit) + "：" + gerr.Error())
 		}
-		if _, _, err := Publish(env.Handoff, doneMark(rel)+".txt", []byte(w.Version+"\n")); err != nil {
+		if b, err := json.Marshal(manifest); err == nil {
+			if _, _, err := Publish(env.Handoff, manifestOf(rel), b); err != nil {
+				return "", err
+			}
+		}
+		if _, _, err := Publish(env.Handoff, doneMark(rel)+".txt", []byte(commit+"\n")); err != nil {
 			return "", err
 		}
 		return rel, nil
 	}
-	return "", Invalid("任务目录里留着好几份没导出完的版本副本，请检查 " + filepath.Join(env.Handoff, dirOf(w)) + " 后重新核对。")
+	return "", Invalid("任务目录里留着好几份没导出完的副本，请检查 " + filepath.Join(env.Handoff, dir) + " 后重新核对。")
 }
 
 // extract writes a tar stream under dst, a new empty folder: folders and
 // regular files only, then the links that stay inside dst (written last,
 // so no file is written through one). Absolute names, ".." and other
 // entry types are skipped.
-func extract(r io.Reader, dst string) error {
+func extract(r io.Reader, dst string, manifest map[string]string) error {
 	tr := tar.NewReader(r)
 	type link struct{ name, target string }
 	var links []link
@@ -153,7 +188,11 @@ func extract(r io.Reader, dst string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(f, io.LimitReader(tr, h.Size))
+			hash := sha256.New()
+			_, err = io.Copy(io.MultiWriter(f, hash), io.LimitReader(tr, h.Size))
+			if manifest != nil {
+				manifest[name] = hex.EncodeToString(hash.Sum(nil))
+			}
 			if cerr := f.Close(); err == nil {
 				err = cerr
 			}
