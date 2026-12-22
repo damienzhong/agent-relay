@@ -168,6 +168,11 @@ func (a *Adapter) SendFile(_ context.Context, m im.FileMessage) (im.MessageRef, 
 	s := a.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failFiles[a.id.Channel] > 0 {
+		s.failFiles[a.id.Channel]--
+		s.logf("devchat %s: file %s refused (simulated upload failure)", a.id.Channel, m.Name)
+		return im.MessageRef{}, errors.New("devchat: simulated upload failure")
+	}
 	msg := s.add(&Message{Channel: a.id.Channel, ChatID: m.ChatID, From: "bot", Kind: "file", ReplyTo: m.ReplyTo,
 		File: &FileInfo{Name: m.Name, Kind: m.Kind, Size: len(m.Data)}})
 	s.files[msg.ID] = append([]byte(nil), m.Data...)

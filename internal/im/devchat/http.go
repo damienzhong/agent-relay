@@ -29,6 +29,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/state", s.getState)
 	mux.HandleFunc("POST /api/send", s.postSend)
 	mux.HandleFunc("POST /api/click", s.postClick)
+	mux.HandleFunc("POST /api/fail", s.postFail)
 	mux.HandleFunc("GET /api/messages", s.getMessages)
 	mux.HandleFunc("GET /api/messages/{id}", s.getMessage)
 	mux.HandleFunc("GET /api/files/{id}", s.getFile)
@@ -381,4 +382,30 @@ func (s *Server) postGUIApp(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Unlock()
 	writeJSON(w, http.StatusOK, g.snapshot())
+}
+
+// failRequest makes the next Files file sends of a style fail.
+type failRequest struct {
+	Channel im.ID `json:"channel"`
+	Files   int   `json:"files"`
+}
+
+// postFail is POST /api/fail: the next file sends of the style fail, as an
+// upload that never arrives.
+func (s *Server) postFail(w http.ResponseWriter, r *http.Request) {
+	var req failRequest
+	if err := readJSON(r, &req); err != nil || req.Files < 0 {
+		fail(w, http.StatusBadRequest, "bad request: %v", err)
+		return
+	}
+	if s.adapterFor(w, req.Channel) == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.failFiles == nil {
+		s.failFiles = map[im.ID]int{}
+	}
+	s.failFiles[req.Channel] = req.Files
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]int{"files": req.Files})
 }

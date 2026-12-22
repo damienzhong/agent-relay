@@ -370,10 +370,10 @@ func TestEvidenceAndSupplement(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("supplement events %d", n)
 	}
-	if _, text, _, _ := PhoneAction(f.ctx, f.db, f.env, id, PhoneSteps, "lark:tap-2"); !strings.Contains(text, "1. 手动核对「Excel 打开后无乱码」") || !strings.Contains(text, w.Snapshot) {
+	if _, text, _, _ := PhoneAction(f.ctx, f.db, f.env, id, PhoneSteps, "lark:tap-2"); !strings.Contains(text, "1. 手动核对「Excel 打开后无乱码」") || strings.Contains(text, f.env.Handoff) || strings.Contains(text, w.Snapshot) {
 		t.Fatalf("steps %q", text)
 	}
-	if _, text, _, _ := PhoneAction(f.ctx, f.db, f.env, id, PhoneEvidence, "lark:tap-3"); !strings.Contains(text, "完成 3/6 项检查：3 项实测通过") || !strings.Contains(text, "**无法识别** 列宽") {
+	if _, text, _, _ := PhoneAction(f.ctx, f.db, f.env, id, PhoneEvidence, "lark:tap-3"); !strings.Contains(text, "完成 3/6 项检查：3 项实测通过") || !strings.Contains(text, "**无法识别** 列宽") || strings.Contains(text, f.env.Handoff) {
 		t.Fatalf("evidence %q", text)
 	}
 	// By hand in the console: a gap only, with a screenshot.

@@ -106,6 +106,10 @@ type Work struct {
 	Delivery    *Delivery `json:"delivery,omitempty"`
 	Next        *Member   `json:"next,omitempty"`
 	NextProblem string    `json:"next_problem,omitempty"`
+	// Products are a need's product versions (P2.3.3, oldest first);
+	// Tester is the module's tester a passed experience goes to.
+	Products []Product `json:"products,omitempty"`
+	Tester   *Member   `json:"tester,omitempty"`
 }
 
 type Step struct {
@@ -163,6 +167,10 @@ type Env struct {
 	// Head is the project's current full commit (a need's isolated copy
 	// for the developer is exported from it); nil when there is no git.
 	Head func(ctx context.Context) (string, error)
+	// Phone is the owner's verified private chat a 重新发送原件 tap may send
+	// to, confirmed for that tap; nil (PhoneWhy says why) sends nothing.
+	Phone    *Recipient
+	PhoneWhy string
 }
 
 func (e Env) now() int64 {
@@ -486,7 +494,20 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail("写不进任务目录："+err.Error(), false)
 		return
 	}
-	if w.SourceKind == "commit" || w.SourceKind == "need" && w.Step.Kind == StepDevelop {
+	if w.SourceKind == "need" && w.Step.Kind == StepTest {
+		// The tester works in a copy of exactly the version the owner
+		// passed (the developer's copy as delivered), never the project's
+		// HEAD.
+		rel, err := testCopy(ctx, env, db, w)
+		if err != nil {
+			var bad Invalid
+			if errors.As(err, &bad) {
+				fail(string(bad), false)
+			}
+			return
+		}
+		w.Snapshot = filepath.Join(env.Handoff, rel)
+	} else if w.SourceKind == "commit" || w.SourceKind == "need" && w.Step.Kind == StepDevelop {
 		// The reviewer works in an exported copy of the commit, never in
 		// the project's work tree (which may hold uncommitted changes);
 		// so does a need's developer, in a copy of the project's commit
@@ -537,9 +558,16 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 	}
 	if w.SourceKind == "need" {
 		what, who := fmt.Sprintf("设计任务包（第 %d 版，尝试 A-%d）", w.Step.Round, w.Step.Attempt.ID), "产品成员"
-		if w.Step.Kind == StepDevelop {
+		switch w.Step.Kind {
+		case StepDevelop:
 			v, _ := devBase(w.Step)
 			what, who = fmt.Sprintf("研发任务包（设计第 %d 版，尝试 A-%d）和独立副本", v, w.Step.Attempt.ID), "研发成员"
+			if from := devFrom(w.Step); from > 0 {
+				what = fmt.Sprintf("研发任务包（成品第 %d 版，带你的反馈，尝试 A-%d）和接着第 %d 版的独立副本", w.Step.Round, w.Step.Attempt.ID, from)
+			}
+		case StepTest:
+			n, sum := testOf(w.Step)
+			what, who = fmt.Sprintf("测试任务包（成品第 %d 版，摘要 %s，尝试 A-%d）和测试副本", n, short(sum), w.Step.Attempt.ID), "质量成员"
 		}
 		text = "已生成" + what + "。自动开始：" + who + "的工具连上、会话空闲时，AgentRelay 在成员的会话里开始。"
 		if w.Step.Attempt.Mode == "manual" {
@@ -907,6 +935,17 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 			return nil, err
 		}
 		w.Delivery = deliveryOf(handoff, w)
+		if w.Products, err = productsOf(ctx, db, w, handoff); err != nil {
+			return nil, err
+		}
+		if w.Step.Kind == StepDevelop && w.State != "cancelled" && w.State != "closed" {
+			if w.Tester, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa"); err != nil {
+				return nil, err
+			}
+			if w.Next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
+				return nil, err
+			}
+		}
 		if w.Step.Kind == StepDesign && w.State != "cancelled" && w.State != "closed" {
 			if w.Next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
 				return nil, err
@@ -1099,8 +1138,10 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 	}
 	var screens []Screen
+	var prod productRec
 	if a.Kind == "report" {
 		screens = designRecords(env, w, string(report))
+		prod = productRecord(env, w, string(report))
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1353,6 +1394,9 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 		if !late {
 			if err := recordDesign(ctx, tx, w, string(report), screens, "manual", now); err != nil {
+				return err
+			}
+			if err := recordProduct(ctx, tx, w, prod, "manual", now); err != nil {
 				return err
 			}
 		}

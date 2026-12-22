@@ -52,3 +52,59 @@ func TestTeamDesignButtons(t *testing.T) {
 		}
 	}
 }
+
+// A need's product card (P2.3.3): the buttons name the product version,
+// 通过体验 says the version; none when the version cannot be passed.
+func TestTeamProductButtons(t *testing.T) {
+	for _, c := range []struct {
+		count   int
+		buttons string
+		options string
+	}{
+		{2 * scheduler.TeamDesignStep, "查看成品|反馈修改|通过体验，交给测试 v2", "preview-v2|feedback-v2|pass-v2"},
+		{1*scheduler.TeamDesignStep | scheduler.TeamManual, "查看成品|反馈修改|通过并生成测试指令 v1", "preview-v1|feedback-v1|pass-v1"},
+		{3*scheduler.TeamDesignStep | scheduler.TeamNoPass, "查看成品|反馈修改", "preview-v3|feedback-v3"},
+	} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProduct, Reason: "轻舟账本 / T-19 · 邀请家人一起记账",
+			Text: "**成品第 2 版**\n仅送测第 2 版，不含发布授权。", Number: 19, Count: c.count}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var texts, opts []string
+		for _, b := range card.Buttons {
+			texts, opts = append(texts, b.Text), append(opts, b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("option %q refused", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != "请体验成品" || strings.Join(texts, "|") != c.buttons || strings.Join(opts, "|") != c.options || !strings.Contains(card.Body, "仅送测第 2 版") {
+			t.Fatalf("count %d: card %+v", c.count, card)
+		}
+	}
+	for _, bad := range []string{"pass", "pass-v0", "merge-v2", "pass-v2x", "release-v1"} {
+		if im.TeamOption(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// P2.3.3 04D: a product file that did not arrive gets 查看成品 and
+// 重新发送原件, which name the version and the file.
+func TestTeamResendButtons(t *testing.T) {
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamResend, Reason: "轻舟账本 / T-19 · 邀请家人一起记账",
+		Text: "**录屏没有送达** · 成品第 2 版\n只补发这一个原件", Number: 19, Count: 2*scheduler.TeamDesignStep + 3}
+	card, ok := replyCard(r, func(s string) string { return s })
+	var texts, opts []string
+	for _, b := range card.Buttons {
+		texts, opts = append(texts, b.Text), append(opts, b.Callback.Option)
+		if !im.TeamOption(b.Callback.Option) {
+			t.Fatalf("option %q refused", b.Callback.Option)
+		}
+	}
+	if !ok || card.Title != "附件没有送达" || strings.Join(texts, "|") != "查看成品|重新发送原件" || strings.Join(opts, "|") != "preview-v2|resend-v2-3" || !strings.Contains(card.Body, "只补发这一个原件") {
+		t.Fatalf("card %+v", card)
+	}
+	for _, bad := range []string{"resend", "resend-v2", "resend-v0-1", "resend-v2-0", "resend-v2-3x"} {
+		if im.TeamOption(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

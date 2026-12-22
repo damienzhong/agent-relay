@@ -53,6 +53,10 @@ func snapshotOf(handoff string, w *Work) (string, bool) {
 		_, base := devBase(w.Step)
 		return copyAt(handoff, copyNames(w), base)
 	}
+	if w.SourceKind == "need" && w.Step != nil && w.Step.Kind == StepTest {
+		_, sum := testOf(w.Step)
+		return copyAt(handoff, copyNames(w), "product:"+sum)
+	}
 	if w.SourceKind != "commit" {
 		return "", false
 	}
@@ -79,6 +83,16 @@ func exportSnapshot(ctx context.Context, env Env, w *Work) (string, error) {
 	}
 	if w.SourceKind == "need" {
 		_, base := devBase(w.Step)
+		if from := devFrom(w.Step); from > 0 {
+			// A new version after the owner's feedback goes on from the
+			// copy of the version the feedback is about.
+			prev := stepWork(w, &Step{Kind: StepDevelop, Round: from, Input: w.Step.Input})
+			src, ok := copyAt(env.Handoff, copyNames(prev), base)
+			if !ok {
+				return "", Invalid(fmt.Sprintf("找不到成品第 %d 版的研发副本了，没法接着它做。请恢复它，或取消这个需求后重新提出。", from))
+			}
+			return cloneAt(ctx, env, src, copyNames(w), base, needDir(w))
+		}
 		return exportAt(ctx, env, copyNames(w), base, needDir(w))
 	}
 	return exportAt(ctx, env, snapshotNames(w), w.Version, dirOf(w))

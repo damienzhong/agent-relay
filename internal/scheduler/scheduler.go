@@ -124,8 +124,10 @@ type Config struct {
 	// TeamTask answers a button of an AI team result card (查看证据,
 	// 安排补验 …, option is one of im.TeamOption's) for collaboration task
 	// id: the reply's title and text, and whether it offers the steps and
-	// 稍后处理. request is the event's dedup key. Nil: there are none.
-	TeamTask func(ctx context.Context, id int64, option, request string) (title, text string, more bool)
+	// 稍后处理. request is the event's dedup key, binding the binding the
+	// tap came through (the gate checked its owner and private chat). Nil:
+	// there are none.
+	TeamTask func(ctx context.Context, id int64, option, request string, binding int64) (title, text string, more bool)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

@@ -102,6 +102,10 @@ type System struct {
 	Git      string
 
 	deps Deps
+	// postProduct sends a product version's files to the owner's verified
+	// private chat, then posts its card and a 重新发送原件 card per file that
+	// did not arrive (P2.3.3).
+	postProduct func(ctx context.Context, c team.Card)
 	// fullAccess reports the owner's 完全权限 (directHosts).
 	fullAccess func() bool
 	logf       func(format string, args ...any)
@@ -328,12 +332,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		},
 		// The buttons of an AI team result card: local reads and one
 		// event, never an AI.
-		TeamTask: func(ctx context.Context, id int64, option, request string) (string, string, bool) {
+		TeamTask: func(ctx context.Context, id int64, option, request string, binding int64) (string, string, bool) {
 			s := svcRef.Load()
 			if s == nil {
 				return "", "AgentRelay 还在启动，请稍后再点。", false
 			}
-			return teamPhone(ctx, d.DB, s, id, option, request, logf)
+			var rcpt *team.Recipient
+			var why string
+			if _, _, ok := team.ParseResendOption(option); ok {
+				// 重新发送原件: to the private chat this tap came from,
+				// confirmed again now.
+				rcpt, why = ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding)
+			}
+			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, logf)
 		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
@@ -463,6 +474,22 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	// The AI team's own runner: the team's permissions, model and budget,
 	// never the owner's 完全权限 or the automatic model choice.
 	setupSvc := sys.Setup
+	sys.postProduct = func(ctx context.Context, c team.Card) {
+		for _, c := range shareProduct(ctx, d.DB, setupSvc, reg, settings().NotifyBinding, c, logf) {
+			n := c.Version * scheduler.TeamDesignStep
+			if c.Kind == "resend" {
+				sys.Ops.Titled(ctx, scheduler.NoticeTeamResend, c.Title, c.Plain, c.Body, c.Task, n+c.File)
+				continue
+			}
+			if c.Manual {
+				n |= scheduler.TeamManual
+			}
+			if c.NoPass {
+				n |= scheduler.TeamNoPass
+			}
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamProduct, c.Title, c.Plain, c.Body, c.Task, n)
+		}
+	}
 	// The folders' PATH follows the owner's shell (~/.zshrc too) from this
 	// start on; it runs in the background, the first runs may still use
 	// the PATH recorded before.
@@ -480,6 +507,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					n |= scheduler.TeamQuestion
 				}
 				sys.Ops.Titled(ctx, scheduler.NoticeTeamDesign, c.Title, c.Plain, c.Body, c.Task, n)
+				return
+			}
+			if c.Kind == "product" {
+				// The version's files go first, each its delivered
+				// original, to the owner's verified private chat; then the
+				// card saying what arrived; then a 重新发送原件 card per file
+				// that did not. Uploads may take a while: not on the
+				// runner's goroutine. No AI.
+				go sys.postProduct(ctx, c)
 				return
 			}
 			sys.Ops.Titled(ctx, scheduler.NoticeTeamResult, c.Title, c.Plain, c.Body, c.Task, teamResultCount(c))
@@ -593,8 +629,9 @@ func ideHook(home string) string {
 	return filepath.Join(home, ".kiro", "hooks", idesessions.HookName+".json")
 }
 
-// teamPhone answers a button of an AI team result card for task id.
-func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, request string, logf func(string, ...any)) (string, string, bool) {
+// teamPhone answers a button of an AI team result card for task id; rcpt
+// (why when nil) is where 重新发送原件 may send.
+func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, request string, rcpt *team.Recipient, why string, logf func(string, ...any)) (string, string, bool) {
 	tid, err := team.TeamOf(ctx, db, id)
 	if err != nil {
 		return "", "找不到协作任务 " + team.Code(id) + "，它可能已经被删除了。", false
@@ -603,8 +640,9 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 	if err != nil {
 		return "", "找不到 " + team.Code(id) + " 所在的团队，它可能已经被删除了。", false
 	}
+	env.Phone, env.PhoneWhy = rcpt, why
 	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
-	if o, _, ok := team.ParseDesignOption(option); ok && o == team.PhoneApprove && err == nil {
+	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil {
 		s.WakeTeam() // an approval may have made a develop step ready
 	}
 	if err != nil {

@@ -119,6 +119,10 @@ type workRequest struct {
 	// 交给 AI 团队: the need, and a decision on a design version.
 	Need   *team.NeedIntake `json:"need"`
 	Decide *team.Decide     `json:"decide"`
+	// 成品预览与体验送测 (P2.3.3): a mark on a product version's picture,
+	// and the owner's decision on a product version.
+	Mark    *team.MarkIn `json:"mark"`
+	Product *team.Decide `json:"product"`
 }
 
 type workCheck struct {
@@ -364,6 +368,29 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 			return nil, team.Invalid("无法识别这项操作。")
 		}
 		return s.decideDesign(ctx, t, env, *req.Decide)
+	case "mark":
+		if req.Mark == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		id, err := team.SaveMark(ctx, s.db, env, t.ID, *req.Mark)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, nil
+	case "product":
+		if req.Product == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		d := *req.Product
+		d.Channel = "console"
+		r, err := team.DecideProduct(ctx, s.db, env, t.ID, d)
+		if err != nil {
+			return nil, err
+		}
+		if r.Done {
+			s.WakeTeam()
+		}
+		return r, nil
 	case "act":
 		if req.Action == nil {
 			return nil, team.Invalid("无法识别这项操作。")

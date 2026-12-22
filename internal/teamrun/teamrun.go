@@ -675,7 +675,20 @@ func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out tea
 		}
 		r.cfg.Logf("teamrun: design card %s: %v", job.Work.Code, err)
 	}
-	if !need && out.State == "pending" && r.cfg.Result != nil {
+	if need && out.State == "pending" && job.Work.Step.Kind == team.StepDevelop && r.cfg.Result != nil {
+		// A product version waits for the owner's experience: the product
+		// card, its buttons naming the version.
+		c, err := team.ProductCard(ctx, r.cfg.DB, env, job.Work.ID)
+		if err == nil {
+			if refused > 0 {
+				c.Add(fmt.Sprintf("有 %d 个动作超出团队权限，已拦下。", refused))
+			}
+			r.cfg.Result(context.WithoutCancel(ctx), c)
+			return
+		}
+		r.cfg.Logf("teamrun: product card %s: %v", job.Work.Code, err)
+	}
+	if (!need || job.Work.Step.Kind == team.StepTest) && out.State == "pending" && r.cfg.Result != nil {
 		// The report was accepted: the card of its checks and gaps.
 		c, err := team.ResultCard(ctx, r.cfg.DB, env, job.Work.ID)
 		if err == nil {

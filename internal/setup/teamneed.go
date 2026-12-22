@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -78,7 +79,7 @@ func (s *Server) teamFile(w http.ResponseWriter, r *http.Request) {
 	task, _ := strconv.ParseInt(q.Get("task"), 10, 64)
 	rel := q.Get("path")
 	t, err := s.svc.teamRow(ctx, tid)
-	if err != nil || rel == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) || team.ScreenType(rel) == "" {
+	if err != nil || rel == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) || team.MediaType(rel) == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -103,7 +104,7 @@ func (s *Server) teamFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > team.MaxUpload {
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > team.MaxMedia {
 		http.NotFound(w, r)
 		return
 	}
@@ -117,10 +118,15 @@ func (s *Server) teamFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", team.ScreenType(rel))
+	h.Set("Content-Type", team.MediaType(rel))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
 	h.Set("Cache-Control", "private, max-age=300")
+	if team.ScreenType(rel) == "" {
+		// A recording: ranges for the player, from the bytes just checked.
+		http.ServeContent(w, r, filepath.Base(rel), fi.ModTime(), bytes.NewReader(b))
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b)
 }

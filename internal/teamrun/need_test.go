@@ -55,7 +55,8 @@ func TestNeedThroughRunner(t *testing.T) {
 		a.Cwd = f.project
 		return cb.OnJudge(ctx, executor.ActionRequest{Action: a}).Verdict
 	}
-	var designVerdicts, devVerdicts []executor.Verdict
+	var designVerdicts, devVerdicts, testVerdicts []executor.Verdict
+	var testPrompt string
 	write := func(w *team.Work, body string) {
 		var h strings.Builder
 		who, version := "设计人", "第 1 版"
@@ -69,6 +70,19 @@ func TestNeedThroughRunner(t *testing.T) {
 		cb.OnStarted(4242, time.Now())
 		w := f.get(req.Task - team.RunBase)
 		dir := filepath.Dir(w.Report)
+		if w.Step.Kind == team.StepTest {
+			// The tester: in its copy of the version the owner passed.
+			testPrompt = req.Prompt
+			for _, a := range []policy.Action{
+				{Kind: policy.KindWrite, Paths: []string{w.Report}},
+				{Kind: policy.KindWrite, Paths: []string{filepath.Join(w.Products[0].Copy, "invite.go")}},
+				{Kind: policy.KindWrite, Paths: []string{filepath.Join(f.project, "main.go")}},
+			} {
+				testVerdicts = append(testVerdicts, judge(ctx, cb, a))
+			}
+			os.WriteFile(w.Report, []byte("任务："+w.Code+"\n步骤：S-"+itoa(w.Step.ID)+"\n尝试：A-"+itoa(w.Step.Attempt.ID)+"\n验收人："+w.Step.Member.Name+"\n送验版本：成品第 1 版\n结论：通过\n\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 实测通过 | 跑了 |\n"), 0o600)
+			return executor.Result{Outcome: executor.Succeeded, SessionID: "sess_aaaaaaaa-0000-4000-8000-0000000000e2", Credits: 1}, nil
+		}
 		for _, a := range []policy.Action{
 			{Kind: policy.KindWrite, Paths: []string{filepath.Join(dir, "01-members.png")}},
 			{Kind: policy.KindWrite, Paths: []string{filepath.Join(f.project, "main.go")}},
@@ -145,14 +159,69 @@ func TestNeedThroughRunner(t *testing.T) {
 	if w.Delivery == nil || len(w.Delivery.Changed) != 1 || w.Delivery.Changed[0] != "新增 invite.go" {
 		t.Fatalf("delivery %+v", w.Delivery)
 	}
-	if !strings.Contains(f.noticesText(), "研发交付了，等你体验") {
-		t.Fatalf("notices:\n%s", f.noticesText())
+	// P2.3.3: the product card goes to the phone, its buttons naming the
+	// version; nothing starts until the owner passes the experience.
+	mu.Lock()
+	if len(cards) != 2 || cards[1].Kind != "product" || cards[1].Version != 1 || !strings.Contains(cards[1].Body, "仅送测第 1 版，不含发布授权") {
+		t.Fatalf("cards %+v", cards)
 	}
+	mu.Unlock()
 	var runs int
 	f.db.QueryRow("SELECT COUNT(*) FROM team_run WHERE task_id=?", id).Scan(&runs)
 	if runs != 2 {
 		t.Fatalf("%d runs", runs)
 	}
+	kiroCalls := f.kiro.calls()
+	f.r.Wake()
+	time.Sleep(50 * time.Millisecond)
+	if f.kiro.calls() != kiroCalls {
+		t.Fatal("the tester started before the experience was passed")
+	}
+	// The project's main line moves on; the phone passes version 1.
+	os.WriteFile(filepath.Join(f.project, "later.go"), []byte("package later\n"), 0o600)
+	f.env.Head = func(context.Context) (string, error) { return "ffffffffffffffffffffffffffffffffffffffff", nil }
+	if _, text, _, err := team.PhoneAction(f.ctx, f.db, env, id, "pass-v1", "lark:evt-pass"); err != nil || !strings.Contains(text, "通过了成品第 1 版的体验") {
+		t.Fatalf("phone pass %v %q", err, text)
+	}
+	if _, text, _, _ := team.PhoneAction(f.ctx, f.db, env, id, "pass-v1", "dingtalk:evt-pass-2"); !strings.Contains(text, "已经在手机通过了体验") {
+		t.Fatalf("second pass %q", text)
+	}
+	f.r.Wake()
+	w = f.wait(id, "pending")
+	if w.Step.Kind != team.StepTest || w.Step.MemberID != f.qa.ID || f.kiro.calls() != kiroCalls+1 || w.Label != "测试有结论" {
+		t.Fatalf("test %+v %q calls %d", w.Step, w.Label, f.kiro.calls())
+	}
+	want = []executor.Verdict{executor.Accept, executor.Decline, executor.Decline}
+	for i := range want {
+		if i >= len(testVerdicts) || testVerdicts[i] != want[i] {
+			t.Fatalf("test verdicts %v, want %v", testVerdicts, want)
+		}
+	}
+	if !strings.Contains(testPrompt, w.Snapshot) || strings.Contains(testPrompt, "ffffffff") {
+		t.Fatalf("test prompt %q", testPrompt)
+	}
+	if b, err := os.ReadFile(filepath.Join(w.Snapshot, "invite.go")); err != nil || string(b) != "package app\n" {
+		t.Fatalf("test copy %v %q", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(w.Snapshot, "later.go")); err == nil {
+		t.Fatal("the test copy has the project's later commit")
+	}
+	var sessions []string
+	rows, _ := f.db.Query("SELECT r.tool||':'||r.session_id FROM team_run r JOIN team_attempt a ON a.id=r.attempt_id JOIN team_step s ON s.id=a.step_id WHERE r.task_id=? AND s.kind IN ('develop','acceptance') ORDER BY r.id", id)
+	for rows.Next() {
+		var v string
+		rows.Scan(&v)
+		sessions = append(sessions, v)
+	}
+	rows.Close()
+	if len(sessions) != 2 || sessions[0] == sessions[1] {
+		t.Fatalf("developer and tester sessions %v", sessions)
+	}
+	mu.Lock()
+	if len(cards) != 3 || cards[2].Kind != "" || !strings.Contains(cards[2].Body, "成品第 1 版") {
+		t.Fatalf("result card %+v", cards)
+	}
+	mu.Unlock()
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -107,18 +105,25 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 // step.
 func needDir(w *Work) string {
 	name := fmt.Sprintf("design-v%d", w.Step.Round)
-	if w.Step.Kind == StepDevelop {
+	switch w.Step.Kind {
+	case StepDevelop:
 		name = fmt.Sprintf("develop-r%d", w.Step.Round)
+	case StepTest:
+		name = fmt.Sprintf("test-r%d", w.Step.Round)
 	}
 	return filepath.Join("agentrelay", Code(w.ID), name)
 }
 
 // devBase is the approved design version and the commit the develop step
-// works from (its input_version is design-v<n>@<commit>).
+// works from (its input_version is design-v<n>@<commit>, then @r<m> when
+// it goes on from product version m: devFrom).
 func devBase(s *Step) (int, string) {
-	v, commit, _ := strings.Cut(s.Input, "@")
-	n, _ := strconv.Atoi(strings.TrimPrefix(v, "design-v"))
-	return n, commit
+	parts := strings.Split(s.Input, "@")
+	n, _ := strconv.Atoi(strings.TrimPrefix(parts[0], "design-v"))
+	if len(parts) < 2 {
+		return n, ""
+	}
+	return n, parts[1]
 }
 
 // copyNames are the folders the develop step's isolated copy may use.
@@ -136,9 +141,16 @@ func copyNames(w *Work) []string {
 func needWant(w *Work) ([]struct{ key, value string }, []string) {
 	who, verdicts := "设计人", []string{"设计完成", "需要你决定"}
 	version := w.Step.Round
-	if w.Step.Kind == StepDevelop {
-		who, verdicts = "研发人", []string{"已完成", "未完成"}
+	switch w.Step.Kind {
+	case StepDevelop:
+		who, verdicts = "研发人", []string{"已完成", "未完成", "超出设计"}
 		version, _ = devBase(w.Step)
+	case StepTest:
+		n, _ := testOf(w.Step)
+		return []struct{ key, value string }{
+			{"任务", Code(w.ID)}, {"步骤", fmt.Sprintf("S-%d", w.Step.ID)}, {"尝试", fmt.Sprintf("A-%d", w.Step.Attempt.ID)},
+			{"验收人", w.Step.Member.Name}, {"送验版本", fmt.Sprintf("成品第 %d 版", n)},
+		}, []string{"通过", "退回", "需要产品决策"}
 	}
 	return []struct{ key, value string }{
 		{"任务", Code(w.ID)}, {"步骤", fmt.Sprintf("S-%d", w.Step.ID)}, {"尝试", fmt.Sprintf("A-%d", w.Step.Attempt.ID)},
@@ -895,6 +907,25 @@ func sameMember(ctx context.Context, q querier, w *Work) (*Member, error) {
 // needStateName is how the console names a need's state.
 func needStateName(w *Work) string {
 	design := w.Step != nil && w.Step.Kind == StepDesign
+	if w.Step != nil && w.Step.Kind == StepTest {
+		switch w.State {
+		case "review":
+			return "待核对"
+		case "ready":
+			if w.Step.Attempt != nil && w.Step.Attempt.Mode == "manual" {
+				return "待你发送"
+			}
+			return "等测试开始"
+		case "running", "waiting":
+			return "测试中"
+		case "pending":
+			return "测试有结论"
+		}
+		return stateNames[w.State]
+	}
+	if w.State == "pending" && !design && strings.HasPrefix(w.Reason, pastDesign) {
+		return "等你审核设计"
+	}
 	switch w.State {
 	case "draft":
 		return "草稿"
@@ -942,7 +973,11 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 			p("> %s", strings.TrimRight(l, " \t"))
 		}
 	}
-	if w.Step.Kind == StepDevelop {
+	if w.Step.Kind == StepTest {
+		if err := testSource(ctx, q, w, handoff, designs, p); err != nil {
+			return "", err
+		}
+	} else if w.Step.Kind == StepDevelop {
 		v, base := devBase(w.Step)
 		approved, err := approvedDesign(designs, w)
 		if err != nil {
@@ -976,10 +1011,16 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				p("- %s %s：%s（SHA-256 %s）", s.N, s.Name, filepath.Join(handoff, s.File), short(s.SHA))
 			}
 		}
+		if from := devFrom(w.Step); from > 0 {
+			if err := feedbackSource(ctx, q, w, handoff, from, p); err != nil {
+				return "", err
+			}
+		}
 		p("")
 		p("## 范围")
 		p("")
 		p("- 只实现批准的第 %d 版；和设计不一致、或要扩大范围的，写进交付说明，不要自己决定。", v)
+		p("- 要做的改动超出了批准的设计时，不要交成新版：交付说明的结论写「超出设计」，在「补充」里写清楚超出在哪里，需求会回到产品设计。")
 		p("- 批准只授权开发：不推送、不合并、不发布，不改项目工作区里的文件。")
 	} else {
 		p("# 需求 · %s · 设计第 %d 版", w.Title, w.Step.Round)
@@ -1013,6 +1054,31 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				if d.Decision.Text != "" {
 					p("- 补充：%s", oneLine(d.Decision.Text))
 				}
+			}
+		}
+		products, err := productsOf(ctx, q, w, handoff)
+		if err != nil {
+			return "", err
+		}
+		for _, pr := range products {
+			if pr.Decision == nil || pr.Decision.Kind != "redesign" {
+				continue
+			}
+			p("")
+			p("## 研发反馈：成品第 %d 版超出了已批准的第 %d 版设计", pr.N, pr.Design)
+			p("")
+			p("- 研发交付说明：%s", pr.Path)
+			if pr.Note != "" {
+				p("- 研发的说明：%s", pr.Note)
+			}
+			for _, c := range pr.Summary {
+				p("- 研发想做的改动：%s", c)
+			}
+			if pr.Decision.Text != "" {
+				p("")
+				p("主人的补充：")
+				p("")
+				quote(pr.Decision.Text)
 			}
 		}
 	}
@@ -1068,7 +1134,10 @@ func needPackage(w *Work, handoff, project string) string {
 	auto := w.Step.Attempt.Mode != "manual"
 	dir := filepath.Join(handoff, needDir(w))
 	report := filepath.Join(handoff, reportOf(w))
-	if w.Step.Kind == StepDevelop {
+	if w.Step.Kind == StepTest {
+		n, _ := testOf(w.Step)
+		p("# 测试任务包 · %s · 成品第 %d 版", Code(w.ID), n)
+	} else if w.Step.Kind == StepDevelop {
 		v, _ := devBase(w.Step)
 		p("# 研发任务包 · %s · 设计第 %d 版", Code(w.ID), v)
 	} else {
@@ -1084,7 +1153,9 @@ func needPackage(w *Work, handoff, project string) string {
 	p("## 任务")
 	p("")
 	p("- 任务：%s　%s", Code(w.ID), w.Title)
-	if w.Step.Kind == StepDevelop {
+	if w.Step.Kind == StepTest {
+		p("- 步骤：S-%d（独立测试）", w.Step.ID)
+	} else if w.Step.Kind == StepDevelop {
 		p("- 步骤：S-%d（研发实现）", w.Step.ID)
 	} else {
 		p("- 步骤：S-%d（产品与设计）", w.Step.ID)
@@ -1098,7 +1169,24 @@ func needPackage(w *Work, handoff, project string) string {
 	p("")
 	p("- %s", filepath.Join(handoff, sourceOf(w)))
 	p("")
-	if w.Step.Kind == StepDevelop {
+	if w.Step.Kind == StepTest {
+		n, sum := testOf(w.Step)
+		p("## 怎么做")
+		p("")
+		p("1. 先读测试交接的「一、验收依据」，写下你自己的检查清单，每一项都会写进报告的「检查项与证据」。")
+		p("2. 清单写好后，再读「二、研发自测」。研发没有实测的项保持「尚未实测」，你实测了才能写「实测通过」。")
+		p("3. 在测试副本 %s 里逐项核对成品第 %d 版（摘要 %s），能实际运行的就实际运行，记录做了什么、看到了什么；做不到的写明缺什么。", w.Snapshot, n, short(sum))
+		p("4. 把报告写到 %s。", report)
+		p("")
+		p("## 权限")
+		p("")
+		p("- 只在测试副本 %s 里读代码、跑命令。研发的副本和项目 %s 的工作区都不在这次范围：不要在那里跑命令、改文件或切换分支。", w.Snapshot, project)
+		p("- 只写这份报告和测试副本里的临时文件；不修改业务代码，不推送，不合并，不发布。")
+		p("- 体验通过不等于质量通过；报告的结论只供主人核对，不会自动推进或触发任何授权。")
+		p("")
+		p("## 报告格式")
+		p("")
+	} else if w.Step.Kind == StepDevelop {
 		copy := w.Snapshot
 		p("## 怎么做")
 		p("")
@@ -1152,6 +1240,12 @@ func needHeaderFormat(w *Work) string {
 	p("补充：（可选）一句话说明")
 	p("```")
 	p("")
+	if w.Step.Kind == StepTest {
+		p("「结论」这一行只写「%s」中的一个词，不加括号、标点或别的字。", strings.Join(verdicts, "」「"))
+		p("")
+		b.WriteString(evidenceFormat)
+		return b.String()
+	}
 	if w.Step.Kind == StepDevelop {
 		p("然后写这几节：")
 		p("")
@@ -1169,7 +1263,27 @@ func needHeaderFormat(w *Work) string {
 		p("- 主人怎么打开、运行或查看成品")
 		p("```")
 		p("")
-		p("「结果」只写：实测通过、模拟通过、失败、未验证。没有实际运行过的不要写「实测通过」。没做完就把结论写「未完成」，说明卡在哪里。")
+		p("「结果」只写：实测通过、模拟通过、失败、未验证。没有实际运行过的不要写「实测通过」。没做完就把结论写「未完成」，说明卡在哪里。改动超出批准的设计时，结论写「超出设计」。")
+		p("")
+		p("有界面的改动，再写这两节（可选，主人在成品页看）：")
+		p("")
+		p("```")
+		p("## 截图与录屏")
+		p("| 编号 | 画面 | 文件 | 来源 |")
+		p("|---|---|---|---|")
+		p("| 01 | 画面名称 | 01-name.png | 真实运行 |")
+		p("| 02 | 操作录屏 | 02-flow.mp4 | 模拟 |")
+		p("")
+		p("## 本机试用")
+		p("- 版本：成品第 %d 版", w.Step.Round)
+		p("- 设备：哪台模拟器或浏览器")
+		p("- 身份：测试账号（不用主人的真实账号）")
+		p("- 环境：本地或测试环境（不连生产）")
+		p("- 演示数据：合成数据")
+		p("- 打开方式：http://127.0.0.1:端口/路径")
+		p("```")
+		p("")
+		p("截图（PNG、JPG、WebP）和录屏（MP4、WebM）和交付说明放在同一个文件夹里（不放进独立副本），每个不超过 100 MB；「来源」只写真实运行、模拟或设计示意。本机试用只写已经在这台 Mac 上跑着的测试实例，不要为了它安装、切换账号、连生产或开放公网。纯后端改动写一节「请求与响应样例」，放可复核的请求、响应和验证结果。")
 		return b.String()
 	}
 	p("结论是「设计完成」时，写这几节：")
@@ -1205,6 +1319,15 @@ func needHeaderFormat(w *Work) string {
 
 // needInstruction is the instruction of a need step (copied or sent).
 func needInstruction(w *Work, handoff string) string {
+	if w.Step.Kind == StepTest {
+		n, _ := testOf(w.Step)
+		return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的独立测试：只测主人通过体验的成品第 %d 版。\n"+
+			"先读任务包：%s\n先按验收依据写检查清单，再读研发自测；研发没有实测的项保持「尚未实测」。\n"+
+			"在测试副本 %s 里跑命令，不改研发副本和项目工作区。\n"+
+			"报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、验收人、送验版本和结论，再写「检查项与证据」。\n"+
+			"不改业务代码，不推送、不合并、不发布。",
+			w.Step.Member.Name, Code(w.ID), n, filepath.Join(handoff, packageOf(w)), w.Snapshot, filepath.Join(handoff, reportOf(w)))
+	}
 	if w.Step.Kind == StepDevelop {
 		v, _ := devBase(w.Step)
 		return fmt.Sprintf("请以研发成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的研发实现：只按主人批准的设计第 %d 版实现。\n"+
@@ -1225,11 +1348,16 @@ func needInstruction(w *Work, handoff string) string {
 func needPrompt(w *Work, handoff, project string, m Member) string {
 	var b strings.Builder
 	step := "产品与设计"
-	if w.Step.Kind == StepDevelop {
+	switch w.Step.Kind {
+	case StepDevelop:
 		step = "研发实现"
+	case StepTest:
+		step = "独立测试"
 	}
 	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「%s」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID), step)
-	if w.Step.Kind == StepDevelop {
+	if w.Step.Kind == StepTest {
+		fmt.Fprintf(&b, "测试副本：%s（主人体验过的那一版成品，AgentRelay 已经复制好）。先 cd 到测试副本里，在那里读代码、跑命令。项目 %s 的工作区和研发的副本都不在这次范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
+	} else if w.Step.Kind == StepDevelop {
 		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里改文件、跑命令。项目 %s 的工作区可能有主人没提交的改动：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else {
 		fmt.Fprintf(&b, "项目：%s。可以读项目里的代码了解现状，但不要改它。\n", project)
@@ -1242,13 +1370,24 @@ func needPrompt(w *Work, handoff, project string, m Member) string {
 	return b.String()
 }
 
+// pastDesign starts the reason of a develop step whose change goes past
+// the approved design (等你审核设计).
+const pastDesign = "研发说这一版超出了已批准的设计"
+
 // needReason is the reason of a need step whose report was accepted.
 func needReason(w *Work, verdict, how string) string {
-	if w.Step.Kind == StepDevelop {
-		if verdict == "未完成" {
+	switch w.Step.Kind {
+	case StepDevelop:
+		switch verdict {
+		case "未完成":
 			return "研发交付说明：未完成（" + how + "）。请看交付说明里卡在哪里。"
+		case "超出设计":
+			return pastDesign + "（" + how + "），不能当成新版体验或送测。请决定交产品改设计，还是让研发按已批准的设计重做。"
 		}
-		return "研发已交付（" + how + "），等你体验。不会自动送测。"
+		return fmt.Sprintf("研发已交付成品第 %d 版（%s），等你体验。不会自动送测。", w.Step.Round, how)
+	case StepTest:
+		n, _ := testOf(w.Step)
+		return fmt.Sprintf("质量成员的结论：%s（成品第 %d 版，%s）。只供你核对：体验通过和测试结论都不是上线授权。", verdict, n, how)
 	}
 	if verdict == "需要你决定" {
 		return fmt.Sprintf("产品成员有问题要你决定（第 %d 版，%s）。", w.Step.Round, how)
@@ -1265,8 +1404,13 @@ func needReported(w *Work, verdict, cost string, executed bool) string {
 		by = "收到" + by
 	}
 	switch {
+	case w.Step.Kind == StepDevelop && verdict == "超出设计":
+		return by + "研发交付说明，结论「超出设计」：这一版不当成新版，等你决定交产品改设计还是按已批准的设计重做。没有推送或合并。"
 	case w.Step.Kind == StepDevelop:
-		return by + "研发交付说明，结论「" + verdict + "」，已核对任务、步骤、尝试、研发人和设计版本。等你体验，不会自动送测，也没有推送或合并。"
+		return by + fmt.Sprintf("研发交付说明（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试、研发人和设计版本。等你体验，不会自动送测，也没有推送或合并。", w.Step.Round, verdict)
+	case w.Step.Kind == StepTest:
+		n, _ := testOf(w.Step)
+		return by + fmt.Sprintf("质量成员的测试报告（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试、验收人和版本。不含合并、发布或上线授权。", n, verdict)
 	case verdict == "需要你决定":
 		return by + fmt.Sprintf("产品成员的问题（第 %d 版），等你回答；等待期间不调用模型。", w.Step.Round)
 	}
@@ -1322,6 +1466,10 @@ type Delivery struct {
 	Version int      `json:"version"`
 	Changed []string `json:"changed"`
 	More    int      `json:"more,omitempty"` // changed files not listed
+	// Digest is the content digest of the changes (the product version
+	// as it is now); From the product version this copy went on from.
+	Digest string `json:"digest,omitempty"`
+	From   int    `json:"from,omitempty"`
 }
 
 // deliveryOf compares the develop step's copy with what was exported.
@@ -1334,47 +1482,12 @@ func deliveryOf(handoff string, w *Work) *Delivery {
 	if !ok {
 		return nil
 	}
-	d := &Delivery{Copy: filepath.Join(handoff, rel), Base: base, Version: v, Changed: []string{}}
-	var manifest map[string]string
-	if _, b, _, err := ReadFile(handoff, manifestOf(rel)); err == nil {
-		_ = json.Unmarshal(b, &manifest)
-	}
-	if manifest == nil {
+	d := &Delivery{Copy: filepath.Join(handoff, rel), Base: base, Version: v, Changed: []string{}, From: devFrom(w.Step)}
+	changed, sum, ok := changesOf(handoff, rel)
+	if !ok {
 		return d
 	}
-	seen := map[string]bool{}
-	var changed []string
-	root := filepath.Join(handoff, rel)
-	files := 0
-	_ = filepath.WalkDir(root, func(path string, e os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		name, _ := filepath.Rel(root, path)
-		if e.IsDir() {
-			if b := e.Name(); path != root && (b == ".git" || b == "node_modules" || b == "build" || b == ".dart_tool") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if files++; files > 20000 || !e.Type().IsRegular() {
-			return nil
-		}
-		seen[name] = true
-		sum, _, err := fileSum(root, name)
-		if old, ok := manifest[name]; !ok {
-			changed = append(changed, "新增 "+name)
-		} else if err == nil && sum != old {
-			changed = append(changed, "修改 "+name)
-		}
-		return nil
-	})
-	for name := range manifest {
-		if !seen[name] {
-			changed = append(changed, "删除 "+name)
-		}
-	}
-	sort.Strings(changed)
+	d.Digest = sum
 	if len(changed) > 50 {
 		d.More, changed = len(changed)-50, changed[:50]
 	}

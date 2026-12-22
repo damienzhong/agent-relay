@@ -318,7 +318,7 @@ func evidenceOf(ctx context.Context, q querier, w *Work, handoff string) (*Evide
 	// have none).
 	step := int64(0)
 	if w.SourceKind == "need" {
-		if w.Step.Kind != StepDevelop {
+		if w.Step.Kind != StepDevelop && w.Step.Kind != StepTest {
 			return nil, nil
 		}
 		step = w.Step.ID

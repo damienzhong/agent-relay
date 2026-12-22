@@ -50,6 +50,11 @@ type Card struct {
 	Version  int
 	Manual   bool
 	Question bool
+	// NoPass: a product card (Kind product) without 通过体验 (the version
+	// is not done, or goes past the approved design).
+	NoPass bool
+	// File is the file of a 附件未送达 card (Kind resend), from 1.
+	File int
 }
 
 // Add adds line to the end of the card, with or without buttons.
@@ -110,6 +115,10 @@ func phoneWork(ctx context.Context, db *sql.DB, env Env, id int64) (*Work, strin
 }
 
 func versionLine(w *Work) string {
+	if w.SourceKind == "need" && w.Step != nil && w.Step.Kind == StepTest {
+		n, sum := testOf(w.Step)
+		return fmt.Sprintf("成品第 %d 版 %s（体验通过不等于质量通过，不含上线授权）", n, short(sum))
+	}
 	switch {
 	case w.SourceKind == "commit":
 		return "本地版本 " + short(w.Version)
@@ -266,6 +275,13 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 	}
 	e := w.Evidence
 	title = project + " · " + w.Title
+	if v, file, ok := ParseResendOption(option); ok {
+		if w.SourceKind != "need" {
+			return "", "", false, Invalid("无法识别这项操作。")
+		}
+		title, text, err = productResend(ctx, db, env, w, project+" / "+Code(w.ID)+" · "+w.Title, v, file, request)
+		return title, text, false, err
+	}
 	if o, v, ok := ParseDesignOption(option); ok {
 		if w.SourceKind != "need" {
 			return "", "", false, Invalid("无法识别这项操作。")
@@ -289,7 +305,7 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 			}
 		}
 		if e.Path != "" {
-			b.WriteString("\n报告：" + e.Path)
+			b.WriteString("\n" + where + "看报告原文。")
 		}
 		return title, b.String(), false, nil
 	}
@@ -312,7 +328,7 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 			}
 			line("%s", t)
 		}
-		line("报告：%s", e.Path)
+		line("%s看报告原文。", where)
 		return title, strings.TrimRight(b.String(), "\n"), false, nil
 	case PhoneSupplement, PhoneSteps:
 		if w.State != "pending" || len(e.Open) == 0 {
@@ -352,10 +368,7 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 				n++
 			}
 		}
-		if w.Snapshot != "" {
-			line("这个版本的副本在：%s", w.Snapshot)
-		}
-		line("报告和样例在：%s", filepath.Dir(e.Path))
+		line("这个版本的副本、报告和样例，%s看。", where)
 		line("%s点「安排补验」，选结果、写明看到了什么，可以附截图。", where)
 		return title, strings.TrimRight(b.String(), "\n"), false, nil
 	case PhoneLater:

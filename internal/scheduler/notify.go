@@ -286,7 +286,16 @@ const (
 	// the version times TeamDesignStep plus the TeamManual (approving
 	// only makes an IDE instruction) and TeamQuestion (questions first,
 	// answered on the computer: no buttons) bits.
-	NoticeTeamDesign     = "team_design"
+	NoticeTeamDesign = "team_design"
+	// NoticeTeamProduct: a need's product version waits for the owner's
+	// experience (P2.3.3); Count the version times TeamDesignStep plus
+	// TeamManual (passing only makes an IDE instruction) and TeamNoPass
+	// (not done or past the design: no 通过体验).
+	NoticeTeamProduct = "team_product"
+	// NoticeTeamResend: one file of a product version did not arrive on
+	// the phone (P2.3.3 04D); Count the version times TeamDesignStep plus
+	// the file's place (from 1, below TeamDesignStep).
+	NoticeTeamResend     = "team_resend"
 	NoticeTeamReply      = "team_reply"
 	NoticeTeamSupplement = "team_supplement"
 )
@@ -299,6 +308,7 @@ const (
 	// A NoticeTeamDesign's Count.
 	TeamManual     = 1
 	TeamQuestion   = 2
+	TeamNoPass     = 4
 	TeamDesignStep = 16
 )
 

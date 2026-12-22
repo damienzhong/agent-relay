@@ -92,12 +92,18 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o)
+	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o)
 }
 
+// resendOptionRE is 重新发送原件 on a product file that did not arrive
+// (P2.3.3): the version and the file's place (resend-v2-3).
+var resendOptionRE = regexp.MustCompile(`^resend-v[1-9][0-9]{0,2}-[1-9][0-9]?$`)
+
 // designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,
-// 提出修改 and 批准, each naming the design version (approve-v2).
-var designOptionRE = regexp.MustCompile(`^(design|revise|approve)-v[1-9][0-9]{0,2}$`)
+// 提出修改 and 批准, each naming the design version (approve-v2); and of a
+// product card (P2.3.3): 查看成品, 反馈修改 and 通过体验, each naming the
+// product version (pass-v2).
+var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass)-v[1-9][0-9]{0,2}$`)
 
 // Event is a normalized inbound event. The adapter fills the identity
 // fields from the platform event itself (never from text the sender
