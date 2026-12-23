@@ -68,8 +68,8 @@
   const gatesBox = () => box("什么时候找你", `<small>配了这些阶段时，按下面的开关决定要不要你看。改了只对之后交上来的方案和设计稿生效。</small>` +
     gateRow("gplan", "方案要我看", "做什么、不做什么、交互流程。手机上看摘要批准，细看回电脑", draft.gates.plan) +
     gateRow("gdesign", "设计稿要我看", draft.gates.design ? "手机上看图批准，批准后才开发" : "关着时：设计稿交上来就自动批准、交给研发，记在交接记录里", draft.gates.design) +
-    gateRow("", "发布前要我看", "测试、体验都过了再交给你；重要改动装到你的模拟器", true, "现在一直要你看。关掉后怎么做（自动发布、只合不部署）还没定") +
-    gateRow("", "合进 main 前问我", "关着时：评审通过就自动合并，记在交接记录里", true, "现在一直问你。关掉后由谁、在什么条件下自动合并还没定") +
+    gateRow("grelease", "发布前要我看", draft.gates.release ? "测试、体验都过了再交给你，打包和部署由你勾选" : "关着时：上线评估是「建议上线」就自动合进 main、打 tag，不打包也不部署，然后通知你", draft.gates.release) +
+    gateRow("", "合进 main 前问我", draft.gates.release ? "跟着「发布前要我看」：开着时合进 main 也由你批" : "跟着「发布前要我看」：已关，建议上线后自动合进 main", draft.gates.release, "跟着上一项走") +
     gateRow("", "评审来回、改了几轮告诉我", "关着时：只在最后告诉你结果", false, "随通知一起做"));
   const choice = (key, label, selected, desc = "", off = false) => `<button class="tm-choice ${selected ? "selected" : ""}" data-team="${esc(key)}" aria-pressed="${selected}" ${busy || off ? "disabled" : ""}><i></i><span>${esc(label)}${desc ? `<small>${esc(desc)}</small>` : ""}</span></button>`;
   const chips = html => `<div class="tm-options">${html}</div>`;
@@ -1339,7 +1339,7 @@
   }
   function relSteps(r) {
     const rows = r.steps.filter(s => s.action !== "plan").map(s => { const [w, t] = stepState(s); return `<li class="${s.state === "done" ? "" : "now"}"><time>${esc(clock(s.started))}</time><b>${esc(actWords[s.action] || s.action)} ${pill(w, t)}</b><small>请求编号 ${esc(s.request)}${s.receipt?.message ? " · 回执：" + esc(s.receipt.message) : ""}${s.receipt?.live ? " · 线上 " + esc(bw(s.receipt.live)) : ""}${s.receipt?.main_head ? " · 主分支 " + esc(String(s.receipt.main_head).slice(0, 7)) : ""}</small>${s.log ? `<small>程序日志（已脱敏）：${esc(s.log)}</small>` : ""}</li>`; }).join("");
-    const approved = r.approved_at ? `<li><time>${esc(clock(r.approved_at))}</time><b>主人已批准本次计划 ${pill("完成", "ok")}</b><small>${esc(({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[r.approved_channel] || "")}批准；只授权计划里的动作，只用一次。</small></li>` : "";
+    const approved = r.approved_at ? `<li><time>${esc(clock(r.approved_at))}</time><b>${r.approved_channel === "auto" ? "自动批准" : "主人已批准本次计划"} ${pill("完成", "ok")}</b><small>${r.approved_channel === "auto" ? "发布前要我看关着，AgentRelay 自动批准：只合进 main、打 tag，不打包、不部署。" : esc(({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[r.approved_channel] || "") + "批准；只授权计划里的动作，只用一次。"}</small></li>` : "";
     return `<section><h2>执行记录</h2><ol class="tm-log tm-dots">${approved}${rows || "<li><small>还没有执行任何动作。</small></li>"}</ol>
       <div class="tm-tip">${icon("info")}已经生效的变化：${esc(r.done.join("、") || "无")}。</div></section>`;
   }
@@ -1369,10 +1369,10 @@
           if (p.offered?.length) {
             const on = new Set(p.items || []), only = !on.size;
             const items = p.offered.map(it => `<button type="button" class="tm-check ${on.has(it.id) ? "on" : ""}" role="checkbox" aria-checked="${on.has(it.id)}" data-team="rlitem:${esc(it.id)}" ${busy ? "disabled" : ""}><i>${on.has(it.id) ? "✓" : ""}</i><span><b>${esc(it.name)}</b><small>${it.kind === "package" ? "打包" : "部署"}</small></span></button>`).join("");
-            left = box("点「发布」会做什么", `<ul class="tm-points"><li><b>合进 main${p.tag ? "、打 tag " + esc(p.tag) : ""}</b><small>仅将 ${esc(String(p.commit).slice(0, 7))} 合并到主分支（现在是 ${esc(String(p.main_head).slice(0, 7))}）。主分支有新提交时停止。${p.tag ? "" : "发布执行程序没给 tag，这次不打。"}</small></li></ul>
-              <h3>这次还要</h3><div class="tm-checks">${items}</div><small>${only ? "都不勾：只合进 main" + (p.tag ? "、打 tag" : "") + "，线上版本不变，也不做上线验证。" : "勾了的交给发布执行程序打包、部署，再做上线验证：" + esc(p.verify || "按发布执行程序的检查项") + "。任一项失败就暂停。"}改勾选后计划摘要会变，之前手机卡片上的批准按钮不再生效。</small>
+            left = box("点「发布」会做什么", `<ul class="tm-points">${p.merged ? `<li><b>已经合进 main</b><small>${esc(String(p.commit).slice(0, 7))} 在之前的发布里合进了主分支，这次不再合并、不再打 tag。主分支有新提交时停止。</small></li>` : `<li><b>合进 main${p.tag ? "、打 tag " + esc(p.tag) : ""}</b><small>仅将 ${esc(String(p.commit).slice(0, 7))} 合并到主分支（现在是 ${esc(String(p.main_head).slice(0, 7))}）。主分支有新提交时停止。${p.tag ? "" : "发布执行程序没给 tag，这次不打。"}</small></li>`}</ul>
+              <h3>这次还要</h3><div class="tm-checks">${items}</div><small>${only && p.merged ? "至少勾一项：这一版已经合进 main，不勾就没有可做的。" : only ? "都不勾：只合进 main" + (p.tag ? "、打 tag" : "") + "，线上版本不变，也不做上线验证。" : "勾了的交给发布执行程序打包、部署，再做上线验证：" + esc(p.verify || "按发布执行程序的检查项") + "。任一项失败就暂停。"}改勾选后计划摘要会变，之前手机卡片上的批准按钮不再生效。</small>
               <ul class="tm-points"><li><b>回滚前再问我</b><small>${esc(p.recover || "回滚是另一份计划，要你单独确认。")}</small></li></ul>`) +
-              foot(`仅本次有效 · ${until} 前确认。版本或环境变化后自动失效`, btn("rlcancel", "暂不发布") + btn("rlok", only ? "批准合进 main" : "批准发布", "pri"));
+              foot(`仅本次有效 · ${until} 前确认。版本或环境变化后自动失效`, btn("rlcancel", "暂不发布") + btn("rlok", only ? "批准合进 main" : "批准发布", "pri", only && p.merged));
           } else
           left = box("本次允许执行的操作", `<ul class="tm-points"><li><b>合并已验收的版本</b><small>仅将 ${esc(String(p.commit).slice(0, 7))} 合并到主分支（现在是 ${esc(String(p.main_head).slice(0, 7))}）。主分支有新提交时停止。</small></li>
             <li><b>部署到${esc(p.env)}</b><small>使用已核对的构建包 ${esc(bw(p.build))}，替换 ${esc(bw(p.live))}。</small></li><li><b>上线后验证</b><small>${esc(p.verify || "按发布执行程序的检查项")}。任一项失败就暂停。</small></li>
@@ -1413,8 +1413,8 @@
         left = relSteps(r);
         break;
       case "live":
-        if (p.offered?.length && !(p.items || []).length) {
-          banner = relBanner("ok", "check", `已合进 main${p.tag ? "、打了 tag " + esc(p.tag) : ""}`, "这次你没有勾选打包或部署，线上版本没变，也没有做上线验证。", btn("report", showReport ? "收起发布报告" : "查看发布报告"));
+        if (p.auto || (!p.merged && p.offered?.length && !(p.items || []).length)) {
+          banner = relBanner("ok", "check", `已合进 main${p.tag ? "、打了 tag " + esc(p.tag) : ""}`, p.auto ? "「发布前要我看」关着，AgentRelay 自动合进 main，没有打包或部署，线上版本没变。" : "这次你没有勾选打包或部署，线上版本没变，也没有做上线验证。", btn("report", showReport ? "收起发布报告" : "查看发布报告") + btn("rlnew", "打包和部署", "pri"));
           left = relSteps(r);
           right += box("本次交付", `<p>${esc(w.assessment?.head || "")}。证据已归档。</p><small>${icon("lock")}本次授权已用完。要打包或部署，再生成一份计划。</small>`);
           break;
@@ -1724,6 +1724,7 @@
       case "visible": draft.visible=!draft.visible; break;
       case "gplan": draft.gates.plan=!draft.gates.plan; break;
       case "gdesign": draft.gates.design=!draft.gates.design; break;
+      case "grelease": draft.gates.release=!draft.gates.release; break;
       case "vtab": v.tab=val; if(val==="done") return perform("reload", loadWorks); break;
       case "vrefresh": return perform("vrefresh", loadCommits);
       case "vsel": v.sel=v.list.commits[Number(val)]; break;
@@ -1885,7 +1886,7 @@
       case "create":
         reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
         template(val);draft.name=autoName(draft);plan();break;
-      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false}}; rc=null; return perform("rcload", loadRc);
+      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false,release:team.gates?.release!==false}}; rc=null; return perform("rcload", loadRc);
       case "rcadd": rc.envs.push({ name: "", production: false }); break;
       case "rcdel": rc.envs.splice(Number(val), 1); break;
       case "rcprod": rc.envs[Number(val)].production = !rc.envs[Number(val)].production; break;
@@ -2089,7 +2090,7 @@
 
   // ---- 总览 and 等你拍板 (console.js): a task in one line, in this page's words.
   // stages are the overview's dots: done, now, and the owner's gates.
-  const NEED_STAGES = [["方案", "plan"], ["设计稿", "design"], ["开发"], ["体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
+  const NEED_STAGES = [["方案", "plan"], ["设计稿", "design"], ["开发"], ["体验", 1], ["测试"], ["修复"], ["评估"], ["发布", "release"]];
   const assessLabels = ["评估完成", "暂缓上线", "复验通过", "需要补验", "需要决定"];
   function stageAt(w) {
     if (!isNeed(w)) return w.state === "closed" ? 3 : w.state === "pending" ? 2 : ["draft", "review"].includes(w.state) ? 0 : 1;

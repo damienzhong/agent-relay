@@ -1,6 +1,7 @@
 package team
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,77 @@ func TestReleaseWrongTag(t *testing.T) {
 	r = f.run(r.ID)
 	if r.State != "failed" || !strings.Contains(r.Reason, "tag") || calls(f.prog, "deploy") != 0 {
 		t.Fatalf("state %s %s deploy %d", r.State, r.Reason, calls(f.prog, "deploy"))
+	}
+}
+
+// 只合进 main 之后再打包部署：第二份计划不再合并、不打 tag，只部署勾了的项再验证；
+// 一项不勾批不了。
+func TestReleaseAfterMergeOnly(t *testing.T) {
+	f := newRelFx(t)
+	setPlatform(t, f.prog, itemPlatform())
+	r := f.plan()
+	f.items(r)
+	f.approve(f.rel(r.ID))
+	if r = f.run(r.ID); r.Label != "已合进 main" {
+		t.Fatalf("first %s", r.Label)
+	}
+	r2 := f.plan()
+	if !r2.Plan.Merged || r2.Plan.Tag != "" || strings.Join(r2.Plan.Actions, ",") != "deploy,verify" {
+		t.Fatalf("second plan %+v", r2.Plan)
+	}
+	f.items(r2)
+	if d := f.approve(f.rel(r2.ID)); d.Done || !strings.Contains(d.Text, "一项打包或部署都没勾") {
+		t.Fatalf("empty approve %+v", d)
+	}
+	f.items(f.rel(r2.ID), "apk")
+	f.approve(f.rel(r2.ID))
+	r2 = f.run(r2.ID)
+	if r2.State != "live" || r2.Label != "已上线" || calls(f.prog, "merge") != 1 || strings.Join(platform(t, f.prog).Deployed, ",") != "apk" {
+		t.Fatalf("second %s %s merge %d %+v", r2.State, r2.Reason, calls(f.prog, "merge"), platform(t, f.prog).Deployed)
+	}
+}
+
+// 发布前要我看 关着：建议上线后自动找到一致的分支提交，只合进 main、打 tag（默认勾
+// 的也不部署），渠道记为自动；只做一次。找不到一致的提交时不合并，写明原因。
+func TestAutoRelease(t *testing.T) {
+	f := newRelFx(t)
+	setPlatform(t, f.prog, itemPlatform())
+	f.gates(false, true)
+	_, _ = f.db.Exec("UPDATE ai_team SET gate_release=0 WHERE id=?", f.team.ID)
+	f.env.Heads = func(context.Context, int) ([]string, error) { return []string{strings.Repeat("d", 40), releaseCommit}, nil }
+	d, err := AutoRelease(f.ctx, f.db, f.env, f.id)
+	if err != nil || !d.Done || !strings.Contains(d.Text, "自动合进 main、打 tag v6.2.0") {
+		t.Fatalf("auto %+v %v", d, err)
+	}
+	rs, _ := ReleasesOf(f.ctx, f.db, f.id)
+	if len(rs) != 1 || rs[0].Channel != "auto" || !rs[0].Plan.Auto || len(rs[0].Plan.Items) != 0 || rs[0].Env != "预发环境" {
+		t.Fatalf("release %+v", rs)
+	}
+	r := f.run(rs[0].ID)
+	if r.Label != "已合进 main" || calls(f.prog, "deploy") != 0 || platform(t, f.prog).Tagged != "v6.2.0" {
+		t.Fatalf("ran %s deploy %d", r.Label, calls(f.prog, "deploy"))
+	}
+	if d, _ := AutoRelease(f.ctx, f.db, f.env, f.id); d.Done || d.Text != "" {
+		t.Fatalf("second auto %+v", d)
+	}
+	c, err := ReleaseCard(f.ctx, f.db, f.env, r.ID, false)
+	if err != nil || !strings.Contains(c.Body, "AgentRelay 自动做的") {
+		t.Fatalf("card %+v %v", c, err)
+	}
+}
+
+func TestAutoReleaseNoCommit(t *testing.T) {
+	f := newRelFx(t)
+	_, _ = f.db.Exec("UPDATE ai_team SET gate_release=0 WHERE id=?", f.team.ID)
+	f.env.Heads = func(context.Context, int) ([]string, error) { return []string{strings.Repeat("d", 40)}, nil }
+	d, err := AutoRelease(f.ctx, f.db, f.env, f.id)
+	if err != nil || d.Done || !strings.Contains(d.Text, "没有和评估版本") || writes(f.prog) != 0 {
+		t.Fatalf("auto %+v %v writes %d", d, err, writes(f.prog))
+	}
+	// Gate on: nothing at all.
+	g := newRelFx(t)
+	g.env.Heads = f.env.Heads
+	if d, _ := AutoRelease(g.ctx, g.db, g.env, g.id); d.Text != "" {
+		t.Fatalf("gate on %+v", d)
 	}
 }

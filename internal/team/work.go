@@ -179,6 +179,10 @@ type Env struct {
 	// Head is the project's current full commit (a need's isolated copy
 	// for the developer is exported from it); nil when there is no git.
 	Head func(ctx context.Context) (string, error)
+	// Heads are the project's newest local branch heads (full commits),
+	// newest first: where a release finds the accepted version by itself
+	// (发布前要我看 关着); nil when there is no git.
+	Heads func(ctx context.Context, n int) ([]string, error)
 	// Phone is the owner's verified private chat a 重新发送原件 tap may send
 	// to, confirmed for that tap; nil (PhoneWhy says why) sends nothing.
 	Phone    *Recipient

@@ -239,7 +239,7 @@ func (s *Service) places(project string) team.Places {
 }
 
 func (s *Service) workEnv(t teamRow) team.Env {
-	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project),
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project), Heads: s.heads(t.Project),
 		Isolation: s.isolation}
 }
 

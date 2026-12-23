@@ -123,6 +123,9 @@ func ReleaseCard(ctx context.Context, db *sql.DB, env Env, id int64, confirm boo
 		c.Variant = RelLive
 		line("**已合进 main** · %s", w.Title)
 		line("%s 已合进主分支%s。这次没有打包或部署，线上版本没变。", short(r.Plan.Commit), tagWords(r.Plan))
+		if r.Channel == "auto" {
+			line("「发布前要我看」关着，这是 AgentRelay 自动做的。要打包或部署，回电脑在需求页再发起一次。")
+		}
 		line("本次发布已完成，授权已用完，记录已归档。")
 	case r.State == "live":
 		c.Variant = RelLive

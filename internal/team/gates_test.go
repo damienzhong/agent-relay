@@ -12,7 +12,7 @@ const planV1 = "结论：方案完成\n需求名称：分享到微信\n\n## 方�
 func (n *needFx) gates(plan, design bool) {
 	n.t.Helper()
 	n.reload()
-	if _, err := Apply(n.ctx, n.db, Change{Action: "edit", TeamID: n.team.ID, Revision: n.team.Revision, Name: n.team.Name, Handoff: n.team.Handoff, Gates: &Gates{Plan: plan, Design: design}}, n.ok); err != nil {
+	if _, err := Apply(n.ctx, n.db, Change{Action: "edit", TeamID: n.team.ID, Revision: n.team.Revision, Name: n.team.Name, Handoff: n.team.Handoff, Gates: &Gates{Plan: plan, Design: design, Release: true}}, n.ok); err != nil {
 		n.t.Fatal(err)
 	}
 	n.reload()
@@ -151,7 +151,7 @@ func TestDesignGateOffNoDev(t *testing.T) {
 // 新建的团队两个关口默认都开着；编辑时不带 gates 不改它们。
 func TestGatesDefault(t *testing.T) {
 	f := newWorkFx(t)
-	if !f.team.Gates.Plan || !f.team.Gates.Design {
+	if !f.team.Gates.Plan || !f.team.Gates.Design || !f.team.Gates.Release {
 		t.Fatalf("default %+v", f.team.Gates)
 	}
 	if _, err := Apply(f.ctx, f.db, Change{Action: "edit", TeamID: f.team.ID, Revision: f.team.Revision, Name: f.team.Name, Handoff: f.team.Handoff}, f.ok); err != nil {

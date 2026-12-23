@@ -460,13 +460,24 @@ type ReleasePlan struct {
 	Tag     string        `json:"tag,omitempty"`
 	Offered []ReleaseItem `json:"offered,omitempty"`
 	Items   []string      `json:"items,omitempty"`
+	// Auto: made by AgentRelay because 发布前要我看 is off; it only merges
+	// and tags, whatever the program offers.
+	Auto bool `json:"auto,omitempty"`
+	// Merged: the commit is already on main (an earlier release of this
+	// need only merged and tagged); this one only packages and deploys.
+	Merged bool `json:"merged,omitempty"`
 }
 
-// mergeOnly: items were offered and none ticked.
-func (p ReleasePlan) mergeOnly() bool { return len(p.Offered) > 0 && len(p.Items) == 0 }
+// mergeOnly: an automatic plan, or items were offered and none ticked.
+func (p ReleasePlan) mergeOnly() bool {
+	return !p.Merged && (p.Auto || len(p.Offered) > 0 && len(p.Items) == 0)
+}
 
 // releaseActionsOf are a release plan's steps.
 func releaseActionsOf(p ReleasePlan) []string {
+	if p.Merged {
+		return []string{"deploy", "verify"}
+	}
 	if p.mergeOnly() {
 		return []string{"merge"}
 	}
@@ -744,6 +755,8 @@ type PlanIn struct {
 	Commit  string `json:"commit"`
 	Env     string `json:"env"`
 	Request string `json:"request"`
+	// auto: AutoRelease's plan (merge and tag only).
+	auto bool
 }
 
 // Planned is what PlanRelease did: the plan, or why there is none (the
@@ -850,7 +863,15 @@ func PlanRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, in Plan
 	if err != nil || !fullCommitRE.MatchString(base) {
 		return Planned{Text: "找不到评估版本副本的基线提交，没法核对主分支，没有生成发布计划。请交给团队重新核验。"}, nil
 	}
+	merged := false
 	if ans.MainHead != base {
+		// Merged and tagged before by a release of this need that did
+		// nothing else: packaging and deploying it now is allowed.
+		var done int
+		_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_release WHERE task_id=? AND kind='release' AND state='live' AND commit_sha=?", w.ID, in.Commit).Scan(&done)
+		merged = done > 0 && ans.MainHead == in.Commit && !in.auto
+	}
+	if ans.MainHead != base && !merged {
 		return Planned{Text: fmt.Sprintf("主分支已从 %s 变成 %s。评估的版本基于 %s，主分支上新增的改动没有和它一起验收过，没有生成发布计划。请交给团队重新核验。", short(base), short(ans.MainHead), short(base)),
 			Moved: &Moved{From: base, To: ans.MainHead}}, nil
 	}
@@ -862,8 +883,15 @@ func PlanRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, in Plan
 	}
 	plan.Offered = offeredItems(ans.Items)
 	for _, it := range plan.Offered {
-		if it.Default {
+		if it.Default && !in.auto {
 			plan.Items = append(plan.Items, it.ID)
+		}
+	}
+	plan.Auto, plan.Merged = in.auto, merged
+	if merged {
+		plan.Tag = ""
+		if len(plan.Offered) == 0 {
+			return Planned{Text: "这一版已经合进 main 了，发布执行程序没有给出可以打包或部署的项，没有生成发布计划。"}, nil
 		}
 	}
 	plan.Actions = releaseActionsOf(plan)
@@ -1191,6 +1219,9 @@ func ApproveRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, a Ap
 	if a.Digest != r.Digest {
 		return Decided{Text: "这个按钮对应的计划已经变了，旧按钮不再生效。请看 " + r.Code + " 的最新计划。"}, nil
 	}
+	if r.Plan.Merged && len(r.Plan.Items) == 0 && r.State == "plan" {
+		return Decided{Text: r.Code + " 一项打包或部署都没勾。这一版已经合进 main，没有别的可做；勾上要做的项再批准。"}, nil
+	}
 	if r.State != "plan" {
 		t := r.Code + " 现在是「" + r.Label + "」，这次没有执行。"
 		if r.ApprovedAt > 0 {
@@ -1244,10 +1275,16 @@ func ApproveRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, a Ap
 	if len(r.Plan.Offered) > 0 {
 		what = "合进 main" + tagWords(r.Plan) + "，" + itemWords(r.Plan)
 	}
+	if r.Plan.Merged {
+		what = strings.TrimPrefix(itemWords(r.Plan), "还要")
+	}
 	if r.Kind == "rollback" {
 		what = "回滚应用和恢复检查"
 	}
 	text := fmt.Sprintf("你在%s批准了 %s：只授权%s，只用这一次。回滚要另行确认；这不授权以后的发布。", channelNames[a.Channel], r.Code, what)
+	if a.Channel == "auto" {
+		text = fmt.Sprintf("发布前要我看关着，AgentRelay 自动批准了 %s：只合进 main%s，不打包、不部署，只用这一次。", r.Code, tagWords(r.Plan))
+	}
 	if _, err := tx.ExecContext(ctx, "UPDATE team_task SET revision=revision+1,updated_at=? WHERE id=?", now, r.Task); err != nil {
 		return Decided{}, err
 	}
@@ -1899,7 +1936,7 @@ func SetReleaseItems(ctx context.Context, db *sql.DB, env Env, teamID int64, in 
 	if err != nil {
 		return Decided{}, err
 	}
-	if r.Kind != "release" || r.State != "plan" {
+	if r.Kind != "release" || r.State != "plan" || r.Plan.Auto {
 		return Decided{Text: r.Code + " 现在是「" + r.Label + "」，不能再改打包和部署。"}, nil
 	}
 	if len(r.Plan.Offered) == 0 {
@@ -1951,4 +1988,107 @@ func SetReleaseItems(ctx context.Context, db *sql.DB, env Env, teamID int64, in 
 		return Decided{}, err
 	}
 	return Decided{Done: true, Text: text}, nil
+}
+
+// maxAutoHeads is how many branch heads AutoRelease looks at.
+const maxAutoHeads = 5
+
+// AutoRelease merges and tags a need assessed 建议上线 by itself when its
+// team's 发布前要我看 is off: the newest local branch head whose changes are
+// exactly the assessed version's is planned (merge and tag only, never
+// package or deploy) and approved under the channel auto; the runner then
+// runs it as any approved release. Once per assessment: what it did, or
+// why it did not (no matching commit, no release program…), is one
+// auto_release event of that step, and the need waits for the owner as
+// before. Done reports a release approved.
+func AutoRelease(ctx context.Context, db *sql.DB, env Env, task int64) (Decided, error) {
+	w, err := load(ctx, db, task)
+	if err != nil || w.SourceKind != "need" {
+		return Decided{}, err
+	}
+	g, err := GatesOf(ctx, db, w.TeamID)
+	if err != nil || g.Release {
+		return Decided{}, err
+	}
+	w, err = GetWork(ctx, db, w.TeamID, task, env.Handoff)
+	if err != nil {
+		return Decided{}, err
+	}
+	a := w.Assessment
+	if a == nil || a.Verdict != "release" {
+		return Decided{}, nil
+	}
+	var seen int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_event WHERE task_id=? AND step_id=? AND kind='auto_release'", task, a.Step).Scan(&seen); err != nil || seen > 0 {
+		return Decided{}, err
+	}
+	var open int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_release WHERE task_id=? AND state NOT IN ('void','cancelled')", task).Scan(&open); err != nil {
+		return Decided{}, err
+	}
+	note := func(text string, done bool) (Decided, error) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return Decided{}, err
+		}
+		defer tx.Rollback()
+		if err := event(ctx, tx, task, a.Step, 0, "auto_release", "", text, env.now()); err != nil {
+			return Decided{}, err
+		}
+		return Decided{Done: done, Text: text}, tx.Commit()
+	}
+	const off = "发布前要我看关着，"
+	if open > 0 {
+		return note(off+"但这个需求已经有发布计划了，没有再自动合并。", false)
+	}
+	if p := ReleaseReady(ctx, db, w, a); p != "" {
+		return note(off+"但没能自动合进 main："+p+"等你在需求页准备发布。", false)
+	}
+	c, _ := ReleaseConfigOf(ctx, db, w.TeamID)
+	renv := c.Envs[0]
+	for _, e := range c.Envs {
+		if !e.Production {
+			renv = e
+			break
+		}
+	}
+	if env.Heads == nil {
+		return note(off+"但读不到项目的 git 分支，没法找到已验收的提交。等你在需求页准备发布。", false)
+	}
+	heads, err := env.Heads(ctx, maxAutoHeads)
+	if err != nil {
+		return note(off+"但读不到项目的 git 分支，没法找到已验收的提交。等你在需求页准备发布。", false)
+	}
+	n, err := releaseCount(ctx, db, task)
+	if err != nil {
+		return Decided{}, err
+	}
+	commit := ""
+	for _, h := range heads {
+		if !fullCommitRE.MatchString(h) {
+			continue
+		}
+		if _, sum, err := commitAgainst(ctx, env, db, w, a, h, fmt.Sprintf("R-%d-%d", task, n+1)); err == nil && sum == a.Target {
+			commit = h
+			break
+		}
+	}
+	if commit == "" {
+		return note(fmt.Sprintf(off+"但最近 %d 个分支的最新提交里，没有和评估版本（%s）一致的。请把这一版提交到一个分支，再在需求页准备发布。", len(heads), a.TargetName), false)
+	}
+	p, err := PlanRelease(ctx, db, env, w.TeamID, PlanIn{Task: task, Commit: commit, Env: renv.Name, Request: fmt.Sprintf("auto-plan-%d", a.Step), auto: true})
+	if err != nil {
+		return Decided{}, err
+	}
+	if p.Release == nil {
+		return note(off+"但没能生成发布计划："+p.Text+"等你在需求页准备发布。", false)
+	}
+	d, err := ApproveRelease(ctx, db, env, w.TeamID, Approve{Release: p.Release.ID, Digest: p.Release.Digest, Request: fmt.Sprintf("auto-ok-%d", a.Step), Owner: true, Channel: "auto"})
+	if err != nil {
+		return Decided{}, err
+	}
+	if !d.Done {
+		return note(off+"但没能自动批准 "+p.Release.Code+"："+d.Text, false)
+	}
+	return note(fmt.Sprintf(off+"评估是「建议上线」，找到了一致的提交 %s，自动合进 main%s，不打包、不部署。", short(commit), tagWords(p.Release.Plan)), true)
 }
