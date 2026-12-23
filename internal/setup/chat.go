@@ -15,6 +15,7 @@ import (
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/policy"
+	"agentrelay/internal/redact"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
 	"agentrelay/internal/team"
@@ -25,6 +26,12 @@ import (
 // owner's Kiro IDE sessions. GET /api/console/chats lists, ?task= opens
 // one, ?session= reads an IDE session; POST sends.
 const chatAPI = "/api/console/chats"
+
+// RoundSteps are the steps of a round going on (scheduler.Scheduler):
+// the conversation page shows them as the phone card does (最近步骤).
+type RoundSteps interface {
+	RoundSteps(id int64) ([]string, int)
+}
 
 // ConsoleChat sends a console message (scheduler.Scheduler.SendConsole).
 type ConsoleChat interface {
@@ -122,6 +129,10 @@ type ChatLive struct {
 	RuleTitle  string `json:"rule_title,omitempty"`
 	Summary    string `json:"summary,omitempty"`
 	Proxied    bool   `json:"proxied,omitempty"`
+	// Steps are the round's last steps, newest last (screened); StepCount
+	// all it took.
+	Steps     []string `json:"steps,omitempty"`
+	StepCount int      `json:"step_count,omitempty"`
 }
 
 // ChatView is an open conversation.
@@ -306,6 +317,18 @@ func (s *Service) chatView(ctx context.Context, taskID int64) (ChatView, error) 
 			Summary: live.Summary, Proxied: live.Proxied}
 		if live.ApprovalID != 0 {
 			out.Live.RuleTitle = policy.RuleTitle(live.RuleID)
+		}
+		s.mu.Lock()
+		rs, ok := s.cfg.Console.(RoundSteps)
+		s.mu.Unlock()
+		if ok {
+			steps, n := rs.RoundSteps(live.RoundID)
+			for _, st := range steps {
+				if st = oneLine(redact.Screen(st), 120); st != "" {
+					out.Live.Steps = append(out.Live.Steps, st)
+				}
+			}
+			out.Live.StepCount = n
 		}
 	}
 	return out, nil

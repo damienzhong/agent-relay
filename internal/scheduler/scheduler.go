@@ -489,6 +489,19 @@ func (s *Scheduler) editRound(id int64, fn func(m *roundMem)) roundMem {
 	return c
 }
 
+// RoundSteps are the steps of a round going on (the last few, newest
+// last) and how many it took, as its card shows them (最近步骤); nil when
+// the round is not running in this process.
+func (s *Scheduler) RoundSteps(id int64) ([]string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.rounds[id]
+	if m == nil {
+		return nil, 0
+	}
+	return append([]string(nil), m.steps...), m.stepsN
+}
+
 func (s *Scheduler) forgetRound(id int64) {
 	s.mu.Lock()
 	delete(s.rounds, id)

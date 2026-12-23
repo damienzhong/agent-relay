@@ -69,3 +69,21 @@ func TestSendConsole(t *testing.T) {
 	var r ConsoleRefused
 	checkf(t, errors.As(err, &r) && strings.Contains(string(r), "先写一句"), "empty message: %v", err)
 }
+
+// RoundSteps: what a running round's card shows (最近步骤); nothing for a
+// round this process does not run.
+func TestRoundSteps(t *testing.T) {
+	s := &Scheduler{rounds: map[int64]*roundMem{}}
+	if st, n := s.RoundSteps(9); st != nil || n != 0 {
+		t.Fatalf("unknown round %v %d", st, n)
+	}
+	s.editRound(9, func(m *roundMem) { m.steps, m.stepsN = []string{"读代码", "跑测试"}, 5 })
+	st, n := s.RoundSteps(9)
+	if strings.Join(st, "|") != "读代码|跑测试" || n != 5 {
+		t.Fatalf("steps %v %d", st, n)
+	}
+	st[0] = "x"
+	if again, _ := s.RoundSteps(9); again[0] != "读代码" {
+		t.Fatal("not a copy")
+	}
+}

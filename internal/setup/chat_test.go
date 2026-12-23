@@ -21,6 +21,14 @@ type chatConsole struct {
 	f    *fixture
 }
 
+// RoundSteps: round 62 is running with these steps (the scheduler's).
+func (c *chatConsole) RoundSteps(id int64) ([]string, int) {
+	if id != 62 {
+		return nil, 0
+	}
+	return []string{"读代码", "跑测试 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789AB", "改好了\n第二行"}, 7
+}
+
 func (c *chatConsole) SendConsole(ctx context.Context, bind int64, m scheduler.ConsoleMessage) (scheduler.ConsoleSent, error) {
 	c.mu.Lock()
 	c.sent = append(c.sent, m)
@@ -108,7 +116,8 @@ func TestConsoleChats(t *testing.T) {
 		t.Fatalf("view: %d %s", resp.StatusCode, b)
 	}
 	if len(v.Messages) != 3 || !v.Messages[0].Earlier || v.Messages[1].Text != "旧的结论" || strings.Contains(v.Messages[2].Text, "ghp_") ||
-		v.Live == nil || v.Live.State != "running" {
+		v.Live == nil || v.Live.State != "running" || v.Live.StepCount != 7 || len(v.Live.Steps) != 3 ||
+		strings.Contains(v.Live.Steps[1], "ghp_") || v.Live.Steps[2] != "改好了" {
 		t.Fatalf("view %s", b)
 	}
 
