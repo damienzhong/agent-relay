@@ -93,11 +93,38 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 	if !label(in.Title) {
 		in.Title = "新需求"
 	}
+	g, err := GatesOf(ctx, db, n.TeamID)
+	if err != nil {
+		return 0, false, err
+	}
+	first := "design-v1"
+	if g.Plan {
+		first = "plan-v1"
+	}
 	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
-		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: "design-v1", flow: FlowNeed}
+		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: first, flow: FlowNeed}
 	t.sum = digest([]byte(n.Goal))
 	t.text = "提出需求「" + clipRunes(oneLine(n.Goal), 80) + "」，交给产品成员整理方案、研发验收要点和静态设计稿。批准设计之前不会开始研发"
+	if g.Plan {
+		t.text = "提出需求「" + clipRunes(oneLine(n.Goal), 80) + "」，交给产品成员先出方案（做什么、不做什么、交互流程）。你批准方案后才画设计稿，批准设计之前不会开始研发"
+	}
 	return create(ctx, db, env, t)
+}
+
+// GatesOf are the team's checkpoints (both on when the team is gone).
+func GatesOf(ctx context.Context, q querier, teamID int64) (Gates, error) {
+	g := Gates{Plan: true, Design: true}
+	err := q.QueryRowContext(ctx, "SELECT gate_plan,gate_design FROM ai_team WHERE id=?", teamID).Scan(&g.Plan, &g.Design)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Gates{Plan: true, Design: true}, nil
+	}
+	return g, err
+}
+
+// planStep says whether a design step asks for the plan alone (方案这一关):
+// its input is plan-v<n> instead of design-v<n>.
+func planStep(s *Step) bool {
+	return s != nil && s.Kind == StepDesign && strings.HasPrefix(s.Input, "plan-v")
 }
 
 // needDir is where a need's step keeps its files, relative to the handoff
@@ -142,6 +169,9 @@ func copyNames(w *Work) []string {
 // conclusions.
 func needWant(w *Work) ([]struct{ key, value string }, []string) {
 	who, verdicts := "设计人", []string{"设计完成", "需要你决定"}
+	if planStep(w.Step) {
+		verdicts = []string{"方案完成", "需要你决定"}
+	}
 	version := w.Step.Round
 	switch w.Step.Kind {
 	case StepFix, StepRecheck:
@@ -199,6 +229,13 @@ func checkNeedReport(w *Work, text string) headerCheck {
 	}
 	d := parseDesign(text)
 	switch c.verdict {
+	case "方案完成":
+		if len(d.Points) == 0 {
+			c.bad, c.content = append(c.bad, "「方案要点」是空的，至少写一条做什么"), true
+		}
+		if len(d.Checks) == 0 {
+			c.bad, c.content = append(c.bad, "「研发验收要点」是空的，至少写一条研发做完后要核对的点"), true
+		}
 	case "设计完成":
 		if len(d.Checks) == 0 {
 			c.bad, c.content = append(c.bad, "「研发验收要点」是空的，至少写一条研发做完后要核对的点"), true
@@ -238,11 +275,15 @@ type Design struct {
 	Member  string `json:"member"`
 	Tool    string `json:"tool"`
 	Model   string `json:"model"`
-	// Kind: design (a plan and screens) or question (需要你决定 first).
-	Kind      string     `json:"kind"`
-	Title     string     `json:"title,omitempty"`
-	Changes   string     `json:"changes"`
-	Points    []string   `json:"points"`
+	// Kind: design (a plan and screens), plan (the plan alone, 方案这一关)
+	// or question (需要你决定 first).
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title,omitempty"`
+	Changes string   `json:"changes"`
+	Points  []string `json:"points"`
+	// Excludes (不做什么) and Flow (交互流程): a plan's other sections.
+	Excludes  []string   `json:"excludes,omitempty"`
+	Flow      []string   `json:"flow,omitempty"`
 	Checks    []string   `json:"checks"`
 	Screens   []Screen   `json:"screens"`
 	Questions []Question `json:"questions"`
@@ -325,6 +366,8 @@ func parseDesign(text string) Design {
 	d.Note = clipRunes(oneLine(fields["补充"]), 200)
 	if fields["结论"] == "需要你决定" {
 		d.Kind = "question"
+	} else if fields["结论"] == "方案完成" {
+		d.Kind = "plan"
 	} else {
 		d.Kind = "design"
 	}
@@ -338,6 +381,10 @@ func parseDesign(text string) Design {
 			switch {
 			case strings.Contains(h, "变化") || strings.Contains(h, "改了什么"):
 				section = "changes"
+			case strings.Contains(h, "不做"):
+				section = "excludes"
+			case strings.Contains(h, "交互") || strings.Contains(h, "流程"):
+				section = "flow"
 			case strings.Contains(h, "验收"):
 				section = "checks"
 			case strings.Contains(h, "设计稿") || strings.Contains(h, "画面"):
@@ -363,6 +410,14 @@ func parseDesign(text string) Design {
 		switch section {
 		case "changes":
 			changes = append(changes, item)
+		case "excludes":
+			if len(d.Excludes) < 12 && !strings.HasPrefix(line, "|") {
+				d.Excludes = append(d.Excludes, item)
+			}
+		case "flow":
+			if len(d.Flow) < 12 && !strings.HasPrefix(line, "|") {
+				d.Flow = append(d.Flow, item)
+			}
 		case "points":
 			if len(d.Points) < 12 && !strings.HasPrefix(line, "|") {
 				d.Points = append(d.Points, item)
@@ -403,7 +458,7 @@ func parseDesign(text string) Design {
 		}
 	}
 	d.Changes = clipRunes(strings.Join(changes, "\n"), 600)
-	if d.Kind == "question" {
+	if d.Kind == "question" || d.Kind == "plan" {
 		d.Screens = nil
 	}
 	return d
@@ -601,7 +656,7 @@ func screenProblem(round int, s Screen) string {
 }
 
 // Channels a decision comes from.
-var channelNames = map[string]string{"console": "控制台", "phone": "手机", "lark": "飞书", "dingtalk": "钉钉"}
+var channelNames = map[string]string{"console": "控制台", "phone": "手机", "lark": "飞书", "dingtalk": "钉钉", "auto": "自动"}
 
 // Decide is the owner's decision on a design version, from the console or
 // the phone.
@@ -709,8 +764,17 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 	}
 	var nextMember *Member
 	var base, text, answers string
-	switch d.Kind {
-	case "approve":
+	plan := planStep(w.Step)
+	switch {
+	case d.Kind == "approve" && plan:
+		if cur.Kind != "plan" {
+			return Decided{}, Invalid("产品成员还在等你回答问题，这一版还没有方案可以批准。")
+		}
+		if nextMember, err = sameMember(ctx, db, w); err != nil {
+			return Decided{}, err
+		}
+		text = fmt.Sprintf("你在%s批准了方案第 %d 版，交给「%s」按这个方案画静态设计稿（第 %d 版）。研发还不会开始。", channelNames[d.Channel], round, nextMember.Name, round+1)
+	case d.Kind == "approve":
 		if cur.Kind != "design" {
 			return Decided{}, Invalid("产品成员还在等你回答问题，这一版还没有设计稿可以批准。")
 		}
@@ -741,7 +805,10 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 		b, _ := json.Marshal(cur.Screens)
 		answers = string(b)
 		text = fmt.Sprintf("你在%s批准了设计第 %d 版，交给「%s」在独立副本里实现。本次只授权按这一版开发，推送、合并和发布仍需另行授权。", channelNames[d.Channel], round, nextMember.Name)
-	case "revise":
+		if d.Channel == "auto" {
+			text = fmt.Sprintf("设计稿关口关着，设计第 %d 版交上来后自动批准，交给「%s」在独立副本里实现。只授权按这一版开发，推送、合并和发布仍需另行授权。", round, nextMember.Name)
+		}
+	case d.Kind == "revise":
 		d.Text = strings.TrimSpace(d.Text)
 		if d.Text == "" || utf8.RuneCountInString(d.Text) > 1000 || !printable(strings.ReplaceAll(d.Text, "\n", " ")) {
 			return Decided{}, Invalid("请写清楚要改什么，最多 1000 个字。")
@@ -766,7 +833,7 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 			where = "（画面 " + screen + "）"
 		}
 		text = fmt.Sprintf("你在%s对第 %d 版提出了修改%s：%s。产品成员会交第 %d 版，下一版仍由你审核，研发不会开始。", channelNames[d.Channel], round, where, clipRunes(oneLine(d.Text), 200), round+1)
-	case "answer":
+	case d.Kind == "answer":
 		if cur.Kind != "question" {
 			return Decided{}, Invalid("这一版没有要你回答的问题。")
 		}
@@ -797,7 +864,11 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 		if d.Text != "" {
 			text += "补充：" + clipRunes(oneLine(d.Text), 200) + "。"
 		}
-		text += "你的选择会写进验收要求，产品成员接着出设计稿。"
+		if plan {
+			text += "你的选择会写进验收要求，产品成员接着出方案。"
+		} else {
+			text += "你的选择会写进验收要求，产品成员接着出设计稿。"
+		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -823,7 +894,10 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 	}
 	snap, _ := json.Marshal(nextMember)
 	stepKind, stepRound, input := StepDesign, round+1, fmt.Sprintf("design-v%d", round+1)
-	if d.Kind == "approve" {
+	if plan && d.Kind != "approve" {
+		input = fmt.Sprintf("plan-v%d", round+1)
+	}
+	if d.Kind == "approve" && !plan {
 		stepKind, input = StepDevelop, fmt.Sprintf("design-v%d@%s", round, base)
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*)+1 FROM team_step WHERE task_id=? AND kind='develop'", w.ID).Scan(&stepRound); err != nil {
 			return Decided{}, err
@@ -846,10 +920,57 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 		return Decided{}, err
 	}
 	prepare(ctx, db, env, w.ID)
-	if d.Kind != "approve" {
+	if d.Kind != "approve" || plan {
 		latest = round + 1
 	}
 	return Decided{Done: true, Text: text, Latest: latest}, nil
+}
+
+// AutoApprove approves a design version that just came in by itself when
+// the team's design gate is off (设计稿要我看 关着): only a finished design
+// (not a plan, not questions) of the need's current step, and only once
+// (the decision's request is derived from the step). It says nothing when
+// the gate is on or there is nothing to approve; a problem that stops the
+// approval (no dev member, no git) leaves the version waiting for the
+// owner, with the reason in the handoff log.
+func AutoApprove(ctx context.Context, db *sql.DB, env Env, task int64) error {
+	w, err := load(ctx, db, task)
+	if err != nil || w.SourceKind != "need" || w.Step == nil || w.Step.Kind != StepDesign || planStep(w.Step) {
+		return err
+	}
+	if w.State != "pending" || w.Step.State != "reported" {
+		return nil
+	}
+	g, err := GatesOf(ctx, db, w.TeamID)
+	if err != nil || g.Design {
+		return err
+	}
+	if err := env.Folder(); err != nil {
+		return nil
+	}
+	designs, err := designsOf(ctx, db, w, env.Handoff)
+	if err != nil {
+		return err
+	}
+	for _, d := range designs {
+		if d.Step == w.Step.ID && d.Kind != "design" {
+			return nil
+		}
+	}
+	_, err = DecideDesign(ctx, db, env, w.TeamID, Decide{Task: w.ID, Step: w.Step.ID, Kind: "approve", Request: fmt.Sprintf("auto-design-%d", w.Step.ID), Channel: "auto"})
+	var bad Invalid
+	if errors.As(err, &bad) {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		if e := event(ctx, tx, w.ID, w.Step.ID, 0, "auto_hold", "", "设计稿关口关着，但这一版没能自动批准："+string(bad)+"这一版等你审核。", env.now()); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	return err
 }
 
 // decidedBefore says how a design version was decided on before, ok false
@@ -951,11 +1072,17 @@ func needStateName(w *Work) string {
 		}
 		return "等研发开始"
 	case "running", "waiting":
+		if planStep(w.Step) {
+			return "方案中"
+		}
 		if design {
 			return "设计中"
 		}
 		return "研发中"
 	case "pending":
+		if planStep(w.Step) {
+			return "等你审核方案"
+		}
 		if design {
 			return "等你审核"
 		}
@@ -1048,7 +1175,11 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 		p("- 要做的改动超出了批准的设计时，不要交成新版：交付说明的结论写「超出设计」，在「补充」里写清楚超出在哪里，需求会回到产品设计。")
 		p("- 批准只授权开发：不推送、不合并、不发布，不改项目工作区里的文件。")
 	} else {
-		p("# 需求 · %s · 设计第 %d 版", w.Title, w.Step.Round)
+		if planStep(w.Step) {
+			p("# 需求 · %s · 方案第 %d 版", w.Title, w.Step.Round)
+		} else {
+			p("# 需求 · %s · 设计第 %d 版", w.Title, w.Step.Round)
+		}
 		p("")
 		p("> AgentRelay 根据主人的需求生成。")
 		p("")
@@ -1061,6 +1192,28 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 			}
 			p("")
 			switch d.Decision.Kind {
+			case "approve":
+				if d.Kind != "plan" {
+					continue
+				}
+				p("## 主人批准的方案（第 %d 版）", d.Version)
+				p("")
+				p("- 方案报告：%s（SHA-256 %s）", d.Path, short(d.SHA))
+				p("- 这一版按批准的方案画静态设计稿：方案要点和研发验收要点沿用，可以补充，改动要写进「本轮变化」。")
+				for _, sec := range []struct {
+					name  string
+					items []string
+				}{{"方案要点", d.Points}, {"不做什么", d.Excludes}, {"交互流程", d.Flow}, {"研发验收要点", d.Checks}} {
+					if len(sec.items) == 0 {
+						continue
+					}
+					p("")
+					p("### %s", sec.name)
+					p("")
+					for _, it := range sec.items {
+						p("- %s", it)
+					}
+				}
 			case "revise":
 				p("## 对第 %d 版的修改意见", d.Version)
 				p("")
@@ -1170,7 +1323,11 @@ func needPackage(w *Work, handoff, project string) string {
 		v, _ := devBase(w.Step)
 		p("# 研发任务包 · %s · 设计第 %d 版", Code(w.ID), v)
 	} else {
-		p("# 设计任务包 · %s · 第 %d 版", Code(w.ID), w.Step.Round)
+		if planStep(w.Step) {
+			p("# 方案任务包 · %s · 第 %d 版", Code(w.ID), w.Step.Round)
+		} else {
+			p("# 设计任务包 · %s · 第 %d 版", Code(w.ID), w.Step.Round)
+		}
 	}
 	p("")
 	if auto {
@@ -1236,6 +1393,20 @@ func needPackage(w *Work, handoff, project string) string {
 		p("- 不推送、不合并、不发布，不改项目工作区，不删除独立副本本身。")
 		p("")
 		p("## 交付说明格式")
+		p("")
+	} else if planStep(w.Step) {
+		p("## 怎么做")
+		p("")
+		p("1. 先读需求和主人的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
+		p("2. 没有要问的，就写产品方案：做什么、不做什么、交互流程，再写研发验收要点。这一版只写方案，不画设计稿；主人批准方案后，下一版再画。")
+		p("3. 把方案报告写到 %s。", report)
+		p("")
+		p("## 权限")
+		p("")
+		p("- 只写 %s 这个文件夹里的方案报告。", dir)
+		p("- 不改项目代码，不推送，不合并，不发布，不开始研发。")
+		p("")
+		p("## 方案报告格式")
 		p("")
 	} else {
 		p("## 怎么做")
@@ -1327,6 +1498,38 @@ func needHeaderFormat(w *Work) string {
 		p("截图（PNG、JPG、WebP）和录屏（MP4、WebM）和交付说明放在同一个文件夹里（或它下面的子文件夹，写相对路径，例如 shots/01-home.png；不放进独立副本，不用链接或 ..），每个不超过 100 MB；「来源」只写真实运行、模拟或设计示意。本机试用只写已经在这台 Mac 上跑着的测试实例，不要为了它安装、切换账号、连生产或开放公网。纯后端改动写一节「请求与响应样例」，放可复核的请求、响应和验证结果。")
 		return b.String()
 	}
+	if planStep(w.Step) {
+		p("结论是「方案完成」时，写这几节：")
+		p("")
+		p("```")
+		if w.Step.Round > 1 {
+			p("## 本轮变化")
+			p("- 这一版相对上一版改了什么，怎么回应了主人的意见")
+			p("")
+		}
+		p("## 方案要点")
+		p("- 做什么，一两句话一条")
+		p("")
+		p("## 不做什么")
+		p("- 这次明确不做的，一条一行")
+		p("")
+		p("## 交互流程")
+		p("- 用户从哪里进、怎么操作、看到什么，一步一行")
+		p("")
+		p("## 研发验收要点")
+		p("- 研发做完后要核对的点，一条一行")
+		p("```")
+		p("")
+		p("结论是「需要你决定」时，只写问题：")
+		p("")
+		p("```")
+		p("## 需要你决定")
+		p("### 一个问题？")
+		p("- 选项一（推荐）：选了会怎样")
+		p("- 选项二：选了会怎样")
+		p("```")
+		return b.String()
+	}
 	p("结论是「设计完成」时，写这几节：")
 	p("")
 	p("```")
@@ -1379,6 +1582,13 @@ func needInstruction(w *Work, handoff string) string {
 			"交付说明写到：%s，开头按任务包里的格式填写任务、步骤、尝试、研发人、设计版本和结论，再写改动摘要、自测检查项和怎么体验。\n"+
 			"不推送、不合并、不发布。",
 			w.Step.Member.Name, Code(w.ID), v, filepath.Join(handoff, packageOf(w)), w.Snapshot, filepath.Join(handoff, reportOf(w)))
+	}
+	if planStep(w.Step) {
+		return fmt.Sprintf("请以产品成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的方案第 %d 版。\n"+
+			"先读任务包：%s\n先想清楚有没有必须由主人决定的问题：有就一次问完，没有就写产品方案：做什么、不做什么、交互流程和研发验收要点。这一版不画设计稿。\n"+
+			"方案报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、设计人、设计版本和结论。\n"+
+			"只写这个文件夹，不改项目代码，不开始研发。",
+			w.Step.Member.Name, Code(w.ID), w.Step.Round, filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, reportOf(w)))
 	}
 	return fmt.Sprintf("请以产品成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的设计第 %d 版。\n"+
 		"先读任务包：%s\n先想清楚有没有必须由主人决定的问题：有就一次问完，没有就整理方案、研发验收要点，画静态设计稿（图片放在 %s 里）。\n"+
@@ -1446,6 +1656,9 @@ func needReason(w *Work, verdict, how string) string {
 	if verdict == "需要你决定" {
 		return fmt.Sprintf("产品成员有问题要你决定（第 %d 版，%s）。", w.Step.Round, how)
 	}
+	if verdict == "方案完成" {
+		return fmt.Sprintf("方案第 %d 版已交付（%s），等你审核。批准后产品成员再画设计稿。", w.Step.Round, how)
+	}
 	return fmt.Sprintf("设计第 %d 版已交付（%s），等你审核。", w.Step.Round, how)
 }
 
@@ -1469,6 +1682,8 @@ func needReported(w *Work, verdict, cost string, executed bool) string {
 		return by + fmt.Sprintf("质量成员的测试报告（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试、验收人和版本。不含合并、发布或上线授权。", n, verdict)
 	case verdict == "需要你决定":
 		return by + fmt.Sprintf("产品成员的问题（第 %d 版），等你回答；等待期间不调用模型。", w.Step.Round)
+	case verdict == "方案完成":
+		return by + fmt.Sprintf("方案第 %d 版，已核对任务、步骤、尝试、设计人和版本。等你审核；批准后才画设计稿，研发不会开始。", w.Step.Round)
 	}
 	return by + fmt.Sprintf("设计第 %d 版，已核对任务、步骤、尝试、设计人和版本。等你审核；批准前不会开始研发。", w.Step.Round)
 }

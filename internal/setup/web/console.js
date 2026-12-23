@@ -237,7 +237,7 @@
     for (const p of projects()) for (const t of p.teams) for (const x of t.works) {
       const r = window.ARTeams.digestRow(x);
       if (!r.owner) continue;
-      const btn = /审核|审稿/.test(r.label) ? "看设计稿" : /体验/.test(r.label) ? "去体验" : /授权/.test(r.label) ? "去授权" : /决定|回复/.test(r.label) ? "去决定" : "去处理";
+      const btn = /方案/.test(r.label) ? "看方案" : /审核|审稿/.test(r.label) ? "看设计稿" : /体验/.test(r.label) ? "去体验" : /授权/.test(r.label) ? "去授权" : /决定|回复/.test(r.label) ? "去决定" : "去处理";
       out.push({ icon: /审核/.test(r.label) ? "doc" : /决定/.test(r.label) ? "alert" : "users", title: `${p.name} · ${x.title}`, note: r.next || r.label, btn, a: `kwork:${t.id}:${x.id}`, project: p.path });
     }
     return out;

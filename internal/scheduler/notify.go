@@ -324,6 +324,7 @@ const (
 	TeamManual     = 1
 	TeamQuestion   = 2
 	TeamNoPass     = 4
+	TeamPlan       = 8 // a NoticeTeamDesign of a plan (方案这一关)
 	TeamDesignStep = 16
 	// A NoticeTeamAssess's Count.
 	TeamAssessStep = 64

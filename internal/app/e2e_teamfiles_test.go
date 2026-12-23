@@ -30,6 +30,8 @@ func (b *backend) productNeed() (int64, team.Env) {
 	if _, err := team.Apply(ctx, db, team.Change{Action: "create", Name: "合成团队", ModuleName: "账本", Project: b.repo, Handoff: handoff}, ok); err != nil {
 		b.t.Fatal(err)
 	}
+	// 这些用例从设计稿开始（方案关口关着），方案关口见 team/gates_test.go。
+	_, _ = db.Exec("UPDATE ai_team SET gate_plan=0")
 	for _, m := range []team.Member{
 		{Name: "产品负责人", Role: "product", Tool: "kiro", Deliverable: "设计稿", Prompt: "整理需求"},
 		{Name: "研发工程师", Role: "dev", Tool: "kiro", Deliverable: "实现", Prompt: "实现"},

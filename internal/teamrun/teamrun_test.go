@@ -131,6 +131,8 @@ func newFxAt(t *testing.T, qa team.Member, handoff func(root string) string) *fx
 		Members: []team.Member{dev, qa}}, ok); err != nil {
 		t.Fatal(err)
 	}
+	// 这些用例从设计稿开始（方案关口关着），方案关口见 team/gates_test.go。
+	_, _ = db.Exec("UPDATE ai_team SET gate_plan=0")
 	ts, _ := team.List(f.ctx, db)
 	f.team = ts[0]
 	for _, a := range f.team.Modules[0].Members {

@@ -524,6 +524,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				if c.Question {
 					n |= scheduler.TeamQuestion
 				}
+				if c.Plan {
+					n |= scheduler.TeamPlan
+				}
 				sys.Ops.Titled(ctx, scheduler.NoticeTeamDesign, c.Title, c.Plain, c.Body, c.Task, n)
 				return
 			}

@@ -24,6 +24,11 @@ func newNeedFx(t *testing.T, visible bool) *needFx {
 	if _, err := Apply(f.ctx, f.db, Change{Action: "save", TeamID: f.team.ID, ModuleID: f.team.Modules[0].ID, Revision: f.team.Revision, Member: product}, f.ok); err != nil {
 		t.Fatal(err)
 	}
+	// The tests before 方案这一关 start at the designs (plan gate off);
+	// gates_test.go covers the plan gate.
+	if _, err := f.db.Exec("UPDATE ai_team SET gate_plan=0 WHERE id=?", f.team.ID); err != nil {
+		t.Fatal(err)
+	}
 	if visible {
 		if _, err := f.db.Exec("UPDATE ai_team SET ide_visible=1 WHERE id=?", f.team.ID); err != nil {
 			t.Fatal(err)
