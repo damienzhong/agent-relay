@@ -28,6 +28,14 @@ type fakePlatform struct {
 	Done       map[string]bool   `json:"done"`   // requests carried out
 	Checks     []VerifyCheck     `json:"checks"`
 	Secret     string            `json:"secret"` // written to stderr
+	// Tag and Items: what plan offers (none: the old protocol); WrongTag
+	// makes merge report another tag. Tagged and Deployed: what the
+	// requests asked for.
+	Tag      string        `json:"tag"`
+	Items    []ReleaseItem `json:"items"`
+	WrongTag bool          `json:"wrong_tag"`
+	Tagged   string        `json:"tagged"`
+	Deployed []string      `json:"deployed"`
 }
 
 func TestMain(m *testing.M) {
@@ -80,7 +88,7 @@ func fakeRelease() int {
 	switch action {
 	case "plan":
 		return out(releaseAns{OK: true, State: "done", MainHead: p.MainHead, Live: p.Live, Build: p.Build, Previous: p.Previous, Compatible: p.Compatible,
-			Impact: "全部用户", Verify: "上线后验证 5 分钟：版本、入口、权限和记账服务", Recover: "可恢复上一个应用版本；已发邀请和新增账目会保留"})
+			Impact: "全部用户", Verify: "上线后验证 5 分钟：版本、入口、权限和记账服务", Recover: "可恢复上一个应用版本；已发邀请和新增账目会保留", Tag: p.Tag, Items: p.Items})
 	case "status":
 		if p.Done[req.Of] {
 			a := releaseAns{OK: true, State: "done", MainHead: p.MainHead, Live: p.Live, Effective: &t}
@@ -107,8 +115,15 @@ func fakeRelease() int {
 				return out(releaseAns{OK: false, State: "failed", Message: "main moved"})
 			}
 			p.MainHead = req.Commit
+			p.Tagged = req.Tag
+			if p.WrongTag {
+				p.Tagged = "v0.0.0"
+			}
 		case "deploy", "rollback":
 			p.Live = req.Build
+			if action == "deploy" {
+				p.Deployed = req.Items
+			}
 		}
 		p.Done[req.Request] = true
 		save()
@@ -121,6 +136,9 @@ func fakeRelease() int {
 			return 0
 		}
 		a := releaseAns{OK: true, State: "done", MainHead: p.MainHead, Live: p.Live, Effective: &t}
+		if action == "merge" {
+			a.Tag = p.Tagged
+		}
 		if action == "verify" {
 			a.Checks, a.Window = p.Checks, "12:56–13:01"
 		}

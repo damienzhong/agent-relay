@@ -217,6 +217,40 @@ type VerifyCheck struct {
 	Pass   bool   `json:"pass"`
 }
 
+// ReleaseItem is one thing a release may package or deploy (打鸿蒙包、部署
+// 服务端…), as the program offers it in its plan answer. The owner ticks
+// which ones this release does; only those go to the deploy action.
+type ReleaseItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"` // package or deploy
+	// Default: ticked when the plan is made.
+	Default bool `json:"default,omitempty"`
+}
+
+var (
+	itemIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
+	tagRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+-]{0,63}$`)
+)
+
+const maxReleaseItems = 12
+
+// offeredItems are the plan answer's items that can be shown and ticked
+// (an unnamed, repeated or malformed one is left out).
+func offeredItems(in []ReleaseItem) []ReleaseItem {
+	var out []ReleaseItem
+	seen := map[string]bool{}
+	for _, it := range in {
+		it.Name = clipRunes(oneLine(it.Name), 30)
+		if !itemIDRE.MatchString(it.ID) || seen[it.ID] || it.Name == "" || (it.Kind != "package" && it.Kind != "deploy") || len(out) >= maxReleaseItems {
+			continue
+		}
+		seen[it.ID] = true
+		out = append(out, it)
+	}
+	return out
+}
+
 // releaseReq is a request to the program.
 type releaseReq struct {
 	Request string            `json:"request"`
@@ -229,6 +263,10 @@ type releaseReq struct {
 	Expect  map[string]string `json:"expect"`
 	// Of: the request whose state status asks for.
 	Of string `json:"of,omitempty"`
+	// Tag (merge): the tag to put on the merged commit; Items (deploy):
+	// the ticked items' IDs.
+	Tag   string   `json:"tag,omitempty"`
+	Items []string `json:"items,omitempty"`
 }
 
 // releaseAns is the program's answer, as data.
@@ -247,6 +285,10 @@ type releaseAns struct {
 	Window     string        `json:"window"`
 	Message    string        `json:"message"`
 	Effective  *bool         `json:"effective"`
+	// Tag: plan, the tag it proposes; merge, the tag it made. Items: plan,
+	// what this release may package or deploy.
+	Tag   string        `json:"tag,omitempty"`
+	Items []ReleaseItem `json:"items,omitempty"`
 }
 
 // errUnclear: the call ran (or may have) and its outcome is unknown.
@@ -410,6 +452,25 @@ type ReleasePlan struct {
 	Actions    []string `json:"actions"`
 	Verify     string   `json:"verify"`
 	Recover    string   `json:"recover"`
+	// Tag: the tag the merge puts on (合进 main、打 tag). Offered: what the
+	// program can package or deploy; Items: the IDs the owner ticked.
+	// With items offered and none ticked, the release only merges and
+	// tags (no deploy, no verification). A program that offers none
+	// deploys its build as before.
+	Tag     string        `json:"tag,omitempty"`
+	Offered []ReleaseItem `json:"offered,omitempty"`
+	Items   []string      `json:"items,omitempty"`
+}
+
+// mergeOnly: items were offered and none ticked.
+func (p ReleasePlan) mergeOnly() bool { return len(p.Offered) > 0 && len(p.Items) == 0 }
+
+// releaseActionsOf are a release plan's steps.
+func releaseActionsOf(p ReleasePlan) []string {
+	if p.mergeOnly() {
+		return []string{"merge"}
+	}
+	return []string{"merge", "deploy", "verify"}
 }
 
 // planDigest is the SHA-256 the owner approves: the plan's facts and the
@@ -537,6 +598,9 @@ func releaseByID(ctx context.Context, q querier, id int64) (*Release, error) {
 		return nil, err
 	}
 	r.summarise()
+	if r.State == "live" && r.Kind == "release" && r.Plan.mergeOnly() {
+		r.Label = "已合进 main"
+	}
 	return r, nil
 }
 
@@ -791,8 +855,18 @@ func PlanRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, in Plan
 			Moved: &Moved{From: base, To: ans.MainHead}}, nil
 	}
 	plan := ReleasePlan{Project: ProjectName(ctx, db, project), Env: renv.Name, Production: renv.Production, Impact: clipRunes(oneLine(ans.Impact), 120), Commit: in.Commit,
-		Target: a.Target, MainHead: ans.MainHead, Base: base, Live: ans.Live, Build: ans.Build, Actions: []string{"merge", "deploy", "verify"},
+		Target: a.Target, MainHead: ans.MainHead, Base: base, Live: ans.Live, Build: ans.Build,
 		Verify: clipRunes(oneLine(ans.Verify), 200), Recover: clipRunes(oneLine(ans.Recover), 200)}
+	if tagRE.MatchString(ans.Tag) {
+		plan.Tag = ans.Tag
+	}
+	plan.Offered = offeredItems(ans.Items)
+	for _, it := range plan.Offered {
+		if it.Default {
+			plan.Items = append(plan.Items, it.ID)
+		}
+	}
+	plan.Actions = releaseActionsOf(plan)
 	if plan.Impact == "" {
 		plan.Impact = "未说明"
 	}
@@ -816,6 +890,9 @@ func PlanRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, in Plan
 		return Planned{}, err
 	}
 	text := fmt.Sprintf("生成了发布计划 %s：把 %s 发布到%s。等你授权；授权前不会合并、部署或验证。", code, short(in.Commit), renv.Name)
+	if len(plan.Offered) > 0 {
+		text = fmt.Sprintf("生成了发布计划 %s：把 %s 合进 main%s，%s。等你授权；授权前不会合并、打包或部署。", code, short(in.Commit), tagWords(plan), itemWords(plan))
+	}
 	// One timeline line; its request makes the same click twice one plan.
 	if err := event(ctx, tx, w.ID, 0, 0, "release_plan", in.Request, text, now); err != nil {
 		return Planned{}, err
@@ -1164,6 +1241,9 @@ func ApproveRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, a Ap
 		return Decided{Text: r.Code + " 现在是「" + r2.Label + "」，这次没有执行。"}, nil
 	}
 	what := "合并、部署和上线验证"
+	if len(r.Plan.Offered) > 0 {
+		what = "合进 main" + tagWords(r.Plan) + "，" + itemWords(r.Plan)
+	}
 	if r.Kind == "rollback" {
 		what = "回滚应用和恢复检查"
 	}
@@ -1224,7 +1304,7 @@ func RecoverReleases(ctx context.Context, db *sql.DB, env Env) (int, error) {
 // nextAction is the write action a release runs next ("" when none) and
 // its attempt.
 func nextAction(r *Release) (string, int) {
-	order := []string{"merge", "deploy", "verify"}
+	order := releaseActionsOf(r.Plan)
 	if r.Kind == "rollback" {
 		order = []string{"rollback", "verify"}
 	}
@@ -1277,6 +1357,13 @@ func receiptProblem(r *Release, action string, a *releaseAns) string {
 	case "merge":
 		if !a.OK || a.State != "done" || a.MainHead != r.Plan.Commit {
 			return fmt.Sprintf("合并的回执和预期不符：主分支应为 %s，回执是 %s（%s）", short(r.Plan.Commit), short(a.MainHead), stateWord(a))
+		}
+		if r.Plan.Tag != "" && a.Tag != r.Plan.Tag {
+			got := a.Tag
+			if got == "" {
+				got = "没写"
+			}
+			return fmt.Sprintf("合并的回执里 tag 和预期不符：应为 %s，回执是 %s", r.Plan.Tag, got)
 		}
 	case "deploy", "rollback":
 		want := r.Plan.Build
@@ -1379,7 +1466,14 @@ func RunRelease(ctx context.Context, db *sql.DB, env Env, id int64) (more bool, 
 	if r.Kind == "rollback" {
 		build = r.Plan.Previous
 	}
-	a, log, cerr := callProgram(ctx, env, c, releaseReq{Request: reqCode, Action: action, Env: r.Env, Project: project, Commit: r.Plan.Commit, Build: build, Expect: expect})
+	req := releaseReq{Request: reqCode, Action: action, Env: r.Env, Project: project, Commit: r.Plan.Commit, Build: build, Expect: expect}
+	if action == "merge" {
+		req.Tag = r.Plan.Tag
+	}
+	if action == "deploy" {
+		req.Items = r.Plan.Items
+	}
+	a, log, cerr := callProgram(ctx, env, c, req)
 	end := env.now()
 	var bad Invalid
 	switch {
@@ -1457,6 +1551,9 @@ func finishRelease(ctx context.Context, db *sql.DB, env Env, r *Release) error {
 			_ = setRelease(ctx, db, env, parent, "rolled_back", "已由回滚计划 "+r.Code+" 恢复到 "+r.Plan.Previous.String()+"。", "release_rolled_back")
 		}
 		return setRelease(ctx, db, env, r, "rolled_back", "已恢复 "+r.Plan.Previous.String()+"，恢复检查通过。数据库、代码合并都没有恢复或撤销，也没有自动重新上线。", "release_rolled_back")
+	}
+	if r.Plan.mergeOnly() {
+		return setRelease(ctx, db, env, r, "live", "已合进 main"+tagWords(r.Plan)+"。这次你没有勾选打包或部署，线上版本没变。本次授权已用完。", "release_live")
 	}
 	if !r.Tiers[0] || !r.Tiers[1] || !r.Tiers[2] {
 		return setRelease(ctx, db, env, r, "verify_failed", "平台已接收、版本已生效、验证已通过三项没有全部确认，不宣告上线。", "release_verify_failed")
@@ -1752,4 +1849,106 @@ func planRollback(ctx context.Context, db *sql.DB, env Env, r *Release, request 
 // ReleaseByID reads a release with its steps.
 func ReleaseByID(ctx context.Context, q querier, id int64) (*Release, error) {
 	return releaseByID(ctx, q, id)
+}
+
+// tagWords is「、打 tag v1.2.0」, or "" when there is no tag.
+func tagWords(p ReleasePlan) string {
+	if p.Tag == "" {
+		return ""
+	}
+	return "、打 tag " + p.Tag
+}
+
+// itemWords says what a plan packages and deploys (打鸿蒙包、部署服务端), or
+// that it does neither.
+func itemWords(p ReleasePlan) string {
+	var names []string
+	for _, it := range p.Offered {
+		for _, id := range p.Items {
+			if id == it.ID {
+				names = append(names, it.Name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return "这次不打包、不部署"
+	}
+	return "还要" + strings.Join(names, "、") + "，再做上线验证"
+}
+
+// ItemsIn is the owner's ticks of a release plan's items (勾选打包和部署).
+type ItemsIn struct {
+	Release int64    `json:"release"`
+	Items   []string `json:"items"`
+	Request string   `json:"request"`
+	Owner   bool     `json:"-"`
+}
+
+// SetReleaseItems changes which of the offered items a plan waiting for
+// the owner does: the plan's steps and digest change with them, so a
+// button made for the plan before (a phone card) no longer approves it.
+// Only the project's owner, only before the approval.
+func SetReleaseItems(ctx context.Context, db *sql.DB, env Env, teamID int64, in ItemsIn) (Decided, error) {
+	if !requestRE.MatchString(in.Request) {
+		return Decided{}, Invalid("请求无效，请刷新页面后重试。")
+	}
+	if !in.Owner {
+		return Decided{Text: "只有项目主人能改发布计划。"}, nil
+	}
+	r, err := releaseOfTeam(ctx, db, teamID, in.Release)
+	if err != nil {
+		return Decided{}, err
+	}
+	if r.Kind != "release" || r.State != "plan" {
+		return Decided{Text: r.Code + " 现在是「" + r.Label + "」，不能再改打包和部署。"}, nil
+	}
+	if len(r.Plan.Offered) == 0 {
+		return Decided{Text: "发布执行程序没有给出可以勾选的打包和部署项。"}, nil
+	}
+	want := map[string]bool{}
+	for _, id := range in.Items {
+		want[id] = true
+	}
+	var items []string
+	for _, it := range r.Plan.Offered {
+		if want[it.ID] {
+			items = append(items, it.ID)
+			delete(want, it.ID)
+		}
+	}
+	if len(want) > 0 {
+		return Decided{}, Invalid("勾选的项不在这份计划里，请刷新。")
+	}
+	plan := r.Plan
+	plan.Items = items
+	plan.Actions = releaseActionsOf(plan)
+	digest := planDigest(plan, r.ProgramSHA)
+	if digest == r.Digest {
+		return Decided{Done: true, Text: "勾选没有变化。"}, nil
+	}
+	b, _ := json.Marshal(plan)
+	now := env.now()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return Decided{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE team_release SET plan=?,digest=?,updated_at=? WHERE id=? AND state='plan' AND digest=?", string(b), digest, now, r.ID, r.Digest)
+	if err != nil {
+		return Decided{}, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return Decided{Text: r.Code + " 刚刚变了，请刷新后再勾选。"}, nil
+	}
+	text := fmt.Sprintf("你改了 %s 的勾选：合进 main%s，%s。之前的批准按钮不再生效。", r.Code, tagWords(plan), itemWords(plan))
+	if _, err := tx.ExecContext(ctx, "UPDATE team_task SET revision=revision+1,updated_at=? WHERE id=?", now, r.Task); err != nil {
+		return Decided{}, err
+	}
+	if err := event(ctx, tx, r.Task, 0, 0, "release_items", in.Request, text, now); err != nil {
+		return Decided{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Decided{}, err
+	}
+	return Decided{Done: true, Text: text}, nil
 }

@@ -245,3 +245,10 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-sw.on{background:var(--blue,var(--accent))}.tm-sw.on i{transform:translateX(16px)}
 .tm-sw:disabled{opacity:.45;cursor:default}
 .tm-plan h3{font-size:14px;margin:14px 0 6px}
+/* 发布计划：这次还要（勾选打包和部署） */
+.tm-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0}
+.tm-check{display:flex;gap:12px;align-items:center;text-align:left;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;color:var(--ink)}
+.tm-check i{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--ink3);flex:none;display:grid;place-items:center;font-style:normal;font-size:12px;color:#fff}
+.tm-check.on{border-color:var(--blue-line);background:var(--blue-bg)}.tm-check.on i{background:var(--blue);border-color:var(--blue)}
+.tm-check span{display:grid;gap:2px}.tm-check small{color:var(--ink2)}
+.tm-check:disabled{opacity:.6;cursor:default}
