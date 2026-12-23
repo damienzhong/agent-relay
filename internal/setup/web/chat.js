@@ -253,7 +253,9 @@
         ${lv.summary ? `<pre class="ar-req">${esc(lv.summary)}</pre>` : ""}<div class="ar-row"><button class="b sm ok" data-a="kappr:${lv.approval_id}:approved">同意</button><button class="b sm" data-a="kappr:${lv.approval_id}:declined">不同意</button><span class="ar-note">在这里点和在手机上点一样，只认第一次</span></div></div>`;
     }
     if (lv.state === "queued") return `<div class="m-ai ar-live"><span class="ar-note">排着队，前面那一轮做完就开始</span></div>`;
-    return `<div class="m-ai ar-live"><span class="spin"></span><span>${lv.stopping ? "正在停下…" : "正在做 · 已经 " + mins(lv.started)}</span>${lv.stopping ? "" : `<button class="b sm k-danger" data-a="kstop:${chat.task_id}">中止</button>`}</div>`;
+    // 最近步骤, as the phone card shows them (the scheduler's last steps).
+    const steps = (lv.steps || []).length ? `<div class="ar-steps"><b>最近步骤（共 ${Math.max(lv.step_count || 0, lv.steps.length)} 步）</b><ul>${lv.steps.map((t, i) => `<li class="${i === lv.steps.length - 1 && !lv.stopping ? "now" : ""}">${esc(t)}</li>`).join("")}</ul></div>` : "";
+    return `<div class="m-ai ar-live ${steps ? "ar-live-steps" : ""}"><div class="ar-live-head"><span class="spin"></span><span>${lv.stopping ? "正在停下…" : "正在做 · 已经 " + mins(lv.started)}</span>${lv.stopping ? "" : `<button class="b sm k-danger" data-a="kstop:${chat.task_id}">中止</button>`}</div>${steps}</div>`;
   }
   function thread() {
     const L = CH.list || {}, v = CH.view;
