@@ -152,6 +152,11 @@ type TaskCard struct {
 	ContextKnown bool
 	Quota        string
 	EndedAt      time.Time
+	// PlanRound: the round was judged too big and its reply is a proposal
+	// (v7 第 3 步); the card offers 交给研发团队 (PlanTeam names the team, ""
+	// when the project has none) and 就在这里做.
+	PlanRound int64
+	PlanTeam  string
 }
 
 // PushPlan is what PushProxy will actually do for an approved push or PR:

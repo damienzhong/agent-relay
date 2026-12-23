@@ -41,6 +41,7 @@ const (
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	WorkSiteWrite   Kind = "wt_write"         // 允许 / 不允许 a work site write from this Mac: Number, Approve
 	TeamTask        Kind = "team_task"        // a button of an AI team result card: Number is the task, Word the option
+	PlanChoice      Kind = "plan_choice"      // 交给研发团队 / 就在这里做 on a proposal: Number is the round, Word hand or keep
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )
@@ -153,6 +154,11 @@ func callback(cb im.Callback) Action {
 			return Action{Kind: Ignore}
 		}
 		return Action{Kind: TeamTask, Number: id, Word: cb.Option, Source: SourceButton}
+	case im.CallbackPlan: // 交给研发团队 / 就在这里做 on a proposal
+		if !ok || (cb.Option != im.OptionHand && cb.Option != im.OptionKeep) {
+			return Action{Kind: Ignore}
+		}
+		return Action{Kind: PlanChoice, Number: id, Word: cb.Option, Source: SourceButton}
 	case im.CallbackProxyModel: // 临时用 <模型> / 不换 on the 代理断了 notice
 		if cb.ID == "" || cb.Option != "" {
 			return Action{Kind: Ignore}
@@ -192,6 +198,12 @@ func message(ev im.Event, q *Quote) Action {
 	}
 	if q != nil && q.TaskID == 0 && q.Kind != QuoteIDENotice {
 		q = nil // a card without a task (verify) locates nothing
+	}
+	// A reply to a proposal (DingTalk has no buttons): the choice, by its words.
+	if q != nil && q.RoundID != 0 && !files {
+		if w, ok := planWords[strings.TrimRight(text, "。.！! ")]; ok {
+			return Action{Kind: PlanChoice, Number: q.RoundID, Word: w, Source: SourceReply, TaskID: q.TaskID, Text: text}
+		}
 	}
 	if strings.HasPrefix(text, "/") && !directive(text) {
 		if a, ok := command(text, files); ok {
@@ -419,3 +431,7 @@ func positive(s string) (int64, bool) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n > 0
 }
+
+// planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).
+var planWords = map[string]string{"交给团队": im.OptionHand, "交给研发团队": im.OptionHand, "交给研发": im.OptionHand,
+	"就在这里做": im.OptionKeep, "就在这里接着聊": im.OptionKeep, "在这里做": im.OptionKeep}

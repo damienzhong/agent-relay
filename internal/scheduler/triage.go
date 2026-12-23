@@ -11,6 +11,7 @@ import (
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/modelroute"
+	"agentrelay/internal/router"
 	"agentrelay/internal/task"
 )
 
@@ -18,8 +19,8 @@ import (
 // console conversation runs, a model judges whether it is a small job for
 // the conversation or a big one for an AI team (a plan, a design, several
 // parts of the product). A big one does not run: the round ends with a
-// proposal (task.ProposePending), and the console offers 交给研发团队 or
-// 就在这里接着聊. Rounds from the phone are not judged yet.
+// proposal (task.ProposePending), and the console and the card offer
+// 交给研发团队 or 就在这里接着聊 (就在这里做 on the phone).
 
 // TeamChoice is the AI team a project's big job would go to: a module with
 // a product and a development member.
@@ -28,9 +29,13 @@ type TeamChoice struct {
 	Name             string // 「项目 · 团队」 as the proposal says it
 }
 
-// TeamFinder finds the team for a task's folders (setup.Service).
+// TeamFinder finds the team for a task's folders and carries out the
+// owner's choice on a proposal from the chat (setup.Service).
 type TeamFinder interface {
 	TeamFor(ctx context.Context, folders []string) (TeamChoice, bool)
+	// ChoosePlan is 交给研发团队 (op hand) or 就在这里做 (keep) on the
+	// proposal of round; the answer is what to tell the owner.
+	ChoosePlan(ctx context.Context, roundID int64, op, key string) string
 }
 
 var teamsMu sync.Mutex
@@ -120,7 +125,7 @@ func triagePrompt(msg string, earlier []task.ConvMessage, team string) string {
 		msg = string(r[:3000])
 	}
 	return fmt.Sprintf(`你是 AgentRelay 的项目负责人，只输出一行 JSON，不要解释，不要调用任何工具。
-主人在电脑上的对话里发来一句话。判断它是在对话里直接做完的小活，还是应该交给 AI 团队按流程做的大活。%s
+主人发来一句话（在电脑上的对话里，或者在手机上）。判断它是在对话里直接做完的小活，还是应该交给 AI 团队按流程做的大活。%s
 - small：问问题、查原因、看状态、改几行代码、修一个小 bug、改文案、整理文件、写一段脚本，或者是对前面那件事的继续和确认（「改吧」「好」「继续」）。
 - big：要先出产品方案或设计稿的新功能、改版、跨好几端或好几个模块的改动、要好几天的活。
 拿不准就选 small。
@@ -153,18 +158,18 @@ func (s *Scheduler) triage(ctx context.Context, rs *runState, ex executor.Execut
 		return false
 	}
 	db := context.WithoutCancel(ctx)
-	if _, source, err := s.store.RoundOwnerText(db, info.RoundID); err != nil || source != task.ConvConsole {
-		return false // only the console's rounds are judged (the phone's in a later step)
+	if _, _, err := s.store.RoundOwnerText(db, info.RoundID); err != nil {
+		return false // a round without the owner's words (an import's first round)
 	}
 	if settled, err := s.store.Settled(db, info.Task.ID); err != nil || settled {
 		return false
 	}
-	var choice TeamChoice
-	found := false
-	if f := s.teamFinder(); f != nil {
-		folders := append([]string{info.Workspace.RealPath}, moreFolders(info.Workspace)...)
-		choice, found = f.TeamFor(db, folders)
+	finder := s.teamFinder()
+	if finder == nil {
+		return false // no teams known (the background wires them at start)
 	}
+	folders := append([]string{info.Workspace.RealPath}, moreFolders(info.Workspace)...)
+	choice, found := finder.TeamFor(db, folders)
 	if !found && info.Workspace.Kind != string(executor.WorkspaceGit) {
 		return false // a folder that is not a project: nothing to hand over
 	}
@@ -203,7 +208,26 @@ func (s *Scheduler) triage(ctx context.Context, rs *runState, ex executor.Execut
 		s.logf("scheduler: proposal of #%d: %v", info.Task.Number, err)
 		return false
 	}
-	s.roundEnded(db, info.Task.ID, f.RoundID, endDetails{reply: proposalText(r, choice.Name)})
+	s.roundEnded(db, info.Task.ID, f.RoundID, endDetails{reply: proposalText(r, choice.Name), plan: true, planTeam: choice.Name})
 	s.startRun(f.Next.RunID)
 	return true
+}
+
+// choosePlan carries out 交给研发团队 / 就在这里做 from the chat.
+func (h handler) choosePlan(ctx context.Context, a router.Action) error {
+	if a.Source == router.SourceReply {
+		// A reply that only sounds like the choice, to a card without a
+		// proposal: a message as any other.
+		if _, err := h.s.store.Plan(ctx, a.Number); errors.Is(err, task.ErrNotFound) {
+			return h.message(ctx, router.Action{Kind: router.Message, TaskID: a.TaskID, Text: a.Text}, false)
+		}
+	}
+	if ok, err := h.once(ctx); !ok {
+		return err
+	}
+	text := "这个按钮现在用不了，回到电脑上的「对话」里处理。"
+	if f := h.s.teamFinder(); f != nil {
+		text = f.ChoosePlan(ctx, a.Number, a.Word, h.ev.DedupKey)
+	}
+	return h.reply(ctx, Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "交给团队", Text: text})
 }

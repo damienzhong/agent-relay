@@ -97,6 +97,8 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 			}
 		}
 		return h.reply(ctx, r)
+	case router.PlanChoice:
+		return h.choosePlan(ctx, a)
 	case router.WorkSiteWrite:
 		if ok, err := h.once(ctx); !ok {
 			return err

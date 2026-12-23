@@ -124,7 +124,7 @@
     if (s.kind === "bad") pill = `<a href="#" class="pill warn" data-a="ktab:conn" title="${esc(s.text)}"><span class="dot o"></span>${esc(s.title)}</a>`;
     else if (s.kind === "off") pill = `<a href="#" class="pill" data-a="ktab:general"><span class="dot g"></span>已暂停接活</a>`;
     else if (busyTeams().length) pill = `<a href="#" class="pill ok" data-a="ktab:home"><span class="dot"></span>${busyTeams().length} 个团队在干活</a>`;
-    else if (c.running) pill = `<a href="#" class="pill blue" data-a="ktab:chat"><span class="dot b"></span>${c.running} 件在做</a>`;
+    else if (c.running) pill = `<a href="#" class="pill blue" data-a="ktab:chat"><span class="dot c2"></span>${c.running} 件在做</a>`;
     else pill = `<span class="pill ok"><span class="dot"></span>正在运行</span>`;
     const act = activity().find((a) => a[2] && a[0] === "wt");
     const left = quotaLeft();

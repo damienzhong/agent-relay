@@ -130,10 +130,14 @@ type taskView struct {
 	Full      bool        `json:"full,omitempty"`  // the round ran with the owner's 完全权限
 	// The end's small print: context usage (nil: not reported), the
 	// account's credits text and the end time.
-	CtxPct  *float64 `json:"ctx,omitempty"`
-	Quota   string   `json:"quota,omitempty"`
-	EndedMs int64    `json:"ended,omitempty"`
-	Total   int      `json:"total,omitempty"`
+	// PlanRound: the reply is a proposal to hand the job to an AI team
+	// (PlanTeam, "" when the project has none): the card offers the choice.
+	PlanRound int64    `json:"plan_round,omitempty"`
+	PlanTeam  string   `json:"plan_team,omitempty"`
+	CtxPct    *float64 `json:"ctx,omitempty"`
+	Quota     string   `json:"quota,omitempty"`
+	EndedMs   int64    `json:"ended,omitempty"`
+	Total     int      `json:"total,omitempty"`
 }
 
 type gitView struct {
@@ -317,6 +321,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
 	v.Model, v.Effort, v.Route = in.Model, in.Effort, oneLine(screen(in.Route), 16)
 	v.Full = in.FullAccess
+	v.PlanRound, v.PlanTeam = in.PlanRound, in.PlanTeam
 	v.CtxPct = nil
 	if in.ContextKnown {
 		pct := in.ContextPct

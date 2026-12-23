@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agentrelay/internal/gitrepo"
+	"agentrelay/internal/task"
 	"agentrelay/internal/team"
 )
 
@@ -307,6 +308,65 @@ type TeamDigest struct {
 	IDEVisible bool        `json:"ide_visible"`
 	Modules    []string    `json:"modules"`
 	Works      []team.Work `json:"works"`
+	// Events are the team's latest handoff records (交接记录), newest
+	// first; Handoffs how many dispatches it made today.
+	Events   []TeamEvent `json:"events"`
+	Handoffs int         `json:"handoffs"`
+	// Chats are the latest conversations in the team's project folder
+	// (这个项目里的对话).
+	Chats []ChatItem `json:"chats"`
+}
+
+// TeamEvent is a line of a team's 交接记录.
+type TeamEvent struct {
+	At    int64  `json:"at"`
+	Work  int64  `json:"work"`
+	Code  string `json:"code"`
+	Title string `json:"title"`
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+}
+
+// Bounds of the team page's side lists.
+const (
+	maxTeamEvents = 8
+	maxTeamChats  = 5
+)
+
+// teamExtras reads a team's 交接记录, today's handoffs and the project's
+// conversations.
+func (s *Service) teamExtras(ctx context.Context, d *TeamDigest, day int64, convs []task.Conversation) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.at, e.task_id, t.title, e.kind, e.text FROM team_event e JOIN team_task t ON t.id = e.task_id
+		WHERE t.team_id = ? ORDER BY e.id DESC LIMIT ?`, d.ID, maxTeamEvents)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var e TeamEvent
+		if err := rows.Scan(&e.At, &e.Work, &e.Title, &e.Kind, &e.Text); err != nil {
+			rows.Close()
+			return err
+		}
+		e.Code = team.Code(e.Work)
+		d.Events = append(d.Events, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM team_run r JOIN team_task t ON t.id = r.task_id WHERE t.team_id = ? AND r.created_at >= ?`,
+		d.ID, day).Scan(&d.Handoffs); err != nil {
+		return err
+	}
+	for _, c := range convs {
+		if len(d.Chats) == maxTeamChats {
+			break
+		}
+		if c.WorkspaceAt == d.Project {
+			d.Chats = append(d.Chats, chatItem(c))
+		}
+	}
+	return nil
 }
 
 // teamDigest reads the overview's teams. A task cancelled, or closed
@@ -318,9 +378,17 @@ func (s *Service) teamDigest(ctx context.Context) ([]TeamDigest, error) {
 	}
 	now := s.now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+	convs, err := s.tasks.Conversations(ctx, 200)
+	if err != nil {
+		return nil, err
+	}
 	out := []TeamDigest{}
 	for _, t := range ts {
-		d := TeamDigest{ID: t.ID, Name: t.Name, Project: t.Project, IDEVisible: t.IDEVisible, Modules: []string{}, Works: []team.Work{}}
+		d := TeamDigest{ID: t.ID, Name: t.Name, Project: t.Project, IDEVisible: t.IDEVisible, Modules: []string{}, Works: []team.Work{},
+			Events: []TeamEvent{}, Chats: []ChatItem{}}
+		if err := s.teamExtras(ctx, &d, day, convs); err != nil {
+			return nil, err
+		}
 		for _, m := range t.Modules {
 			d.Modules = append(d.Modules, m.Name)
 		}

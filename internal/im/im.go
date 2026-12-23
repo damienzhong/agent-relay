@@ -75,6 +75,11 @@ const (
 	// The buttons of an AI team acceptance's result card (P2.3.1): ID is
 	// the collaboration task, Option one of the Team* options.
 	CallbackTeam = "team_task"
+	// 交给研发团队 / 就在这里做 on a round judged too big for a conversation
+	// (v7 第 3 步): ID is the round, Option OptionHand or OptionKeep.
+	CallbackPlan = "plan"
+	OptionHand   = "hand"
+	OptionKeep   = "keep"
 
 	OptionApprove = "approve"
 	OptionDecline = "decline"

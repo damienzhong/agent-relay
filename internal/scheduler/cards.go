@@ -16,6 +16,9 @@ type endDetails struct {
 	errorCode string
 	reason    string // the card's reason when the round's own does not say (needs owner: the pause reason)
 	notes     []string
+	// plan: the round's reply is a proposal to hand the job to planTeam.
+	plan     bool
+	planTeam string
 }
 
 // cardOf returns the round's task card, from memory or the database.
@@ -131,7 +134,8 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
 		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits, Result: result,
 		Model: m.model, Effort: m.effort, Route: m.route, FullAccess: m.full,
-		ContextPct: r.ContextPct, ContextKnown: r.ContextKnown, Quota: s.quota(t.Executor), EndedAt: s.now()})
+		ContextPct: r.ContextPct, ContextKnown: r.ContextKnown, Quota: s.quota(t.Executor), EndedAt: s.now(),
+		PlanRound: planRound(e.plan, roundID), PlanTeam: e.planTeam})
 }
 
 // sendFiles sends the files a done round's reply names (design「附件」) as
@@ -226,4 +230,11 @@ func (s *Scheduler) quota(ex task.Executor) string {
 		return ""
 	}
 	return s.cfg.Quota()
+}
+
+func planRound(plan bool, roundID int64) int64 {
+	if plan {
+		return roundID
+	}
+	return 0
 }

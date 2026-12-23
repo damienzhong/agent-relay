@@ -391,6 +391,13 @@ func (s *Service) chatSend(ctx context.Context, in chatSend) (chatResult, error)
 		}
 		m.TaskID = id
 	}
+	if m.TaskID != 0 {
+		// A conversation goes on in its own chat (a second line's task
+		// is not the notification chat's).
+		if t, err := s.tasks.Task(ctx, m.TaskID); err == nil {
+			bind = t.BindingID
+		}
+	}
 	sent, err := cc.SendConsole(ctx, bind, m)
 	if err != nil {
 		return chatResult{}, err
