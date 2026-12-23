@@ -481,6 +481,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		return nil, err
 	}
 	sys.Setup.SetConsole(console{Scheduler: sched, ops: sys.Ops, checkup: &checkup{sys: sys, home: home}})
+	if sys.Sessions != nil {
+		sys.Setup.SetIDE(sys.Sessions)
+	}
 
 	// The AI team's own runner: the team's permissions, model and budget,
 	// never the owner's 完全权限 or the automatic model choice.

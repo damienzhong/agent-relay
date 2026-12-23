@@ -34,6 +34,12 @@ type MessageInput struct {
 	// chat's current folder. "" is the line's executor; a follow-up always
 	// keeps its task's executor.
 	Executor Executor
+	// Console: the message came from the console's 对话. A new task opens
+	// in WorkspaceID (0: the chat's current workspace) and neither the
+	// chat's current task nor its 「下一条开新任务」 changes, so the phone
+	// goes on as before.
+	Console     bool
+	WorkspaceID int64
 }
 
 // Intake is the outcome of a message. When Duplicate is set the event was
@@ -133,6 +139,8 @@ func routeTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, ch
 	switch {
 	case in.TaskID != 0 && in.Executor == "":
 		return followUpTx(ctx, tx, eventID, in, in.TaskID, now)
+	case in.Console:
+		return consoleTaskTx(ctx, tx, eventID, in, chat, ln, now)
 	case chat.newTaskNext || in.ForceNew || chat.currentTaskID == 0:
 		return newTaskTx(ctx, tx, eventID, in, chat, ln, now)
 	default:
@@ -249,6 +257,50 @@ func otherExecutorTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in Mess
 	return out, nil, err
 }
 
+// consoleTaskTx opens a task the console's 对话 started, in the
+// workspace the owner picked there (the chat's current one when none). A
+// workspace of another executor than the line's runs with that executor's
+// newest profile that passed the real-run check.
+func consoleTaskTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, chat chatState, ln line, now int64) (Intake, error, error) {
+	wsID := in.WorkspaceID
+	if wsID == 0 {
+		wsID = chat.workspaceID
+	}
+	if wsID == 0 {
+		return Intake{Result: ResultRejected}, ErrNoWorkspace, nil
+	}
+	ws, err := loadWorkspace(ctx, tx, wsID)
+	if err != nil {
+		return Intake{}, nil, notFound(err)
+	}
+	if ws.removed {
+		return Intake{Result: ResultRejected, WorkspaceID: ws.id}, ErrWorkspaceRemoved, nil
+	}
+	exec, version, err := verifiedExecutor(ctx, tx, ln.executorProfileID, ws.kind)
+	if err == nil && ws.executor != "" && ws.executor != exec {
+		var login string
+		err = tx.QueryRowContext(ctx, `SELECT config_version, login_state FROM executor_profile
+			WHERE executor=? AND git_run_check='passed' ORDER BY (login_state='passed') DESC, id DESC LIMIT 1`,
+			string(ws.executor)).Scan(&version, &login)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrKindUnverified
+		} else if err == nil && login == "failed" {
+			return Intake{Result: ResultRefused, Executor: ws.executor, WorkspaceID: ws.id}, ErrExecutorLogin, nil
+		}
+		exec = ws.executor
+	}
+	if errors.Is(err, ErrKindUnverified) {
+		return Intake{Result: ResultRefused, WorkspaceID: ws.id, Executor: ws.executor}, err, nil
+	}
+	if err != nil {
+		return Intake{}, nil, err
+	}
+	out, err := createTask(ctx, tx, taskSpec{bindingID: in.BindingID, ws: ws, exec: exec, configVersion: version,
+		source: sourceMessage, eventID: eventID, prompt: in.Prompt, attachments: in.Attachments, withRound: true, keepCurrent: true}, now)
+	out.Result, out.Executor = ResultCreated, exec
+	return out, nil, err
+}
+
 func followUpTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput, taskID, now int64) (Intake, error, error) {
 	t, err := loadTask(ctx, tx, taskID)
 	if errors.Is(err, ErrNotFound) || (err == nil && t.bindingID != in.BindingID) {
@@ -277,9 +329,11 @@ func followUpTx(ctx context.Context, tx *sql.Tx, eventID int64, in MessageInput,
 	if p.RoundID == out.RoundID {
 		out.RoundState, out.RunID, out.Result = RoundAccepted, p.RunID, ResultAccepted
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, updated_at=? WHERE binding_id=?`,
-		t.id, now, in.BindingID); err != nil {
-		return Intake{}, nil, err
+	if !in.Console {
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, updated_at=? WHERE binding_id=?`,
+			t.id, now, in.BindingID); err != nil {
+			return Intake{}, nil, err
+		}
 	}
 	if err := touch(ctx, tx, t.id, now); err != nil {
 		return Intake{}, nil, err
@@ -298,6 +352,7 @@ type taskSpec struct {
 	prompt        string
 	attachments   string
 	withRound     bool
+	keepCurrent   bool // the chat's current task stays (a task the console started)
 }
 
 // consumeNewTaskFlag clears the "next message opens a new task" flag with a
@@ -345,9 +400,11 @@ func createTask(ctx context.Context, tx *sql.Tx, spec taskSpec, now int64) (Inta
 		}
 		out.RoundState = RoundAccepted
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, updated_at=? WHERE binding_id=?`,
-		taskID, now, spec.bindingID); err != nil {
-		return Intake{}, err
+	if !spec.keepCurrent {
+		if _, err := tx.ExecContext(ctx, `UPDATE chat_state SET current_task_id=?, updated_at=? WHERE binding_id=?`,
+			taskID, now, spec.bindingID); err != nil {
+			return Intake{}, err
+		}
 	}
 	return out, auditTask(ctx, tx, now, taskID, AuditEvent{Type: AuditTaskCreated, RoundID: out.RoundID, Target: spec.ws.kind})
 }

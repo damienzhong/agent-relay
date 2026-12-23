@@ -53,7 +53,7 @@
       if (Date.now() - K.teamsAt > 8000 || !K.teams) await loadTeams();
       // A saved form's message goes where the list is (savedNote); others up top.
       if (K.data && K.data.wt_note) { if (K.wtSaved && !K.wtSaved.note) K.wtSaved.note = K.data.wt_note; else K.toast = K.data.wt_note; }
-      if (K.tab === "log") await loadAudit(false);
+      if (K.tab === "log" && K.filter !== "usage") await loadAudit(false);
     } catch (e) { /* the state request reports a lost connection */ }
     K.loading = false;
     render();
@@ -212,7 +212,7 @@
   // one button that handles it.
   function inboxItems(v) {
     const d = K.data || {}, w = d.wt || {}, out = [];
-    for (const p of d.pending || []) out.push({ icon: "send", title: `对话 · ${p.title || "#" + p.number}`, note: `AI 想做：${p.rule_title}，等你点头`, btn: "去看看", a: "ktab:inbox", full: true });
+    for (const p of d.pending || []) out.push({ icon: "send", title: `对话 · ${p.title || "#" + p.number}`, note: `AI 想做：${p.rule_title}，等你点头`, btn: "去看看", a: `kconv:${p.task_id}`, full: true });
     for (const x of w.writes || []) out.push({ icon: "alert", title: `工作站点 · ${x.name}`, note: x.env === "prod" ? "电脑上的 AI 想在生产上做写操作" : "电脑上的 AI 想做写操作", btn: "去看看", a: "ktab:inbox", full: true });
     for (const x of w.codes || []) out.push({ icon: "lock", title: `工作站点 · ${x.name}`, note: "自动登录要 OTP 验证码", btn: "填验证码", a: "ktab:inbox", full: true });
     if (w.enabled) for (const x of w.sites || []) if (x.login && x.login.state === "login") out.push({ icon: "link", title: `工作站点 · ${x.name}`, note: x.browser === "curl" ? "要粘贴 curl" : "要登录，AI 用到它时拿不到内容", btn: "去登录", a: "ktab:wt", full: true });
@@ -393,15 +393,6 @@
     else if (unknown) text += `，${unknown} 个在检查`;
     const why = bad.length ? `<small class="k-why">${esc(bad.map((s) => s.name + "：" + (s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了")).join("；"))}</small><button class="b sm" data-a="ktab:wt">去处理</button>` : "";
     return hrow("工作站点", text, bad.length ? "wa" : "", why);
-  }
-  function tasks() {
-    const d = K.data;
-    if (!d) return `<div class="small muted">正在读取…</div>`;
-    let h = `<h1>对话</h1><p class="lead">在聊天工具里派的活都在这里。</p><h3>等你确认</h3>`;
-    h += (d.pending || []).length ? d.pending.map(approvalCard).join("") : `<div class="card small muted">没有要你确认的事。</div>`;
-    const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
-    h += `<h3>正在做</h3>` + (run.length ? run.map(runningCard).join("") : `<div class="card small muted">现在没有在做的事。</div>`);
-    return h + `<h3>最近 30 天</h3><div class="card">${table(d.recent || [])}</div>`;
   }
   // ---- 设置 → 通用 (v7 16-settings): 外观, 这台 Mac, the AI assistants
   // and chat tools, and what members may do; each card links to its tab.
@@ -588,9 +579,10 @@
     return `<span title="${esc(r.target)}">${parts}${r.target_note ? `<span class="small muted">（${esc(r.target_note)}）</span>` : ""}</span>`;
   }
   function log() {
-    const fs = [["all", "全部"], ["denied", "被拦下的"], ["asked", "问过你的"], ["settings", "改了设置"]];
-    let h = `<h1>记录</h1><p class="lead">AI 做过的事、被拦下的事、你同意和拒绝过的事，以及设置的改动。只记动作，不记消息原文和文件内容，保留 90 天。</p>`;
-    h += `<div class="row k-filter">${fs.map(([k, t]) => `<button class="b ${K.filter === k ? "pri" : ""}" data-a="kfilter:${k}">${t}</button>`).join("")}<span class="sp" style="flex:1"></span><a class="b" href="/api/console/audit.csv?filter=${K.filter}" download>导出</a></div>`;
+    const fs = [["all", "全部"], ["denied", "被拦下的"], ["asked", "问过你的"], ["settings", "改了设置"], ["usage", "对话用量"]];
+    let h = `<h1>记录</h1><p class="lead">AI 做过的事、被拦下的事、你同意和拒绝过的事，以及设置的改动。只记动作，不记消息原文和文件内容，保留 90 天。「对话用量」是最近 30 天每一轮用的模型、耗时和 credits。</p>`;
+    h += `<div class="row k-filter">${fs.map(([k, t]) => `<button class="b ${K.filter === k ? "pri" : ""}" data-a="kfilter:${k}">${t}</button>`).join("")}<span class="grow"></span>${K.filter === "usage" ? "" : `<a class="b" href="/api/console/audit.csv?filter=${K.filter}" download>导出</a>`}</div>`;
+    if (K.filter === "usage") return h + `<div class="card">${table((K.data && K.data.recent) || [])}</div>`;
     const a = K.audit;
     if (!a) return h + `<div class="small muted">正在读取…</div>`;
     if (!a.rows.length) return h + `<div class="card small muted">没有记录。</div>`;
@@ -710,9 +702,11 @@
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     if (K.tab === "tasks") K.tab = "chat";
-    const fn = inSettings(K.tab) ? settings : { home, chat: tasks, inbox, teams: window.ARTeams.page, wt: wtPage, log }[K.tab] || home;
+    const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, wt: wtPage, log }[K.tab] || home;
     const body = fn(v);
-    return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-${K.tab}" id="ar-main">${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
+    const chat = K.tab === "chat";
+    const notes = chat ? "" : `${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
+    return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-${K.tab} ${chat ? "ar-flush" : ""}" id="ar-main">${notes}${body}</main></div></div>${modal()}`;
   }
 
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
@@ -929,12 +923,14 @@
   }
   // ---- events; act posts /api/action and re-renders, render redraws.
   function click(k, val, act, render) {
+    if (window.ARChat.click(k, val)) return true;
     switch (k) {
       case "ktheme": window.ARTheme.set(val); act({ action: "console_setting", args: { key: "appearance", value: val } }); return true;
       case "kteam": K.toast = ""; if (val === "new") { K.tab = "teams"; window.ARTeams.create(K.view); } else { K.tab = "teams"; window.ARTeams.show(Number(val)); } render(); return true;
       case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
-      case "knew": case "kconv": K.tab = "chat"; K.toast = ""; render(); return true;
-      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "knew": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "new" }); render(); return true;
+      case "kconv": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "task", id: Number(val) }); render(); return true;
+      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kallow": {
@@ -945,10 +941,10 @@
         act({ action: "console_setting", args: { key: "models_allowed", value: ids.join(",") } }).then((ok) => { if (ok) K.toast = ids.length ? "已限定自动选模型的范围。" : "已取消限定，自动选可用全部模型。"; load(render); });
         return true;
       }
-      case "kfilter": K.filter = val; K.audit = null; render(); loadAudit(false).then(render); return true;
+      case "kfilter": K.filter = val; K.audit = null; render(); if (val !== "usage") loadAudit(false).then(render); return true;
       case "kmore": loadAudit(true).then(render); return true;
-      case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then((ok) => { if (ok) K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); }); return true; }
-      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then((ok) => { if (ok) K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); }); return true;
+      case "kappr": { const [id, dec] = val.split(":"); act({ action: "approve", args: { approval_id: id, decision: dec } }).then((ok) => { if (ok) K.toast = dec === "approved" ? "已同意，聊天工具里的确认卡片也改好了。" : "已拒绝，这一步不做。"; load(render); if (K.tab === "chat") window.ARChat.load(); }); return true; }
+      case "kstop": act({ action: "stop_task", args: { task_id: val } }).then((ok) => { if (ok) K.toast = "已经让它停下，已经做的改动留在文件夹里。"; load(render); if (K.tab === "chat") window.ARChat.load(); }); return true;
       case "kmode": {
         // 和 IDE 一样 / 严格模式 / 完全权限 (完全权限 asks first, in its modal).
         const g = (K.data && K.data.global) || {};
@@ -1059,5 +1055,7 @@
     const w = K.data && K.data.wt;
     return K.tab === "wt" && !K.wtEdit && !!w && (w.headed || (w.sites || []).some((s) => s.checking));
   }
-  window.ARK = { K, page, load, click, change, live };
+  // projectColor is a project folder's dot color on 总览 (-1: no team has it).
+  const projectColor = (path) => { const p = projects().find((x) => x.path === path); return p ? p.color : -1; };
+  window.ARK = { K, page, load, click, change, live, projectColor };
 })();

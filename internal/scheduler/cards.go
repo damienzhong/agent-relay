@@ -125,6 +125,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 			s.logf("scheduler: result card of #%d: %v", t.Number, err) // the task card shows the end
 		}
 	}
+	s.saveAnswer(ctx, t, roundID, r, reply, reason, files, git, e, notSent, m, spent)
 	s.notify(ctx, TaskCard{Chat: chat, CardID: card, TaskID: t.ID, Number: t.Number, RoundID: roundID, Executor: t.Executor,
 		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
 		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
