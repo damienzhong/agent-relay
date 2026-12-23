@@ -277,10 +277,10 @@ type Design struct {
 	Model   string `json:"model"`
 	// Kind: design (a plan and screens), plan (the plan alone, 方案这一关)
 	// or question (需要你决定 first).
-	Kind      string     `json:"kind"`
-	Title     string     `json:"title,omitempty"`
-	Changes   string     `json:"changes"`
-	Points    []string   `json:"points"`
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title,omitempty"`
+	Changes string   `json:"changes"`
+	Points  []string `json:"points"`
 	// Excludes (不做什么) and Flow (交互流程): a plan's other sections.
 	Excludes  []string   `json:"excludes,omitempty"`
 	Flow      []string   `json:"flow,omitempty"`

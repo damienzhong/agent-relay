@@ -22,7 +22,7 @@ type Team struct {
 	// IDEVisible: the owner wants to watch the work in the IDE as it goes;
 	// tasks are then handed over by hand only (an instruction to copy),
 	// never dispatched by AgentRelay in the background.
-	IDEVisible bool     `json:"ide_visible"`
+	IDEVisible bool `json:"ide_visible"`
 	// Gates: which checkpoints wait for the owner.
 	Gates   Gates    `json:"gates"`
 	Modules []Module `json:"modules"`
