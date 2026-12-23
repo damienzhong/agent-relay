@@ -150,3 +150,61 @@ func TestTeamAssessButtons(t *testing.T) {
 		}
 	}
 }
+
+// A release card (P3): the buttons name the release, and the ones that
+// act carry the first 7 hex digits of the plan digest (an old card's tap is
+// told apart); 确认回滚 only when the rollback can run; DingTalk gets the
+// text only. The values go to Lark and back.
+func TestTeamReleaseButtons(t *testing.T) {
+	const d7 = 0x3f9a21c
+	count := func(rel, variant int) int { return rel<<32 | d7<<4 | variant }
+	for _, c := range []struct {
+		count   int
+		title   string
+		buttons string
+		options string
+	}{
+		{count(4, 0), "等待你批准发布", "查看发布计划", "relview-v4"},
+		{count(4, 1), "确认发布", "暂不发布|批准合并并发布", "relno-v4-3f9a21c|relok-v4-3f9a21c"},
+		{count(4, 2), "上线验证通过", "查看发布报告", "relview-v4"},
+		{count(4, 3), "线上异常 · 建议回滚", "查看回滚方案", "relrb-v4"},
+		{count(5, 4), "确认回滚", "人工接管|确认回滚", "relman-v5-3f9a21c|relok-v5-3f9a21c"},
+		{count(5, 4) | 8, "确认回滚", "人工接管", "relman-v5-3f9a21c"},
+		{count(5, 5), "应用已回滚", "查看恢复报告", "relview-v5"},
+		{count(4, 6), "发布状态", "查看状态", "relview-v4"},
+	} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamRelease, Reason: "轻舟账本 / T-24 / R-24-1",
+			Text: "**等待你批准发布** · 邀请家人一起记账", Number: 24, Count: c.count}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var texts, opts []string
+		for _, b := range card.Buttons {
+			texts, opts = append(texts, b.Text), append(opts, b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("option %q not accepted", b.Callback.Option)
+			}
+			v, err := lark.Value(b.Callback)
+			if err != nil {
+				t.Fatalf("value of %q: %v", b.Text, err)
+			}
+			raw := map[string]any{}
+			for k, x := range v {
+				raw[k] = x
+			}
+			if back, err := lark.ParseValue(raw); err != nil || back != b.Callback || back.ID != "24" || back.Object != im.CallbackTeam {
+				t.Fatalf("round trip of %q: %+v %v", b.Text, back, err)
+			}
+		}
+		if !ok || card.Title != c.title || strings.Join(texts, "|") != c.buttons || strings.Join(opts, "|") != c.options || !strings.Contains(card.Body, "R-24-1") {
+			t.Fatalf("count %x: card %+v", c.count, card)
+		}
+		r.Chat = chatFor(2)
+		if card, _ := replyCard(r, func(s string) string { return s }); len(card.Buttons) != 0 {
+			t.Fatalf("DingTalk got buttons %+v", card.Buttons)
+		}
+	}
+	for _, bad := range []string{"relok-v4", "relok-v0-3f9a21c", "relok-v4-3F9A21C", "relok-v4-3f9a21", "reldeploy-v4", "relok-v4-3f9a21c-x"} {
+		if im.TeamOption(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -300,7 +300,12 @@ const (
 	// 问题已修复, 需要你决定, 建议暂缓 · 需要补验, 暂缓上线 or 建议上线. Count is
 	// the check step times TeamAssessStep plus the variant (team.Assess*)
 	// and, for 需要你决定, the number of option buttons times 8.
-	NoticeTeamAssess     = "team_assess"
+	NoticeTeamAssess = "team_assess"
+	// NoticeTeamRelease: a release's card (P3): Number is the task, Count
+	// the release << 32 | the first 7 hex digits of its plan digest << 4 |
+	// 8 when it cannot run (blocked) | the variant (team.Rel*). Its buttons
+	// name the release and the digest.
+	NoticeTeamRelease    = "team_release"
 	NoticeTeamReply      = "team_reply"
 	NoticeTeamSupplement = "team_supplement"
 )

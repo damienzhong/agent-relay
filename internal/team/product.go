@@ -59,6 +59,7 @@ var (
 	// A file the report names: a name, or a path relative to the report's
 	// folder (evidence/01-home.png). What it resolves to is checked by
 	// resolveMedia: inside that folder, no link, no "..".
+	slashesRE   = regexp.MustCompile(`/{2,}`)
 	mediaFileRE = regexp.MustCompile(`(?i)((?:[\p{L}\p{N}._-]+/)*[\p{L}\p{N}._-]+\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|avi|mkv|wmv|flv|3gp))`)
 	versionNRE  = regexp.MustCompile(`第\s*(\d{1,3})\s*版|(?i)\bv(\d{1,3})\b|r(\d{1,3})\b`)
 )
@@ -296,9 +297,19 @@ func mediaLine(line string) (Media, bool) {
 	var rest []string
 	for _, c := range cs {
 		c = bare(strings.Trim(c, "`"))
+		// evidence//01-home.png is evidence/01-home.png; a backslash is
+		// not a separator here (it is said so, and not shown).
+		back := strings.Contains(c, "\\") && mediaFileRE.MatchString(strings.ReplaceAll(c, "\\", "/"))
+		if back {
+			c = strings.ReplaceAll(c, "\\", "/")
+		}
+		c = slashesRE.ReplaceAllString(c, "/")
 		if loc := mediaFileRE.FindStringIndex(c); loc != nil && m.File == "" {
 			f := c[loc[0]:loc[1]]
 			m.File = f
+			if back {
+				m.Problem = "backslash"
+			}
 			if loc[0] > 0 && strings.ContainsAny(c[loc[0]-1:loc[0]], "/~\\") {
 				// An absolute or home path: never resolved inside the folder.
 				m.File = "/" + f
@@ -375,6 +386,11 @@ func resolveMedia(handoff, dir string, media []Media) []Media {
 			m.Kind = "video"
 		}
 		name := filepath.Clean(m.File)
+		if m.Problem == "backslash" {
+			m.File = filepath.Join(dir, filepath.Base(name))
+			out = append(out, m)
+			continue
+		}
 		if !filepath.IsLocal(name) {
 			// Absolute, home or ".." paths stay outside the delivery.
 			m.File, m.Problem = filepath.Join(dir, filepath.Base(name)), "outside"
@@ -415,6 +431,8 @@ func mediaProblem(m Media) string {
 		return what + "「" + m.Name + "」的文件不见了"
 	case "outside":
 		return what + "「" + m.Name + "」不在交付说明所在的文件夹里（不能用绝对路径、链接或 ..），没有显示"
+	case "backslash":
+		return what + "「" + m.Name + "」的路径里有反斜杠 \\，请用 / 分隔路径，例如 evidence/01-home.png；没有显示"
 	case "format":
 		return what + "「" + m.Name + "」的格式（" + strings.TrimPrefix(strings.ToLower(filepath.Ext(m.File)), ".") + "）浏览器放不了，请用 MP4 或 WebM"
 	case "large":

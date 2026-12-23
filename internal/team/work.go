@@ -112,7 +112,16 @@ type Work struct {
 	// Assessment is the test loop of the latest product version (P2.3.4):
 	// the checks, problems, rounds and the one recommendation.
 	Assessment *Assessment `json:"assessment,omitempty"`
-	Tester     *Member     `json:"tester,omitempty"`
+	// Releases are the need's release plans (P3, newest first);
+	// ReleaseProblem why 准备发布 is not possible now ("" when it is);
+	// ReleaseEnvs the environments it may go to.
+	Releases       []Release    `json:"releases,omitempty"`
+	ReleaseProblem string       `json:"release_problem,omitempty"`
+	ReleaseEnvs    []ReleaseEnv `json:"release_envs,omitempty"`
+	// ReleaseVoid: why the newest plan is void (expired or changed; ""
+	// when it is not), for the list's 下一步.
+	ReleaseVoid string  `json:"release_void,omitempty"`
+	Tester      *Member `json:"tester,omitempty"`
 }
 
 type Step struct {
@@ -179,6 +188,12 @@ type Env struct {
 	// real run); "" when it can. Nil: never verified, so no automatic fix
 	// is dispatched (交研发处理).
 	Isolation func(ctx context.Context, m Member) string
+	// ReleaseTimeout bounds one call of the release program (0: the
+	// defaults, 2 minutes and 15 for a verification).
+	ReleaseTimeout time.Duration
+	// Post posts a phone card (a release's confirm card after 查看发布计划);
+	// nil posts nothing.
+	Post func(ctx context.Context, c Card)
 }
 
 func (e Env) now() int64 {
@@ -908,6 +923,9 @@ func ListWork(ctx context.Context, db *sql.DB, teamID int64, handoff string) ([]
 			if a := w.Assessment; a != nil {
 				w.Assessment = &Assessment{Verdict: a.Verdict, Label: a.Label, Head: a.Head}
 			}
+			if err := releaseLabelInto(ctx, db, w); err != nil {
+				return nil, err
+			}
 		}
 		if w.State != "pending" {
 			continue
@@ -982,6 +1000,16 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 		}
 		if err := assessInto(ctx, db, w, handoff); err != nil {
 			return nil, err
+		}
+		if w.Releases, err = ReleasesOf(ctx, db, w.ID); err != nil {
+			return nil, err
+		}
+		labelByRelease(w, w.Releases)
+		if w.Assessment != nil && w.Assessment.Verdict == "release" || len(w.Releases) > 0 {
+			w.ReleaseProblem = ReleaseReady(ctx, db, w, w.Assessment)
+			if c, err := ReleaseConfigOf(ctx, db, w.TeamID); err == nil && c != nil {
+				w.ReleaseEnvs = c.Envs
+			}
 		}
 		if w.Step.Kind == StepDevelop && w.State != "cancelled" && w.State != "closed" {
 			if w.Tester, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa"); err != nil {
@@ -1530,6 +1558,37 @@ func pauseForMember(ctx context.Context, tx *sql.Tx, m Member, now int64) error 
 		}
 	}
 	return nil
+}
+
+// releaseLabelInto names a need in the list by its newest release plan
+// (待你授权, 发布中, 已上线…): its rollback when that one is in effect.
+// A void or cancelled plan leaves the assessment's name.
+func releaseLabelInto(ctx context.Context, q querier, w *Work) error {
+	rs, err := ReleasesOf(ctx, q, w.ID)
+	if err == nil {
+		labelByRelease(w, rs)
+	}
+	return err
+}
+
+func labelByRelease(w *Work, rs []Release) {
+	if len(rs) == 0 {
+		return
+	}
+	r := rs[0]
+	if rb := r.Rollback; rb != nil && rb.State != "void" && rb.State != "cancelled" {
+		r = *rb
+	}
+	if r.State == "cancelled" {
+		return
+	}
+	w.Label = r.Label
+	if r.Kind == "rollback" && r.State == "plan" {
+		w.Label = "待你确认回滚"
+	}
+	if r.State == "void" {
+		w.ReleaseVoid = r.VoidKind
+	}
 }
 
 // assessInto sets w's assessment and names its state by it while the need

@@ -59,7 +59,11 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 	}
 	if p.N > 1 {
 		if prev := products[len(products)-2]; prev.Decision != nil && prev.Decision.Kind == "revise" {
-			line("回应你对第 %d 版的 %d 条标注反馈。", prev.N, sentMarks(prev.Marks))
+			if n := sentMarks(prev.Marks); n > 0 {
+				line("回应你对第 %d 版的 %d 条标注反馈。", prev.N, n)
+			} else {
+				line("回应你的修改意见。")
+			}
 		}
 	}
 	var untested []string

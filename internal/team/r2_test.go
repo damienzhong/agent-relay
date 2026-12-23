@@ -150,3 +150,40 @@ func TestProblemStatus(t *testing.T) {
 		t.Fatalf("supplemented %+v", p)
 	}
 }
+
+// 截图路径：连续的斜杠当成一个分隔符；反斜杠提示「请用 / 分隔路径」，不显示；绝
+// 对路径（包括以 // 开头的）、.. 仍然不允许。
+func TestMediaPathSlashes(t *testing.T) {
+	for _, c := range []struct {
+		line, file, problem string
+	}{
+		{"| 01 | 首页 | evidence//01-home.png | 真实运行 |", "evidence/01-home.png", ""},
+		{"| 02 | 首页 | evidence///phone//02-card.png | 模拟 |", "evidence/phone/02-card.png", ""},
+		{"| 03 | 首页 | evidence\\01-home.png | 真实运行 |", "evidence/01-home.png", "backslash"},
+		{"| 04 | 首页 | //etc/01-home.png | 真实运行 |", "/etc/01-home.png", ""},
+		{"| 05 | 首页 | ../evidence//01-home.png | 真实运行 |", "", ""},
+	} {
+		m, ok := mediaLine(c.line)
+		if !ok {
+			t.Fatalf("%s: not read", c.line)
+		}
+		if c.file != "" && (m.File != c.file || m.Problem != c.problem) {
+			t.Fatalf("%s: %+v", c.line, m)
+		}
+		got := resolveMedia(t.TempDir(), "agentrelay/T-1/develop-r1", []Media{m})[0]
+		switch c.line[2:4] {
+		case "03":
+			if got.Problem != "backslash" || !strings.Contains(mediaProblem(got), "请用 / 分隔路径") {
+				t.Fatalf("backslash %+v %q", got, mediaProblem(got))
+			}
+		case "04", "05":
+			if got.Problem != "outside" {
+				t.Fatalf("%s allowed %+v", c.line, got)
+			}
+		default:
+			if got.Problem != "missing" || got.File != "agentrelay/T-1/develop-r1/"+c.file {
+				t.Fatalf("%s resolved %+v", c.line, got)
+			}
+		}
+	}
+}

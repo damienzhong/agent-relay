@@ -49,17 +49,44 @@ func loopThroughRunner(t *testing.T, probe bool) {
 	tw.WriteHeader(&tar.Header{Name: "app.go", Mode: 0o644, Size: 7, Typeflag: tar.TypeReg})
 	tw.Write([]byte("package"))
 	tw.Close()
-	f.env.Export = func(_ context.Context, _ string, w io.Writer) error { _, err := w.Write(b.Bytes()); return err }
+	// The accepted commit (P3): the base with the fixed copy's changes.
+	var rb bytes.Buffer
+	rw := tar.NewWriter(&rb)
+	for _, fl := range [][2]string{{"app.go", "package app // wrap\n"}, {"invite.go", "package app\n"}} {
+		rw.WriteHeader(&tar.Header{Name: fl[0], Mode: 0o644, Size: int64(len(fl[1])), Typeflag: tar.TypeReg})
+		rw.Write([]byte(fl[1]))
+	}
+	rw.Close()
+	f.env.Export = func(_ context.Context, commit string, w io.Writer) error {
+		if commit == relCommit {
+			_, err := w.Write(rb.Bytes())
+			return err
+		}
+		_, err := w.Write(b.Bytes())
+		return err
+	}
 	f.env.Head = func(context.Context) (string, error) { return pickCommit, nil }
 	f.env.Isolation = func(context.Context, team.Member) string { return "" }
 	var mu sync.Mutex
 	var cards []team.Card
+	lost := map[string]int{} // release card kind → posts that do not go out
 	f.r.cfg.Result = func(ctx context.Context, c team.Card) {
 		mu.Lock()
 		cards = append(cards, c)
 		mu.Unlock()
 		if c.Step != 0 {
 			team.CardPosted(ctx, f.db, c.Step, map[string]string{"assess": "assess", "product": "product"}[c.Kind])
+		}
+		if c.Kind == "release" && c.Code != "" {
+			mu.Lock()
+			fail := lost[c.Code] > 0
+			if fail {
+				lost[c.Code]--
+			}
+			mu.Unlock()
+			if !fail {
+				team.ReleaseCardPosted(ctx, f.db, c.Release, c.Code)
+			}
 		}
 	}
 	judge := func(ctx context.Context, cb executor.Callbacks, a policy.Action) executor.Verdict {
@@ -250,5 +277,140 @@ func loopThroughRunner(t *testing.T, probe bool) {
 	mu.Unlock()
 	if n != 2 {
 		t.Fatalf("assess cards after two restarts: %d, want 2", n)
+	}
+	releaseThroughRunner(t, f, id, &mu, &cards, lost)
+}
+
+const relCommit = "c0ffee11c0ffee0000000000000000000000ab12"
+
+// fakeRelease is a release program for the runner's test (never shipped):
+// a shell script keeping the platform's state (0 before the merge, 1
+// merged, 2 deployed) next to it and logging every call.
+const fakeRelease = `#!/bin/sh
+s=$(cat "$0.state" 2>/dev/null || echo 0)
+cat >/dev/null
+echo "$1" >>"$0.log"
+old='{"id":"v1.7.2","version":"v1.7.2","commit":"36da8be0000000000000000000000000000000aa"}'
+new='{"id":"B-180","version":"v1.8.0","digest":"sha256:180","commit":"` + relCommit + `"}'
+head=` + pickCommit + `
+live=$old
+[ "$s" -ge 1 ] && head=` + relCommit + `
+[ "$s" -ge 2 ] && live=$new
+case "$1" in
+plan) printf '{"ok":true,"state":"done","main_head":"%s","live":%s,"build":%s,"previous":%s,"compatible":true,"impact":"全部用户","verify":"上线后验证版本和入口","recover":"可恢复上一个应用版本"}' "$head" "$live" "$new" "$old" ;;
+merge) echo 1 >"$0.state"; printf '{"ok":true,"state":"done","main_head":"` + relCommit + `","live":%s,"effective":true}' "$live" ;;
+deploy) echo 2 >"$0.state"; printf '{"ok":true,"state":"done","main_head":"%s","live":%s,"effective":true}' "$head" "$new" ;;
+verify) printf '{"ok":true,"state":"done","main_head":"%s","live":%s,"effective":true,"checks":[{"name":"线上版本","actual":"v1.8.0 已生效","pass":true}],"window":"12:56–13:01"}' "$head" "$live" ;;
+*) exit 2 ;;
+esac
+`
+
+// releaseThroughRunner: after 建议上线, the owner plans and approves a
+// release; the runner runs merge → deploy → verify once each (no model is
+// called) and posts the notice and the live card. A card that did not go
+// out is posted again after a restart, and only the card: no step is run
+// again.
+func releaseThroughRunner(t *testing.T, f *fx, id int64, mu *sync.Mutex, cards *[]team.Card, lost map[string]int) {
+	// The program's folder without links: the default TMPDIR on macOS
+	// (/var/folders) goes through /private, and a path with a link in it
+	// is refused.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := filepath.Join(dir, "release-tool")
+	if err := os.WriteFile(prog, []byte(fakeRelease), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := team.SetReleaseConfig(f.ctx, f.db, f.env, f.team.ID, prog, []team.ReleaseEnv{{Name: "生产环境", Production: true}}); err != nil {
+		t.Fatal(err)
+	}
+	calls := func(action string) int {
+		b, _ := os.ReadFile(prog + ".log")
+		return strings.Count(string(b), action+"\n")
+	}
+	released := func(kind string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, c := range *cards {
+			if c.Kind == "release" && c.Code == kind {
+				n++
+			}
+		}
+		return n
+	}
+	var runs int
+	f.db.QueryRow("SELECT COUNT(*) FROM team_run WHERE task_id=?", id).Scan(&runs)
+	r := New(f.r.cfg)
+	if err := r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	lost["notice"] = 1 // the first notice does not go out
+	mu.Unlock()
+	p, err := team.PlanRelease(f.ctx, f.db, f.env, f.team.ID, team.PlanIn{Task: id, Commit: relCommit, Env: "生产环境", Request: rid()})
+	if err != nil || p.Release == nil {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	rel := p.Release
+	r.Wake()
+	for i := 0; i < 300 && released("notice") == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.Close()
+	if released("notice") != 1 || calls("merge")+calls("deploy") != 0 {
+		t.Fatalf("notice %d, writes before approval %d", released("notice"), calls("merge")+calls("deploy"))
+	}
+	// Restart: the notice that did not go out, once more.
+	r = New(f.r.cfg)
+	if err := r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 300 && released("notice") < 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if released("notice") != 2 || calls("merge")+calls("deploy") != 0 {
+		t.Fatalf("notice after restart %d", released("notice"))
+	}
+	d, err := team.ApproveRelease(f.ctx, f.db, f.env, f.team.ID, team.Approve{Release: rel.ID, Digest: rel.Digest, Request: rid(), Owner: true, Channel: "console"})
+	if err != nil || !d.Done {
+		t.Fatalf("approve %+v %v", d, err)
+	}
+	mu.Lock()
+	lost["live"] = 1
+	mu.Unlock()
+	r.Wake()
+	var got *team.Release
+	for i := 0; i < 300; i++ {
+		got, _ = team.ReleaseByID(f.ctx, f.db, rel.ID)
+		if got.State == "live" && released("live") > 0 {
+			break
+		}
+		r.Wake()
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.Close()
+	if got.State != "live" || calls("merge") != 1 || calls("deploy") != 1 || calls("verify") != 1 {
+		t.Fatalf("release %s: merge %d deploy %d verify %d (%s)", got.State, calls("merge"), calls("deploy"), calls("verify"), got.Reason)
+	}
+	r = New(f.r.cfg)
+	if err := r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 300 && released("live") < 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.Close()
+	if released("live") != 2 || calls("merge") != 1 || calls("deploy") != 1 || calls("verify") != 1 {
+		t.Fatalf("after restart: live cards %d, merge %d deploy %d verify %d", released("live"), calls("merge"), calls("deploy"), calls("verify"))
+	}
+	var after int
+	f.db.QueryRow("SELECT COUNT(*) FROM team_run WHERE task_id=?", id).Scan(&after)
+	if after != runs {
+		t.Fatalf("the release called a model: runs %d → %d", runs, after)
+	}
+	if w := f.get(id); w.Label != "已上线" {
+		t.Fatalf("list label %q", w.Label)
 	}
 }
