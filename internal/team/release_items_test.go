@@ -148,7 +148,9 @@ func TestAutoRelease(t *testing.T) {
 	setPlatform(t, f.prog, itemPlatform())
 	f.gates(false, true)
 	_, _ = f.db.Exec("UPDATE ai_team SET gate_release=0 WHERE id=?", f.team.ID)
-	f.env.Heads = func(context.Context, int) ([]string, error) { return []string{strings.Repeat("d", 40), releaseCommit}, nil }
+	f.env.Heads = func(context.Context, int) ([]string, error) {
+		return []string{strings.Repeat("d", 40), releaseCommit}, nil
+	}
 	d, err := AutoRelease(f.ctx, f.db, f.env, f.id)
 	if err != nil || !d.Done || !strings.Contains(d.Text, "自动合进 main、打 tag v6.2.0") {
 		t.Fatalf("auto %+v %v", d, err)
