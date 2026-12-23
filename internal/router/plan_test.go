@@ -24,3 +24,23 @@ func TestPlanChoice(t *testing.T) {
 		t.Fatalf("other words %+v", a)
 	}
 }
+
+// 长按团队卡片回复固定词：本机照办（TeamWord）；别的话照常交给 AI，不带卡片的任务。
+func TestTeamWords(t *testing.T) {
+	q := &Quote{Kind: QuoteTeam, TeamTask: 12}
+	for text, want := range map[string]string{"暂停": "pause", "继续。": "resume", "取消": "cancel", "这个急，先做": "first", "进度？": "progress"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != 12 || a.Word != want {
+			t.Errorf("%q: %+v", text, a)
+		}
+	}
+	if a := Parse(im.Event{Kind: im.EventMessage, Text: "暂停一下，先看看设计稿"}, q); a.Kind != Message || a.TaskID != 0 {
+		t.Fatalf("other words %+v", a)
+	}
+	if a := Parse(im.Event{Kind: im.EventMessage, Text: "暂停"}, nil); a.Kind == TeamWord {
+		t.Fatalf("no card %+v", a)
+	}
+	a := Parse(im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: im.CallbackTeam, ID: "12", Option: "w-first"}}, nil)
+	if a.Kind != TeamTask || a.Number != 12 || a.Word != "w-first" {
+		t.Fatalf("button %+v", a)
+	}
+}

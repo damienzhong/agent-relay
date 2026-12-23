@@ -1,5 +1,7 @@
 package setup
 
+import "strings"
+
 // Status is the state of one check item (design「每一步的检查」).
 type Status string
 
@@ -181,6 +183,10 @@ type Settings struct {
 	IDEPush       bool  `json:"ide_push"`     // R9.3, default on; hook files are written only after confirmation
 	DailyStatus   bool  `json:"daily_status"` // R10.4, default off: /status shows the same lines
 	LarkMenu      bool  `json:"lark_menu"`    // R5.12, default off
+	// Quiet is 夜里 (需求 36, ops.ParseQuiet): "" 23-8 by default, "off",
+	// or "H-H". At night only what wants a decision and problems go out;
+	// progress waits for the morning (one 早报).
+	Quiet string `json:"quiet,omitempty"`
 	// KiroIDELogin is 「复用 Kiro IDE 登录」 (R2.2), default off.
 	KiroIDELogin bool `json:"kiro_ide_login"`
 	// LoginPath and Lang come from the owner's login shell; executors and
@@ -251,6 +257,21 @@ func (st Settings) Parallel() int {
 		return DefaultMaxRuns
 	}
 	return st.MaxRuns
+}
+
+// QuietChoices are the 夜里 settings the console offers ("" is 23-8).
+var QuietChoices = []string{"", "22-7", "0-7", "off"}
+
+// QuietName says a 夜里 setting in words.
+func QuietName(v string) string {
+	switch v {
+	case "":
+		return "23:00 到 8:00 只发要你拍板的"
+	case "off":
+		return "不区分，照常发"
+	}
+	a, b, _ := strings.Cut(v, "-")
+	return a + ":00 到 " + b + ":00 只发要你拍板的"
 }
 
 // DailyHours are the hours the console offers for the daily status.

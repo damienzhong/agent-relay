@@ -61,6 +61,9 @@ type Config struct {
 	// Notice posts a line to the owner's notification chat (the phone);
 	// nil posts nothing.
 	Notice func(ctx context.Context, text string)
+	// Progress posts a step that started or ended as it should (held for
+	// the morning at night); nil uses Notice.
+	Progress func(ctx context.Context, text string)
 	// Result posts the card of a task whose report was accepted (the
 	// checks, the gaps and 安排补验); nil posts the plain notice instead.
 	Result func(ctx context.Context, c team.Card)
@@ -332,6 +335,15 @@ func (r *Runner) block(ctx context.Context, env team.Env, job *team.Job, reason 
 	if changed && hold {
 		r.notice(ctx, "AI 团队 · "+job.Work.Code+" 没有自动开始\n"+job.Work.Title+"\n"+reason+"\n回到电脑后在「AI 团队 → 协作任务」里处理。")
 	}
+}
+
+// progress posts a step that went as it should.
+func (r *Runner) progress(ctx context.Context, text string) {
+	if r.cfg.Progress != nil {
+		r.cfg.Progress(context.WithoutCancel(ctx), text)
+		return
+	}
+	r.notice(ctx, text)
 }
 
 func (r *Runner) notice(ctx context.Context, text string) {
@@ -662,7 +674,7 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 		text += "\n**到哪里找**：" + findText(folder, job.Session) +
 			"\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
 	}
-	r.notice(ctx, text)
+	r.progress(ctx, text)
 }
 
 func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
@@ -731,6 +743,10 @@ func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out tea
 	}
 	if where != "" {
 		text += "\n**到哪里找**：" + where
+	}
+	if out.State == "pending" && refused == 0 {
+		r.progress(ctx, text)
+		return
 	}
 	r.notice(ctx, text)
 }
@@ -849,8 +865,10 @@ func (r *Runner) loopEnded(ctx context.Context, env team.Env, job *team.Job, out
 		}
 		if refused > 0 {
 			text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
+			r.notice(ctx, text)
+		} else {
+			r.progress(ctx, text)
 		}
-		r.notice(ctx, text)
 		r.Wake()
 		return
 	}
@@ -866,6 +884,8 @@ func (r *Runner) postAssess(ctx context.Context, env team.Env, task, step int64)
 	// 发布前要我看 关着: merged and tagged by itself (once per assessment).
 	if d, err := team.AutoRelease(ctx, r.cfg.DB, env, task); err != nil {
 		r.cfg.Logf("teamrun: auto release %s: %v", team.Code(task), err)
+	} else if d.Text != "" && d.Done {
+		r.progress(ctx, team.Code(task)+"："+d.Text)
 	} else if d.Text != "" {
 		r.notice(ctx, team.Code(task)+"："+d.Text)
 		if d.Done {

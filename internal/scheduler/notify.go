@@ -277,6 +277,13 @@ const (
 	// NoticeTeam: an AI team collaboration task started, ended or could
 	// not start (internal/teamrun).
 	NoticeTeam = "team"
+	// NoticeTeamProgress: a team step started or ended as it should
+	// (progress only; held for the morning at night).
+	NoticeTeamProgress = "team_progress"
+	// NoticeMorning: the progress held overnight, in one (早报).
+	NoticeMorning = "morning"
+	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.
+	NoticeQuota = "quota"
 	// NoticeTeamResult: an acceptance's report was accepted; Reason is the
 	// title (project and task), Number the collaboration task, Count the
 	// TeamGaps (checks are missing: 安排补验 is offered), TeamCaution and

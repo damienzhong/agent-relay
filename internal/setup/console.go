@@ -154,8 +154,12 @@ type GlobalPerms struct {
 	RoundGrant bool  `json:"round_grant"`
 	DailyHour  int   `json:"daily_hour"`
 	DailyHours []int `json:"daily_hours"`
-	Handoff    bool  `json:"handoff"`
-	AutoModel  bool  `json:"auto_model"`
+	// Quiet is 夜里 ("" 23-8, "off", "H-H"); QuietChoices what the page
+	// offers.
+	Quiet        string   `json:"quiet"`
+	QuietChoices []string `json:"quiet_choices"`
+	Handoff      bool     `json:"handoff"`
+	AutoModel    bool     `json:"auto_model"`
 	// ModelsAllowed limits 自动选模型 to these model IDs; empty: no limit.
 	ModelsAllowed []string `json:"models_allowed,omitempty"`
 	FullAccess    bool     `json:"full_access"`
@@ -285,7 +289,7 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		v.Quota = q
 	}
 	st := s.Settings()
-	v.Global = GlobalPerms{Managed: managed(), RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours,
+	v.Global = GlobalPerms{Managed: managed(), RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours, Quiet: st.Quiet, QuietChoices: QuietChoices,
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, ModelsAllowed: st.ModelsAllowed, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
 		IDELogin: st.KiroIDELogin, IDEPresent: s.cfg.IDELogin != nil && s.cfg.IDELogin.Present(), ProxyFallback: st.ProxyFallback,
 		ProxyAddr: st.ProxyAddr, SystemProxy: s.systemProxy()}
@@ -761,6 +765,14 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		if addr == "" {
 			shown = "跟随系统"
 		}
+	case "quiet":
+		if !slices.Contains(QuietChoices, value) {
+			return ErrWorkspace{"没有这个选项"}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.Quiet = value }); err != nil {
+			return err
+		}
+		target, shown = "夜里的通知", QuietName(value)
 	case "daily_hour":
 		h, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(DailyHours, h) {

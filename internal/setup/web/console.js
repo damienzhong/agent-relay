@@ -564,7 +564,9 @@
     const g = (K.data && K.data.global) || {};
     const hours = (g.daily_hours || []).map((h) => `<option value="${h}" ${h === g.daily_hour ? "selected" : ""}>${h} 点后</option>`).join("");
     const daily = hours ? `<div class="card"><div class="k-sw-row"><div class="grow"><b>每日小结的时间</b><span>到了这个时间后，后台下一次检查时发出（每 10 分钟检查一次）。</span></div><select data-c="kset" data-key="daily_hour">${hours}</select></div></div>` : "";
-    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${C.featuresCard(c)}${daily}`;
+    const qn = (q) => q === "" ? "23:00 到 8:00" : q === "off" ? "不区分，照常发" : q.replace(/^(\d+)-(\d+)$/, "$1:00 到 $2:00");
+    const night = (g.quiet_choices || []).length ? `<div class="card"><div class="k-sw-row"><div class="grow"><b>夜里</b><span>团队夜里照常干活。这段时间只发要你拍板的和出问题的；开工、做完一个阶段这类进度先攒着，到点合成一条「早报」发出。额度只剩 20% 和 5% 时各提醒一次，夜里也发。</span></div><select data-c="kset" data-key="quiet">${g.quiet_choices.map((q) => `<option value="${q}" ${q === (g.quiet || "") ? "selected" : ""}>${qn(q)}</option>`).join("")}</select></div></div>` : "";
+    return `<h1>通知</h1><p class="lead">AgentRelay 主动发给你的消息。</p>${C.notifyChatCard(c)}${night}${C.featuresCard(c)}${daily}`;
   }
   const LV = { allow: ["a", "直接做"], ask: ["q", "先问你"], deny: ["n", "不做"] };
   const TYPE = { task_created: "新任务", follow_up: "接着做", round_requeued: "重新排队", proxy_executed: "代为推送", wt_access: "访问工作站点", egress_blocked: "外发限制", task_stopped: "中止", session_imported: "接手会话",

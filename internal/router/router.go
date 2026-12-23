@@ -41,6 +41,8 @@ const (
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	WorkSiteWrite   Kind = "wt_write"         // 允许 / 不允许 a work site write from this Mac: Number, Approve
 	TeamTask        Kind = "team_task"        // a button of an AI team result card: Number is the task, Word the option
+	Menu            Kind = "menu"             // the bot menu's 总览 / 等你拍板 / 额度: Word is the key
+	TeamWord        Kind = "team_word"        // 暂停 / 继续 / 取消 / 先做 / 进度 replying to an AI team card: Number is the task, Word the code
 	PlanChoice      Kind = "plan_choice"      // 交给研发团队 / 就在这里做 on a proposal: Number is the round, Word hand or keep
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
@@ -57,6 +59,8 @@ const (
 const (
 	QuoteTask      = "task"
 	QuoteIDENotice = "ide_notice"
+	// QuoteTeam: an AI team card (Quote.TeamTask is its collaboration task).
+	QuoteTeam = "team"
 )
 
 // Quote is the card a reply quotes, found by the caller from
@@ -68,6 +72,7 @@ type Quote struct {
 	RoundID    int64 // task cards
 	ApprovalID int64 // approval cards
 	IDESession string
+	TeamTask   int64 // QuoteTeam
 }
 
 // Action is the parsed event. Only the fields of its Kind are set.
@@ -113,6 +118,8 @@ func Parse(ev im.Event, q *Quote) Action {
 			return Action{Kind: Status}
 		case "new":
 			return Action{Kind: NewNext}
+		case "overview", "pending", "quota":
+			return Action{Kind: Menu, Word: ev.MenuKey}
 		}
 		return Action{Kind: Ignore}
 	case im.EventMessage:
@@ -195,6 +202,14 @@ func message(ev im.Event, q *Quote) Action {
 	files := len(ev.Attachments) > 0
 	if text == "" && !files {
 		return Action{Kind: Ignore}
+	}
+	// A reply to an AI team card: a fixed word is done locally (no model);
+	// anything else is an ordinary message.
+	if q != nil && q.Kind == QuoteTeam {
+		if w, ok := teamWords[strings.Trim(text, "。.！!？?，, ")]; ok && !files {
+			return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}
+		}
+		q = nil
 	}
 	if q != nil && q.TaskID == 0 && q.Kind != QuoteIDENotice {
 		q = nil // a card without a task (verify) locates nothing
@@ -430,6 +445,15 @@ func positive(s string) (int64, bool) {
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n > 0
+}
+
+// teamWords are the fixed words of a reply to an AI team card (需求 70).
+var teamWords = map[string]string{
+	"暂停": "pause", "先停一下": "pause", "停一下": "pause",
+	"继续": "resume", "接着做": "resume", "恢复": "resume",
+	"取消": "cancel", "不做了": "cancel",
+	"先做": "first", "先做这个": "first", "这个急": "first", "这个急，先做": "first", "急，先做": "first",
+	"进度": "progress", "看进度": "progress", "到哪了": "progress", "做到哪了": "progress",
 }
 
 // planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).

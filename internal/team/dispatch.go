@@ -90,11 +90,12 @@ func GetRun(ctx context.Context, db *sql.DB, id int64) (*Run, int64, error) {
 }
 
 // Ready lists the tasks that may start now: 自动开始, not held, with an
-// AgentRelay attempt that is prepared; oldest first.
+// AgentRelay attempt that is prepared; the ones the owner said 先做 first
+// (the latest first), then oldest first.
 func Ready(ctx context.Context, db *sql.DB) ([]int64, error) {
 	rows, err := db.QueryContext(ctx, `SELECT t.id FROM team_task t JOIN team_step s ON s.task_id=t.id
  JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)
- WHERE t.state='ready' AND t.hold=0 AND a.mode='auto' AND a.state='prepared' ORDER BY t.id`)
+ WHERE t.state='ready' AND t.hold=0 AND a.mode='auto' AND a.state='prepared' ORDER BY t.urgent_at DESC, t.id`)
 	if err != nil {
 		return nil, err
 	}

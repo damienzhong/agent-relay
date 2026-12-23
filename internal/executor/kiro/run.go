@@ -65,6 +65,14 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	// sandbox they would step out of, needs each let run. Such a run also
 	// shares the owner's sessions and MCP servers (IDEHome, shared.go).
 	open := req.FullAccess || req.Loose
+	// 严格模式: the command sandbox reads neither the data directory nor
+	// the home; caches and git config go under TMPDIR (executor.SandboxDir).
+	req.Env.Sandboxed = !open && req.Env.TmpDir != ""
+	if req.Env.Sandboxed {
+		if err := executor.PrepareSandbox(ctx, req.Env); err != nil {
+			return rep, err
+		}
+	}
 	home, owner := e.KiroHome, filepath.Join(req.Env.Home, ".kiro")
 	if open && e.IDEHome != "" {
 		home = e.IDEHome

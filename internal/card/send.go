@@ -315,6 +315,9 @@ type textJob struct {
 	failures int
 	retryAt  time.Time
 	first    time.Time
+	// team: the collaboration task of a team notice; its message id is
+	// recorded (team_card_msg) for replies quoting it.
+	team int64
 }
 
 // textGiveUp is how long a text reply is retried.
@@ -357,6 +360,11 @@ func (n *Notifier) handleText(r result, now time.Time) {
 	if r.err == nil {
 		if j.channel == Lark {
 			n.chatWindow(j.chatID).add(now)
+		}
+		if j.team > 0 && r.ref.ID != "" && n.db != nil {
+			if _, err := n.db.Exec("INSERT OR IGNORE INTO team_card_msg(platform_id,task_id,at) VALUES(?,?,?)", r.ref.ID, j.team, now.UnixMilli()); err != nil {
+				n.logf("card: team card: %v", err)
+			}
 		}
 		j.next++
 		j.failures, j.retryAt = 0, time.Time{}

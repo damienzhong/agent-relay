@@ -68,6 +68,9 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeWorkSiteWriteProd: {"AI 想在生产环境的工作站点上做写操作", replyError},
 	scheduler.NoticeWorkSiteWriteDone: {"工作站点写操作", replyInfo},
 	scheduler.NoticeTeam:              {"AI 团队", replyInfo},
+	scheduler.NoticeTeamProgress:      {"AI 团队", replyInfo},
+	scheduler.NoticeMorning:           {"早报", replyInfo},
+	scheduler.NoticeQuota:             {"额度快用完了", replyWarn},
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
@@ -141,6 +144,14 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 		switch r.Word {
 		case scheduler.NoticeProxyDown:
 			c.Buttons = fallbackButtons(r.Choices, r.Reason)
+		case scheduler.NoticeTeamProgress, scheduler.NoticeTeam:
+			// 看进度、暂停、先做这个 on a step's progress (需求 70): local, no AI.
+			if id := teamOf(r); id > 0 {
+				w := func(text, word string, primary bool) im.Button {
+					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
+				}
+				c.Buttons = []im.Button{w("看进度", "progress", true), w("暂停", "pause", false), w("先做这个", "first", false)}
+			}
 		case scheduler.NoticeTeamResult, scheduler.NoticeTeamReply, scheduler.NoticeTeamSupplement:
 			if r.Reason != "" {
 				c.Title = r.Reason

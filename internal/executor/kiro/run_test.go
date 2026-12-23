@@ -63,7 +63,9 @@ func TestRunSucceeds(t *testing.T) {
 			if c.Prompt != e.req.Prompt || strings.Contains(strings.Join(c.Args, " "), "PROMPT-MARKER") {
 				t.Fatalf("prompt %q must come on stdin only", c.Prompt)
 			}
-			if !reflect.DeepEqual(c.Env, e.req.KiroEnv(e.kiroHome, e.srv.Path())) {
+			sb := e.req
+			sb.Env.Sandboxed = true
+			if !reflect.DeepEqual(c.Env, sb.KiroEnv(e.kiroHome, e.srv.Path())) {
 				t.Fatalf("env %q", c.Env)
 			}
 			if c.Cwd != e.ws {
