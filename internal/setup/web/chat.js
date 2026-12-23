@@ -149,34 +149,87 @@
   }
 
   // ---- the thread
-  // md is the little markdown an answer uses: code blocks, inline code,
-  // bold, headings and lists, links shown as text.
+  // md renders an answer's Markdown the way Lark draws it: fenced code,
+  // headings, paragraphs (a single newline is a line break), and lists
+  // that nest by indentation, keep their numbers (3. stays 3, also after a
+  // blank line or a sub-list) and carry indented lines under their item.
+  // Inline: code, bold, italics, strike-through; links show their text.
   function md(text) {
-    const parts = String(text || "").split(/```[^\n]*\n?/);
-    return parts.map((p, i) => {
-      if (i % 2) return `<pre class="ar-code"><code>${esc(p.replace(/\n$/, ""))}</code></pre>`;
-      return p.split(/\n{2,}/).map((para) => {
-        const lines = para.split("\n").filter((l) => l.trim() !== "");
-        if (!lines.length) return "";
-        const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-        if (lines.every((l) => /^\s*([-*•]|\d+[.)、])\s+/.test(l))) {
-          const ordered = /^\s*\d/.test(lines[0]);
-          return `<${ordered ? "ol" : "ul"}>${lines.map((l) => `<li>${inline(l.replace(/^\s*([-*•]|\d+[.)、])\s+/, ""))}</li>`).join("")}</${ordered ? "ol" : "ul"}>`;
+    const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/~~([^~]+)~~/g, "<s>$1</s>")
+      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1");
+    const indent = (l) => l.replace(/\t/g, "    ").match(/^ */)[0].length;
+    const ITEM = /^(\s*)([-*•+]|(\d+)[.)、])\s+(.*)$/;
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    let out = "", para = [];
+    const stack = []; // open lists: {ind, ordered, html}
+    const flushPara = () => { if (para.length) { out += `<p>${para.map(inline).join("<br>")}</p>`; para = []; } };
+    const closeTo = (ind) => { // close the lists nested deeper than ind
+      while (stack.length && stack[stack.length - 1].ind > ind) {
+        const l = stack.pop(), html = `${l.html}</li></${l.ordered ? "ol" : "ul"}>`;
+        if (stack.length) stack[stack.length - 1].html += html; else out += html;
+      }
+    };
+    const closeAll = () => closeTo(-1);
+    let blank = false;
+    for (let k = 0; k < lines.length; k++) {
+      const line = lines[k];
+      if (/^\s*```/.test(line)) { // a fenced block, inside the current item when indented
+        const body = [], cut = indent(line);
+        for (k++; k < lines.length && !/^\s*```/.test(lines[k]); k++) body.push(lines[k].replace(new RegExp(`^ {0,${cut}}`), ""));
+        const code = `<pre class="ar-code"><code>${esc(body.join("\n"))}</code></pre>`;
+        flushPara();
+        if (stack.length && indent(line) > stack[0].ind) stack[stack.length - 1].html += code; else { closeAll(); out += code; }
+        blank = false;
+        continue;
+      }
+      if (!line.trim()) { blank = true; flushPara(); continue; }
+      const m = line.match(ITEM);
+      if (m) {
+        flushPara();
+        const ind = indent(m[1]), ordered = !!m[3];
+        closeTo(ind);
+        let top = stack[stack.length - 1];
+        if (top && top.ind === ind && top.ordered !== ordered) { closeTo(ind - 1); top = stack[stack.length - 1]; }
+        if (!top || top.ind < ind) {
+          stack.push({ ind, ordered, html: `<${ordered ? `ol start="${Number(m[3])}"` : "ul"}><li>` });
+        } else {
+          top.html += "</li><li>";
         }
-        return `<p>${lines.map((l) => /^#{1,6}\s/.test(l) ? `<b>${inline(l.replace(/^#{1,6}\s+/, ""))}</b>` : inline(l)).join("<br>")}</p>`;
-      }).join("");
-    }).join("");
+        stack[stack.length - 1].html += inline(m[4]);
+        blank = false;
+        continue;
+      }
+      if (stack.length && (indent(line) > stack[0].ind || !blank)) { // goes on in the item
+        // An indented line belongs to the item whose list sits left of it
+        // (a deeper sub-list ends); one not indented to the deepest item.
+        if (indent(line) > stack[0].ind) closeTo(indent(line) - 1);
+        stack[stack.length - 1].html += blank ? `<p class="ar-lip">${inline(line.trim())}</p>` : "<br>" + inline(line.trim());
+        blank = false;
+        continue;
+      }
+      closeAll();
+      if (/^#{1,6}\s/.test(line)) { flushPara(); out += `<p class="ar-h">${inline(line.replace(/^#{1,6}\s+/, ""))}</p>`; }
+      else if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { flushPara(); out += "<hr>"; }
+      else para.push(line.trim());
+      blank = false;
+    }
+    flushPara();
+    closeAll();
+    return out;
   }
   // evidence is what 证据 holds: the AI's own 「## 证据」 part, then what
   // AgentRelay saw (tests, files, branch, pushes and PRs).
   function evidence(m) {
     const e = m.evidence || {}, items = [];
     if (m.detail) items.push("复现步骤和细节");
-    if (e.test) items.push(e.test.exit_code === 0 ? "测试通过" : "测试没过");
+    // A test whose exit code belongs to another command (go test | tail) is
+    // 结果不明, not a failure.
+    if (e.test) items.push(e.test.exit_code === 0 ? "测试通过" : e.test.exit_code < 0 ? "测试结果不明" : "测试没过");
     if (e.files_total) items.push(`改了 ${e.files_total} 个文件`);
     for (const p of e.proxies || []) if (p.kind === "pr" && p.state === "succeeded") items.push("PR");
     if (e.branch && !items.includes("PR")) items.push("分支 " + e.branch);
-    return { items, failed: !!(e.test && e.test.exit_code !== 0) };
+    return { items, failed: !!(e.test && e.test.exit_code > 0) };
   }
   function evidenceBody(m) {
     const e = m.evidence || {};

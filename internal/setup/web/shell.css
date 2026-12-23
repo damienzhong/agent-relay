@@ -245,7 +245,13 @@ svg.i.l{width:22px;height:22px}
 .m-me{align-self:flex-end;max-width:66%;background:var(--me);color:var(--me-ink);border-radius:16px 16px 4px 16px;padding:11px 15px;font-size:14.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
 .m-ai{align-self:flex-start;max-width:78%;background:var(--card);box-shadow:0 0 0 1px var(--line);border-radius:16px 16px 16px 4px;padding:12px 16px;font-size:14.5px;line-height:1.7;word-break:break-word}
 .m-ai p{margin:0 0 8px}.m-ai p:last-of-type{margin-bottom:0}
-.m-ai ul,.m-ai ol{margin:2px 0 8px;padding-left:20px}
+.m-ai ul,.m-ai ol{margin:2px 0 8px;padding-left:22px}
+.m-ai li{margin:3px 0}.m-ai li>ul,.m-ai li>ol{margin:4px 0 2px}
+.m-ai ol ol{list-style:lower-alpha}.m-ai ul ul{list-style:circle}.m-ai ul ul ul,.m-ai ol ul ul{list-style:square}
+.m-ai li::marker{color:var(--blue)}
+.m-ai .ar-h{font-weight:600;margin-top:10px}
+.m-ai .ar-lip{margin:6px 0 0}
+.m-ai hr{border:0;border-top:1px solid var(--line2);margin:10px 0}
 .m-ai code,.ar-evbox code{font-family:var(--mono);font-size:12.5px;background:var(--fill2);border-radius:4px;padding:1px 5px}
 .ar-code{background:var(--fill);border-radius:8px;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 var(--mono);margin:6px 0 8px;white-space:pre}
 .ar-code code{background:none;padding:0}
