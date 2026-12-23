@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,27 @@ func (s *Service) head(project string) func(context.Context) (string, error) {
 			return "", err
 		}
 		return strings.TrimSpace(out), nil
+	}
+}
+
+// heads are project's n newest local branch heads (full commits).
+func (s *Service) heads(project string) func(context.Context, int) ([]string, error) {
+	return func(ctx context.Context, n int) ([]string, error) {
+		r, ok := s.repo(ctx, project)
+		if !ok {
+			return nil, errors.New("项目不是 git 仓库，或这台 Mac 没有 git")
+		}
+		out, err := r.Output(ctx, "for-each-ref", "--sort=-committerdate", "--count="+strconv.Itoa(n), "--format=%(objectname)", "refs/heads")
+		if err != nil {
+			return nil, err
+		}
+		var list []string
+		for _, l := range strings.Split(out, "\n") {
+			if l = strings.TrimSpace(l); l != "" && !slices.Contains(list, l) {
+				list = append(list, l)
+			}
+		}
+		return list, nil
 	}
 }
 

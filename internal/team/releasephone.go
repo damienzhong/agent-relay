@@ -81,15 +81,29 @@ func ReleaseCard(ctx context.Context, db *sql.DB, env Env, id int64, confirm boo
 		}
 		line("%s 已通过上线评估。上线后：%s。", name, r.Plan.Impact)
 		line("**环境**：%s", envWord)
-		line("**应用版本**：%s → %s", r.Plan.Live, r.Plan.Build)
-		line("**操作**：合并、部署、%s", r.Plan.Verify)
+		if len(r.Plan.Offered) > 0 {
+			line("**操作**：合进 main%s；%s", tagWords(r.Plan), offeredLine(r.Plan))
+		} else {
+			line("**应用版本**：%s → %s", r.Plan.Live, r.Plan.Build)
+			line("**操作**：合并、部署、%s", r.Plan.Verify)
+		}
 		line("**%s 前有效**。查看计划不会发布；回滚需另行确认。", until)
 	case r.State == "plan" && confirm && r.Kind == "release":
 		c.Variant = RelConfirm
 		line("**发布「%s」？** · %s", w.Title, r.Code)
 		line("**%s**：%s → %s", envWord, r.Plan.Live, r.Plan.Build)
-		line("**合并并部署**：仅将 %s 合并到主分支，部署已核对的 %s。", short(r.Plan.Commit), r.Plan.Build)
-		line("**验证**：%s。异常时暂停并通知你。", r.Plan.Verify)
+		switch {
+		case r.Plan.mergeOnly():
+			line("**合进 main%s**：仅将 %s 合并到主分支。这次不打包、不部署，线上版本不变。", tagWords(r.Plan), short(r.Plan.Commit))
+			line("**打包和部署**：%s。要改勾选%s改。", offeredLine(r.Plan), where)
+		case len(r.Plan.Offered) > 0:
+			line("**合进 main%s**：仅将 %s 合并到主分支。", tagWords(r.Plan), short(r.Plan.Commit))
+			line("**打包和部署**：%s。要改勾选%s改。", offeredLine(r.Plan), where)
+			line("**验证**：%s。异常时暂停并通知你。", r.Plan.Verify)
+		default:
+			line("**合并并部署**：仅将 %s 合并到主分支，部署已核对的 %s。", short(r.Plan.Commit), r.Plan.Build)
+			line("**验证**：%s。异常时暂停并通知你。", r.Plan.Verify)
+		}
 		line("**回滚需另行授权**：%s。", r.Plan.Recover)
 		line("项目主人 · 限本次 · %s 前有效。版本、环境或执行条件变化时停止。", until)
 	case r.Kind == "rollback" && (r.State == "plan" || r.State == "blocked"):
@@ -105,6 +119,14 @@ func ReleaseCard(ctx context.Context, db *sql.DB, env Env, id int64, confirm boo
 		} else {
 			line("项目主人 · 限本次 · %s 前有效。", until)
 		}
+	case r.State == "live" && r.Plan.mergeOnly():
+		c.Variant = RelLive
+		line("**已合进 main** · %s", w.Title)
+		line("%s 已合进主分支%s。这次没有打包或部署，线上版本没变。", short(r.Plan.Commit), tagWords(r.Plan))
+		if r.Channel == "auto" {
+			line("「发布前要我看」关着，这是 AgentRelay 自动做的。要打包或部署，回电脑在需求页再发起一次。")
+		}
+		line("本次发布已完成，授权已用完，记录已归档。")
 	case r.State == "live":
 		c.Variant = RelLive
 		line("**上线验证通过** · %s", w.Title)
@@ -295,4 +317,22 @@ func ReleaseOfTask(ctx context.Context, q querier, task, id int64) *Release {
 		return nil
 	}
 	return r
+}
+
+// offeredLine is the offered items with the ticked ones marked: ✓ 打鸿蒙包、
+// ✓ 部署服务端、不打 APK.
+func offeredLine(p ReleasePlan) string {
+	on := map[string]bool{}
+	for _, id := range p.Items {
+		on[id] = true
+	}
+	var parts []string
+	for _, it := range p.Offered {
+		if on[it.ID] {
+			parts = append(parts, "✓ "+it.Name)
+		} else {
+			parts = append(parts, "不做："+it.Name)
+		}
+	}
+	return strings.Join(parts, "、")
 }

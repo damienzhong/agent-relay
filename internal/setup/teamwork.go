@@ -134,6 +134,7 @@ type workRequest struct {
 	ReleasePlan   *team.PlanIn     `json:"release_plan"`
 	ReleaseOK     *team.Approve    `json:"release_ok"`
 	ReleaseAct    *team.ReleaseAct `json:"release_act"`
+	ReleaseItems  *team.ItemsIn    `json:"release_items"`
 	// 查看新增改动: the commits and files from the assessed base to the
 	// main branch's new HEAD (read-only, local git).
 	ReleaseChanges *team.Moved  `json:"release_changes"`
@@ -238,7 +239,7 @@ func (s *Service) places(project string) team.Places {
 }
 
 func (s *Service) workEnv(t teamRow) team.Env {
-	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project),
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project), Heads: s.heads(t.Project),
 		Isolation: s.isolation}
 }
 
@@ -549,6 +550,17 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 		a.Owner, a.Channel = true, "console"
 		r, err := team.ApproveRelease(ctx, s.db, env, t.ID, a)
 		s.WakeTeam()
+		return r, err
+	case "release_items":
+		if req.ReleaseItems == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		in := *req.ReleaseItems
+		in.Owner = true
+		r, err := team.SetReleaseItems(ctx, s.db, env, t.ID, in)
+		if err == nil && r.Done {
+			s.WakeTeam()
+		}
 		return r, err
 	case "release_act":
 		if req.ReleaseAct == nil {

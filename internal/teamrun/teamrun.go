@@ -863,6 +863,15 @@ func (r *Runner) loopEnded(ctx context.Context, env team.Env, job *team.Job, out
 
 // postAssess posts the result card of task's check step, once.
 func (r *Runner) postAssess(ctx context.Context, env team.Env, task, step int64) {
+	// 发布前要我看 关着: merged and tagged by itself (once per assessment).
+	if d, err := team.AutoRelease(ctx, r.cfg.DB, env, task); err != nil {
+		r.cfg.Logf("teamrun: auto release %s: %v", team.Code(task), err)
+	} else if d.Text != "" {
+		r.notice(ctx, team.Code(task)+"："+d.Text)
+		if d.Done {
+			r.Wake()
+		}
+	}
 	if r.cfg.Result == nil || team.CardWasPosted(ctx, r.cfg.DB, step, "assess") {
 		return
 	}

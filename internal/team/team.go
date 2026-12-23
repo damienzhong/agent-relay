@@ -36,9 +36,14 @@ type Team struct {
 // designs only after the owner approves it. Design: a delivered design
 // waits for the owner; off, it is approved by itself and goes to the dev
 // member (recorded in the handoff log).
+//
+// Release (发布前要我看): off, a need assessed 建议上线 is merged into main
+// and tagged by itself, never packaged or deployed (those the owner
+// always ticks). 合进 main 前问我 follows it.
 type Gates struct {
-	Plan   bool `json:"plan"`
-	Design bool `json:"design"`
+	Plan    bool `json:"plan"`
+	Design  bool `json:"design"`
+	Release bool `json:"release"`
 }
 
 type Module struct {
@@ -122,7 +127,7 @@ const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
 type CheckBinding func(context.Context, *sql.Tx, string, Member) error
 
 func List(ctx context.Context, db *sql.DB) ([]Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,t.gate_release,
  COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
  COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
  COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
@@ -137,7 +142,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 		var t Team
 		var m Module
 		var a Member
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &t.Gates.Release, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].ID != t.ID {
@@ -225,7 +230,7 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 	switch c.Action {
 	case "edit":
 		if c.Gates != nil {
-			if err := exec("UPDATE ai_team SET gate_plan=?,gate_design=? WHERE id=?", c.Gates.Plan, c.Gates.Design, c.TeamID); err != nil {
+			if err := exec("UPDATE ai_team SET gate_plan=?,gate_design=?,gate_release=? WHERE id=?", c.Gates.Plan, c.Gates.Design, c.Gates.Release, c.TeamID); err != nil {
 				return err
 			}
 		}

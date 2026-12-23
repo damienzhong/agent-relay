@@ -113,10 +113,10 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 
 // GatesOf are the team's checkpoints (both on when the team is gone).
 func GatesOf(ctx context.Context, q querier, teamID int64) (Gates, error) {
-	g := Gates{Plan: true, Design: true}
-	err := q.QueryRowContext(ctx, "SELECT gate_plan,gate_design FROM ai_team WHERE id=?", teamID).Scan(&g.Plan, &g.Design)
+	g := Gates{Plan: true, Design: true, Release: true}
+	err := q.QueryRowContext(ctx, "SELECT gate_plan,gate_design,gate_release FROM ai_team WHERE id=?", teamID).Scan(&g.Plan, &g.Design, &g.Release)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Gates{Plan: true, Design: true}, nil
+		return Gates{Plan: true, Design: true, Release: true}, nil
 	}
 	return g, err
 }
