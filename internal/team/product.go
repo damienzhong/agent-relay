@@ -55,8 +55,11 @@ const (
 var (
 	videoTypes = map[string]string{".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
 	// Recordings the page cannot play.
-	badVideo    = map[string]bool{".avi": true, ".mkv": true, ".wmv": true, ".flv": true, ".3gp": true}
-	mediaFileRE = regexp.MustCompile(`(?i)([\p{L}\p{N}._-]+\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|avi|mkv|wmv|flv|3gp))`)
+	badVideo = map[string]bool{".avi": true, ".mkv": true, ".wmv": true, ".flv": true, ".3gp": true}
+	// A file the report names: a name, or a path relative to the report's
+	// folder (evidence/01-home.png). What it resolves to is checked by
+	// resolveMedia: inside that folder, no link, no "..".
+	mediaFileRE = regexp.MustCompile(`(?i)((?:[\p{L}\p{N}._-]+/)*[\p{L}\p{N}._-]+\.(png|jpe?g|webp|gif|svg|mp4|webm|mov|avi|mkv|wmv|flv|3gp))`)
 	versionNRE  = regexp.MustCompile(`第\s*(\d{1,3})\s*版|(?i)\bv(\d{1,3})\b|r(\d{1,3})\b`)
 )
 
@@ -251,8 +254,8 @@ func parseDev(text string) devReport {
 		item := clipRunes(bare(strings.TrimSpace(strings.TrimLeft(line, "-*•·"))), 300)
 		switch section {
 		case "summary":
-			if len(r.summary) < 20 && !strings.HasPrefix(line, "|") {
-				r.summary = append(r.summary, item)
+			if t, ok := summaryItem(raw); ok && len(r.summary) < 20 {
+				r.summary = append(r.summary, t)
 			}
 		case "howto":
 			if len(r.howto) < 20 {
@@ -293,8 +296,13 @@ func mediaLine(line string) (Media, bool) {
 	var rest []string
 	for _, c := range cs {
 		c = bare(strings.Trim(c, "`"))
-		if f := mediaFileRE.FindString(c); f != "" && m.File == "" {
+		if loc := mediaFileRE.FindStringIndex(c); loc != nil && m.File == "" {
+			f := c[loc[0]:loc[1]]
 			m.File = f
+			if loc[0] > 0 && strings.ContainsAny(c[loc[0]-1:loc[0]], "/~\\") {
+				// An absolute or home path: never resolved inside the folder.
+				m.File = "/" + f
+			}
 			if c = strings.TrimSpace(strings.Replace(c, f, "", 1)); c != "" {
 				rest = append(rest, strings.Trim(c, "：:（）() "))
 			}
@@ -316,7 +324,7 @@ func mediaLine(line string) (Media, bool) {
 	}
 	m.Name = clipRunes(strings.Join(rest, " "), 40)
 	if m.Name == "" {
-		m.Name = strings.TrimSuffix(m.File, filepath.Ext(m.File))
+		m.Name = strings.TrimSuffix(filepath.Base(m.File), filepath.Ext(m.File))
 	}
 	return m, true
 }
@@ -366,7 +374,14 @@ func resolveMedia(handoff, dir string, media []Media) []Media {
 		if videoTypes[ext] != "" || badVideo[ext] {
 			m.Kind = "video"
 		}
-		rel := filepath.Join(dir, filepath.Base(m.File))
+		name := filepath.Clean(m.File)
+		if !filepath.IsLocal(name) {
+			// Absolute, home or ".." paths stay outside the delivery.
+			m.File, m.Problem = filepath.Join(dir, filepath.Base(name)), "outside"
+			out = append(out, m)
+			continue
+		}
+		rel := filepath.Join(dir, name)
 		m.File = rel
 		if badVideo[ext] {
 			m.Problem = "format"
@@ -377,6 +392,8 @@ func resolveMedia(handoff, dir string, media []Media) []Media {
 		switch {
 		case errors.Is(err, errTooLarge):
 			m.Problem, m.Size = "large", size
+		case err != nil && throughLink(handoff, rel):
+			m.Problem = "outside"
 		case err != nil:
 			m.Problem = "missing"
 		default:
@@ -396,6 +413,8 @@ func mediaProblem(m Media) string {
 	switch m.Problem {
 	case "missing":
 		return what + "「" + m.Name + "」的文件不见了"
+	case "outside":
+		return what + "「" + m.Name + "」不在交付说明所在的文件夹里（不能用绝对路径、链接或 ..），没有显示"
 	case "format":
 		return what + "「" + m.Name + "」的格式（" + strings.TrimPrefix(strings.ToLower(filepath.Ext(m.File)), ".") + "）浏览器放不了，请用 MP4 或 WebM"
 	case "large":
@@ -1701,4 +1720,48 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	p("- 只测成品第 %d 版：在测试副本里读代码、跑命令，不改研发副本和项目工作区。", n)
 	p("- 体验通过不等于质量通过；你的结论只供主人核对，不授权合并、发布、上线或放宽权限。")
 	return nil
+}
+
+// throughLink reports whether rel (inside root) is a link or lies under
+// one: such a file is never read as a delivered one.
+func throughLink(root, rel string) bool {
+	cur := root
+	for _, part := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return false
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	topBulletRE = regexp.MustCompile(`^(?:[-*+•·]|\d{1,2}[.、)）])\s+`)
+	emphasisRE  = regexp.MustCompile("\\*\\*|__|`")
+)
+
+// summaryItem reads one line of a 改动摘要 section as one point: a top-level
+// list item (or a plain line), never a nested one (indented), without
+// Markdown emphasis or code marks, and without a trailing colon that only
+// introduced the nested items. ok is false for what is not a point.
+func summaryItem(raw string) (string, bool) {
+	raw = strings.ReplaceAll(raw, "\t", "    ")
+	if strings.TrimSpace(raw) == "" || strings.HasPrefix(strings.TrimSpace(raw), "|") {
+		return "", false
+	}
+	if len(raw)-len(strings.TrimLeft(raw, " ")) >= 2 {
+		return "", false // nested
+	}
+	t := strings.TrimSpace(raw)
+	t = topBulletRE.ReplaceAllString(t, "")
+	t = emphasisRE.ReplaceAllString(t, "")
+	t = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(t), "：:"))
+	if t == "" {
+		return "", false
+	}
+	return clipRunes(t, 300), true
 }

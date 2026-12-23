@@ -55,6 +55,13 @@ type Card struct {
 	NoPass bool
 	// File is the file of a 附件未送达 card (Kind resend), from 1.
 	File int
+	// A result card of the test loop (Kind assess, P2.3.4): the check
+	// step it is for (its buttons name it), its variant (Assess*) and,
+	// for 需要你决定, how many options get a button (0: none, choose on
+	// the computer).
+	Step    int64
+	Variant int
+	Options int
 }
 
 // Add adds line to the end of the card, with or without buttons.
@@ -275,6 +282,13 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 	}
 	e := w.Evidence
 	title = project + " · " + w.Title
+	if assessOptionRE.MatchString(option) || ruleOptionRE.MatchString(option) {
+		if w.SourceKind != "need" {
+			return "", "", false, Invalid("无法识别这项操作。")
+		}
+		title, text, _, err = loopPhone(ctx, db, env, w, project+" / "+Code(w.ID)+" · "+w.Title, option, request)
+		return title, text, false, err
+	}
 	if v, file, ok := ParseResendOption(option); ok {
 		if w.SourceKind != "need" {
 			return "", "", false, Invalid("无法识别这项操作。")

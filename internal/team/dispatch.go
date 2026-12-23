@@ -219,6 +219,22 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 			j.Snapshot = w.Snapshot
 			j.Keep = append(j.Keep, w.Snapshot)
 		}
+		if w.Step.Kind == StepFix || w.Step.Kind == StepRecheck {
+			rel, ok := snapshotOf(env.Handoff, w)
+			if !ok {
+				return j, "找不到这一步的副本了，请点「换一次尝试」重新复制。", nil
+			}
+			w.Snapshot = filepath.Join(env.Handoff, rel)
+			j.Keep = append(j.Keep, w.Snapshot)
+			if w.Step.Kind == StepRecheck {
+				// The version rechecked must still be the one recorded.
+				_, sum := stepFrom(w.Step)
+				if _, now, ok := changesOf(env.Handoff, rel); !ok || now != sum {
+					return j, "复验副本和要复验的版本（摘要 " + short(sum) + "）对不上了，没有派发。请点「换一次尝试」重新复制。", nil
+				}
+				j.Snapshot = w.Snapshot
+			}
+		}
 		if w.Step.Kind == StepDevelop {
 			rel, ok := snapshotOf(env.Handoff, w)
 			if !ok {
@@ -257,6 +273,12 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	j.Session, j.Own = cur.Session, cur.Session == ""
 	if j.Own {
 		j.Session = own
+	}
+	if w.SourceKind == "need" && (w.Step.Kind == StepFix || w.Step.Kind == StepRecheck) {
+		// Fixing and rechecking run in a new session of their own: never
+		// the test's session, never the developer's; not kept as the
+		// member's 专属会话 either.
+		j.Session, j.Own = "", false
 	}
 	if w.SourceKind == "need" && w.Step.Kind == StepTest && j.Session != "" {
 		// The tester never continues a session the developer used.
@@ -537,6 +559,10 @@ type Ending struct {
 	// GaveBack: the session went back to the Kiro IDE after a stop or
 	// failure.
 	GaveBack bool
+	// Refused is how many actions the team's rules turned down in this
+	// dispatch (a fix that tried to write outside its copy stops the
+	// automatic fixing).
+	Refused int
 }
 
 // Result is what End did, for the phone and the console.
@@ -690,7 +716,17 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 	if err := event(ctx, tx, task, step, attempt, kind, "", res.Text, now); err != nil {
 		return Result{}, err
 	}
-	return res, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+	if w.SourceKind == "need" && w.Step.Kind == StepFix && e.Refused > 0 {
+		// Tried to write outside its copy: turned down, and automatic
+		// fixing stops here (the report, if any, is kept for the record).
+		if err := stop(ctx, db, env, task, step, "outside", fmt.Sprintf("这一轮修复有 %d 个动作超出了本轮修复副本，已被拦下。", e.Refused)); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
 }
 
 func backText(e Ending) string {

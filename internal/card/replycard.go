@@ -74,6 +74,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
 	scheduler.NoticeTeamResend:        {"附件没有送达", replyWarn},
+	scheduler.NoticeTeamAssess:        {"AI 团队 · 测试结果", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -211,6 +212,45 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			c.Buttons = []im.Button{
 				{Text: "查看成品", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "preview-v" + strconv.Itoa(version)}},
 				{Text: "重新发送原件", Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "resend-v" + strconv.Itoa(version) + "-" + strconv.Itoa(file)}},
+			}
+			if r.ButtonText != "" {
+				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				if r.Reason != "" {
+					c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+				}
+			}
+		case scheduler.NoticeTeamAssess:
+			// A test loop's result card: the buttons name the check step,
+			// so an old card's tap moves nothing. DingTalk shows it as
+			// text that says to go back to the computer.
+			step := r.Count / scheduler.TeamAssessStep
+			variant, options := r.Count%8, (r.Count%scheduler.TeamAssessStep)/8
+			c.Title, c.Status = [...]string{"问题已修复", "需要你决定", "建议暂缓 · 需要补验", "暂缓上线", "建议上线"}[min(variant, 4)],
+				[...]string{replyOK, replyWarn, replyWarn, replyError, replyOK}[min(variant, 4)]
+			if r.Reason != "" {
+				c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+			}
+			if r.Chat.Channel == DingTalk {
+				break
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			v := "-v" + strconv.Itoa(step)
+			team := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch variant {
+			case 0:
+				c.Buttons = []im.Button{team("查看修复前后对照", "assess"+v, true)}
+			case 1:
+				for i := 1; i <= options && i <= 4; i++ {
+					c.Buttons = append(c.Buttons, team("选项 "+strconv.Itoa(i), "rule"+v+"-o"+strconv.Itoa(i), i == 1))
+				}
+			case 2:
+				c.Buttons = []im.Button{team("看证据", "assess"+v, false), team("安排补验", "supp"+v, true)}
+			case 3:
+				c.Buttons = []im.Button{team("看证据", "assess"+v, false), team("交给研发处理", "todev"+v, true)}
+			default:
+				c.Buttons = []im.Button{team("查看上线评估", "assess"+v, true)}
 			}
 			if r.ButtonText != "" {
 				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body

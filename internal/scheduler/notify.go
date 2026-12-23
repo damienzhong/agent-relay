@@ -295,7 +295,12 @@ const (
 	// NoticeTeamResend: one file of a product version did not arrive on
 	// the phone (P2.3.3 04D); Count the version times TeamDesignStep plus
 	// the file's place (from 1, below TeamDesignStep).
-	NoticeTeamResend     = "team_resend"
+	NoticeTeamResend = "team_resend"
+	// NoticeTeamAssess: a need's test loop waits for the owner (P2.3.4):
+	// 问题已修复, 需要你决定, 建议暂缓 · 需要补验, 暂缓上线 or 建议上线. Count is
+	// the check step times TeamAssessStep plus the variant (team.Assess*)
+	// and, for 需要你决定, the number of option buttons times 8.
+	NoticeTeamAssess     = "team_assess"
 	NoticeTeamReply      = "team_reply"
 	NoticeTeamSupplement = "team_supplement"
 )
@@ -310,6 +315,8 @@ const (
 	TeamQuestion   = 2
 	TeamNoPass     = 4
 	TeamDesignStep = 16
+	// A NoticeTeamAssess's Count.
+	TeamAssessStep = 64
 )
 
 // Reply is a text reply in the chat.

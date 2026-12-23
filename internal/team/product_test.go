@@ -299,9 +299,10 @@ func TestProductPassOnce(t *testing.T) {
 	}
 	os.WriteFile(devCopy, []byte("package export // V1\n"), 0o600)
 	// The tester delivers; the record of the pass stays.
-	n.deliver(id, "结论：通过\n\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 实测通过 | 跑了 |\n| 邀请链接过期 | 未验证 | 缺时钟 |\n")
+	n.deliver(id, "结论：通过\n\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 实测通过 | 跑了 |\n| 邀请链接过期 | 未验证 | 缺时钟 |\n\n## 发现的问题\n\n| 编号 | 问题 | 类型 | 影响的检查项 | 复现步骤 |\n|---|---|---|---|---|\n| 无 | 无 | | | |\n")
 	w = n.state(id, "pending")
-	if w.Label != "测试有结论" || w.Evidence == nil || w.Evidence.Passed != 1 || len(w.Evidence.Gaps) != 1 || !strings.Contains(w.Reason, "不是上线授权") {
+	// P2.3.4: one check not run, no problem table rows: 需要决定 (missing evidence).
+	if w.Label != "需要决定" || w.Assessment == nil || w.Assessment.Verdict != "decide" || w.Evidence == nil || w.Evidence.Passed != 1 || len(w.Evidence.Gaps) != 1 || !strings.Contains(w.Reason, "不是上线授权") {
 		t.Fatalf("tested %q %+v %q", w.Label, w.Evidence, w.Reason)
 	}
 	if d := w.Products[0].Decision; d == nil || d.Kind != "approve" || d.At == 0 || d.Channel == "" {
