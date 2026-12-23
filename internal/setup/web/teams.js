@@ -1327,12 +1327,12 @@
     switch (r.state) {
       case "plan":
         if (r.kind === "rollback") {
-          banner = bannerOf("wa", "warn", `是否将${esc(p.env)}应用恢复到 ${esc(bw(p.previous))}？`, esc(base.reason || "") + " 回滚只恢复应用版本，要你单独确认；原发布授权不能用来回滚。", btn("rlview", "查看故障记录"));
+          banner = relBanner("wa", "warn", `是否将${esc(p.env)}应用恢复到 ${esc(bw(p.previous))}？`, esc(base.reason || "") + " 回滚只恢复应用版本，要你单独确认；原发布授权不能用来回滚。", btn("rlview", "查看故障记录"));
           left = box("这次回滚会改变什么", `<ul class="tm-points"><li><b>恢复上一个应用版本</b><small>重新部署已核对的 ${esc(bw(p.previous))}。</small></li><li><b>保留现有数据和代码</b><small>不恢复数据库，不撤销主分支合并，不自动重新上线。</small></li><li><b>切换后验证</b><small>${esc(p.verify)}。验证失败时通知你接管。</small></li><li><b>执行前再次检查</b><small>线上版本、旧包或数据兼容条件有变化时停止，重新核对方案。</small></li></ul>`) +
             foot(`仅允许本次应用回滚和验证 · ${until} 前确认，过期后重新核对`, btn("rlmanual", "人工接管") + btn("rlok", "确认回滚到 " + bw(p.previous), "k-danger"));
           right += box("仍需跟进的风险", `<p>回滚无法补回未保存的账目。需要另外核对失败请求，以及已发链接的后续处理。</p><small>${icon("lock")}本次不会修改用户数据或重新发布。</small>`);
         } else {
-          banner = bannerOf("wa", "warn", `是否将${esc(w.assessment?.target_name || "这一版")}发布到${esc(p.env)}？`, `${esc(w.assessment?.head || "")}。发布后：${esc(p.impact)}。`, btn("rleval", "查看上线评估"));
+          banner = relBanner("wa", "warn", `是否将${esc(w.assessment?.target_name || "这一版")}发布到${esc(p.env)}？`, `${esc(w.assessment?.head || "")}。发布后：${esc(p.impact)}。`, btn("rleval", "查看上线评估"));
           left = box("本次允许执行的操作", `<ul class="tm-points"><li><b>合并已验收的版本</b><small>仅将 ${esc(String(p.commit).slice(0, 7))} 合并到主分支（现在是 ${esc(String(p.main_head).slice(0, 7))}）。主分支有新提交时停止。</small></li>
             <li><b>部署到${esc(p.env)}</b><small>使用已核对的构建包 ${esc(bw(p.build))}，替换 ${esc(bw(p.live))}。</small></li><li><b>上线后验证</b><small>${esc(p.verify || "按发布执行程序的检查项")}。任一项失败就暂停。</small></li>
             <li><b>回滚前再问我</b><small>${esc(p.recover || "回滚是另一份计划，要你单独确认。")}</small></li></ul>`) +
@@ -1342,57 +1342,57 @@
         break;
       case "void":
         if (r.void_kind === "expired") {
-          banner = bannerOf("wa", "warn", `原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已过期`, "尚未合并或部署。" + esc(r.reason) + "只因过期失效：重新生成时会再核对主分支、线上版本和构建包，再由你批准。", btn("rlnew", "重新生成计划", "pri"));
+          banner = relBanner("wa", "warn", `原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已过期`, "尚未合并或部署。" + esc(r.reason) + "只因过期失效：重新生成时会再核对主分支、线上版本和构建包，再由你批准。", btn("rlnew", "重新生成计划", "pri"));
           left = box("重新生成前需要知道", `<ul class="tm-points"><li><b>原计划 · ${esc(clock(r.created))}</b><small>${esc(w.assessment?.target_name || "")}，基于主分支 ${esc(String(p.main_head).slice(0, 7))}。</small></li><li><b>只是过期</b><small>没有执行任何操作。重新生成时会再核对主分支、线上版本和构建包。</small></li><li><b>重新授权</b><small>新计划有新的编号和摘要，旧手机卡片的按钮不再生效。</small></li></ul>`);
           right = box("已失效的计划 · " + esc(r.code), pair("环境", p.env) + pair("原线上版本", bw(p.live)) + pair("原目标版本", bw(p.build)) + pair("已执行操作", "无"));
           break;
         }
-        banner = bannerOf("wa", "warn", `${esc(r.diff[0] || "计划条件变了")}，原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已失效`, "尚未合并或部署。" + esc(r.reason), r.moved_to ? btn("rlchanges", rlOf().changes ? "收起新增改动" : "查看新增改动") : "");
+        banner = relBanner("wa", "warn", `${esc(r.diff[0] || "计划条件变了")}，原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已失效`, "尚未合并或部署。" + esc(r.reason), r.moved_to ? btn("rlchanges", rlOf().changes ? "收起新增改动" : "查看新增改动") : "");
         left = box("重新发布前需要做什么", `<ul class="tm-points"><li><b>原计划 · ${esc(clock(r.created))}</b><small>${esc(w.assessment?.target_name || "")}，基于主分支 ${esc(String(p.main_head).slice(0, 7))}。</small></li>${r.diff.map(d => `<li><b>变化</b><small>${esc(d)}</small></li>`).join("")}
           <li><b>由研发整合变更，交质量成员核验</b><small>新增改动没有经过本次验收，可沿用的检查要写明理由。</small></li><li><b>核验完成后重新授权</b><small>新版本必须重新生成计划，旧手机卡片同步失效。</small></li></ul>`) +
           foot("将创建一次核验任务，不会发布。", btn("rlrecheck", "交给团队重新核验", "pri")) + changesBox(rlOf());
         right = box("已失效的计划 · " + esc(r.code), pair("环境", p.env) + pair("原线上版本", bw(p.live)) + pair("原目标版本", bw(p.build)) + pair("已执行操作", "无")) + box("为什么停下", `<p>测试结论只针对当时的版本。版本或环境变了，旧计划不能再用。</p><small>${icon("lock")}重复点击旧按钮不会启动新任务。</small>`);
         break;
       case "approved": case "running":
-        banner = bannerOf("ac", "pulse", r.tiers[1] ? "新版本已部署，正在验证线上表现" : "已批准，正在按顺序发布", esc(r.done.join("、")) + "。异常时会立即通知你。", r.pause_after ? `<span class="pill">已要求暂停后续操作</span>` : btn("rlpause", "暂停后续操作"));
+        banner = relBanner("ac", "pulse", r.tiers[1] ? "新版本已部署，正在验证线上表现" : "已批准，正在按顺序发布", esc(r.done.join("、")) + "。异常时会立即通知你。", r.pause_after ? `<span class="pill">已要求暂停后续操作</span>` : btn("rlpause", "暂停后续操作"));
         left = relSteps(r) + `<div class="tm-tip">${icon("info")}暂停只会阻止后续步骤，已上线版本仍提供服务。</div>`;
         right += box("无需守着电脑", `<p>检查由已配置的发布执行程序完成。你可以关闭此页面，结果将发到你的私聊。</p><small>${icon("info")}等待和状态查询不调用 AI。</small>`);
         break;
       case "unclear":
-        banner = bannerOf("wa", "warn", "回执中断，先确认线上版本", esc(r.reason), btn("rlstatus", "只查询执行结果", "pri"));
+        banner = relBanner("wa", "warn", "回执中断，先确认线上版本", esc(r.reason), btn("rlstatus", "只查询执行结果", "pri"));
         left = relSteps(r) + `<div class="tm-tip warn">${icon("warn")}仍查不到时，请到发布平台核实并交由人工接管。 ${btn("rlmanual", "人工接管", "link")}</div>`;
         right += box("核对后会怎样", `<p>若已执行，继续原定步骤。若确定未执行，结束本次尝试，重新确认后再执行。</p><small>${icon("lock")}核对期间不会重复部署或自动回滚。</small>`);
         break;
       case "reconfirm":
-        banner = bannerOf("wa", "warn", "确认没有执行，等你重新确认", esc(r.reason), btn("rlmanual", "人工接管") + btn("rlreconfirm", "重新确认后执行", "pri"));
+        banner = relBanner("wa", "warn", "确认没有执行，等你重新确认", esc(r.reason), btn("rlmanual", "人工接管") + btn("rlreconfirm", "重新确认后执行", "pri"));
         left = relSteps(r);
         break;
       case "paused":
-        banner = bannerOf("wa", "warn", "已暂停后续操作", esc(r.reason), btn("rlmanual", "人工接管", "pri"));
+        banner = relBanner("wa", "warn", "已暂停后续操作", esc(r.reason), btn("rlmanual", "人工接管", "pri"));
         left = relSteps(r);
         break;
       case "live":
-        banner = bannerOf("ok", "check", `已上线，${r.checks.length} 项上线验证全部通过`, `${esc(p.impact)}可使用新版本。${esc(r.window || "")} 观察期间各项表现正常。`, btn("report", showReport ? "收起发布报告" : "查看发布报告"));
+        banner = relBanner("ok", "check", `已上线，${r.checks.length} 项上线验证全部通过`, `${esc(p.impact)}可使用新版本。${esc(r.window || "")} 观察期间各项表现正常。`, btn("report", showReport ? "收起发布报告" : "查看发布报告"));
         left = relTiers(r) + `<div class="tm-tip">${icon("check")}本次交付已完成。检查仅覆盖上述范围和时段。</div>`;
         right += box("本次交付", `<p>${esc(w.assessment?.head || "")}。证据已归档。</p><small>${icon("lock")}本次授权已用完，不可再次发布。</small>`);
         break;
       case "verify_failed":
-        banner = bannerOf("bad", "warn", "上线验证没有通过，建议回滚", esc(r.reason), btn("rlrollback", "查看回滚方案", "pri"));
+        banner = relBanner("bad", "warn", "上线验证没有通过，建议回滚", esc(r.reason), btn("rlrollback", "查看回滚方案", "pri"));
         left = relTiers(r) + `<div class="tm-tip warn">${icon("warn")}已通知项目主人。已经生效的变化：${esc(r.done.join("、"))}。 ${btn("rlmanual", "人工接管", "link")}</div>`;
         right += box("可以恢复到哪里", `<p>${esc(p.recover || "可恢复上一个应用版本")}。主分支也会保留本次合并。</p><small>${icon("lock")}回滚需由项目主人单独确认。</small>`);
         break;
       case "failed":
-        banner = bannerOf("bad", "warn", "发布没有完成", esc(r.reason), (r.tiers[0] ? btn("rlrollback", "查看回滚方案") : "") + btn("rlmanual", "人工接管", "pri"));
+        banner = relBanner("bad", "warn", "发布没有完成", esc(r.reason), (r.tiers[0] ? btn("rlrollback", "查看回滚方案") : "") + btn("rlmanual", "人工接管", "pri"));
         left = relSteps(r);
         break;
       case "rolled_back":
-        banner = bannerOf("ok", "check", `已恢复 ${esc(bw(p.previous))}，恢复检查通过`, "新功能已撤下，故障原因和失败请求仍需排查。数据库和主分支合并都没有恢复或撤销。", btn("report", showReport ? "收起恢复报告" : "查看恢复报告"));
+        banner = relBanner("ok", "check", `已恢复 ${esc(bw(p.previous))}，恢复检查通过`, "新功能已撤下，故障原因和失败请求仍需排查。数据库和主分支合并都没有恢复或撤销。", btn("report", showReport ? "收起恢复报告" : "查看恢复报告"));
         left = relTiers(r) + foot("沿用原需求，附上脱敏记录和失败证据。", btn("rlrecheck", "交给研发排查", "pri"));
         right = box("回滚记录 · " + esc(r.code), pair("恢复授权", clock(r.approved_at) + " · 项目主人") + pair("恢复版本", bw(p.previous)) + pair("主分支", "仍为 " + String(p.main_head).slice(0, 7))) +
           box("下次上线之前", `<p>定位异常原因，核实数据影响，再对修复版本进行验收。合并记录仍在，请勿直接重新部署。</p><small>${icon("lock")}重新上线需要新的发布授权。</small>`);
         break;
       case "blocked": case "manual":
-        banner = bannerOf("wa", "warn", r.state === "manual" ? "已转人工接管" : "不能自动回滚，转人工接管", esc(r.reason), r.state === "blocked" ? btn("rlmanual", "人工接管", "pri") : "");
+        banner = relBanner("wa", "warn", r.state === "manual" ? "已转人工接管" : "不能自动回滚，转人工接管", esc(r.reason), r.state === "blocked" ? btn("rlmanual", "人工接管", "pri") : "");
         left = relSteps(r) + (r.state === "manual" ? box("你记录的结果（人工来源）", `<p>${esc(r.manual_note || "还没有记录。")}</p><label class="tm-area"><textarea data-nf="rlnote" rows="3" maxlength="1000" placeholder="例如：已在发布平台确认部署成功">${esc(rlOf().note)}</textarea></label>${btn("rlnote", "保存记录")}`) : "");
         break;
       case "cancelled":
@@ -1402,7 +1402,7 @@
     return head + banner + `<div class="tm-split"><div>${left}${report}</div><aside>${right}${timelineBox(w, "协作记录")}</aside></div>` +
       `<div class="tm-tip">${icon("info")}发布由团队配置的发布执行程序完成；等待、查询和通知都不调用模型。</div>`;
   }
-  function bannerOf(tone, ic, h, p, acts) {
+  function relBanner(tone, ic, h, p, acts) {
     return `<section class="tm-banner ${tone} tm-wide">${icon(ic)}<div><h2>${h}</h2><p>${p}</p>${near()}</div><div class="tm-row">${acts}</div></section>`;
   }
   async function relPost(op, body, key) {
