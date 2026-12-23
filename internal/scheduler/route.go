@@ -155,7 +155,7 @@ func (s *Scheduler) route(ctx context.Context, rs *runState, ex executor.Executo
 		}
 		ans, err := a.Ask(ctx, *req, modelroute.Prompt(rs.msg, info.RoundKind == "follow_up" || title != "", info.Attachments != "", title),
 			modelroute.Model(models, modelroute.Haiku), "low")
-		rs.routeCredits = ans.Credits
+		rs.routeCredits += ans.Credits // after the judgment of a big job (triage)
 		if err == nil {
 			r, err = modelroute.Parse(ans.Text)
 		}

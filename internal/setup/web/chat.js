@@ -9,7 +9,10 @@
   const API = "/api/console/chats";
   // open: { kind: "new" } | { kind: "task", id } | { kind: "ide", id }.
   const CH = { list: null, open: null, view: null, filter: "all", q: "", files: [], sending: false, error: "", note: "",
-    ev: {}, more: {}, loading: false, timer: 0, stick: true, ws: 0, last: "" };
+    ev: {}, more: {}, loading: false, timer: 0, stick: true, ws: 0, last: "",
+    // pan: the round whose 安排 panel is open (0: none); seen: proposals
+    // opened once by themselves; goal and pick: what the panel holds.
+    pan: 0, seen: {}, goal: {}, pick: {}, planBusy: "" };
   let host = null;
   const ic = (n, cls) => `<svg class="i ${cls || ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const pad = (n) => String(n).padStart(2, "0");
@@ -27,6 +30,7 @@
   const mins = (ms) => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? "不到 1 分钟" : m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分钟` : `${m} 分钟`; };
   // tag is a conversation's tag (the same words as 总览).
   function tag(c) {
+    if (c.handed) return ["交给团队", ""];
     if (c.state === "waiting_approval" || c.state === "needs_owner") return ["等你", "wa"];
     if (c.state === "done") return ["做完了", "ok"];
     if (c.state === "not_done") return c.reason === "cancelled" ? ["已中止", ""] : ["出错了", "bad"];
@@ -53,12 +57,29 @@
       if (CH.open.kind === "task") CH.view = await get(API + "?task=" + CH.open.id);
       else if (CH.open.kind === "ide") CH.view = await get(API + "?session=" + encodeURIComponent(CH.open.id));
       else CH.view = null;
+      autoPanel();
       CH.error = CH.error === "读不出来，刷新一下再试。" ? "" : CH.error;
     } catch (e) { if (e.message !== "expired") CH.error = e.message; }
     CH.loading = false;
     if (window.ARK.K.tab === "chat") host.render();
     schedule();
   }
+  // autoPanel opens the 安排 panel of the conversation's last answer when
+  // it is a proposal still open, once.
+  function autoPanel() {
+    const ms = (CH.open && CH.open.kind === "task" && CH.view && CH.view.messages) || [];
+    const last = ms[ms.length - 1];
+    if (last && last.plan && last.plan.state === "proposed" && last.plan.choices.length && !CH.seen[last.plan.round_id]) {
+      CH.seen[last.plan.round_id] = true;
+      CH.pan = last.plan.round_id;
+    }
+  }
+  const planOf = (round) => ((CH.view && CH.view.messages) || []).map((m) => m.plan).find((p) => p && p.round_id === round);
+  const choiceOf = (p) => {
+    const k = CH.pick[p.round_id] || `${p.team_id}:${p.module_id}`;
+    return p.choices.find((c) => `${c.team_id}:${c.module_id}` === k) || p.choices[0];
+  };
+  const choiceName = (c) => !c ? "" : c.module && c.module !== c.team ? `${c.team} · ${c.module}` : c.team;
   function schedule() {
     clearTimeout(CH.timer);
     if (window.ARK.K.tab !== "chat") return;
@@ -66,7 +87,7 @@
     CH.timer = setTimeout(() => { if (!document.hidden) load(); else schedule(); }, live ? 2000 : 6000);
   }
   function open(o) {
-    CH.open = o; CH.view = null; CH.error = ""; CH.note = ""; CH.stick = true;
+    CH.open = o; CH.view = null; CH.error = ""; CH.note = ""; CH.good = ""; CH.stick = true; CH.pan = 0;
     if (o.kind !== "task" || !CH.list) CH.files = CH.files;
     load();
   }
@@ -175,7 +196,48 @@
     if (meta.length) h += `<div class="ar-note">${esc(meta.join(" · "))}</div>`;
     return h || `<div class="ar-note">这一轮没有留下证据。</div>`;
   }
+  // planBubble is a proposal (v7 06-chat): why it is big, and the choice.
+  function planBubble(m) {
+    const p = m.plan, c = choiceOf(p), busy = CH.planBusy;
+    const head = `<div class="ar-sugh">${ic("users", "s")} <b>这个比较大了</b>：${esc(p.reason.replace(/[。.]$/, ""))}。</div>`;
+    if (p.state === "handed") {
+      return `<div class="ar-sug done">${head}<div>已交给「${esc(choiceName(p.choices.find((x) => x.team_id === p.team_id)) || "研发团队")}」，按流程做，前面聊的内容一起带过去了。</div>
+        <div class="ar-row ar-gap10"><button class="b sm" data-a="kwork:${p.team_id}:${p.work_id}">${ic("users", "s")} 打开 ${esc(p.work)}</button></div></div>`;
+    }
+    if (p.state === "kept") return `<div class="ar-sug done">${head}<div class="ar-note">你选了就在这里接着聊。</div></div>`;
+    if (!p.choices.length) {
+      return `<div class="ar-sug">${head}<div>这个项目还没有能接这件事的 AI 团队（要有产品和研发成员）。建议先给它建一个，再交给团队按流程做。</div>
+        <div class="ar-row ar-gap12"><button class="b sm blue" data-a="knewteam:${esc(p.project)}">${ic("plus", "s")} 给这个项目建团队</button><button class="b sm" data-a="cpkeep:${p.round_id}" ${busy ? "disabled" : ""}>就在这里接着聊</button></div></div>`;
+    }
+    return `<div class="ar-sug">${head}<div>建议交给「${esc(choiceName(c))}」按流程做，我们刚才聊的内容会一起带过去。${CH.pan === p.round_id ? `<span class="ar-note"> → 右边是安排</span>` : ""}</div>
+      <div class="ar-row ar-gap12"><button class="b sm blue" data-a="cplan:${p.round_id}">交给研发团队</button><button class="b sm" data-a="cpkeep:${p.round_id}" ${busy ? "disabled" : ""}>${busy === "keep" ? `<span class="spin"></span>` : ""}就在这里接着聊</button></div></div>`;
+  }
+  // STAGES are a need's stages in the team's flow (the gates are yours).
+  const STAGES = [["方案和设计稿", 1], ["开发"], ["你体验", 1], ["测试"], ["修复"], ["上线评估"], ["发布", 1]];
+  const ROLE = { product: ["产", "pm", "出方案和设计稿"], dev: ["研", "be", "按批准的设计实现"], qa: ["验", "qa", "独立验收，不改代码"], custom: ["成", "fe", ""] };
+  const TOOL = { kiro: "kiro-cli", codex: "Codex", claude: "Claude Code" };
+  // panel is 「AgentRelay 的安排」 (v7 07-chat-plan).
+  function panel() {
+    const p = CH.pan && planOf(CH.pan);
+    if (!p || p.state !== "proposed" || !p.choices.length) return "";
+    const c = choiceOf(p), busy = CH.planBusy;
+    const goal = CH.goal[p.round_id] ?? p.goal;
+    const pick = p.choices.length > 1 ? `<label class="ar-lab">交给哪个团队</label><select id="c-pick" aria-label="交给哪个团队">${p.choices.map((x) => `<option value="${x.team_id}:${x.module_id}" ${x === c ? "selected" : ""}>${esc(choiceName(x))}</option>`).join("")}</select>` : "";
+    const stages = STAGES.map(([t, g], i) => `${i ? `<span class="ar-arr">›</span>` : ""}<span class="ar-stg ${g ? "g" : ""}">${t}${g ? " · 你看" : ""}</span>`).join("");
+    const members = c.members.map((a) => { const r = ROLE[a.role] || ROLE.custom; return `<div class="ar-pr"><span class="av ${r[1]}">${r[0]}</span><div><div class="ar-row"><b>${esc(a.name)}</b><span class="ar-tool ${esc(a.tool)}">${esc(TOOL[a.tool] || a.tool)}</span>${a.model ? `<span class="ar-note">${esc(a.model)}</span>` : ""}</div><div class="ar-note">${esc(r[2])}</div></div></div>`; }).join("");
+    const k = `${p.round_id}|${busy}|${c.team_id}:${c.module_id}`;
+    return `<aside class="ar-pan" data-k="${esc(k)}" aria-label="AgentRelay 的安排"><div class="ar-row"><h2>AgentRelay 的安排</h2><button class="ar-x" data-a="cpclose" aria-label="关掉安排">${ic("x")}</button></div>
+      <div class="ar-note ar-gap6">确认后，这件事会变成「${esc(choiceName(c))}」的一个目标。这个对话里会留一条「已交给研发团队」。</div>
+      ${pick}<label class="ar-lab" for="c-goal">要做的事</label><textarea id="c-goal" rows="3">${esc(goal)}</textarea>
+      <div class="ar-note">带上：${esc(p.carry ? p.carry + "；" : "")}前面聊的全部内容（对话记录）</div>
+      <div class="ar-lab">这次配的阶段<span class="ar-note">按团队流程</span></div><div class="ar-stgs">${stages}</div>
+      <div class="ar-lab">这次配的成员<button class="ar-more" data-a="kteam:${c.team_id}">去团队设置换 ›</button></div>${members}
+      ${c.problem ? `<div class="ar-cerr ar-gap10">${esc(c.problem)}<button class="b sm ar-gap6" data-a="kteam:${c.team_id}">去团队设置</button></div>` : ""}
+      <div class="ar-note ar-gap10">方案、设计稿和复盘存到团队的交接目录；产品成员出稿后，手机上会收到审稿卡片。</div>
+      <div class="ar-row ar-gap12"><button class="b pri" data-a="cphand:${p.round_id}" ${busy || c.problem ? "disabled" : ""}>${busy === "hand" ? `<span class="spin"></span>` : ""}确认开工</button><button class="b" data-a="cpkeep:${p.round_id}" ${busy ? "disabled" : ""}>就在对话里做</button></div></aside>`;
+  }
   function aiBubble(m, i) {
+    if (m.plan) return planBubble(m);
     const notDone = m.state && m.state !== "done";
     let head = "";
     if (m.state === "needs_owner") head = `<span class="pill wa">要你回到电脑前</span> `;
@@ -232,16 +294,16 @@
     const files = CH.files.map((f, i) => `<span class="ar-file">${ic(f.kind === "image" ? "eye" : "doc", "s")}${esc(f.name)}<button data-a="cunfile:${i}" aria-label="去掉 ${esc(f.name)}">${ic("x", "s")}</button></span>`).join("");
     const ph = CH.open.kind === "new" ? "说一句要做什么…" : "接着说，或者开一件新活…";
     const can = CH.list && CH.list.can_send;
-    return `<div class="ar-cmsg">${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : ""}</div>
+    return `<div class="ar-cmsg">${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : CH.good ? `<div class="ar-cgood" role="status">${esc(CH.good)}</div>` : ""}</div>
       <div class="card ar-comp"><div class="ar-files">${files}</div><div class="ar-row"><textarea id="c-text" rows="1" placeholder="${ph}" aria-label="消息"></textarea>
-      <button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")} 文件 / 截图 / 链接</button><span class="ar-place">${place}</span>
+      <button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
       <button class="b pri sm ar-send" data-a="csend" ${CH.sending || !can ? "disabled" : ""} aria-label="发送" title="${can ? "发送（回车）" : "后台还没准备好"}">${CH.sending ? `<span class="spin"></span>` : ic("send", "s")}</button></div>
       <input type="file" id="c-file" class="hidden" multiple></div>`;
   }
   function page() {
     if (!CH.list && !CH.loading) load();
     if (!CH.open) return `<div class="ar-chat">${list()}<div class="ar-cr"><div class="ar-chd"><div><b>正在读取…</b></div></div><div class="ar-thread" id="c-thread"></div></div></div>`;
-    return `<div class="ar-chat">${list()}<div class="ar-cr">${thread()}${composer()}</div></div>`;
+    return `<div class="ar-chat">${list()}<div class="ar-cr">${thread()}${composer()}</div>${panel()}</div>`;
   }
   // patch draws the page again around the message box, which stays as it
   // is: the page is drawn every few seconds, and replacing the box would
@@ -261,6 +323,10 @@
     if (t && nt) { const top = t.scrollTop; t.innerHTML = nt.innerHTML; t.scrollTop = top; }
     const ta = app.querySelector("#c-text"), nta = tmp.querySelector("#c-text");
     if (ta && nta) ta.placeholder = nta.placeholder;
+    const pa = app.querySelector(".ar-pan"), npa = tmp.querySelector(".ar-pan");
+    if (pa && !npa) pa.remove();
+    else if (!pa && npa) app.querySelector(".ar-chat").appendChild(npa);
+    else if (pa && npa && pa.dataset.k !== npa.dataset.k) pa.replaceWith(npa);
     const m = app.querySelector(".k-modal-bg"), nm = tmp.querySelector(".k-modal-bg");
     if (m && !nm) m.remove(); else if (!m && nm) app.appendChild(nm); else if (m && nm) m.replaceWith(nm);
     return true;
@@ -271,7 +337,7 @@
     const t = document.getElementById("c-thread");
     if (t && CH.open) {
       const key = CH.open.kind + ":" + (CH.open.id || "") + ":" + t.childElementCount;
-      if (CH.stick && key !== CH.last) t.scrollTop = t.scrollHeight;
+      if (CH.stick) t.scrollTop = t.scrollHeight;
       CH.last = key;
     }
     size();
@@ -299,7 +365,7 @@
     const text = (ta ? ta.value : "").trim();
     if (CH.sending) return;
     if (!text && !CH.files.length) { CH.error = "先写一句要做什么。"; host.render(); return; }
-    CH.sending = true; CH.error = ""; CH.note = "";
+    CH.sending = true; CH.error = ""; CH.note = ""; CH.good = "";
     host.render();
     const body = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).slice(0, 64), text, files: CH.files };
     if (CH.open.kind === "task") body.task_id = CH.open.id;
@@ -325,6 +391,30 @@
     else { host.render(); }
   }
 
+  // planAct is 确认开工 (hand) or 就在这里接着聊 (keep) on a proposal.
+  async function planAct(op, round) {
+    const p = planOf(round);
+    if (!p || CH.planBusy) return;
+    const c = choiceOf(p);
+    CH.planBusy = op; CH.error = ""; CH.note = ""; CH.good = "";
+    host.render();
+    const body = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "x" + Math.random()).replace(/[^A-Za-z0-9]/g, "").slice(0, 32), task_id: CH.open.id, round_id: round, op };
+    if (op === "hand") Object.assign(body, { goal: (CH.goal[round] ?? p.goal).trim(), team_id: c.team_id, module_id: c.module_id });
+    try {
+      const r = await fetch(API + "/plan", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": host.csrf() }, body: JSON.stringify(body) });
+      if (r.status === 401) return host.expired();
+      const v = await r.json().catch(() => ({}));
+      if (!r.ok) CH.error = v.error || "没有成功，再试一次。";
+      else {
+        CH.pan = 0;
+        CH.good = op === "hand" ? `已交给「${choiceName(c)}」，是 ${v.work}。产品成员出完方案和设计稿会通知你。` : "";
+        CH.stick = true;
+      }
+    } catch (e) { CH.error = "连不上 AgentRelay 后台，确认它在运行后再试。"; }
+    CH.planBusy = "";
+    await load();
+  }
+
   // ---- events (the console's click handler passes ours here)
   function click(k, val) {
     switch (k) {
@@ -337,16 +427,22 @@
       case "cfile": { const f = document.getElementById("c-file"); if (f) f.click(); return true; }
       case "cunfile": CH.files.splice(Number(val), 1); host.render(); return true;
       case "csend": send(); return true;
+      case "cplan": CH.pan = Number(val); host.render(); return true;
+      case "cpclose": CH.pan = 0; host.render(); return true;
+      case "cphand": planAct("hand", Number(val)); return true;
+      case "cpkeep": planAct("keep", Number(val)); return true;
     }
     return false;
   }
   document.addEventListener("input", (e) => {
     if (e.target.id === "c-q") { CH.q = e.target.value; const l = document.getElementById("c-list"); if (l) { const tmp = document.createElement("div"); tmp.innerHTML = list(); l.innerHTML = tmp.querySelector("#c-list").innerHTML; } }
     if (e.target.id === "c-text") size();
+    if (e.target.id === "c-goal" && CH.pan) CH.goal[CH.pan] = e.target.value;
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "c-file") { addFiles([...e.target.files]); e.target.value = ""; }
     if (e.target.id === "c-ws") CH.ws = Number(e.target.value);
+    if (e.target.id === "c-pick" && CH.pan) { CH.pick[CH.pan] = e.target.value; host.render(); }
   });
   document.addEventListener("keydown", (e) => {
     if (e.target.id === "c-text" && e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); }

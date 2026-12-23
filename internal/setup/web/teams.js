@@ -2020,9 +2020,17 @@
     });
   }
   // create is 新建团队 from the sidebar.
-  function create(v) {
+  // create is 新建团队 from the sidebar, or for a project (对话's proposal).
+  function create(v, project) {
     view = v;
-    const go = () => { handle("create:code"); draw(); };
+    const go = () => {
+      handle("create:code");
+      if (project && draft) {
+        if (folders().includes(project)) draft.project = project; else { draft.project = SUB; draft.sub = project; }
+        draft.name = autoName(draft); plan();
+      }
+      draw();
+    };
     if (teams) return go();
     perform("reload", () => load()).then(go);
   }
