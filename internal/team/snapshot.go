@@ -57,6 +57,9 @@ func snapshotOf(handoff string, w *Work) (string, bool) {
 		_, sum := testOf(w.Step)
 		return copyAt(handoff, copyNames(w), "product:"+sum)
 	}
+	if w.SourceKind == "need" && w.Step != nil && (w.Step.Kind == StepFix || w.Step.Kind == StepRecheck) {
+		return copyAt(handoff, copyNames(w), loopMark(w.Step))
+	}
 	if w.SourceKind != "commit" {
 		return "", false
 	}

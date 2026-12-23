@@ -98,7 +98,13 @@ func ShareProduct(ctx context.Context, db *sql.DB, env Env, c Card, rcpt *Recipi
 		case FileLocal:
 			local = append(local, r.Text)
 		case FileSkip:
-			if r.Reason == "sending" {
+			if r.Reason == "sending" && staleSending(ctx, db, env, w.ID, p.N, m.File) {
+				// Stuck in sending for more than staleSend (AgentRelay
+				// stopped mid-upload): not claimed to have arrived; its
+				// own card offers 重新发送原件, which checks again first.
+				failed = append(failed, i)
+				reasons[i] = "上次发送中途中断，超过 5 分钟没有确认送达"
+			} else if r.Reason == "sending" {
 				// A send of an earlier start that got no answer: not
 				// claimed to have arrived, and not sent twice.
 				unsure = append(unsure, r.Text)
@@ -269,4 +275,13 @@ func productResend(ctx context.Context, db *sql.DB, env Env, w *Work, title stri
 		text += fmt.Sprintf("\n这是第 %d 版的原件，研发已经交了第 %d 版。", n, latest)
 	}
 	return title, text, nil
+}
+
+// staleSending reports whether file of product version n of task has
+// been in sending for more than staleSend.
+func staleSending(ctx context.Context, db *sql.DB, env Env, task int64, n int, file string) bool {
+	var at int64
+	err := db.QueryRowContext(ctx, `SELECT r.at FROM team_resend r JOIN team_step s ON s.id=r.step_id WHERE r.task_id=? AND s.kind='develop' AND s.round=? AND r.path=? AND r.state='sending'`,
+		task, n, filepath.Clean(file)).Scan(&at)
+	return err == nil && env.now()-at > staleSend.Milliseconds()
 }

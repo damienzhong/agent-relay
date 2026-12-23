@@ -318,7 +318,7 @@ func evidenceOf(ctx context.Context, q querier, w *Work, handoff string) (*Evide
 	// have none).
 	step := int64(0)
 	if w.SourceKind == "need" {
-		if w.Step.Kind != StepDevelop && w.Step.Kind != StepTest {
+		if w.Step.Kind != StepDevelop && !checkKind(w.Step.Kind) && w.Step.Kind != StepFix {
 			return nil, nil
 		}
 		step = w.Step.ID
@@ -383,7 +383,7 @@ func evidenceOf(ctx context.Context, q querier, w *Work, handoff string) (*Evide
 		}
 	}
 	if !e.Live && e.Table {
-		if e.Unplaced, err = manualChecks(ctx, q, w.ID, e.Checks); err != nil {
+		if e.Unplaced, err = manualChecks(ctx, q, w.ID, step, e.Checks); err != nil {
 			return nil, err
 		}
 	}
@@ -399,8 +399,12 @@ func evidenceOf(ctx context.Context, q querier, w *Work, handoff string) (*Evide
 // checking. A record is kept by the check's name only, so it is laid over
 // a row only when no other row of the report has that name (Same);
 // unplaced counts the records laid over no row.
-func manualChecks(ctx context.Context, q querier, task int64, checks []Check) (unplaced int, err error) {
-	rows, err := q.QueryContext(ctx, "SELECT item,result,record,file,at FROM team_evidence WHERE task_id=? ORDER BY id", task)
+//
+// For a need, only the records handed in for this step's version count
+// (step): a supplement of one version is never laid over another one.
+func manualChecks(ctx context.Context, q querier, task, step int64, checks []Check) (unplaced int, err error) {
+	rows, err := q.QueryContext(ctx, `SELECT item,result,record,file,at FROM team_evidence WHERE task_id=?
+ AND (?=0 OR attempt_id IN (SELECT id FROM team_attempt WHERE step_id=?)) ORDER BY id`, task, step, step)
 	if err != nil {
 		return 0, err
 	}

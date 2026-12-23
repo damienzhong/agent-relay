@@ -108,3 +108,45 @@ func TestTeamResendButtons(t *testing.T) {
 		}
 	}
 }
+
+// A test loop's result cards (P2.3.4): the buttons name the check step;
+// 需要你决定 gets one button per option; on DingTalk the same notice is
+// text that says to go back to the computer.
+func TestTeamAssessButtons(t *testing.T) {
+	for _, c := range []struct {
+		count   int
+		title   string
+		buttons string
+		options string
+	}{
+		{12*scheduler.TeamAssessStep + 0, "问题已修复", "查看修复前后对照", "assess-v12"},
+		{12*scheduler.TeamAssessStep + 1 + 2*8, "需要你决定", "选项 1|选项 2", "rule-v12-o1|rule-v12-o2"},
+		{12*scheduler.TeamAssessStep + 2, "建议暂缓 · 需要补验", "看证据|安排补验", "assess-v12|supp-v12"},
+		{12*scheduler.TeamAssessStep + 3, "暂缓上线", "看证据|交给研发处理", "assess-v12|todev-v12"},
+		{12*scheduler.TeamAssessStep + 4, "建议上线", "查看上线评估", "assess-v12"},
+	} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamAssess, Reason: "轻舟账本 / T-19 · 成品第 3 版",
+			Text: "**建议上线**\n钉钉上没有按钮：回到电脑处理。", ButtonText: "**建议上线**", Number: 19, Count: c.count}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var texts, opts []string
+		for _, b := range card.Buttons {
+			texts, opts = append(texts, b.Text), append(opts, b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("option %q refused", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != c.title || strings.Join(texts, "|") != c.buttons || strings.Join(opts, "|") != c.options {
+			t.Fatalf("count %d: %+v", c.count, card)
+		}
+		r.Chat.Channel = DingTalk
+		card, _ = replyCard(r, func(s string) string { return s })
+		if len(card.Buttons) != 0 || !strings.Contains(card.Body, "回到电脑") {
+			t.Fatalf("dingtalk %+v", card)
+		}
+	}
+	for _, bad := range []string{"rule-v12-o5", "assess-v0", "release-v3", "merge-v3", "todev-v12x"} {
+		if im.TeamOption(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

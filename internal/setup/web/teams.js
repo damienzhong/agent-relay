@@ -334,7 +334,7 @@
 
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
-    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : "设计第 " + w.step.round + " 版"}</small></td>
+    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : w.step.kind === "fix" ? "修复第 " + w.step.round + " 轮" : w.step.kind === "recheck" ? "复验第 " + w.step.round + " 次" : "设计第 " + w.step.round + " 版"}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
       <td title="${esc(w.reason || "")}">${esc(needNext(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>` : `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
@@ -837,10 +837,10 @@
   const productsOf = m => (m?.members || []).filter(a => a.role === "product");
   const devOf = m => (m?.members || []).find(a => a.role === "dev");
   const fileURL = (w, f) => "/api/console/teams/file?team=" + team.id + "&task=" + w.id + "&path=" + encodeURIComponent(f);
-  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "已结束": "ok" })[w.label] ?? (states[w.state] || ["", ""])[1];
+  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "等修复开始": "ac", "修复中": "ac", "等复验开始": "ac", "复验中": "ac", "复验有结论": "wa", "暂缓上线": "bad", "需要补验": "wa", "等你决定": "wa", "需要决定": "wa", "评估完成": "ok", "复验通过": "ok", "已结束": "ok" })[w.label] ?? (states[w.state] || ["", ""])[1];
   const needPill = w => pill(w.state === "pending" && curDesign(w)?.kind === "question" ? "等你回复" : w.label || states[w.state][0], needTone(w));
   const curDesign = w => (w.designs || []).at(-1);
-  const stepOf = w => w.step.kind === "develop" ? "dev" : w.step.kind === "acceptance" ? "test" : "design";
+  const stepOf = w => w.step.kind === "develop" ? "dev" : ["acceptance", "fix", "recheck"].includes(w.step.kind) ? "test" : "design";
   function startNeed() {
     const m = mod || team.modules[0];
     need = { module: m.id, member: productsOf(m)[0]?.id || 0, goal: "", files: [], request: rid(), pickMember: false };
@@ -926,7 +926,7 @@
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
-    if (w.step.kind === "acceptance") { const t = testDetail(w, headHTML); if (t) return t; }
+    if (["acceptance", "fix", "recheck"].includes(w.step.kind)) { const t = loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
     // An old version: read only.
     if (old) {
@@ -1150,6 +1150,128 @@
     return headHTML + banner + `<div class="tm-split"><div>${w.state === "pending" ? evidenceBox(w) : timelineBox(w, "测试动态")}${w.state === "ready" && hand && w.instruction ? box("交接指令", needHandover(w, false)) : ""}</div><aside>${scope}${order}${memberBox(w, "质量成员")}</aside></div>` +
       `<div class="tm-tip">${icon("info")}P2.3.4 的自动修复和上线评估不在这一步。</div>`;
   }
+  // 全局测试、隔离修复、复验与上线评估 (P2.3.4): one page for a need's test
+  // loop, from its assessment. The top says the conclusion, why and what
+  // next; the left the checks, the problems, the rounds; the right the
+  // scope, what changed since the experience and the record. There is no
+  // release, merge or pre-authorisation button anywhere here.
+  let lp = null; // { opt: chosen option label, text, mode: "iso" | "own" }
+  const lpOf = () => lp || (lp = { opt: "", text: "", mode: "iso" });
+  const checkPill = c => c.waiting ? pill("需要补验", "wa") : c.manual && c.result === "measured" ? pill("手动提交", "wa") :
+    pill(({ measured: c.self ? "修复者自测通过" : "实测通过", simulated: "仅模拟", failed: "失败", unverified: "未测", unknown: "无法识别" })[c.result] || "未测", ({ measured: "ok", failed: "bad" })[c.result] || "wa");
+  const loopWords = { [""]: "测试", acceptance: "测试", fix: "修复", recheck: "复验" };
+  function loopBanner(w, a) {
+    const r = w.run || {}, hand = manual(w), what = loopWords[w.step.kind];
+    if (w.state === "ready" && hand) return `<section class="tm-banner ac tm-wide">${icon("doc")}<div><h2>${what}交接指令已生成，待你发送</h2><p>你选择了只在 IDE 里工作：没有启动任何 AI，也没有退回后台 CLI。复制后在 IDE 里打开一个新的会话发送，复制不算派发。</p>${near()}</div><div class="tm-row">${btn("wcopy", "复制交接指令", "pri")}${btn("wact:start", "我已在 IDE 开始")}</div></section>`;
+    if (["ready", "running", "waiting", "review"].includes(w.state)) {
+      const ctl = w.state === "running" ? (r.pause_after ? `<span class="pill">已要求本轮后暂停</span>` : btn("wact:pause", "本轮后暂停")) + btn("wact:stop", "立即停止", "k-danger") :
+        w.reason && w.state === "ready" ? btn("wact:dispatch", "再试一次", "pri") : "";
+      return `<section class="tm-banner ac tm-wide">${icon("pulse")}<div><h2>${esc(a.head || "正在" + what)}</h2><p>${esc(w.state === "ready" && w.reason ? w.reason : a.reason || "")}${a.total ? `　${a.total} 项检查，${a.measured} 项实测通过。` : ""}</p>${near()}</div><div class="tm-row">${ctl}</div></section>`;
+    }
+    const tone = { release: "ok", hold: "bad", decide: "wa" }[a.verdict] || "wa";
+    let acts = "";
+    if (a.verdict === "hold") acts = (a.stop?.held ? btn("lprecheck", "重新核对") : "") + btn("lpev", "查看证据") + btn("lpdev", "交给研发处理", "pri");
+    else if (a.verdict === "decide" && a.label !== "等你决定") acts = btn("lpev", "查看证据") + (a.issues.some(x => x.kind === "missing" && x.step === a.step) ? btn("lpsupp", "安排补验", "pri") : btn("lpdev", "交给研发处理"));
+    else if (a.verdict === "release") acts = btn("report", showReport ? "收起完整报告" : "查看完整报告");
+    else if (a.label === "等你决定") acts = btn("report", showReport ? "收起报告" : "查看报告");
+    return `<section class="tm-banner ${tone} tm-wide">${icon(a.verdict === "release" ? "check" : "warn")}<div><h2>${esc(a.head)}</h2><p>${esc(a.reason)}</p>${a.next ? `<small>下一步：${esc(a.next)}${a.owner ? "　负责人：" + esc(a.owner) : ""}</small>` : ""}${near()}</div><div class="tm-row">${acts}</div></section>`;
+  }
+  function checksBox(a) {
+    if (!a.checks.length) return box("全局测试进度", "<small>质量成员写进报告的检查项会显示在这里。</small>");
+    const bar = a.checks.map(c => `<i class="${c.waiting ? "wa" : c.result === "measured" && !c.manual ? "ok" : c.result === "failed" ? "bad" : "wa"}"></i>`).join("");
+    const rows = a.checks.map(c => `<tr><td>${esc(c.item)}</td><td>${checkPill(c)}</td><td><small>${esc(c.version)}${c.carried ? " · 沿用，理由：" + esc(c.carried) : c.note ? " · " + esc(c.note) : ""}${c.record && !c.carried ? " · " + esc(c.record) : ""}</small></td></tr>`).join("");
+    return `<section class="tm-flush tm-ev" id="tm-lpev"><div class="tm-line tm-pad"><h2>${esc(a.target_name || "")} 检查结果</h2><span class="tm-count">实测通过 <b>${a.measured} / ${a.total}</b>${a.target ? "　· 版本 " + esc(dg(a.target)) : ""}</span></div>
+      <div class="tm-pad"><div class="tm-bar">${bar}</div></div><table><thead><tr><th>检查范围</th><th>结论</th><th>来源</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="tm-pad"><small>模拟结果、手动提交的证据和接受风险都不算实测通过。</small></div></section>`;
+  }
+  function issuesBox(a) {
+    const ps = a.problems || [];
+    if (!ps.length) return "";
+    // Each problem once, with where it stands now (已修复 · 第 n 轮, 待修复…).
+    return box("发现的问题", `<ul class="tm-points">${ps.map(p => `<li><b>${esc(p.code)}</b> ${esc(p.title)} ${pill(p.status, p.tone)}<small>类型：${esc(({ fix: "可修复", decide: "需要决定", missing: "缺条件", dev: "交研发" })[p.kind] || p.kind)} · 影响：${esc((p.checks || []).join("、") || "—")}${p.repro ? " · 复现：" + esc(p.repro) : ""}${p.times > 1 ? " · " + p.times + " 份报告里出现过" : ""}</small></li>`).join("")}</ul>`);
+  }
+  function roundsBox(a) {
+    if (!a.rounds.length) return "";
+    const rows = a.rounds.map(r => {
+      const self = (r.self_test || []).map(c => `${esc(c.item)} ${checkPill({ ...c, self: true })}`).join("　") || "—";
+      const re = r.recheck ? (r.result || []).map(c => `${esc(c.item)} ${checkPill(c)}`).join("　") || "—" : "还没复验";
+      return `<div class="tm-round"><div class="tm-line"><b>第 ${r.n} 轮 · ${esc(r.member)}</b>${pill(r.verdict || "进行中", r.verdict === "已修复" ? "ok" : r.verdict ? "bad" : "ac")}</div>
+        <small>${esc((r.summary || []).join("；") || "修复说明还没交")}${r.important ? " · 重要变更（" + esc(r.important) + "）" : ""}</small>
+        <div class="tm-pair2"><span>修复者自测</span><div>${self}</div></div><div class="tm-pair2"><span>${r.self ? "复验（修复者自测）" : "独立复验" + (r.reviewer ? " · " + esc(r.reviewer) : "")}</span><div>${re}</div></div>
+        ${r.copy ? `<small title="${esc(r.copy)}">修复副本：${esc(r.copy.split("/").slice(-2).join("/"))}（保留在任务目录里）</small>` : ""}</div>`;
+    }).join("");
+    return box(a.rounds.length > 1 ? a.rounds.length + " 轮修复记录" : "修复前后对照", rows + `<small>修复者自测和独立复验分开列；原测试报告和证据保持不变。</small>`);
+  }
+  function decideBox(a) {
+    const is = a.issues.find(x => x.kind === "decide" && !x.choice);
+    if (!is) return "";
+    const st = lpOf();
+    if (!st.opt) st.opt = (is.options.find(o => o.recommended) || is.options[0] || {}).label || "";
+    const opts = is.options.map((o, i) => `<button type="button" class="tm-radio2 ${st.opt === o.label ? "on" : ""}" role="radio" aria-checked="${st.opt === o.label}" data-team="lpopt:${i}" ${busy ? "disabled" : ""}><i></i><span><b>${esc(o.label)}${o.recommended ? `<em class="tm-rec">推荐</em>` : ""}</b><small>${esc(o.desc)}</small></span></button>`).join("");
+    return `<section><h2>${esc(is.title)}</h2><small>你的决定只写进验收要求，不改系统权限；涉及权限的修改交给研发，完成后另行复核。</small><div class="tm-radios" role="radiogroup">${opts}</div>
+      <label class="tm-area"><textarea data-nf="lptext" rows="2" maxlength="500" placeholder="补充规则或例外情况（可选）">${esc(st.text)}</textarea></label>
+      <div class="tm-line"><small>确认选择不会直接发布。</small><div class="tm-row">${btn("workBack", "稍后处理")}${btn("lpchoose:" + is.id, "确认并交给研发", "pri", !st.opt)}</div></div></section>`;
+  }
+  function suppPanel(w, a) {
+    const st = lpOf(), miss = a.issues.filter(x => x.kind === "missing" && x.step === a.step);
+    if (a.verdict !== "decide" || a.label === "等你决定" || !miss.length) return "";
+    const items = [...new Set(miss.flatMap(x => x.checks))];
+    const radio = (key, title, desc, rec) => `<button type="button" class="tm-radio2 ${st.mode === key ? "on" : ""}" role="radio" aria-checked="${st.mode === key}" data-team="lpmode:${key}"><i></i><span><b>${title}${rec ? `<em class="tm-rec">推荐</em>` : ""}</b><small>${desc}</small></span></button>`;
+    return `<section><h2>只补验「${esc(items.join("」「"))}」</h2><small>使用 ${esc(a.target_name)}（${esc(dg(a.target))}），保留另外 ${a.measured} 项实测结果。版本变化时重新核对。</small>
+      <div class="tm-radios" role="radiogroup">${radio("iso", "在隔离环境中补验", "准备临时账号和合成数据，只补这几项，不连生产。", true)}${radio("own", "我来提交实测证据", "写明操作步骤并附上证据。标为手动来源，不自动判为通过。")}</div>
+      <div class="tm-line"><small>${a.metered ? "补验会使用质量成员的额度。" : "这个工具的用量无法计量，不承诺硬预算。"}</small><div class="tm-row">${btn("workBack", "稍后处理")}${st.mode === "iso" ? btn("lpsupp", "开始单项补验", "pri") : btn("supp", "填写实测证据", "pri", !!supp)}</div></div></section>`;
+  }
+  function scopeBox(a) {
+    return box("评估范围", pair("目标版本", (a.target_name || "") + " · " + dg(a.target)) + pair("体验版本", a.experienced_name + " · " + dg(a.experienced)) + pair("环境", "本地隔离副本") +
+      pair("未覆盖", (a.uncovered || []).join("、")) + pair("修复轮次", `已用 ${a.rounds.length} 轮 / 上限 ${a.max_rounds} 轮`) +
+      (a.stop ? pair(a.stop.held ? "挂起原因" : "暂停原因", a.stop.text) : "") +
+      `<div class="tm-tip">${icon("lock")}仅供评估，不会自动合并或发布；发布需要你另行授权。</div>`);
+  }
+  function diffBox(a) {
+    return box("体验后改了什么", a.diff.length ? `<ul class="tm-points">${a.diff.map(d => `<li><code>${esc(d)}</code></li>`).join("")}</ul><small>和你体验的${esc(a.experienced_name)}相比。</small>` : `<small>评估的就是你体验的${esc(a.experienced_name)}，没有改动。</small>`);
+  }
+  function loopDetail(w, headHTML) {
+    const a = w.assessment;
+    if (!a) return null;
+    const live = ["pending", "unclear"].includes(w.state);
+    const report = showReport && w.evidence?.text ? box("完整报告", `<pre class="tm-pre">${esc(w.evidence.text)}</pre>`) : "";
+    const left = (live ? decideBox(a) + suppPanel(w, a) + (supp ? suppBox(w) : "") : "") + checksBox(a) + issuesBox(a) + roundsBox(a) + report +
+      (w.state === "ready" && manual(w) && w.instruction ? box("交接指令", needHandover(w, false)) : "");
+    const right = (live ? scopeBox(a) + diffBox(a) : memberBox(w, loopWords[w.step.kind] === "测试" ? "质量成员" : "本轮信息")) + timelineBox(w, "协作记录");
+    return headHTML + loopBanner(w, a) + `<div class="tm-split"><div>${left}</div><aside>${right}</aside></div>` +
+      `<div class="tm-tip">${icon("info")}等待、刷新和浏览都不调用模型。本阶段到上线建议为止，没有发布入口。</div>`;
+  }
+  async function loopPost(op, body, key) {
+    await perform(key, async () => {
+      let r;
+      try { r = await wpost({ op, [op]: { task: work.id, request: rid(), ...body } }); }
+      finally { await loadWork(work.id).catch(() => {}); }
+      lp = null;
+      note = r.text;
+    });
+  }
+  function loopKey(key, val) {
+    const a = work?.assessment;
+    if (!a) return false;
+    switch (key) {
+      case "lpopt": { const is = a.issues.find(x => x.kind === "decide" && !x.choice); lpOf().opt = is.options[Number(val)].label; return true; }
+      case "lpmode": lpOf().mode = val; return true;
+      case "lpev": document.getElementById("tm-lpev")?.scrollIntoView({ block: "start" }); return true;
+      case "lpchoose": {
+        const st = lpOf();
+        if (!confirm(`确认选「${st.opt}」？这个选择只写进验收要求，不改系统权限；确认后交研发出新版，之后由独立成员复核。`)) return true;
+        return loopPost("choose", { issue: Number(val), option: st.opt, text: st.text }, key);
+      }
+      case "lpdev":
+        if (!confirm("把测试结果交给研发处理？研发在原需求下出新版，带上每一轮的证据和副本；这不是上线授权。")) return true;
+        return loopPost("loop", { step: a.step, kind: "handoff" }, key);
+      case "lpsupp":
+        if (!confirm("在隔离环境里补验缺条件的检查项？只用合成数据和临时测试账号，不连生产，会使用质量成员的额度。")) return true;
+        return loopPost("loop", { step: a.step, kind: "supplement" }, key);
+      case "lprecheck": return loopPost("loop", { step: a.step, kind: "recheck" }, key);
+    }
+    return false;
+  }
   async function productDecide(kind, extra) {
     const p = latestProduct(work);
     await perform("pv" + kind, async () => {
@@ -1363,6 +1485,7 @@
         });
       }
       case "supp": supp={items:{}}; break;
+      case "lpopt": case "lpmode": case "lpev": case "lpchoose": case "lpdev": case "lpsupp": case "lprecheck": { const r = loopKey(key, val); if (r && r.then) return r; break; }
       case "scancel": supp=null; break;
       case "sres": {
         const c=suppItems(work)[Number(val)];
@@ -1400,7 +1523,7 @@
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
       case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null;
-        review = null; viewing = 0; answers = null; history = false; need = null; pv = null; return perform("reload", () => loadWork(Number(val)));
+        review = null; viewing = 0; answers = null; history = false; need = null; pv = null; lp = null; return perform("reload", () => loadWork(Number(val)));
       case "needNew": reset(); created = false; mode = "need"; verify = null; startNeed(); break;
       case "npick": need.pickMember = !need.pickMember; break;
       case "nunfile": need.files.splice(Number(val), 1); break;
@@ -1551,6 +1674,7 @@
       const k=el.dataset.nf;
       if(k==="rtext"&&review){ const was=!!review.text.trim(); review.text=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="rtext"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="extra"){ need=need||{}; need.extra=el.value; return; }
+      if(k==="lptext"){ lpOf().text=el.value; return; }
       if(k==="pvtext"){ const st=pvOf(); const was=!!st.text.trim(); st.text=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="pvtext"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="pvoverall"){ const st=pvOf(); const was=!!st.overall.trim(); st.overall=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="pvoverall"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="goal"&&need){ const was=!!need.goal.trim(); need.goal=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="goal"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }

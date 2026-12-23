@@ -121,8 +121,12 @@ type workRequest struct {
 	Decide *team.Decide     `json:"decide"`
 	// 成品预览与体验送测 (P2.3.3): a mark on a product version's picture,
 	// and the owner's decision on a product version.
-	Mark    *team.MarkIn `json:"mark"`
-	Product *team.Decide `json:"product"`
+	Mark *team.MarkIn `json:"mark"`
+	// P2.3.4: the owner's choice on a 需要决定 problem, and 交给研发处理,
+	// 安排补验 or 重新核对 on the test loop.
+	Choose  *team.Choose  `json:"choose"`
+	Loop    *team.LoopAct `json:"loop"`
+	Product *team.Decide  `json:"product"`
 }
 
 type workCheck struct {
@@ -223,7 +227,22 @@ func (s *Service) places(project string) team.Places {
 }
 
 func (s *Service) workEnv(t teamRow) team.Env {
-	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project)}
+	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project),
+		Isolation: s.isolation}
+}
+
+// isolation says why a member's tool cannot be trusted to keep a fix to
+// its copy (P2.3.4): the executor's real run check (its guard stopping
+// writes outside the folders allowed) has not passed. It reads the record
+// only and never starts a CLI.
+func (s *Service) isolation(ctx context.Context, m team.Member) string {
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed'
+ AND (plain_run_check='passed' OR git_run_check='passed'))`, m.Tool).Scan(&ok)
+	if err != nil || !ok {
+		return "这台 Mac 上 " + map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[m.Tool] + " 的写目录隔离还没有经过真实运行检查"
+	}
+	return ""
 }
 
 // memberProblem is a member's live configuration check: a Kiro model
@@ -368,6 +387,28 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 			return nil, team.Invalid("无法识别这项操作。")
 		}
 		return s.decideDesign(ctx, t, env, *req.Decide)
+	case "choose":
+		if req.Choose == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		c := *req.Choose
+		c.Channel = "console"
+		r, err := team.DecideIssue(ctx, s.db, env, t.ID, c)
+		if err == nil && r.Done {
+			s.WakeTeam()
+		}
+		return r, err
+	case "loop":
+		if req.Loop == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		a := *req.Loop
+		a.Channel = "console"
+		r, err := team.ActLoop(ctx, s.db, env, t.ID, a)
+		if err == nil && r.Done {
+			s.WakeTeam()
+		}
+		return r, err
 	case "mark":
 		if req.Mark == nil {
 			return nil, team.Invalid("无法识别这项操作。")

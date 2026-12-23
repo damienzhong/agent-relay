@@ -92,12 +92,17 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o)
+	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive
 // (P2.3.3): the version and the file's place (resend-v2-3).
 var resendOptionRE = regexp.MustCompile(`^resend-v[1-9][0-9]{0,2}-[1-9][0-9]?$`)
+
+// assessOptionRE are the options of a test loop's result card (P2.3.4):
+// 看证据 / 查看评估, 安排补验, 交给研发处理 and the options of a 需要你决定
+// problem, each naming the check step (assess-v12, rule-v12-o2).
+var assessOptionRE = regexp.MustCompile(`^((assess|supp|todev)-v[1-9][0-9]{0,8}|rule-v[1-9][0-9]{0,8}-o[1-4])$`)
 
 // designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,
 // 提出修改 and 批准, each naming the design version (approve-v2); and of a

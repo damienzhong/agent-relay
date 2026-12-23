@@ -116,6 +116,7 @@ func (r *Runner) Start(ctx context.Context) error {
 	if retried+unclear > 0 {
 		r.cfg.Logf("teamrun: recovered %d not sent, %d unclear", retried, unclear)
 	}
+	r.recoverLoop(ctx)
 	r.wg.Add(1)
 	go r.loop()
 	r.Wake()
@@ -568,7 +569,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			}
 		}
 	}
-	e := team.Ending{Reply: res.Reply, Credits: credits, Code: res.ErrorCode, TookIDE: tookIDE, GaveBack: res.GaveBack}
+	e := team.Ending{Reply: res.Reply, Credits: credits, Code: res.ErrorCode, TookIDE: tookIDE, GaveBack: res.GaveBack, Refused: j.refused}
 	switch {
 	case runErr != nil:
 		e.Kind, e.Reason, e.Code = "unclear", "AgentRelay 和 "+toolName(m.Tool)+" 的连接中途断了", "run_error"
@@ -675,10 +676,17 @@ func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out tea
 		}
 		r.cfg.Logf("teamrun: design card %s: %v", job.Work.Code, err)
 	}
+	if need && (team.IsLoopStep(job.Work.Step.Kind)) {
+		r.loopEnded(ctx, env, job, out, refused)
+		return
+	}
 	if need && out.State == "pending" && job.Work.Step.Kind == team.StepDevelop && r.cfg.Result != nil {
 		// A product version waits for the owner's experience: the product
-		// card, its buttons naming the version.
+		// card, its buttons naming the version. Recorded first: a restart
+		// before it is posted posts it then (once).
+		_ = team.CardPending(ctx, r.cfg.DB, job.Work.ID, job.Work.Step.ID, "product", r.cfg.Now().UnixMilli())
 		c, err := team.ProductCard(ctx, r.cfg.DB, env, job.Work.ID)
+		c.Step = job.Work.Step.ID
 		if err == nil {
 			if refused > 0 {
 				c.Add(fmt.Sprintf("有 %d 个动作超出团队权限，已拦下。", refused))
@@ -809,4 +817,119 @@ func failReason(code, tool string) string {
 		return toolName(tool) + " 这一轮没有正常结束"
 	}
 	return toolName(tool) + " 运行出错（" + code + "）"
+}
+
+// loopEnded follows a test, fix or recheck dispatch of a need (P2.3.4): the
+// loop moves on (a fix, a recheck, the developer, or why fixing stops);
+// a step it made is told and started; a need that now waits for the owner
+// gets its result card (recorded first, posted once). No AI here.
+func (r *Runner) loopEnded(ctx context.Context, env team.Env, job *team.Job, out team.Result, refused int) {
+	db := r.cfg.DB
+	id := job.Work.ID
+	made, err := team.Advance(ctx, db, env, id)
+	if err != nil {
+		r.cfg.Logf("teamrun: advance %s: %v", job.Work.Code, err)
+	}
+	w, err := team.GetWork(ctx, db, job.Work.TeamID, id, env.Handoff)
+	if err != nil {
+		return
+	}
+	if made && w.Step.ID != job.Work.Step.ID {
+		what := map[string]string{team.StepFix: "开始隔离修复", team.StepRecheck: "开始复验", team.StepDevelop: "交给研发了"}[w.Step.Kind]
+		text := "AI 团队 · " + w.Code + " " + what + "\n" + w.Title
+		for i := len(w.Events) - 1; i >= 0; i-- {
+			if k := w.Events[i].Kind; k == "fix" || k == "recheck" || k == "to_dev" || k == "supplement" {
+				text += "\n" + w.Events[i].Text
+				break
+			}
+		}
+		if refused > 0 {
+			text += fmt.Sprintf("\n有 %d 个动作超出团队权限，已拦下。", refused)
+		}
+		r.notice(ctx, text)
+		r.Wake()
+		return
+	}
+	if w.State != "pending" && w.State != "unclear" {
+		r.notice(ctx, "AI 团队 · "+w.Code+" "+w.Label+"\n"+w.Title+"\n"+out.Text)
+		return
+	}
+	r.postAssess(ctx, env, w.ID, w.Step.ID)
+}
+
+// postAssess posts the result card of task's check step, once.
+func (r *Runner) postAssess(ctx context.Context, env team.Env, task, step int64) {
+	if r.cfg.Result == nil || team.CardWasPosted(ctx, r.cfg.DB, step, "assess") {
+		return
+	}
+	c, ok, err := team.AssessCard(ctx, r.cfg.DB, env, task)
+	if err != nil || !ok {
+		if err != nil {
+			r.cfg.Logf("teamrun: result card %s: %v", team.Code(task), err)
+		}
+		return
+	}
+	_ = team.CardPending(ctx, r.cfg.DB, task, c.Step, "assess", r.cfg.Now().UnixMilli())
+	r.cfg.Result(context.WithoutCancel(ctx), c)
+}
+
+// recoverLoop runs at start: needs whose loop step ended just before the
+// restart move on, and the cards recorded but never posted are posted
+// (once: a card is marked when posted).
+func (r *Runner) recoverLoop(ctx context.Context) {
+	db := r.cfg.DB
+	if _, err := team.AdvanceAll(ctx, db, r.cfg.Env); err != nil {
+		r.cfg.Logf("teamrun: advance at start: %v", err)
+	}
+	if r.cfg.Result == nil {
+		return
+	}
+	cards, err := team.UnpostedCards(ctx, db)
+	if err != nil {
+		r.cfg.Logf("teamrun: cards at start: %v", err)
+		return
+	}
+	for _, u := range cards {
+		env, err := r.cfg.Env(ctx, u.Team)
+		if err != nil {
+			continue
+		}
+		switch u.Kind {
+		case "product":
+			c, err := team.ProductCard(ctx, db, env, u.Task)
+			if err == nil {
+				c.Step = u.Step
+				r.cfg.Result(context.WithoutCancel(ctx), c)
+			}
+		case "assess":
+			if c, ok, err := team.AssessCard(ctx, db, env, u.Task); err == nil && ok && c.Step == u.Step {
+				r.cfg.Result(context.WithoutCancel(ctx), c)
+			}
+		}
+	}
+	// A loop step that waits for the owner but whose card was never even
+	// recorded (stopped between the report and the card).
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.team_id FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id)
+ WHERE t.source_kind='need' AND t.state IN ('pending','unclear') AND s.kind IN ('acceptance','fix','recheck')
+ AND NOT EXISTS (SELECT 1 FROM team_card c WHERE c.step_id=s.id AND c.kind='assess')`)
+	if err != nil {
+		return
+	}
+	type pair struct{ id, team int64 }
+	var list []pair
+	for rows.Next() {
+		var p pair
+		if rows.Scan(&p.id, &p.team) == nil {
+			list = append(list, p)
+		}
+	}
+	rows.Close()
+	for _, p := range list {
+		if env, err := r.cfg.Env(ctx, p.team); err == nil {
+			w, err := team.GetWork(ctx, db, p.team, p.id, env.Handoff)
+			if err == nil {
+				r.postAssess(ctx, env, p.id, w.Step.ID)
+			}
+		}
+	}
 }

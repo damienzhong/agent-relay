@@ -339,9 +339,10 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			var rcpt *team.Recipient
 			var why string
-			if _, _, ok := team.ParseResendOption(option); ok {
-				// 重新发送原件: to the private chat this tap came from,
-				// confirmed again now.
+			if _, _, ok := team.ParseResendOption(option); ok || team.EvidenceOption(option) {
+				// 重新发送原件, and 看证据 of a test loop's card (P2.3.4): to
+				// the private chat this tap came from, confirmed again now
+				// (not verified, another binding or a group: nothing sent).
 				rcpt, why = ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding)
 			}
 			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, logf)
@@ -487,7 +488,10 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if c.NoPass {
 				n |= scheduler.TeamNoPass
 			}
-			sys.Ops.Titled(ctx, scheduler.NoticeTeamProduct, c.Title, c.Plain, c.Body, c.Task, n)
+			if sys.Ops.Titled(ctx, scheduler.NoticeTeamProduct, c.Title, c.Plain, c.Body, c.Task, n) && c.Step != 0 {
+				// Posted: a restart does not post it again.
+				_ = team.CardPosted(context.WithoutCancel(ctx), d.DB, c.Step, "product")
+			}
 		}
 	}
 	// The folders' PATH follows the owner's shell (~/.zshrc too) from this
@@ -507,6 +511,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					n |= scheduler.TeamQuestion
 				}
 				sys.Ops.Titled(ctx, scheduler.NoticeTeamDesign, c.Title, c.Plain, c.Body, c.Task, n)
+				return
+			}
+			if c.Kind == "assess" {
+				// A test loop's result card: the check step names its
+				// buttons; marked once posted.
+				n := int(c.Step)*scheduler.TeamAssessStep + c.Variant + c.Options*8
+				if sys.Ops.Titled(ctx, scheduler.NoticeTeamAssess, c.Title, c.Plain, c.Body, c.Task, n) {
+					_ = team.CardPosted(context.WithoutCancel(ctx), d.DB, c.Step, "assess")
+				}
 				return
 			}
 			if c.Kind == "product" {
@@ -642,7 +655,7 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 	}
 	env.Phone, env.PhoneWhy = rcpt, why
 	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
-	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil {
+	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil || team.LoopOption(option) && err == nil {
 		s.WakeTeam() // an approval may have made a develop step ready
 	}
 	if err != nil {

@@ -109,7 +109,10 @@ type Work struct {
 	// Products are a need's product versions (P2.3.3, oldest first);
 	// Tester is the module's tester a passed experience goes to.
 	Products []Product `json:"products,omitempty"`
-	Tester   *Member   `json:"tester,omitempty"`
+	// Assessment is the test loop of the latest product version (P2.3.4):
+	// the checks, problems, rounds and the one recommendation.
+	Assessment *Assessment `json:"assessment,omitempty"`
+	Tester     *Member     `json:"tester,omitempty"`
 }
 
 type Step struct {
@@ -171,6 +174,11 @@ type Env struct {
 	// to, confirmed for that tap; nil (PhoneWhy says why) sends nothing.
 	Phone    *Recipient
 	PhoneWhy string
+	// Isolation says why the executor of member's tool cannot be trusted
+	// to keep a fix to its copy (its write isolation was not verified by a
+	// real run); "" when it can. Nil: never verified, so no automatic fix
+	// is dispatched (交研发处理).
+	Isolation func(ctx context.Context, m Member) string
 }
 
 func (e Env) now() int64 {
@@ -494,7 +502,19 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail("写不进任务目录："+err.Error(), false)
 		return
 	}
-	if w.SourceKind == "need" && w.Step.Kind == StepTest {
+	if w.SourceKind == "need" && (w.Step.Kind == StepFix || w.Step.Kind == StepRecheck) {
+		// The fix works in a copy of the tested version, the recheck in a
+		// copy of the version it rechecks; nothing earlier is written.
+		rel, err := loopCopy(ctx, env, db, w)
+		if err != nil {
+			var bad Invalid
+			if errors.As(err, &bad) {
+				fail(string(bad), false)
+			}
+			return
+		}
+		w.Snapshot = filepath.Join(env.Handoff, rel)
+	} else if w.SourceKind == "need" && w.Step.Kind == StepTest {
 		// The tester works in a copy of exactly the version the owner
 		// passed (the developer's copy as delivered), never the project's
 		// HEAD.
@@ -563,13 +583,27 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 			v, _ := devBase(w.Step)
 			what, who = fmt.Sprintf("研发任务包（设计第 %d 版，尝试 A-%d）和独立副本", v, w.Step.Attempt.ID), "研发成员"
 			if from := devFrom(w.Step); from > 0 {
-				what = fmt.Sprintf("研发任务包（成品第 %d 版，带你的反馈，尝试 A-%d）和接着第 %d 版的独立副本", w.Step.Round, w.Step.Attempt.ID, from)
+				with := "带你的反馈"
+				var kind string
+				_ = tx.QueryRowContext(ctx, `SELECT d.kind FROM team_decision d JOIN team_step s ON s.id=d.step_id WHERE s.task_id=? AND s.kind='develop' AND s.round=?`, w.ID, from).Scan(&kind)
+				if kind == "approve" {
+					with = "带测试发现的问题"
+				}
+				what = fmt.Sprintf("研发任务包（成品第 %d 版，%s，尝试 A-%d）和接着第 %d 版的独立副本", w.Step.Round, with, w.Step.Attempt.ID, from)
 			}
 		case StepTest:
 			n, sum := testOf(w.Step)
 			what, who = fmt.Sprintf("测试任务包（成品第 %d 版，摘要 %s，尝试 A-%d）和测试副本", n, short(sum), w.Step.Attempt.ID), "质量成员"
+		case StepFix:
+			what, who = fmt.Sprintf("第 %d 轮修复任务包（尝试 A-%d）和本轮修复副本", w.Step.Round, w.Step.Attempt.ID), "质量成员"
+		case StepRecheck:
+			_, sum := stepFrom(w.Step)
+			what, who = fmt.Sprintf("复验任务包（版本 %s，尝试 A-%d）和复验副本", short(sum), w.Step.Attempt.ID), "质量成员"
 		}
 		text = "已生成" + what + "。自动开始：" + who + "的工具连上、会话空闲时，AgentRelay 在成员的会话里开始。"
+		if w.Step.Kind == StepFix || w.Step.Kind == StepRecheck {
+			text = "已生成" + what + "。自动开始：" + who + "的工具连上时，AgentRelay 在一个新的独立会话里开始（不用原验收会话，也不用研发会话）。"
+		}
 		if w.Step.Attempt.Mode == "manual" {
 			text = "已生成" + what + "。这是手动交接：复制交接指令发给" + who + "，复制不算派发，AgentRelay 不在后台启动会话。"
 		}
@@ -867,6 +901,14 @@ func ListWork(ctx context.Context, db *sql.DB, teamID int64, handoff string) ([]
 		if w.Run, err = lastRun(ctx, db, w.ID); err != nil {
 			return nil, err
 		}
+		if w.SourceKind == "need" && w.Step != nil && (checkKind(w.Step.Kind) || w.Step.Kind == StepFix) && handoff != "" {
+			if err := assessInto(ctx, db, w, handoff); err != nil {
+				return nil, err
+			}
+			if a := w.Assessment; a != nil {
+				w.Assessment = &Assessment{Verdict: a.Verdict, Label: a.Label, Head: a.Head}
+			}
+		}
 		if w.State != "pending" {
 			continue
 		}
@@ -936,6 +978,9 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 		}
 		w.Delivery = deliveryOf(handoff, w)
 		if w.Products, err = productsOf(ctx, db, w, handoff); err != nil {
+			return nil, err
+		}
+		if err := assessInto(ctx, db, w, handoff); err != nil {
 			return nil, err
 		}
 		if w.Step.Kind == StepDevelop && w.State != "cancelled" && w.State != "closed" {
@@ -1412,6 +1457,12 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	if again {
 		prepare(ctx, db, env, w.ID)
 	}
+	if a.Kind == "report" && w.SourceKind == "need" && (checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
+		// A report handed in by hand moves the loop on like one collected.
+		if _, err := Advance(ctx, db, env, w.ID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1477,6 +1528,23 @@ func pauseForMember(ctx context.Context, tx *sql.Tx, m Member, now int64) error 
 		if err := pause(ctx, tx, h.id, h.reason, now); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// assessInto sets w's assessment and names its state by it while the need
+// is in its test loop.
+func assessInto(ctx context.Context, q querier, w *Work, handoff string) error {
+	if w.Step == nil || !(checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
+		return nil
+	}
+	a, err := Assess(ctx, q, w, handoff)
+	if err != nil {
+		return err
+	}
+	w.Assessment = a
+	if a != nil && a.Label != "" && (w.State == "pending" || w.State == "unclear") {
+		w.Label = a.Label
 	}
 	return nil
 }

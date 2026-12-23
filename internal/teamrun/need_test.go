@@ -80,7 +80,7 @@ func TestNeedThroughRunner(t *testing.T) {
 			} {
 				testVerdicts = append(testVerdicts, judge(ctx, cb, a))
 			}
-			os.WriteFile(w.Report, []byte("任务："+w.Code+"\n步骤：S-"+itoa(w.Step.ID)+"\n尝试：A-"+itoa(w.Step.Attempt.ID)+"\n验收人："+w.Step.Member.Name+"\n送验版本：成品第 1 版\n结论：通过\n\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 实测通过 | 跑了 |\n"), 0o600)
+			os.WriteFile(w.Report, []byte("任务："+w.Code+"\n步骤：S-"+itoa(w.Step.ID)+"\n尝试：A-"+itoa(w.Step.Attempt.ID)+"\n验收人："+w.Step.Member.Name+"\n送验版本：成品第 1 版\n结论：通过\n\n## 检查项与证据\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 实测通过 | 跑了 |\n\n## 发现的问题\n\n| 编号 | 问题 | 类型 | 影响的检查项 | 复现步骤 |\n|---|---|---|---|---|\n| 无 | | | | |\n"), 0o600)
 			return executor.Result{Outcome: executor.Succeeded, SessionID: "sess_aaaaaaaa-0000-4000-8000-0000000000e2", Credits: 1}, nil
 		}
 		for _, a := range []policy.Action{
@@ -188,7 +188,7 @@ func TestNeedThroughRunner(t *testing.T) {
 	}
 	f.r.Wake()
 	w = f.wait(id, "pending")
-	if w.Step.Kind != team.StepTest || w.Step.MemberID != f.qa.ID || f.kiro.calls() != kiroCalls+1 || w.Label != "测试有结论" {
+	if w.Step.Kind != team.StepTest || w.Step.MemberID != f.qa.ID || f.kiro.calls() != kiroCalls+1 || w.Label != "评估完成" {
 		t.Fatalf("test %+v %q calls %d", w.Step, w.Label, f.kiro.calls())
 	}
 	want = []executor.Verdict{executor.Accept, executor.Decline, executor.Decline}
@@ -218,7 +218,7 @@ func TestNeedThroughRunner(t *testing.T) {
 		t.Fatalf("developer and tester sessions %v", sessions)
 	}
 	mu.Lock()
-	if len(cards) != 3 || cards[2].Kind != "" || !strings.Contains(cards[2].Body, "成品第 1 版") {
+	if len(cards) != 3 || cards[2].Kind != "assess" || cards[2].Variant != team.AssessRelease || !strings.Contains(cards[2].Body, "成品第 1 版") || strings.Contains(cards[2].Body, f.handoff) {
 		t.Fatalf("result card %+v", cards)
 	}
 	mu.Unlock()
