@@ -1167,6 +1167,13 @@
       if (saved) saved(); // inside perform: the redraw after it shows the cleared draft
     });
   }
+  // toOverall moves the sentence not yet added into the overall feedback
+  // (a version without a picture to mark).
+  function toOverall(st) {
+    const t = st.text.trim();
+    if (t) st.overall = st.overall.trim() ? st.overall.trim() + "\n" + t : t;
+    st.text = ""; st.pending = [];
+  }
   function productKey(key, val) {
     const st = pvOf();
     switch (key) {
@@ -1178,12 +1185,14 @@
         if (!had && confirm("清除这张图上还没发送的全部标注？已发送的反馈不受影响。")) { const cur = pics(latestProduct(work))[st.sel]; const ids = (latestProduct(work).marks || []).filter(k => !k.sent && k.path === cur?.file).map(k => k.id); return perform("pvclear", async () => { for (const id of ids) await wpost({ op: "mark", mark: { task: work.id, step: latestProduct(work).step, request: rid(), remove: true, id } }); await loadWork(work.id); }); }
         return true;
       }
-      case "pvadd": { const cur = pics(latestProduct(work))[st.sel]; const shapes = st.pending; return saveMark({ path: cur?.file || "", shapes, text: st.text }, () => { st.pending = []; st.text = ""; note = "已添加一条反馈，还没发送。等你发送前不调用模型。"; }); }
+      case "pvadd": { const cur = pics(latestProduct(work))[st.sel]; const shapes = st.pending;
+        if (!cur) { toOverall(st); note = "这一版没有能标注的截图，这句话放进了发送前预览的「整体意见」。"; return true; } return saveMark({ path: cur?.file || "", shapes, text: st.text }, () => { st.pending = []; st.text = ""; note = "已添加一条反馈，还没发送。等你发送前不调用模型。"; }); }
       case "pvdel": return perform("pvdel", async () => { await wpost({ op: "mark", mark: { task: work.id, step: latestProduct(work).step, request: rid(), remove: true, id: Number(val) } }); await loadWork(work.id); });
       case "pvopen": {
         // A drawing or sentence not yet added is feedback too: keep it.
-        if (!st.pending.length && !st.text.trim()) { st.send = true; return true; }
+        // Without a picture to mark it goes into the overall feedback.
         const cur = pics(latestProduct(work))[st.sel];
+        if (!st.pending.length && !st.text.trim() || !cur) { toOverall(st); st.send = true; return true; }
         return saveMark({ path: cur?.file || "", shapes: st.pending, text: st.text }, () => { st.pending = []; st.text = ""; st.send = true; });
       }
       case "pvsendcancel": st.send = false; return true;
