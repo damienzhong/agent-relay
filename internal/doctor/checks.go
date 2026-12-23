@@ -14,6 +14,7 @@ import (
 
 	"agentrelay/internal/appmode"
 	"agentrelay/internal/control"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/kiroconfig"
 	"agentrelay/internal/launchd"
@@ -223,6 +224,14 @@ func checkExecutors(ctx context.Context, db *sql.DB, home string) ([]string, []F
 	var fs []Finding
 	for _, p := range ps {
 		execs = append(execs, p.exec)
+		if p.exec == "claude" {
+			// The version a run uses, when an update deleted the saved one.
+			if cur := claude.Current(p.cli); cur != p.cli {
+				if real, version, err := claude.Resolve(cur, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}); err == nil {
+					p.cli, p.version = real, version
+				}
+			}
+		}
 		f := Finding{Level: OK, Name: "执行器 " + Name(ExecutorNames, p.exec), Text: p.cli + "（" + p.version + "）"}
 		if problem := (ops.Prober{Home: home}).Executor(ctx, task.Executor(p.exec), p.cli, p.home); problem != "" {
 			f.Level, f.Text = Fail, f.Text+"："+problem
