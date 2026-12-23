@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 
+	"agentrelay/internal/ops"
 	"agentrelay/internal/task"
 )
 
@@ -391,6 +392,13 @@ func (s *Service) settings(ctx context.Context, args map[string]string) error {
 				return
 			}
 			p.Settings.NotifyBinding = id
+		}
+		if v, ok := args["quiet"]; ok {
+			if _, _, _, good := ops.ParseQuiet(v); !good {
+				bad = true
+				return
+			}
+			p.Settings.Quiet = v
 		}
 		for name, dst := range map[string]*bool{"ide_push": &p.Settings.IDEPush, "daily_status": &p.Settings.DailyStatus,
 			"lark_menu": &p.Settings.LarkMenu} {

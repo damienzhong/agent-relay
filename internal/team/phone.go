@@ -300,6 +300,10 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 	}
 	e := w.Evidence
 	title = project + " · " + w.Title
+	if word, ok := strings.CutPrefix(option, "w-"); ok {
+		_, text, err = DoWord(ctx, db, env, id, word, request)
+		return title, text, false, err
+	}
 	if IsReleaseOption(option) {
 		if w.SourceKind != "need" {
 			return "", "", false, Invalid("无法识别这项操作。")

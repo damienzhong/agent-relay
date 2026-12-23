@@ -209,3 +209,19 @@ func TestTeamReleaseButtons(t *testing.T) {
 		}
 	}
 }
+
+// 团队进度通知：卡片上有看进度、暂停、先做这个，按钮带着任务号（从第一行认）。
+func TestTeamProgressButtons(t *testing.T) {
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProgress, Text: "AI 团队 · T-12 开始了\n分享到微信"}
+	card, ok := replyCard(r, func(s string) string { return s })
+	var opts []string
+	for _, b := range card.Buttons {
+		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+	}
+	if !ok || strings.Join(opts, "|") != "看进度=12/w-progress|暂停=12/w-pause|先做这个=12/w-first" || teamOf(r) != 12 {
+		t.Fatalf("%v %v", ok, opts)
+	}
+	if teamOf(scheduler.Reply{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeStarted, Text: "AI 团队 · T-3"}) != 0 {
+		t.Fatal("not a team notice")
+	}
+}

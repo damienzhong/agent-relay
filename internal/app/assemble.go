@@ -357,6 +357,59 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, post, logf)
 		},
+		Menu: func(ctx context.Context, key string) string {
+			if key == "quota" {
+				u, err := usage.Get()
+				switch {
+				case u != nil:
+					return "**Kiro 额度**：" + u.Text() + "\n（本机直接查的，没有调用 AI）"
+				case err != nil:
+					return "Kiro 额度现在查不到：kiro-cli 可能没登录。"
+				}
+				return "Kiro 额度还在读取，请稍后再点。"
+			}
+			s := svcRef.Load()
+			if s == nil {
+				return "AgentRelay 还在启动，请稍后再点。"
+			}
+			text, err := s.PhoneMenu(ctx, key)
+			if err != nil {
+				logf("menu %s: %v", key, err)
+				return ""
+			}
+			return text
+		},
+		TeamCard: func(ctx context.Context, platformID string) int64 {
+			id, err := team.CardTask(ctx, d.DB, platformID)
+			if err != nil {
+				logf("team card: %v", err)
+			}
+			return id
+		},
+		// 暂停、继续、取消、先做、进度 replying to a team card: local, no AI.
+		TeamWord: func(ctx context.Context, id int64, word, request string) (string, string) {
+			s := svcRef.Load()
+			if s == nil {
+				return "", "AgentRelay 还在启动，请稍后再说。"
+			}
+			var tid int64
+			if err := d.DB.QueryRowContext(ctx, "SELECT team_id FROM team_task WHERE id=?", id).Scan(&tid); err != nil {
+				return "", "找不到这个协作任务了。"
+			}
+			env, err := s.TeamEnv(ctx, tid)
+			if err != nil {
+				return "", "读不到这个团队的配置，请回到电脑处理。"
+			}
+			title, text, err := team.DoWord(ctx, d.DB, env, id, word, request)
+			if err != nil {
+				logf("team word %s %s: %v", team.Code(id), word, err)
+				return "", ""
+			}
+			if word != team.WordProgress {
+				s.WakeTeam()
+			}
+			return title, text
+		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
 		PushProxy:          &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,
@@ -459,7 +512,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.Ops, err = ops.New(ops.Config{DB: d.DB, Store: store, Lines: sched, Notifier: sys.Notifier,
 		Settings: func() ops.Settings {
 			st := settings()
-			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily()}
+			return ops.Settings{NotifyBinding: st.NotifyBinding, DailyStatus: st.DailyStatus, DailyHour: st.Daily(), Quiet: st.Quiet}
 		},
 		Usage: usage.Get,
 		Facts: func(ctx context.Context) ops.Facts {
@@ -514,7 +567,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	go setupSvc.RefreshLoginShell(context.WithoutCancel(ctx))
 	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
-		Notice: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
+		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
+		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
 		Result: func(ctx context.Context, c team.Card) {
 			if c.Kind == "design" {
 				n := c.Version * scheduler.TeamDesignStep

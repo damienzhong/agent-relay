@@ -45,6 +45,8 @@ type Settings struct {
 	// DailyHour is the hour from which the daily status goes out; 0 is
 	// dailyHour.
 	DailyHour int
+	// Quiet is the 夜里 setting (ParseQuiet): "" 23-8, "off", "H-H".
+	Quiet string
 }
 
 // Lines resumes a paused line and starts the rounds that queued meanwhile
@@ -401,6 +403,8 @@ func (o *Ops) Check(ctx context.Context) error {
 	if len(paused) > 0 || len(resumed) > 0 {
 		o.logf("ops: dependency check paused %d and resumed %d lines", len(paused), len(resumed))
 	}
+	o.logErr("morning", o.morning(ctx))
+	o.logErr("quota", o.quota(ctx))
 	return o.daily(ctx, lines, problems)
 }
 
@@ -684,7 +688,7 @@ func (o *Ops) Notice(ctx context.Context, kind, text string) bool {
 	if err != nil {
 		o.logf("ops: notification chat: %v", err)
 	}
-	if ok {
+	if ok && !o.hold(ctx, kind, text) {
 		o.notify(ctx, chat, kind, text)
 	}
 	return ok
@@ -728,7 +732,7 @@ func (o *Ops) send(ctx context.Context, kind, text string) {
 	if err != nil {
 		o.logf("ops: notification chat: %v", err)
 	}
-	if ok {
+	if ok && !o.hold(ctx, kind, text) {
 		o.notify(ctx, chat, kind, text)
 	}
 }

@@ -99,6 +99,33 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.reply(ctx, r)
 	case router.PlanChoice:
 		return h.choosePlan(ctx, a)
+	case router.Menu:
+		if ok, err := h.once(ctx); !ok {
+			return err
+		}
+		title := map[string]string{"overview": "总览", "pending": "等你拍板", "quota": "额度"}[a.Word]
+		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: title, Text: "现在查不到，请稍后再点。"}
+		if f := h.s.cfg.Menu; f != nil {
+			if text := f(ctx, a.Word); text != "" {
+				r.Text = text
+			}
+		}
+		return h.reply(ctx, r)
+	case router.TeamWord:
+		if ok, err := h.once(ctx); !ok {
+			return err
+		}
+		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这句现在办不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
+		if f := h.s.cfg.TeamWord; f != nil {
+			title, text := f(ctx, a.Number, a.Word, h.ev.DedupKey)
+			if title != "" {
+				r.Reason = title
+			}
+			if text != "" {
+				r.Text = text
+			}
+		}
+		return h.reply(ctx, r)
 	case router.WorkSiteWrite:
 		if ok, err := h.once(ctx); !ok {
 			return err
@@ -119,6 +146,11 @@ func (s *Scheduler) quote(ctx context.Context, chat Chat, ev im.Event) *router.Q
 		return nil
 	}
 	c, err := s.store.CardByPlatformID(ctx, ev.QuotedID)
+	if errors.Is(err, task.ErrNotFound) && s.cfg.TeamCard != nil {
+		if id := s.cfg.TeamCard(ctx, ev.QuotedID); id > 0 {
+			return &router.Quote{Kind: router.QuoteTeam, TeamTask: id}
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, task.ErrNotFound) {
 			s.logf("scheduler: quoted card: %v", err)

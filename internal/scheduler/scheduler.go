@@ -128,6 +128,15 @@ type Config struct {
 	// tap came through (the gate checked its owner and private chat). Nil:
 	// there are none.
 	TeamTask func(ctx context.Context, id int64, option, request string, binding int64) (title, text string, more bool)
+	// TeamCard is the collaboration task of a team card by its platform
+	// message id (0: not one); TeamWord does a fixed word (暂停、继续、取消、
+	// 先做、进度) on one, without a model. Nil: replies to team cards are
+	// ordinary messages.
+	TeamCard func(ctx context.Context, platformID string) int64
+	// Menu answers the bot menu's 总览 (overview), 等你拍板 (pending) and
+	// 额度 (quota) locally; nil: 现在查不到.
+	Menu     func(ctx context.Context, key string) string
+	TeamWord func(ctx context.Context, id int64, word, request string) (title, text string)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

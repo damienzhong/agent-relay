@@ -148,7 +148,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
     } else {
       ide = `<div><b>电脑上 Kiro IDE 做完时推到手机</b><br><span class="small muted">${esc(ideDesc)}</span><div class="small">开启时会写这些文件：</div>${hookList(hooks)}${btn("确认写入并开启", confirm, "pri")}</div>`;
     }
-    return `<div class="card">${ide}${feat("daily_status", "每日小结", "默认关：同样的内容随时发 /status 或点 Lark 菜单的「状态」就能看。打开后每天到了下面设的时间后发一次：过去 24 小时做了几个任务、用了多少 credits、Kiro 额度还剩多少、各项是否正常。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊底部显示「列表」「状态」「新任务」，点一下等于发对应的说法。需要你在 Lark 开发者后台配一次。")}<div class="switch"><span><b>出问题时提醒</b><br><span class="small muted">登录过期、程序不见了、连不上时都会提醒你。这一项一直开着。电脑睡眠醒来不单独提醒，下次发任务时卡片上写一句离线了多久。</span></span></div></div>`;
+    return `<div class="card">${ide}${feat("daily_status", "每日小结", "默认关：同样的内容随时发 /status 或点 Lark 菜单的「状态」就能看。打开后每天到了下面设的时间后发一次：过去 24 小时做了几个任务、用了多少 credits、Kiro 额度还剩多少、各项是否正常。")}${feat("lark_menu", "Lark 机器人菜单", "在 Lark 私聊底部显示「列表」「状态」「新任务」，还可以加「总览」「等你拍板」「额度」（本机直接查，不调用 AI）。需要你在 Lark 开发者后台配一次，事件名见详细说明。")}<div class="switch"><span><b>出问题时提醒</b><br><span class="small muted">登录过期、程序不见了、连不上时都会提醒你。这一项一直开着。电脑睡眠醒来不单独提醒，下次发任务时卡片上写一句离线了多久。</span></span></div></div>`;
   }
   // pushTarget is 「推到哪里」 of the IDE push: the private chat, a Lark
   // group AgentRelay's bot is in, or both (like the old bridge).

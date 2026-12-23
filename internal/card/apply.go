@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"agentrelay/internal/card/dingtalk"
@@ -437,10 +439,33 @@ func (n *Notifier) sendFiles(s *slot, v *taskView, in scheduler.TaskCard) {
 // applyReply queues a reply: a card on Lark (design「卡片」指令回复),
 // text otherwise and when the card would not fit one message.
 func (n *Notifier) applyReply(r scheduler.Reply) {
-	if r.Chat.Channel == Lark && n.queueCard(r) {
-		return
+	before := len(n.texts)
+	if r.Chat.Channel != Lark || !n.queueCard(r) {
+		n.queueText(r.Chat, r.ReplyTo, replyText(r))
 	}
-	n.queueText(r.Chat, r.ReplyTo, replyText(r))
+	if t := teamOf(r); t > 0 && len(n.texts) > before {
+		n.texts[len(n.texts)-1].team = t
+	}
+}
+
+// teamTaskRE is the collaboration task a plain team notice is about (its
+// first line names it: AI 团队 · T-12 开始了).
+var teamTaskRE = regexp.MustCompile(`^AI 团队 · T-(\d+)\b`)
+
+// teamOf is the collaboration task of a team notice (0: none), so that a
+// reply quoting it can name the task (固定词).
+func teamOf(r scheduler.Reply) int64 {
+	if r.Kind != scheduler.ReplyNotice || !strings.HasPrefix(r.Word, "team") || r.Word == scheduler.NoticeTeamRelease {
+		return 0
+	}
+	if r.Number > 0 {
+		return r.Number
+	}
+	if m := teamTaskRE.FindStringSubmatch(r.Text); m != nil {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		return id
+	}
+	return 0
 }
 
 // queueCard queues the Lark card of a command reply; false when r has
