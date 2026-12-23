@@ -205,6 +205,7 @@ type Config struct {
 // Scheduler is safe for concurrent use. New, then Recover once, then Run in
 // the background and Handle for every admitted event.
 type Scheduler struct {
+	teams  TeamFinder // the judgment's teams (SetTeams), under teamsMu
 	cfg    Config
 	store  *task.Store
 	now    func() time.Time

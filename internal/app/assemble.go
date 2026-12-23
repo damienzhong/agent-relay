@@ -484,6 +484,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	if sys.Sessions != nil {
 		sys.Setup.SetIDE(sys.Sessions)
 	}
+	sched.SetTeams(sys.Setup) // 对话 proposes big jobs to these teams
 
 	// The AI team's own runner: the team's permissions, model and budget,
 	// never the owner's 完全权限 or the automatic model choice.

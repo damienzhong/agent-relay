@@ -65,6 +65,9 @@ type Conversation struct {
 	Started     time.Time
 	Last        time.Time // the task's last activity
 	SessionID   string
+	// HandedWork is the AI team's task the conversation was handed to
+	// (conv_plan), 0 when none.
+	HandedWork int64
 }
 
 // convTitle is a task's title: what the owner said in its first round
@@ -98,7 +101,8 @@ func (s *Store) conversations(ctx context.Context, where string, args ...any) ([
 		COALESCE((SELECT wr.real_path FROM workspace_root wr WHERE wr.workspace_id = w.id ORDER BY wr.ordinal LIMIT 1), w.real_path),
 		t.executor, t.source, `+convTitle+`, COALESCE(r.state, ''), COALESCE(r.reason, ''),
 		t.cancel_requested_at IS NOT NULL AND COALESCE(r.state, '') IN ('accepted', 'running', 'waiting_approval'),
-		t.created_at, t.last_activity_at, COALESCE(t.session_id, '')
+		t.created_at, t.last_activity_at, COALESCE(t.session_id, ''),
+		COALESCE((SELECT p.work_id FROM conv_plan p WHERE p.task_id = t.id AND p.state = 'handed' ORDER BY p.id DESC LIMIT 1), 0)
 		FROM task t JOIN workspace w ON w.id = t.workspace_id
 		LEFT JOIN round r ON r.id = (SELECT MAX(id) FROM round WHERE task_id = t.id)
 		WHERE `+where, args...)
@@ -111,7 +115,7 @@ func (s *Store) conversations(ctx context.Context, where string, args ...any) ([
 		var c Conversation
 		var started, last int64
 		if err := rows.Scan(&c.TaskID, &c.Number, &c.WorkspaceID, &c.Workspace, &c.WorkspaceAt, &c.Executor, &c.Source, &c.Title,
-			&c.State, &c.Reason, &c.Stopping, &started, &last, &c.SessionID); err != nil {
+			&c.State, &c.Reason, &c.Stopping, &started, &last, &c.SessionID, &c.HandedWork); err != nil {
 			return nil, err
 		}
 		if c.State == "accepted" {

@@ -218,6 +218,9 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 		}
 		return
 	}
+	if s.triage(ctx, rs, ex, req) {
+		return // a big job: the round ended with a proposal
+	}
 	req.FullAccess = s.options().FullAccess // every executor: like the owner at the Mac
 	req.Loose = info.Task.Executor == task.Kiro && s.options().Loose
 	rs.full = req.FullAccess

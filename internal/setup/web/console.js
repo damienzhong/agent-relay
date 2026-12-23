@@ -720,7 +720,7 @@
     const body = fn(v);
     const chat = K.tab === "chat";
     const notes = chat ? "" : `${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
-    return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-${K.tab} ${chat ? "ar-flush" : ""}" id="ar-main">${notes}${body}</main></div></div>${modal()}`;
+    return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-tab-${K.tab} ${chat ? "ar-flush" : ""}" id="ar-main">${notes}${body}</main></div></div>${modal()}`;
   }
 
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
@@ -940,6 +940,7 @@
     if (window.ARChat.click(k, val)) return true;
     switch (k) {
       case "ktheme": window.ARTheme.set(val); act({ action: "console_setting", args: { key: "appearance", value: val } }); return true;
+      case "knewteam": K.toast = ""; K.tab = "teams"; window.ARTeams.create(K.view, val); render(); return true;
       case "kteam": K.toast = ""; if (val === "new") { K.tab = "teams"; window.ARTeams.create(K.view); } else { K.tab = "teams"; window.ARTeams.show(Number(val)); } render(); return true;
       case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
       case "knew": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "new" }); render(); return true;

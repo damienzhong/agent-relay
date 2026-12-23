@@ -283,3 +283,35 @@ svg.i.l{width:22px;height:22px}
 .ar-file{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;background:var(--fill);border-radius:7px;padding:3px 4px 3px 8px;color:var(--ink2)}
 .ar-file button{border:0;background:none;color:var(--ink3);cursor:pointer;padding:0 2px;display:flex}
 @media (max-width:1100px){.ar-cl{width:250px}.m-me{max-width:80%}.m-ai{max-width:92%}}
+
+/* 对话里的提议和「AgentRelay 的安排」（07-chat-plan） */
+.ar-sug{align-self:flex-start;max-width:78%;background:var(--blue-bg);border-radius:16px;padding:14px 16px;font-size:14px;line-height:1.7;color:var(--blue-ink);box-shadow:0 0 0 1px var(--blue-line)}
+.ar-sug.done{background:var(--fill);color:var(--ink2);box-shadow:0 0 0 1px var(--line)}
+.ar-sugh{display:inline}
+.ar-sugh b{color:var(--blue-ink)}
+.ar-sug.done .ar-sugh b{color:var(--ink)}
+.ar-gap12{margin-top:12px}.ar-gap6{margin-top:6px}
+.ar-cgood{border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px;background:var(--ok-bg);color:var(--ok-ink)}
+.ar-pan{width:400px;flex:none;border-left:1px solid var(--line);background:var(--card);padding:22px 24px;box-shadow:-8px 0 24px var(--shadow);overflow-y:auto;display:flex;flex-direction:column}
+:root[data-theme=dark] .ar-pan{background:#10131A}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .ar-pan{background:#10131A}}
+.ar-pan h2{font-size:18px}
+.ar-x{margin-left:auto;border:0;background:none;color:var(--ink3);cursor:pointer;padding:2px;display:flex}
+.ar-x:hover{color:var(--ink)}
+.ar-lab{font-size:12.5px;color:var(--ink3);font-weight:700;margin:16px 0 6px;display:flex;align-items:center}
+.ar-lab .ar-note,.ar-lab .ar-more{margin-left:auto;font-weight:500}
+.ar .ar-pan textarea{width:100%;resize:vertical;font-size:15px;font-weight:700;line-height:1.5;padding:8px 10px;color:var(--ink)}
+.ar .ar-pan select{width:100%}
+.ar-stgs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px}
+.ar-stg{padding:4px 9px;border-radius:8px;background:var(--fill2);font-weight:600;color:var(--ink)}
+.ar-stg.g{background:var(--accent-bg);color:var(--accent)}
+.ar-arr{color:var(--ink3)}
+.ar-pr{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line2);font-size:13.5px;align-items:flex-start}
+.ar-pr:first-of-type{border-top:0}
+.ar-pr>div{flex:1;min-width:0}
+.ar-pr .ar-row{gap:6px}
+.av{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:#fff;flex:none}
+.av.pm{background:#0EA673}.av.be{background:#3D5AFE}.av.fe{background:#8B5CF6}.av.qa{background:#F59E0B}
+@media (max-width:1280px){.ar-pan{width:340px}}
+.ar-chat:has(.ar-pan) .ar-cliptext{display:none}
+.ar-thread>*{flex:none}

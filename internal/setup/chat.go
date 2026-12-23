@@ -17,6 +17,7 @@ import (
 	"agentrelay/internal/policy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/task"
+	"agentrelay/internal/team"
 )
 
 // 对话 (v7 第 2 步): the console's conversations. Sending goes through the
@@ -62,6 +63,8 @@ type ChatItem struct {
 	Stopping    bool   `json:"stopping,omitempty"`
 	Started     int64  `json:"started"`
 	Last        int64  `json:"last"`
+	// Handed is the AI team's task the conversation was handed to (T-n).
+	Handed string `json:"handed,omitempty"`
 }
 
 // IDEItem is a Kiro IDE session 对话 lists (not taken over yet).
@@ -96,6 +99,7 @@ type ChatList struct {
 // ChatMessage is one message of an open conversation. An AI answer is
 // split into its conclusion (Text) and the part under 「## 证据」 (Detail).
 type ChatMessage struct {
+	Round    int64           `json:"round,omitempty"`
 	Role     string          `json:"role"`
 	Source   string          `json:"source,omitempty"`
 	Text     string          `json:"text"`
@@ -105,6 +109,8 @@ type ChatMessage struct {
 	Evidence json.RawMessage `json:"evidence,omitempty"`
 	At       int64           `json:"at"`
 	Earlier  bool            `json:"earlier,omitempty"`
+	// Plan: this answer is a proposal to hand the job to an AI team.
+	Plan *ChatPlan `json:"plan,omitempty"`
 }
 
 // ChatLive is the round still going in an open conversation.
@@ -191,24 +197,23 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		}
 		out, err = s.svc.chatSend(ctx, in)
 	}
-	var refused scheduler.ConsoleRefused
-	switch {
-	case err == nil:
-		writeJSON(w, http.StatusOK, out)
-	case errors.As(err, &refused):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": string(refused)})
-	case errors.Is(err, task.ErrNotFound), errors.Is(err, idesessions.ErrNoSession):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "找不到这个对话了，刷新一下再试。"})
-	default:
-		s.svc.logf("chats: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "出错了，刷新页面再试一次。"})
+	if errors.Is(err, idesessions.ErrNoSession) {
+		err = task.ErrNotFound
 	}
+	s.chatAnswer(w, out, err)
 }
 
 func chatItem(c task.Conversation) ChatItem {
 	return ChatItem{TaskID: c.TaskID, Number: c.Number, Title: chatTitle(c.Title), WorkspaceID: c.WorkspaceID, Workspace: c.Workspace,
 		Path: c.WorkspaceAt, Executor: string(c.Executor), Imported: c.Source == "session_import", State: c.State, Reason: c.Reason,
-		Stopping: c.Stopping, Started: c.Started.UnixMilli(), Last: c.Last.UnixMilli()}
+		Stopping: c.Stopping, Started: c.Started.UnixMilli(), Last: c.Last.UnixMilli(), Handed: handedCode(c.HandedWork)}
+}
+
+func handedCode(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return team.Code(id)
 }
 
 // chatTitle is a title: the first line, at most 80 runes.
@@ -279,10 +284,17 @@ func (s *Service) chatView(ctx context.Context, taskID int64) (ChatView, error) 
 		return ChatView{}, err
 	}
 	out := ChatView{Chat: chatItem(c), Messages: []ChatMessage{}}
+	plans, err := s.chatPlans(ctx, c)
+	if err != nil {
+		return ChatView{}, err
+	}
 	for _, m := range ms {
-		cm := ChatMessage{Role: m.Role, Source: m.Source, Text: m.Text, State: m.State, Reason: m.Reason, At: m.At.UnixMilli(), Earlier: m.Earlier}
+		cm := ChatMessage{Round: m.RoundID, Role: m.Role, Source: m.Source, Text: m.Text, State: m.State, Reason: m.Reason, At: m.At.UnixMilli(), Earlier: m.Earlier}
 		if m.Role == "ai" {
 			cm.Text, cm.Detail = splitAnswer(m.Text)
+		}
+		if m.Role == "ai" {
+			cm.Plan = plans[m.RoundID]
 		}
 		if m.Evidence != "" && json.Valid([]byte(m.Evidence)) {
 			cm.Evidence = json.RawMessage(m.Evidence)
