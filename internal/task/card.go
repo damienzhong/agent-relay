@@ -117,7 +117,8 @@ func (s *Store) cardWhere(ctx context.Context, where string, arg any) (CardInfo,
 	var c CardInfo
 	err := s.db.QueryRowContext(ctx, `SELECT c.id, c.kind, c.channel, c.chat_id, COALESCE(c.task_id, 0), COALESCE(t.binding_id, 0),
 		COALESCE(c.ide_session_id, ''),
-		COALESCE((SELECT id FROM round WHERE card_id = c.id), 0),
+		COALESCE((SELECT id FROM round WHERE card_id = c.id),
+			CASE WHEN c.kind = 'reminder' AND json_valid(c.content) THEN json_extract(c.content, '$.task.round_id') END, 0),
 		COALESCE((SELECT id FROM approval WHERE card_id = c.id), 0)
 		FROM card c LEFT JOIN task t ON t.id = c.task_id WHERE `+where, arg).
 		Scan(&c.ID, &c.Kind, &c.Channel, &c.ChatID, &c.TaskID, &c.BindingID, &c.IDESession, &c.RoundID, &c.ApprovalID)

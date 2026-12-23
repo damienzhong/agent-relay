@@ -54,6 +54,8 @@ func (p pen) task(v *taskView) im.Card {
 			c.Title += "｜" + v.Title
 		}
 		c.Subtitle = p.subtitle(v.Number, v.convView)
+	case v.PlanRound != 0 && v.State == "done":
+		c.Buttons, c.Body = p.planButtons(v), blocks(c.Body, p.planHint(v))
 	case p.d.ch == Lark && (v.State == "done" || v.State == "needs_owner"):
 		// 在这个会话里继续 is for a round with a session to go on (kiro-bridge);
 		// an error or a stop has no button.
@@ -473,4 +475,31 @@ func (p pen) needsOwner(v *taskView) im.Card {
 	}
 	return im.Card{Title: "需要你回到电脑前", Status: "needs_owner", Body: blocks(d.lines(ls...), p.notes(v)),
 		Footer: p.footer(v)}
+}
+
+// planButtons are a proposal's choice (v7 第 3 步): 交给研发团队 when the
+// project has a team that can take it, and 就在这里做. DingTalk answers by
+// a reply to the card (planHint).
+func (p pen) planButtons(v *taskView) []im.Button {
+	if p.d.ch != Lark {
+		return nil
+	}
+	id := itoa(v.PlanRound)
+	var out []im.Button
+	if v.PlanTeam != "" {
+		out = append(out, im.Button{Text: "交给研发团队", Primary: true, Callback: im.Callback{Object: im.CallbackPlan, ID: id, Option: im.OptionHand}})
+	}
+	return append(out, im.Button{Text: "就在这里做", Callback: im.Callback{Object: im.CallbackPlan, ID: id, Option: im.OptionKeep}})
+}
+
+func (p pen) planHint(v *taskView) string {
+	switch {
+	case p.d.ch == Lark && v.PlanTeam != "":
+		return p.d.grey(p.d.esc("点「交给研发团队」，前面聊的内容会一起带过去；电脑上的「对话」里能改目标、换团队。"))
+	case p.d.ch == Lark:
+		return p.d.grey(p.d.esc("要建团队，回到电脑上的「对话」里点「给这个项目建团队」。"))
+	case v.PlanTeam != "":
+		return p.d.grey(p.d.esc("长按这张卡片回复「交给团队」或「就在这里做」。"))
+	}
+	return p.d.grey(p.d.esc("长按这张卡片回复「就在这里做」；要建团队，回到电脑上的「对话」里建。"))
 }

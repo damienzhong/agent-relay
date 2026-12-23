@@ -259,10 +259,14 @@ func (s *Service) planKeep(ctx context.Context, p task.Plan, key string) (planRe
 	b := s.cfg.Console
 	s.mu.Unlock()
 	cc, ok := b.(ConsoleChat)
-	bind := s.Settings().NotifyBinding
-	if !ok || bind == 0 {
+	if !ok {
 		return planResult{}, scheduler.ConsoleRefused("后台还没有准备好，等几秒再试。")
 	}
+	t, err := s.tasks.Task(ctx, p.TaskID)
+	if err != nil {
+		return planResult{}, err
+	}
+	bind := t.BindingID // the task's own chat (the phone's or the notification chat)
 	text, _, err := s.tasks.RoundOwnerText(ctx, p.RoundID)
 	if err != nil {
 		return planResult{}, err
@@ -385,4 +389,60 @@ func (s *Service) convExport(ctx context.Context, c task.Conversation, p task.Pl
 		out = strings.ToValidUTF8(out, "") + "\n\n…（太长了，后面截掉了）\n"
 	}
 	return out, nil
+}
+
+// ChoosePlan implements scheduler.TeamFinder: 交给研发团队 or 就在这里做 on a
+// proposal's card in the chat, with the proposal's goal and team (the
+// first one that can take it when the proposal named none). The answer is
+// what the chat says back.
+func (s *Service) ChoosePlan(ctx context.Context, roundID int64, op, key string) string {
+	p, err := s.tasks.Plan(ctx, roundID)
+	if errors.Is(err, task.ErrNotFound) {
+		return "找不到这个提议了。"
+	}
+	if err != nil {
+		s.logf("plan: %v", err)
+		return "出错了，回到电脑上的「对话」里再试一次。"
+	}
+	in := planAct{Key: keyClean.ReplaceAllString(key, ""), TaskID: p.TaskID, RoundID: roundID, TeamID: p.TeamID, ModuleID: p.ModuleID}
+	if len(in.Key) < 8 {
+		in.Key = fmt.Sprintf("chat%08d%s", roundID, in.Key)
+	}
+	if len(in.Key) > 40 {
+		in.Key = in.Key[len(in.Key)-40:]
+	}
+	switch op {
+	case "keep":
+		in.Op = "keep"
+	case "hand":
+		in.Op = "hand"
+		if in.TeamID == 0 {
+			c, err := s.tasks.Conversation(ctx, p.TaskID)
+			if err == nil {
+				if cs, err := s.planChoices(ctx, s.convFolders(ctx, c)); err == nil && len(cs) > 0 {
+					in.TeamID, in.ModuleID = cs[0].TeamID, cs[0].ModuleID
+				}
+			}
+			if in.TeamID == 0 {
+				return "这个项目还没有能接这件事的 AI 团队。回到电脑上，在「对话」里点「给这个项目建团队」，建好后再交过去；或者回「就在这里做」。"
+			}
+		}
+	default:
+		return "不认识这个选择。"
+	}
+	r, err := s.planDo(ctx, in)
+	var refused scheduler.ConsoleRefused
+	var bad team.Invalid
+	switch {
+	case errors.As(err, &refused):
+		return string(refused)
+	case errors.As(err, &bad):
+		return string(bad)
+	case err != nil:
+		s.logf("plan: %v", err)
+		return "出错了，回到电脑上的「对话」里再试一次。"
+	case op == "keep":
+		return "好，就在这里做，这个对话以后不再提议交给团队。"
+	}
+	return fmt.Sprintf("已交给团队，是 %s。产品成员出完方案和设计稿会发审稿卡片给你；前面聊的内容一起带过去了。", r.Work)
 }

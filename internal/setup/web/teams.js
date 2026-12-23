@@ -22,7 +22,7 @@
   // 协作任务: section picks the team page's tab; works is the list, work the
   // open task, intake the 新建协作任务 form. Nothing here starts an AI.
   let rc = null;
-  let section = "members", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
+  let section = "overview", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
   // 验证已有成果 (verify: the picked commit, the goal, the confirmation),
   // the team just created (created), 安排补验 in a task (supp), the whole
   // record shown (allLog) and the report shown (showReport).
@@ -157,9 +157,10 @@
       <div class="tm-row">${btn("renameModule","模块设置","link")}${btn("addModule","添加模块")}${btn("copyModule","复制模块配置")}${btn("member:0","添加成员","pri")}</div>`;
     const table = `<div class="tm-table"><table><thead><tr>${["成员与职责","AI 工具","模型","独立会话","状态","操作"].map(s => `<th>${s}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
       ${members.length ? "" : `<p>这个模块还没有成员。${btn("member:0","添加第一位成员","link")}</p>`}</div>`;
-    const tabs = `<div class="tm-tabs" role="tablist">${[["members","成员与会话"],["work","协作任务"]].map(([k,t]) =>
+    const tabs = `<div class="tm-tabs" role="tablist">${[["overview","概览"],["members","成员与会话"],["work","协作任务"]].map(([k,t]) =>
       `<button type="button" role="tab" aria-selected="${section===k}" class="tm-tab ${section===k?"on":""}" data-team="section:${k}" ${busy?"disabled":""}>${t}</button>`).join("")}
       <span>项目目录　<span title="${esc(team.project)}">${esc(team.project.split("/").at(-1))}</span></span>${btn("reload","刷新","link")}</div>`;
+    if (section === "overview") return teamOverview(tabs);
     if (section === "work") return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("workNew","导入送验单") + btn("verifyNew","验证已有成果") + btn("needNew","交给 AI 团队","pri")) + createdBox() + tabs + workList();
     return head("我的团队", team.name, menu + btn("edit","团队设置") + btn("create:code","新建团队") + btn("verifyNew","验证已有成果") + btn("needNew","交给 AI 团队","pri")) + createdBox() + tabs +
       `<div class="tm-line">${toolbar}</div>${table}` +
@@ -1983,20 +1984,65 @@
     if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
     else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
   }, 4000);
+  // ---- 团队页的概览 (v7 09-team): the project's teams, the goals with their
+  // stages, the members and what each is on, the handoff record and the
+  // conversations of the project.
+  const ROLE_AV = { product: ["产", "pm"], dev: ["研", "be"], qa: ["验", "qa"], custom: ["成", "fe"] };
+  const TOOL_CHIP = { kiro: "kiro-cli", codex: "Codex", claude: "Claude Code" };
+  const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  const md = ms => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
+  const svg = n => `<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  function goalCard(w) {
+    const r = digestRow(w);
+    const tone = r.tone === "wa" ? "warn" : r.tone === "ac" ? "blue" : r.tone === "ok" ? "ok" : r.tone === "bad" ? "bad" : "";
+    const steps = r.stages.map((x, i) => `${i ? `<span class="ar-gline ${x.done || x.now ? "d" : ""}"></span>` : ""}<span class="ar-gs ${x.done ? "done" : x.now ? "now" : ""}" title="${esc(x.t)}"><span class="ar-gn">${x.done ? svg("check") : i + 1}</span><span class="ar-gt">${esc(x.t)}</span>${x.gate ? `<span class="ar-gate">你看</span>` : ""}</span>`).join("");
+    return `<div class="card ar-goal"><div class="ar-goalh"><b>${esc(w.title)}</b><span class="ar-note">${esc(md(w.created))} · ${esc(w.module_name || "")}</span><span class="pill ${tone}">${esc(r.label)}</span></div>
+      <div class="ar-gsteps ${r.stages.length > 4 ? "many" : ""}">${steps}</div>
+      <div class="ar-goalf"><button type="button" class="b sm" data-team="workOpen:${w.id}">打开</button><span class="ar-note">${esc(r.next)}</span></div></div>`;
+  }
+  function memberCard(a, ws) {
+    const mine = ws.filter(w => w.step?.member?.id === a.id && !["closed", "cancelled"].includes(w.state));
+    const waiting = mine.find(w => digestRow(w).owner), busyW = mine.find(w => ["running", "ready"].includes(w.state));
+    const [dot, st, desc] = waiting ? ["o", digestRow(waiting).label, `${waiting.title}：${digestRow(waiting).next}`]
+      : busyW ? ["c2", "在做", `${busyW.title}：${digestRow(busyW).next}`] : ["g", "空闲", a.deliverable || ""];
+    const [t, cls] = ROLE_AV[a.role] || ROLE_AV.custom;
+    return `<div class="card ar-mem"><div class="ar-row"><span class="av ${cls}">${t}</span><b>${esc(a.name)}</b><span class="ar-tool ${esc(a.tool)}">${esc(TOOL_CHIP[a.tool] || a.tool)}</span></div>
+      <div class="ar-memst"><span class="dot ${dot}"></span>${esc(st)}</div><div class="ar-memd">${esc(desc)}</div>
+      <button type="button" class="b sm" data-team="member:${a.id}">${svg("set")} 配置</button></div>`;
+  }
+  function teamOverview(tabs) {
+    const K = window.ARK, d = (K.K.teams || []).find(x => x.id === team.id) || { works: [], events: [], chats: [], handoffs: 0 };
+    const same = (K.K.teams || []).filter(x => x.project === team.project);
+    const pname = projectName(team.project) || team.name;
+    const home = (view.configured.home || "");
+    const path = home && team.project.startsWith(home) ? "~" + team.project.slice(home.length) : team.project;
+    const live = d.works.filter(w => !["closed", "cancelled"].includes(w.state));
+    const tt = same.map(x => { const n = x.works.filter(w => !["closed", "cancelled"].includes(w.state)).length, wait = x.works.filter(w => digestRow(w).owner).length;
+      return `<button type="button" class="ar-ttab ${x.id === team.id ? "on" : ""}" data-a="kteam:${x.id}">${esc(x.name)} · ${wait ? `${wait} 件等你` : `${n} 个目标`}</button>`; }).join("");
+    const head2 = `<div class="ar-thd"><div><div class="ar-note">项目 · ${esc(path)}</div><h1>${esc(pname)}</h1></div><div class="tm-row">${btn("edit", "团队设置")}${btn("verifyNew", "验证已有成果")}${btn("needNew", "交给 AI 团队", "pri")}</div></div>
+      <div class="ar-ttabs">${tt}<button type="button" class="ar-ttab add" data-a="knewteam:${esc(team.project)}">${svg("plus")} 建个团队</button></div>`;
+    const goals = live.length ? live.map(goalCard).join("") : `<div class="card ar-empty"><div><b>现在没有在做的目标</b><p>在「对话」里说一句，大活它会提议交给这个团队；也可以直接点「交给 AI 团队」。</p></div>${btn("needNew", "交给 AI 团队")}</div>`;
+    const members = team.modules.flatMap(m => m.members.map(a => ({ ...a, module: m.name })));
+    const mem = `<div class="ar-sec"><h2>成员</h2><span class="ar-note">按活配的，你确认过</span></div><div class="ar-mems">${members.map(a => memberCard(a, d.works)).join("") || `<div class="ar-note">还没有成员。${btn("member:0", "添加成员", "link")}</div>`}</div>`;
+    const ev = `<div class="card ar-box"><div class="ar-boxh">${svg("link")}<h2>交接记录</h2><span class="ar-note">今天 ${d.handoffs} 次</span></div>${d.events.length ? d.events.map(e => `<div class="ar-ev"><span class="ar-note">${esc(hm(e.at))}</span><div><b>${esc(e.code)} ${esc(e.title)}</b><div class="ar-evt">${esc(e.text)}</div></div></div>`).join("") : `<div class="ar-note">还没有交接。</div>`}</div>`;
+    const ch = `<div class="card ar-box"><div class="ar-boxh">${svg("bolt")}<h2>这个项目里的对话</h2></div><div class="ar-note">对话里顺手做完的小活，不算进目标</div>${d.chats.length ? d.chats.map(c => `<button class="ar-pc" data-a="kconv:${c.task_id}"><b>${esc(c.title || "（没有标题）")}</b><span class="ar-note">${esc(md(c.last))}${c.handed ? " · 交给了团队 " + esc(c.handed) : ""}</span></button>`).join("") : `<div class="ar-note ar-gap8">还没有对话。</div>`}</div>`;
+    return `${createdBox()}${head2}${tabs}<div class="ar-tcols"><div class="ar-tl">${goals}${mem}</div><div class="ar-tr2">${ev}${ch}</div></div>`;
+  }
+
   // ---- 总览 and 等你拍板 (console.js): a task in one line, in this page's words.
   // stages are the overview's dots: done, now, and the owner's gates.
-  const NEED_STAGES = [["设计"], ["你审稿", 1], ["研发"], ["你体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
+  const NEED_STAGES = [["设计稿", 1], ["开发"], ["体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
   const assessLabels = ["评估完成", "暂缓上线", "复验通过", "需要补验", "需要决定"];
   function stageAt(w) {
     if (!isNeed(w)) return w.state === "closed" ? 3 : w.state === "pending" ? 2 : ["draft", "review"].includes(w.state) ? 0 : 1;
     if (w.state === "closed" && !relLabels.includes(w.label)) return NEED_STAGES.length;
-    if (relLabels.includes(w.label)) return w.label === "已上线" || w.label === "已回滚" ? NEED_STAGES.length : 7;
-    if (assessLabels.includes(w.label)) return 6;
+    if (relLabels.includes(w.label)) return w.label === "已上线" || w.label === "已回滚" ? NEED_STAGES.length : 6;
+    if (assessLabels.includes(w.label)) return 5;
     const k = w.step?.kind;
-    if (k === "design") return w.label === "等你审核" ? 1 : 0;
-    if (k === "develop") return w.label === "等你体验" ? 3 : 2;
-    if (k === "acceptance") return 4;
-    if (k === "fix" || k === "recheck") return 5;
+    if (k === "design") return 0;
+    if (k === "develop") return w.label === "等你体验" ? 2 : 1;
+    if (k === "acceptance") return 3;
+    if (k === "fix" || k === "recheck") return 4;
     return 0;
   }
   function digestRow(w) {
@@ -2012,7 +2058,7 @@
   function show(tid, wid) {
     if (busy) return;
     reset(); work = null;
-    if (wid) section = "work";
+    section = wid ? "work" : "overview";
     perform("reload", async () => {
       await load(tid);
       if (section === "work" && !wid) await loadWorks();

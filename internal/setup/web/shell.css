@@ -315,3 +315,51 @@ svg.i.l{width:22px;height:22px}
 @media (max-width:1280px){.ar-pan{width:340px}}
 .ar-chat:has(.ar-pan) .ar-cliptext{display:none}
 .ar-thread>*{flex:none}
+
+/* 团队页的概览（09-team） */
+.ar-thd{display:flex;align-items:flex-start;gap:16px}
+.ar-thd>div:first-child{flex:1;min-width:0}
+.ar-thd h1{font-size:30px;margin:2px 0 0}
+.ar-ttabs{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ar-ttab{border:0;background:none;font:inherit;font-size:14.5px;font-weight:650;color:var(--ink2);padding:8px 16px;border-radius:10px;cursor:pointer}
+.ar-ttab.on{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.ar-ttab.add{color:var(--ink3);font-weight:500;display:inline-flex;gap:6px;align-items:center}
+.ar-tcols{display:flex;gap:24px;align-items:flex-start}
+.ar-tl{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px}
+.ar-tr2{width:400px;flex:none;display:flex;flex-direction:column;gap:14px}
+.ar-goal{padding:18px 22px}
+.ar-goalh{display:flex;align-items:center;gap:10px}
+.ar-goalh b{font-size:16px}
+.ar-goalh .pill{margin-left:auto}
+.ar-gsteps{display:flex;align-items:center;margin:16px 0 14px;flex-wrap:nowrap;overflow:hidden}
+.ar-gs{display:flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
+.ar-gn{width:26px;height:26px;border-radius:50%;background:var(--fill2);color:var(--ink3);display:flex;align-items:center;justify-content:center;font:800 12px var(--mono);flex:none}
+.ar-gn svg{width:13px;height:13px;stroke-width:3}
+.ar-gt{font-size:13.5px;color:var(--ink3);font-weight:600}
+.ar-gs.done .ar-gn{background:var(--ok);color:#fff}.ar-gs.done .ar-gt{color:var(--ink2)}
+.ar-gs.now .ar-gn{background:var(--blue);color:#fff;box-shadow:0 0 0 4px var(--blue-bg)}.ar-gs.now .ar-gt{color:var(--ink);font-weight:800}
+.ar-gate{font-size:11px;font-weight:800;color:var(--accent);background:var(--accent-bg);border-radius:6px;padding:1px 6px}
+.ar-gline{flex:1;height:2px;background:var(--line3);margin:0 6px;min-width:6px}
+.ar-gline.d{background:var(--ok)}
+.ar-goalf{display:flex;align-items:center;gap:10px}
+.ar-goalf .ar-note{margin-left:auto;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ar-mems{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1300px){.ar-mems{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ar-mem{padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.ar-mem .ar-row{gap:8px;flex-wrap:nowrap}
+.ar-mem .ar-row b{font-size:15px;white-space:nowrap;flex:none}
+.ar-mem .ar-tool{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ar-memst{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--ink2)}
+.ar-memd{font-size:13px;color:var(--ink2);line-height:1.6;min-height:42px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ar-mem .b{align-self:flex-start;margin-top:auto}
+.ar-boxh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ar-boxh .ar-note{margin-left:auto}
+.ar-ev{display:flex;gap:14px;padding:9px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.ar-ev:first-of-type{border-top:0}
+.ar-ev>.ar-note{font-family:var(--mono);flex:none;padding-top:1px}
+.ar-evt{color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ar-pc{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:0;border-top:1px solid var(--line2);background:none;font:inherit;font-size:13.5px;color:var(--ink);padding:9px 0;cursor:pointer}
+.ar-pc:hover b{color:var(--blue)}
+.ar .tm .ar-sec{margin:10px 0 0}
+@media (max-width:1200px){.ar-tcols{flex-direction:column}.ar-tr2{width:100%}}
+@media (max-width:1500px){.ar-gsteps.many .ar-gs:not(.now) .ar-gt{display:none}}
