@@ -23,10 +23,22 @@ type Team struct {
 	// tasks are then handed over by hand only (an instruction to copy),
 	// never dispatched by AgentRelay in the background.
 	IDEVisible bool     `json:"ide_visible"`
-	Modules    []Module `json:"modules"`
+	// Gates: which checkpoints wait for the owner.
+	Gates   Gates    `json:"gates"`
+	Modules []Module `json:"modules"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
+}
+
+// Gates are the checkpoints a team's needs stop at for the owner (关口开关).
+// Plan: the product member hands in the plan alone first and draws the
+// designs only after the owner approves it. Design: a delivered design
+// waits for the owner; off, it is approved by itself and goes to the dev
+// member (recorded in the handoff log).
+type Gates struct {
+	Plan   bool `json:"plan"`
+	Design bool `json:"design"`
 }
 
 type Module struct {
@@ -87,6 +99,8 @@ type Change struct {
 	// AutoHandoff (create): with no Handoff, the console prepares the
 	// project's own handoff folder outside the project.
 	AutoHandoff bool `json:"auto_handoff,omitempty"`
+	// Gates (edit): the new checkpoints; nil leaves them as they are.
+	Gates *Gates `json:"gates,omitempty"`
 }
 
 // busyErr refuses removing what an active collaboration task still holds.
@@ -108,7 +122,7 @@ const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
 type CheckBinding func(context.Context, *sql.Tx, string, Member) error
 
 func List(ctx context.Context, db *sql.DB) ([]Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,
  COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
  COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
  COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
@@ -123,7 +137,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 		var t Team
 		var m Module
 		var a Member
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].ID != t.ID {
@@ -210,6 +224,11 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 	}
 	switch c.Action {
 	case "edit":
+		if c.Gates != nil {
+			if err := exec("UPDATE ai_team SET gate_plan=?,gate_design=? WHERE id=?", c.Gates.Plan, c.Gates.Design, c.TeamID); err != nil {
+				return err
+			}
+		}
 		return exec("UPDATE ai_team SET name=?,handoff=?,ide_visible=? WHERE id=?", c.Name, c.Handoff, c.IDEVisible, c.TeamID)
 	case "delete":
 		if code, err := activeWork(ctx, tx, "t.team_id=?", c.TeamID); err != nil || code != "" {

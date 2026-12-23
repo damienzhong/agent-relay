@@ -236,3 +236,12 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-round{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;display:grid;gap:6px}
 .tm-pair2{display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:start;font-size:13px}
 .tm-pair2>span{color:var(--ink2)}
+/* 什么时候找你：关口开关 */
+.tm-gate{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line2,var(--line))}
+.tm-gate>div{flex:1;min-width:0}.tm-gate b{display:block;font-size:14.5px}.tm-gate small{display:block}
+.tm-gate .tm-later{color:var(--ink3);font-style:normal}
+.tm-sw{flex:none;width:40px;height:24px;border-radius:12px;border:0;padding:2px;background:var(--line3);cursor:pointer;position:relative;transition:background .15s}
+.tm-sw i{display:block;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.tm-sw.on{background:var(--blue,var(--accent))}.tm-sw.on i{transform:translateX(16px)}
+.tm-sw:disabled{opacity:.45;cursor:default}
+.tm-plan h3{font-size:14px;margin:14px 0 6px}

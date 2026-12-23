@@ -196,6 +196,10 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				approve = "批准并生成指令"
 			}
 			c.Buttons = []im.Button{team("查看设计稿", "design", false), team("提出修改", "revise", false), team(approve, "approve", true)}
+			if r.Count&scheduler.TeamPlan != 0 {
+				c.Title = "方案等你审核"
+				c.Buttons = []im.Button{team("看方案要点", "design", false), team("提出修改", "revise", false), team("批准方案", "approve", true)}
+			}
 			if r.ButtonText != "" {
 				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
 				if r.Reason != "" {

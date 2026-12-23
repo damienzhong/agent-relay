@@ -719,6 +719,12 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}
+	if w.SourceKind == "need" && w.Step.Kind == StepDesign && res.Verdict == "设计完成" && res.State == "pending" {
+		// 设计稿要我看 关着: approved by itself, on to the dev member.
+		if err := AutoApprove(ctx, db, env, task); err != nil {
+			return res, err
+		}
+	}
 	if w.SourceKind == "need" && w.Step.Kind == StepFix && e.Refused > 0 {
 		// Tried to write outside its copy: turned down, and automatic
 		// fixing stops here (the report, if any, is kept for the record).

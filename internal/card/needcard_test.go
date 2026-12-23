@@ -23,6 +23,7 @@ func TestTeamDesignButtons(t *testing.T) {
 		{2 * scheduler.TeamDesignStep, "请审核设计稿", "查看设计稿|提出修改|批准设计并开发", "design-v2|revise-v2|approve-v2"},
 		{3*scheduler.TeamDesignStep | scheduler.TeamManual, "请审核设计稿", "查看设计稿|提出修改|批准并生成指令", "design-v3|revise-v3|approve-v3"},
 		{1*scheduler.TeamDesignStep | scheduler.TeamQuestion, "有问题等你决定", "", ""},
+		{4*scheduler.TeamDesignStep | scheduler.TeamPlan, "方案等你审核", "看方案要点|提出修改|批准方案", "design-v4|revise-v4|approve-v4"},
 	} {
 		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamDesign, Reason: "轻舟账本 / T-19 · 邀请家人一起记账",
 			Text: "**第 2 版设计稿**\n仅限第 2 版，不含推送、合并或发布。", Number: 19, Count: c.count}

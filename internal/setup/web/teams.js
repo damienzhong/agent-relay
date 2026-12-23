@@ -61,6 +61,16 @@
   const head = (crumb, title, actions) => `<header><div><small>AI 团队　›　${esc(crumb)}</small><h1>${esc(title)}</h1></div><div class="tm-row">${actions}</div></header>`;
   const foot = (text, actions) => `<footer><small>${esc(text)}</small><div class="tm-row">${actions}</div></footer>`;
   const steps = labels => `<div class="tm-steps">${labels.map((label,i) => `<div class="${i === step ? "current" : i < step ? "done" : ""}"><i>${i < step ? "✓" : i + 1}</i>${label}</div>`).join("")}</div>`;
+  // 什么时候找你：the team's checkpoints (关口开关). The release ones come
+  // with the release step; until then they stay as they are, shown locked.
+  const gateRow = (key, label, desc, on, locked = "") => `<div class="tm-gate"><div><b>${esc(label)}</b><small>${esc(desc)}</small>${locked ? `<small class="tm-later">${esc(locked)}</small>` : ""}</div>
+    <button type="button" class="tm-sw ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" ${locked ? "" : `data-team="${esc(key)}"`} ${busy || locked ? "disabled" : ""}><i></i></button></div>`;
+  const gatesBox = () => box("什么时候找你", `<small>配了这些阶段时，按下面的开关决定要不要你看。改了只对之后交上来的方案和设计稿生效。</small>` +
+    gateRow("gplan", "方案要我看", "做什么、不做什么、交互流程。手机上看摘要批准，细看回电脑", draft.gates.plan) +
+    gateRow("gdesign", "设计稿要我看", draft.gates.design ? "手机上看图批准，批准后才开发" : "关着时：设计稿交上来就自动批准、交给研发，记在交接记录里", draft.gates.design) +
+    gateRow("", "发布前要我看", "测试、体验都过了再交给你；重要改动装到你的模拟器", true, "现在一直要你看，开关随发布一起做") +
+    gateRow("", "合进 main 前问我", "关着时：评审通过就自动合并，记在交接记录里", true, "现在一直问你，开关随发布一起做") +
+    gateRow("", "评审来回、改了几轮告诉我", "关着时：只在最后告诉你结果", false, "随通知一起做"));
   const choice = (key, label, selected, desc = "", off = false) => `<button class="tm-choice ${selected ? "selected" : ""}" data-team="${esc(key)}" aria-pressed="${selected}" ${busy || off ? "disabled" : ""}><i></i><span>${esc(label)}${desc ? `<small>${esc(desc)}</small>` : ""}</span></button>`;
   const chips = html => `<div class="tm-options">${html}</div>`;
 
@@ -179,7 +189,7 @@
         "<small>填已添加文件夹里面的一个子文件夹。它还没添加时，创建团队时会把它添加为项目（和「连接」里添加文件夹一样检查），不用先去「连接」。</small>" : ""}
       ${input("handoff","交接目录 · 可选",draft.handoff,2048,"已有文件夹的完整路径")}
       <small>只记录目录位置，不读取历史任务，也不授予成员目录权限。</small>`);
-    if (!create) return head(team.name,"团队设置","") + info + releaseCfgBox() + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
+    if (!create) return head(team.name,"团队设置","") + info + gatesBox() + releaseCfgBox() + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
     const preset = box("选择团队模板",Object.entries(presets).map(([key,p]) => choice("template:"+key,p[0],key === draft.preset,p[1])).join(""));
     const preview = box("成员与会话", draft.members.map((a,i)=>`<div class="tm-line">${person(a,a.deliverable)}${select("preset-"+i,"AI 工具",a.tool,Object.entries(tools))}</div>`).join("") || "创建后可自由添加成员。");
     return head("我的团队　/　创建团队","新建 AI 团队","") + steps(["基本信息","成员与会话","确认创建"]) +
@@ -366,7 +376,7 @@
 
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
-    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : w.step.kind === "fix" ? "修复第 " + w.step.round + " 轮" : w.step.kind === "recheck" ? "复验第 " + w.step.round + " 次" : "设计第 " + w.step.round + " 版"}</small></td>
+    const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : w.step.kind === "fix" ? "修复第 " + w.step.round + " 轮" : w.step.kind === "recheck" ? "复验第 " + w.step.round + " 次" : (String(w.step.input_version || "").startsWith("plan-v") ? "方案第 " : "设计第 ") + w.step.round + " 版"}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${relLabels.includes(w.label) ? "发布执行程序<small>团队设置里配置的本机程序</small>" : esc(w.step.member.name) + "<small>" + esc(tools[w.step.member.tool] || "") + "</small>"}</td>
       <td title="${esc(w.reason || "")}">${esc(needNext(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>` : `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
@@ -916,11 +926,20 @@
     return `<section class="tm-design"><div class="tm-line"><div class="tm-row"><h2>设计稿</h2>${meta}</div>${first ? `<a class="b link" href="${esc(fileURL(w, first.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
       ${d.changed ? tip("设计报告在交付后改过或不见了，下面是现在文件里的内容，不能按它批准。", "warn") : ""}${bad.length && !d.decision ? tip("设计稿「" + bad.map(s => s.name).join("」「") + "」和交付时不一致（被替换、不见了或没有交付记录），不能按这一版批准。请提出修改，让产品成员重新交一版。", "warn") : ""}${old ? tip("这是第 " + d.version + " 版，已经有第 " + curDesign(w).version + " 版。旧版不能再批准。", "warn") : ""}${screensOf(w, d)}</section>`;
   }
+  // A plan version (方案这一关): what to do, what not, the flow.
+  function planBox(w, d, old) {
+    const meta = `<span class="pill ac">第 ${d.version} 版</span><small>${esc(d.member)}　·　${esc(dayText(d.at))}</small>`;
+    const sec = (t, items, empty) => `<h3>${t}</h3>${items?.length ? `<ul class="tm-points">${items.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : `<small>${empty}</small>`}`;
+    return `<section class="tm-design tm-plan"><div class="tm-line"><div class="tm-row"><h2>产品方案</h2>${meta}</div>${d.path ? `<small title="${esc(d.path)}">方案报告 ${esc(d.path.split("/").pop())}</small>` : ""}</div>
+      ${d.changed ? tip("方案报告在交付后改过或不见了，下面是现在文件里的内容，不能按它批准。", "warn") : ""}${old ? tip("这是第 " + d.version + " 版，已经有第 " + curDesign(w).version + " 版。旧版不能再批准。", "warn") : ""}
+      ${sec("做什么", d.points, "没写方案要点。")}${sec("不做什么", d.excludes, "没写这次不做什么。")}${sec("交互流程", d.flow, "没写交互流程。")}</section>`;
+  }
+  const versionBox = (w, d, old) => d.kind === "plan" ? planBox(w, d, old) : designBox(w, d, old);
   const listBox = (title, items, action = "", check = false) => items?.length ? box(title, `<ul class="tm-points ${check ? "check" : ""}">${items.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`, action) : "";
-  const decisionText = dec => !dec ? "" : ({ approve: "已批准", revise: "已提出修改", answer: "已回答" })[dec.kind] + "　·　" + ({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[dec.channel] + "　" + dayText(dec.at);
+  const decisionText = dec => !dec ? "" : ({ approve: "已批准", revise: "已提出修改", answer: "已回答" })[dec.kind] + "　·　" + ({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉", auto: "设计稿关口关着，自动" })[dec.channel] + "　" + dayText(dec.at);
   function historyBox(w) {
-    const rows = [...(w.designs || [])].reverse().map(d => `<div class="tm-line tm-pair"><span>第 ${d.version} 版 · ${d.kind === "question" ? "问题" : "设计稿 " + (d.screens?.length || 0) + " 张"}<small>${esc(d.member)} · ${esc(dayText(d.at))}${d.decision?.text ? " · " + esc(d.decision.text) : ""}</small></span>
-      <b>${esc(decisionText(d.decision) || (d.version === curDesign(w).version ? "当前版本" : "—"))}</b>${d.version !== curDesign(w).version && d.kind === "design" ? btn("nview:" + d.version, "看第 " + d.version + " 版", "link") : ""}</div>`).join("");
+    const rows = [...(w.designs || [])].reverse().map(d => `<div class="tm-line tm-pair"><span>第 ${d.version} 版 · ${d.kind === "question" ? "问题" : d.kind === "plan" ? "方案" : "设计稿 " + (d.screens?.length || 0) + " 张"}<small>${esc(d.member)} · ${esc(dayText(d.at))}${d.decision?.text ? " · " + esc(d.decision.text) : ""}</small></span>
+      <b>${esc(decisionText(d.decision) || (d.version === curDesign(w).version ? "当前版本" : "—"))}</b>${d.version !== curDesign(w).version && (d.kind === "design" || d.kind === "plan") ? btn("nview:" + d.version, "看第 " + d.version + " 版", "link") : ""}</div>`).join("");
     return box("版本记录", rows || "<small>还没有交付的版本。</small>", btn("nhistory", "收起", "link"));
   }
   function needHandover(w, primary) {
@@ -962,7 +981,7 @@
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
     // An old version: read only.
     if (old) {
-      return headHTML + near() + `<div class="tm-split"><div>${designBox(w, old, true)}</div><aside>${listBox("方案要点", old.points)}${listBox("研发验收要点", old.checks, "", true)}
+      return headHTML + near() + `<div class="tm-split"><div>${versionBox(w, old, true)}</div><aside>${old.kind === "plan" ? "" : listBox("方案要点", old.points)}${listBox("研发验收要点", old.checks, "", true)}
         <section><div class="tm-line"><b>${esc(decisionText(old.decision) || "未处理")}</b>${btn("nview:0", "看第 " + d.version + " 版", "link")}</div>${old.decision?.text ? `<small>你的意见：${esc(old.decision.text)}</small>` : ""}</section></aside></div>` + histHTML;
     }
     // The product member's questions.
@@ -974,6 +993,19 @@
         <input data-nf="extra" value="${esc(need?.extra || "")}" maxlength="1000" placeholder="补充其他要求（可选）"></section>`;
       return headHTML + `<div class="tm-split"><div>${talk}</div><aside>${ownerBox("当前负责人", 0)}${settings}</aside></div>` + near() + histHTML +
         foot("你的选择会写入验收要求。", btn("nanswer", "确认并继续设计", "pri"));
+    }
+    // A plan version waiting for the owner (方案要我看).
+    if (w.state === "pending" && !dev && d?.kind === "plan") {
+      const prev = (w.designs || []).find(x => x.version === d.version - 1);
+      const changes = d.version > 1 && d.changes ? box("这次改了什么", `<p>${esc(d.changes)}</p>`, prev ? btn("nview:" + prev.version, "看第 " + prev.version + " 版", "link") : "") : "";
+      if (review) {
+        const panel = `<section><h2>提出修改</h2><label class="tm-area"><textarea data-nf="rtext" rows="5" maxlength="1000" placeholder="例如：这次先不做批量导出，只做单条分享。">${esc(review.text)}</textarea></label><small>意见发回产品成员，下一版方案仍由你审核。</small></section>`;
+        return headHTML + `<div class="tm-split"><div>${planBox(w, d)}</div><aside>${listBox("研发验收要点", d.checks, "", true)}${panel}</aside></div>` + near() + histHTML +
+          foot(`方案第 ${d.version} 版未批准，还不会画设计稿。`, btn("nrcancel", "取消") + btn("nrsend", "发送修改意见", "pri", !review.text.trim()));
+      }
+      const next = box("批准后交给", person(w.step.member, tools[w.step.member.tool] + " · " + memberModel(w.step.member)) + `<small>按这个方案画静态设计稿。${team.gates?.design === false ? "设计稿关口关着：设计稿交上来后自动批准，交给研发。" : "设计稿仍由你审核，批准后才开发。"}</small>`);
+      return headHTML + `<div class="tm-split"><div>${planBox(w, d)}</div><aside>${changes}${listBox("研发验收要点", d.checks, "", true)}${next}</aside></div>` + near() + histHTML +
+        foot("批准后产品成员画设计稿，研发不会开始。", btn("nrevise", "提出修改") + btn("napprove", "批准方案", "pri", d.changed));
     }
     // A design version waiting for the owner.
     if (w.state === "pending" && !dev && d) {
@@ -1599,7 +1631,7 @@
       try { r = await wpost({ op: "decide", decide: { task: work.id, step: d.step, kind, request: rid(), ...extra } }); }
       finally { await loadWork(work.id).catch(() => {}); }
       review = null; answers = null; viewing = 0;
-      note = r.done ? (kind === "approve" ? (manual(work) ? "已批准，交接指令已生成。复制后在 IDE 里由你发出，复制不算已派发。" : "已批准，研发成员会在独立副本里开始。只授权开发，不推送、不合并、不发布。") :
+      note = r.done ? (kind === "approve" && d.kind === "plan" ? "已批准方案，产品成员会按它画设计稿。" : kind === "approve" ? (manual(work) ? "已批准，交接指令已生成。复制后在 IDE 里由你发出，复制不算已派发。" : "已批准，研发成员会在独立副本里开始。只授权开发，不推送、不合并、不发布。") :
         kind === "revise" ? "修改意见已发给产品成员，下一版仍由你审核。" : "已把你的选择发给产品成员，他会接着出设计稿。") : r.text;
     });
   }
@@ -1645,7 +1677,7 @@
         handoff:d.handoffMode==="custom"?d.handoff:"",auto_handoff:d.handoffMode==="auto",ide_visible:!!d.visible,members:d.members};
       return save("submit",payload,"").then(()=>{ if(!error){ created=team?.id||false; draw(); } });
     }
-    if (mode==="edit") return save("submit",{action:"edit",name:draft.name,handoff:draft.handoff,ide_visible:!!draft.visible},"已保存配置。");
+    if (mode==="edit") return save("submit",{action:"edit",name:draft.name,handoff:draft.handoff,ide_visible:!!draft.visible,gates:draft.gates},"已保存配置。");
     const {preset,sub,...values}=draft;
     const action=mode==="copyModule"?"addModule":mode;
     return save("submit",{action,...values},"已保存配置。");
@@ -1670,6 +1702,8 @@
       case "mremove": draft.members.splice(Number(val),1); draft.edit=-1; break;
       case "handoff": draft.handoffMode=val; break;
       case "visible": draft.visible=!draft.visible; break;
+      case "gplan": draft.gates.plan=!draft.gates.plan; break;
+      case "gdesign": draft.gates.design=!draft.gates.design; break;
       case "vtab": v.tab=val; if(val==="done") return perform("reload", loadWorks); break;
       case "vrefresh": return perform("vrefresh", loadCommits);
       case "vsel": v.sel=v.list.commits[Number(val)]; break;
@@ -1770,6 +1804,10 @@
       case "nrsend": if (!review.text.trim()) { error = "请写清楚要改什么。"; break; } return needDecide("revise", { text: review.text, screen: review.screen });
       case "napprove": {
         const d = curDesign(work);
+        if (d.kind === "plan") {
+          if (!confirm("批准方案第 " + d.version + " 版？产品成员会按这个方案画设计稿，研发不会开始。")) break;
+          return needDecide("approve", {});
+        }
         if (!confirm("批准设计第 " + d.version + " 版并交给研发？只授权按这一版开发，不包含推送、合并或发布。" + (manual(work) || team.ide_visible ? "批准后只生成交接指令，由你在 IDE 里发送。" : "批准后研发成员会在独立副本里自动开始，可能使用额度。"))) break;
         return needDecide("approve", {});
       }
@@ -1827,7 +1865,7 @@
       case "create":
         reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
         template(val);draft.name=autoName(draft);plan();break;
-      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible}; rc=null; return perform("rcload", loadRc);
+      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false}}; rc=null; return perform("rcload", loadRc);
       case "rcadd": rc.envs.push({ name: "", production: false }); break;
       case "rcdel": rc.envs.splice(Number(val), 1); break;
       case "rcprod": rc.envs[Number(val)].production = !rc.envs[Number(val)].production; break;
@@ -2031,18 +2069,18 @@
 
   // ---- 总览 and 等你拍板 (console.js): a task in one line, in this page's words.
   // stages are the overview's dots: done, now, and the owner's gates.
-  const NEED_STAGES = [["设计稿", 1], ["开发"], ["体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
+  const NEED_STAGES = [["方案", "plan"], ["设计稿", "design"], ["开发"], ["体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
   const assessLabels = ["评估完成", "暂缓上线", "复验通过", "需要补验", "需要决定"];
   function stageAt(w) {
     if (!isNeed(w)) return w.state === "closed" ? 3 : w.state === "pending" ? 2 : ["draft", "review"].includes(w.state) ? 0 : 1;
     if (w.state === "closed" && !relLabels.includes(w.label)) return NEED_STAGES.length;
-    if (relLabels.includes(w.label)) return w.label === "已上线" || w.label === "已回滚" ? NEED_STAGES.length : 6;
-    if (assessLabels.includes(w.label)) return 5;
+    if (relLabels.includes(w.label)) return w.label === "已上线" || w.label === "已回滚" ? NEED_STAGES.length : 7;
+    if (assessLabels.includes(w.label)) return 6;
     const k = w.step?.kind;
-    if (k === "design") return 0;
-    if (k === "develop") return w.label === "等你体验" ? 2 : 1;
-    if (k === "acceptance") return 3;
-    if (k === "fix" || k === "recheck") return 4;
+    if (k === "design") return String(w.step.input_version || "").startsWith("plan-v") ? 0 : 1;
+    if (k === "develop") return w.label === "等你体验" ? 3 : 2;
+    if (k === "acceptance") return 4;
+    if (k === "fix" || k === "recheck") return 5;
     return 0;
   }
   function digestRow(w) {
@@ -2051,7 +2089,9 @@
     const tone = need ? needTone(w) : (states[w.state]?.[1] || "");
     const next = need ? needNext(w) : listStep(w);
     const at = stageAt(w), list = need ? NEED_STAGES : [["送验"], ["验收"], ["你看结论", 1]];
-    const stages = list.map(([t, gate], i) => ({ t, gate: !!gate, done: i < at, now: i === at }));
+    // 方案、设计稿: a 你看 gate when the team's switch is on (关口开关).
+    const g = (teams || []).find(t => t.id === w.team)?.gates || {};
+    const stages = list.map(([t, gate], i) => ({ t, gate: typeof gate === "string" ? g[gate] !== false : !!gate, done: i < at, now: i === at }));
     return { label, tone, next: next || "", owner: tone === "wa", stages };
   }
   // show opens a team (and one of its tasks) from the overview.

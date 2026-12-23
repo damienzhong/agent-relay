@@ -84,6 +84,26 @@ func DesignCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 		c.Plain = c.Body
 		return c, nil
 	}
+	if d.Kind == "plan" {
+		c.Plan = true
+		line("**第 %d 版产品方案**", d.Version)
+		if d.Changes != "" {
+			line("%s", strings.ReplaceAll(d.Changes, "\n", "；"))
+		}
+		for _, sec := range []struct {
+			name  string
+			items []string
+		}{{"做什么", d.Points}, {"不做什么", d.Excludes}, {"交互流程", d.Flow}} {
+			if len(sec.items) > 0 {
+				line("**%s**：%s", sec.name, strings.Join(sec.items, "；"))
+			}
+		}
+		line("批准后产品成员按这个方案画设计稿，研发还不会开始。细看%s打开方案报告。", where)
+		c.Plain = strings.TrimRight(b.String(), "\n") + fmt.Sprintf("\n仅限第 %d 版。\n这个渠道用不了按钮：%s看方案、提出修改或批准。", d.Version, where)
+		line("仅限第 %d 版。", d.Version)
+		c.Body = strings.TrimRight(b.String(), "\n")
+		return c, nil
+	}
 	line("**第 %d 版设计稿**", d.Version)
 	switch {
 	case d.Changes != "":
@@ -160,6 +180,22 @@ func needPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, option 
 	switch option {
 	case PhoneDesign:
 		var b strings.Builder
+		if d.Kind == "plan" {
+			fmt.Fprintf(&b, "**第 %d 版产品方案** · %s\n", d.Version, d.Member)
+			for _, sec := range []struct {
+				name  string
+				items []string
+			}{{"做什么", d.Points}, {"不做什么", d.Excludes}, {"交互流程", d.Flow}, {"研发验收要点", d.Checks}} {
+				if len(sec.items) > 0 {
+					b.WriteString("**" + sec.name + "**：" + strings.Join(sec.items, "；") + "\n")
+				}
+			}
+			b.WriteString(where + "能看到方案报告全文。")
+			if version < latest {
+				fmt.Fprintf(&b, "\n这是旧版，已经有第 %d 版。", latest)
+			}
+			return title, b.String(), nil
+		}
 		fmt.Fprintf(&b, "**第 %d 版设计稿** · %s\n", d.Version, d.Member)
 		for _, s := range d.Screens {
 			state := ""

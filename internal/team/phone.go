@@ -50,6 +50,9 @@ type Card struct {
 	Version  int
 	Manual   bool
 	Question bool
+	// Plan: a design card of a plan (方案这一关): approving it starts the
+	// designs, not development.
+	Plan bool
 	// NoPass: a product card (Kind product) without 通过体验 (the version
 	// is not done, or goes past the approved design).
 	NoPass bool

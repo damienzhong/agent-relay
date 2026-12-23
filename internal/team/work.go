@@ -1485,6 +1485,11 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	if again {
 		prepare(ctx, db, env, w.ID)
 	}
+	if a.Kind == "report" && w.SourceKind == "need" && w.Step.Kind == StepDesign {
+		if err := AutoApprove(ctx, db, env, w.ID); err != nil {
+			return err
+		}
+	}
 	if a.Kind == "report" && w.SourceKind == "need" && (checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
 		// A report handed in by hand moves the loop on like one collected.
 		if _, err := Advance(ctx, db, env, w.ID); err != nil {
