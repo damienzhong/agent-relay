@@ -246,9 +246,12 @@
   // patch draws the page again around the message box, which stays as it
   // is: the page is drawn every few seconds, and replacing the box would
   // drop what is being typed (and an input method's composition).
+  // It returns false when the page has no message box yet (the first
+  // drawing was 「正在读取」): the caller then draws the whole page.
   function patch(app, html) {
     const tmp = document.createElement("div");
     tmp.innerHTML = html;
+    if (!app.querySelector("#c-text") || !tmp.querySelector("#c-text")) return false;
     const swap = (sel) => { const a = app.querySelector(sel), b = tmp.querySelector(sel); if (a && b) a.replaceWith(b); };
     const listTop = (app.querySelector("#c-list") || {}).scrollTop || 0;
     [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-send"].forEach(swap);
@@ -260,6 +263,7 @@
     if (ta && nta) ta.placeholder = nta.placeholder;
     const m = app.querySelector(".k-modal-bg"), nm = tmp.querySelector(".k-modal-bg");
     if (m && !nm) m.remove(); else if (!m && nm) app.appendChild(nm); else if (m && nm) m.replaceWith(nm);
+    return true;
   }
   // after keeps the thread at its end while the owner is there, and sizes
   // the message box.

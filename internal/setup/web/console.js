@@ -128,7 +128,21 @@
     else pill = `<span class="pill ok"><span class="dot"></span>正在运行</span>`;
     const act = activity().find((a) => a[2] && a[0] === "wt");
     const left = quotaLeft();
+    appTitle("AgentRelay" + (title ? " · " + title : ""), [pill, act ? act[1] : "", left == null ? "" : `额度剩 ${left}%`]);
     return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}</div></header>`;
+  }
+  // appTitle tells AgentRelay's own window what its title bar shows (the
+  // page's top bar is hidden there): the page, and the status on the right.
+  let appTitled = "";
+  function appTitle(title, parts) {
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agentrelay;
+    if (!h) return;
+    const div = document.createElement("div");
+    const status = parts.filter(Boolean).map((p) => { div.innerHTML = p; return div.textContent.trim(); }).filter(Boolean).join("　");
+    const key = title + "|" + status;
+    if (key === appTitled) return;
+    appTitled = key;
+    try { h.postMessage({ op: "title", title, status }); } catch (e) { /* the window is closing */ }
   }
   const teamName = () => { const t = (K.teams || []).find((x) => x.id === window.ARTeams.current()); return t ? t.name : "AI 团队"; };
   function nav(v) {

@@ -134,7 +134,8 @@ type ConvMessage struct {
 	Evidence string // ai: JSON
 	At       time.Time
 	// Earlier: a round from before conversations were stored; the text
-	// is the card's (the owner's title, the answer's first page).
+	// is the card's (the owner's title, the answer's first page from the
+	// task card or its result message).
 	Earlier bool
 }
 
@@ -158,7 +159,7 @@ func (s *Store) ConvMessages(ctx context.Context, taskID int64) ([]ConvMessage, 
 		(SELECT COUNT(*) FROM conv_message m WHERE m.round_id = r.id),
 		COALESCE((SELECT json_extract(c.content, '$.task.title') FROM card c WHERE c.task_id = r.task_id AND c.kind = 'task' AND json_valid(c.content)
 			AND json_extract(c.content, '$.task.round_id') = r.id ORDER BY c.id LIMIT 1), ''),
-		COALESCE((SELECT json_extract(c.content, '$.task.first') FROM card c WHERE c.task_id = r.task_id AND c.kind = 'task' AND json_valid(c.content)
+		COALESCE((SELECT json_extract(c.content, '$.task.first') FROM card c WHERE c.task_id = r.task_id AND c.kind IN ('task', 'reminder') AND json_valid(c.content)
 			AND json_extract(c.content, '$.task.round_id') = r.id AND json_extract(c.content, '$.task.first') IS NOT NULL ORDER BY c.id DESC LIMIT 1), '')
 		FROM round r WHERE r.task_id = ? ORDER BY r.id`, taskID)
 	if err != nil {

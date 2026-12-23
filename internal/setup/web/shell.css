@@ -19,8 +19,10 @@ svg.i.l{width:22px;height:22px}
 .ar-tr .spin{width:11px;height:11px}
 .ar-tr a{color:inherit;text-decoration:none}
 .ar-tr a:hover{color:var(--ink)}
-/* App 窗口：顶栏就是标题栏（52pt 高，左边留给红黄绿三个按钮）；拖动和双击都交给窗口 */
-.ar-app .ar-top{height:52px;padding-left:86px;pointer-events:none}
+/* App 窗口：页面的顶栏换成窗口自己的标题栏（标题和右边的状态由 AgentRelay.app 画），
+   网页不伸到标题栏下面：macOS 26 会在标题栏下的网页上加一层模糊，盖住内容 */
+.ar-app .ar-top{display:none}
+.ar-app .ar-body{border-top:1px solid var(--line)}
 .ar-app .expired .b{margin-top:12px}
 
 .ar-body{flex:1;display:flex;min-height:0}

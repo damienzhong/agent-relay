@@ -6,9 +6,11 @@ import WebKit
 /// of the page is kept on disk (a non-persistent data store): closing the
 /// window ends the session, as closing the browser tab does.
 ///
-/// The page's top bar is the window's title bar: the content runs under a
-/// transparent title bar whose (empty) toolbar makes it 52 points tall, so
-/// the window is dragged and zoomed there as any Mac window.
+/// The window's own title bar replaces the page's top bar (the page hides
+/// it in the app, ar-app): the page sends its title and the status on the
+/// right (op "title"). The web view does not run under the title bar: on
+/// macOS 26 a title bar or toolbar over a web view blurs what is beneath
+/// it, which hid the page's top bar.
 final class ConsoleWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
     private var window: NSWindow?
     private var web: WKWebView?
@@ -19,6 +21,8 @@ final class ConsoleWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     /// keep the app from quitting while it is open.
     private let changed: (Bool) -> Void
     private var downloads: [ObjectIdentifier: URL] = [:]
+    /// The status at the right of the title bar.
+    private let status = NSTextField(labelWithString: "")
 
     init(ticket: @escaping () throws -> URL, changed: @escaping (Bool) -> Void) {
         self.ticket = ticket
@@ -62,22 +66,30 @@ final class ConsoleWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(1440, screen.width - 40), height: min(940, screen.height - 40))
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "AgentRelay"
-        w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
-        let bar = NSToolbar(identifier: "AgentRelayConsole")
-        bar.showsBaselineSeparator = false
-        w.toolbar = bar
-        w.toolbarStyle = .unified
+        if #available(macOS 11.0, *) { w.titlebarSeparatorStyle = .none }
+        status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingHead
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 28))
+        status.frame = NSRect(x: 0, y: 6, width: 344, height: 16)
+        status.alignment = .right
+        status.autoresizingMask = [.width]
+        holder.addSubview(status)
+        let acc = NSTitlebarAccessoryViewController()
+        acc.view = holder
+        acc.layoutAttribute = .right
+        w.addTitlebarAccessoryViewController(acc)
         w.minSize = NSSize(width: 960, height: 620)
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.contentView = web
         w.backgroundColor = NSColor(name: nil) { a in
             a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x0B / 255.0, green: 0x0D / 255.0, blue: 0x11 / 255.0, alpha: 1)
+                ? NSColor(srgbRed: 0x0E / 255.0, green: 0x10 / 255.0, blue: 0x15 / 255.0, alpha: 1)
                 : NSColor(srgbRed: 0xFB / 255.0, green: 0xFB / 255.0, blue: 0xFC / 255.0, alpha: 1)
         }
         w.center()
@@ -132,6 +144,9 @@ final class ConsoleWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         case "theme":
             let v = body["value"] as? String
             window?.appearance = v == "dark" ? NSAppearance(named: .darkAqua) : v == "light" ? NSAppearance(named: .aqua) : nil
+        case "title":
+            if let t = body["title"] as? String, !t.isEmpty { window?.title = t }
+            status.stringValue = (body["status"] as? String) ?? ""
         case "reopen":
             reopen()
         default:
