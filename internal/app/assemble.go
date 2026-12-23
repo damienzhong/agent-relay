@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"agentrelay/internal/kiroauth"
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
+	"agentrelay/internal/machine"
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/policy"
@@ -421,7 +423,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
-		Version: d.Version, Executable: d.Executable,
+		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
 		IDELogin:    setup.KiroIDELogin(syncer),
@@ -709,4 +711,14 @@ func teamResultCount(c team.Card) int {
 		n |= scheduler.TeamProblem
 	}
 	return n
+}
+
+// ownerAndComputer are the owner's full name (the macOS account's, "" when
+// it has none) and this Mac's name, for the console's greeting.
+func ownerAndComputer() (string, string) {
+	owner := ""
+	if u, err := user.Current(); err == nil {
+		owner = strings.TrimSpace(u.Name)
+	}
+	return owner, machine.ComputerName()
 }

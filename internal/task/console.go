@@ -125,6 +125,16 @@ func (s *Store) Counts(ctx context.Context, dayStart time.Time) (ConsoleCounts, 
 	return c, err
 }
 
+// LocalToday is how many of the owner's events since dayStart AgentRelay
+// answered by itself, without a model: commands (/status, /list, /new…),
+// confirmations and stops.
+func (s *Store) LocalToday(ctx context.Context, dayStart time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbound_event WHERE kind IN ('command', 'decision', 'stop') AND received_at >= ?`,
+		dayStart.UnixMilli()).Scan(&n)
+	return n, err
+}
+
 // ConsolePending is an approval waiting for the owner, as the console
 // shows it.
 type ConsolePending struct {

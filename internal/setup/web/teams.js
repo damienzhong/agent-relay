@@ -1983,5 +1983,48 @@
     if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
     else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
   }, 4000);
-  window.ARTeams={init: h=>{host=h;},open,page};
+  // ---- 总览 and 等你拍板 (console.js): a task in one line, in this page's words.
+  // stages are the overview's dots: done, now, and the owner's gates.
+  const NEED_STAGES = [["设计"], ["你审稿", 1], ["研发"], ["你体验", 1], ["测试"], ["修复"], ["评估"], ["发布", 1]];
+  const assessLabels = ["评估完成", "暂缓上线", "复验通过", "需要补验", "需要决定"];
+  function stageAt(w) {
+    if (!isNeed(w)) return w.state === "closed" ? 3 : w.state === "pending" ? 2 : ["draft", "review"].includes(w.state) ? 0 : 1;
+    if (w.state === "closed" && !relLabels.includes(w.label)) return NEED_STAGES.length;
+    if (relLabels.includes(w.label)) return w.label === "已上线" || w.label === "已回滚" ? NEED_STAGES.length : 7;
+    if (assessLabels.includes(w.label)) return 6;
+    const k = w.step?.kind;
+    if (k === "design") return w.label === "等你审核" ? 1 : 0;
+    if (k === "develop") return w.label === "等你体验" ? 3 : 2;
+    if (k === "acceptance") return 4;
+    if (k === "fix" || k === "recheck") return 5;
+    return 0;
+  }
+  function digestRow(w) {
+    const need = isNeed(w);
+    const label = need ? (w.label || states[w.state]?.[0] || "") : (w.state === "ready" && manual(w) ? "待在 IDE 开始" : states[w.state]?.[0] || "");
+    const tone = need ? needTone(w) : (states[w.state]?.[1] || "");
+    const next = need ? needNext(w) : listStep(w);
+    const at = stageAt(w), list = need ? NEED_STAGES : [["送验"], ["验收"], ["你看结论", 1]];
+    const stages = list.map(([t, gate], i) => ({ t, gate: !!gate, done: i < at, now: i === at }));
+    return { label, tone, next: next || "", owner: tone === "wa", stages };
+  }
+  // show opens a team (and one of its tasks) from the overview.
+  function show(tid, wid) {
+    if (busy) return;
+    reset(); work = null;
+    if (wid) section = "work";
+    perform("reload", async () => {
+      await load(tid);
+      if (section === "work" && !wid) await loadWorks();
+      if (wid) { mode = "workView"; reportText = ""; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null; review = null; viewing = 0; answers = null; history = false; need = null; pv = null; lp = null; await loadWork(wid); }
+    });
+  }
+  // create is 新建团队 from the sidebar.
+  function create(v) {
+    view = v;
+    const go = () => { handle("create:code"); draw(); };
+    if (teams) return go();
+    perform("reload", () => load()).then(go);
+  }
+  window.ARTeams={init: h=>{host=h;},open,page,digestRow,show,create,current:()=>team?.id||0,busy:()=>!!(mode||busy)};
 })();

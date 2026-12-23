@@ -295,6 +295,50 @@ func (s *Service) commit(ctx context.Context, project, v string) (string, bool) 
 	return out, true
 }
 
+// teamDigestAPI is the overview's AI teams: every team with its modules
+// and its tasks still going, or ended today (GET).
+const teamDigestAPI = "/api/console/teams/digest"
+
+// TeamDigest is one team on the overview.
+type TeamDigest struct {
+	ID         int64       `json:"id"`
+	Name       string      `json:"name"`
+	Project    string      `json:"project"`
+	IDEVisible bool        `json:"ide_visible"`
+	Modules    []string    `json:"modules"`
+	Works      []team.Work `json:"works"`
+}
+
+// teamDigest reads the overview's teams. A task cancelled, or closed
+// before today, is left out; the list reads what 协作任务 reads.
+func (s *Service) teamDigest(ctx context.Context) ([]TeamDigest, error) {
+	ts, err := team.List(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
+	out := []TeamDigest{}
+	for _, t := range ts {
+		d := TeamDigest{ID: t.ID, Name: t.Name, Project: t.Project, IDEVisible: t.IDEVisible, Modules: []string{}, Works: []team.Work{}}
+		for _, m := range t.Modules {
+			d.Modules = append(d.Modules, m.Name)
+		}
+		ws, err := s.workList(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range ws.([]team.Work) {
+			if w.State == "cancelled" || w.State == "closed" && w.Updated < day {
+				continue
+			}
+			d.Works = append(d.Works, w)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
 func (s *Service) workList(ctx context.Context, tid int64) (any, error) {
 	t, err := s.teamRow(ctx, tid)
 	if err != nil {
