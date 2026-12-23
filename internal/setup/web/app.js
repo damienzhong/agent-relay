@@ -175,8 +175,8 @@
       // list was scrolled to.
       const same = st.drawnTab === K.K.tab;
       const html = K.page(v, st.error);
-      if (same && K.K.tab === "chat" && app.querySelector(".ar-chat")) {
-        window.ARChat.patch(app, html); // the message box stays as it is
+      if (same && K.K.tab === "chat" && app.querySelector(".ar-chat") && window.ARChat.patch(app, html)) {
+        // patched around the message box, which stays as it is
       } else {
         const scrolls = same ? [...document.querySelectorAll("[id].ar-keep,#ar-main")].map((el) => [el.id, el.scrollTop]) : [];
         fill(app, html);

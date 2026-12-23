@@ -77,7 +77,9 @@ func TestConsoleChats(t *testing.T) {
 		`INSERT INTO task (id, number, channel, binding_id, binding_version, executor, executor_config_version, workspace_id, source, last_activity_at, created_at)
 			VALUES (60, 60, 'lark', ?1, 1, 'kiro', 1, ?2, 'message', ?3, ?3)`,
 		`INSERT INTO round (id, task_id, kind, state, created_at, ended_at) VALUES (61, 60, 'initial', 'done', ?3, ?3)`,
-		`INSERT INTO card (channel, kind, task_id, chat_id, content, updated_at) VALUES ('lark', 'task', 60, 'c', '{"v":1,"task":{"round_id":61,"title":"旧的标题","first":"旧的结论","state":"done"}}', ?3)`,
+		`INSERT INTO card (channel, kind, task_id, chat_id, content, updated_at) VALUES ('lark', 'task', 60, 'c', '{"v":1,"task":{"round_id":61,"title":"旧的标题","state":"done","result_card":2}}', ?3)`,
+		// The answer of a round that ended is in its result message, not its task card.
+		`INSERT INTO card (channel, kind, task_id, chat_id, content, updated_at) VALUES ('lark', 'reminder', 60, 'c', '{"v":1,"task":{"round_id":61,"title":"旧的标题","first":"旧的结论","state":"done"}}', ?3)`,
 		`INSERT INTO round (id, task_id, kind, state, created_at) VALUES (62, 60, 'follow_up', 'running', ?3)`,
 	} {
 		if _, err := f.db.Exec(q, bind, ws, now); err != nil {
