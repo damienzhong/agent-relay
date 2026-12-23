@@ -35,15 +35,10 @@ func TestMigration0017KeepsNeeds(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO team_step (task_id, kind, member_id, member, round, input_version, state) VALUES (1, 'fix', 1, '{}', 1, 'fix:1@x', 'waiting_start')`); err == nil {
 		t.Fatal("fix step accepted before 0017")
 	}
-	if err := Migrate(ctx, db); err != nil {
+	if err := migrate(ctx, db, 17); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
-	db2, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db2.Close()
+	db2 := db // stays at 17: Open would migrate further
 	var state, mode, astate string
 	if err := db2.QueryRow(`SELECT t.state, a.mode, a.state FROM team_task t JOIN team_step s ON s.task_id=t.id JOIN team_attempt a ON a.step_id=s.id WHERE t.id=1`).Scan(&state, &mode, &astate); err != nil ||
 		state != "ready" || mode != "auto" || astate != "prepared" {

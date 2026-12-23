@@ -1727,7 +1727,7 @@ func verdictOf2(w *Work, a *Assessment, last, target loopStep, decideOpen, missi
 	}
 	a.Head = fmt.Sprintf("建议上线 · %d 项实测全部通过", a.Measured)
 	a.Reason = "版本可核对，关键实测齐全，阻塞清零，必要的复核已完成。这只是建议：当前版本尚未合并或发布，发布需要你另行授权。"
-	a.Next = "查看完整报告。本阶段到上线建议为止，没有发布入口。"
+	a.Next = "在「准备发布」里选已验收的提交生成发布计划，由你批准后才会合并和部署。"
 	if target.Kind == StepRecheck {
 		return "release", "评估完成"
 	}

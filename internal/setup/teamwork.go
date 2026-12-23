@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -124,9 +125,18 @@ type workRequest struct {
 	Mark *team.MarkIn `json:"mark"`
 	// P2.3.4: the owner's choice on a 需要决定 problem, and 交给研发处理,
 	// 安排补验 or 重新核对 on the test loop.
-	Choose  *team.Choose  `json:"choose"`
-	Loop    *team.LoopAct `json:"loop"`
-	Product *team.Decide  `json:"product"`
+	Choose *team.Choose  `json:"choose"`
+	Loop   *team.LoopAct `json:"loop"`
+	// P3: the team's release program, a release plan, an approval and an
+	// action on a release (the console is the owner's).
+	ReleaseConfig *releaseConfigIn `json:"release_config"`
+	ReleasePlan   *team.PlanIn     `json:"release_plan"`
+	ReleaseOK     *team.Approve    `json:"release_ok"`
+	ReleaseAct    *team.ReleaseAct `json:"release_act"`
+	// 查看新增改动: the commits and files from the assessed base to the
+	// main branch's new HEAD (read-only, local git).
+	ReleaseChanges *team.Moved  `json:"release_changes"`
+	Product        *team.Decide `json:"product"`
 }
 
 type workCheck struct {
@@ -398,6 +408,51 @@ func (s *Service) workPost(ctx context.Context, req workRequest) (any, error) {
 			s.WakeTeam()
 		}
 		return r, err
+	case "release_config":
+		if req.ReleaseConfig == nil {
+			c, err := team.ReleaseConfigOf(ctx, s.db, t.ID)
+			return map[string]any{"config": c}, err
+		}
+		c, err := team.SetReleaseConfig(ctx, s.db, env, t.ID, req.ReleaseConfig.Program, req.ReleaseConfig.Envs)
+		return map[string]any{"config": c}, err
+	case "release_changes":
+		if req.ReleaseChanges == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		return s.releaseChanges(ctx, t, *req.ReleaseChanges)
+	case "release_plan":
+		if req.ReleasePlan == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		r, err := team.PlanRelease(ctx, s.db, env, t.ID, *req.ReleasePlan)
+		if err == nil && r.Release != nil {
+			s.WakeTeam() // its notice card
+		}
+		return r, err
+	case "release_ok":
+		if req.ReleaseOK == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		a := *req.ReleaseOK
+		a.Owner, a.Channel = true, "console"
+		r, err := team.ApproveRelease(ctx, s.db, env, t.ID, a)
+		s.WakeTeam()
+		return r, err
+	case "release_act":
+		if req.ReleaseAct == nil {
+			return nil, team.Invalid("无法识别这项操作。")
+		}
+		a := *req.ReleaseAct
+		a.Owner, a.Channel = true, "console"
+		var r team.Decided
+		var err error
+		if a.Kind == "cancel" {
+			r, err = team.CancelRelease(ctx, s.db, env, t.ID, a.Release, a.Request)
+		} else {
+			r, err = team.ActRelease(ctx, s.db, env, t.ID, a)
+		}
+		s.WakeTeam()
+		return r, err
 	case "loop":
 		if req.Loop == nil {
 			return nil, team.Invalid("无法识别这项操作。")
@@ -534,4 +589,55 @@ func (s *Service) workPreview(ctx context.Context, t teamRow, env team.Env, req 
 		p.Checks = append(p.Checks, workCheck{"重复送验", true, "未发现"})
 	}
 	return p, nil
+}
+
+// releaseConfigIn is the release program the owner types in 团队设置.
+type releaseConfigIn struct {
+	Program string            `json:"program"`
+	Envs    []team.ReleaseEnv `json:"envs"`
+}
+
+var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// releaseChanges lists what the main branch gained after the assessed
+// base: the commits from..to and the files they change, from the local
+// git, read-only. A commit not in the local repository is said so.
+func (s *Service) releaseChanges(ctx context.Context, t teamRow, m team.Moved) (any, error) {
+	if !fullCommit.MatchString(m.From) || !fullCommit.MatchString(m.To) {
+		return nil, team.Invalid("提交编号无效，请刷新。")
+	}
+	out := map[string]any{"from": m.From, "to": m.To, "commits": []string{}, "files": []string{}}
+	r, ok := s.repo(ctx, t.Project)
+	if !ok {
+		out["problem"] = "这个项目不是 git 仓库（或这台 Mac 没有 git），读不到新增的改动。"
+		return out, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, c := range []string{m.From, m.To} {
+		if _, err := r.Output(ctx, "cat-file", "-e", c+"^{commit}"); err != nil {
+			out["problem"] = "本机仓库里还没有提交 " + c[:7] + "，先在项目里拉取主分支，再回来查看新增改动。"
+			return out, nil
+		}
+	}
+	lines := func(args ...string) []string {
+		b, err := r.Output(ctx, args...)
+		if err != nil {
+			return nil
+		}
+		var l []string
+		for _, x := range strings.Split(strings.TrimSpace(b), "\n") {
+			if x = strings.TrimSpace(x); x != "" && len(l) < 200 {
+				l = append(l, strings.ToValidUTF8(x, ""))
+			}
+		}
+		return l
+	}
+	if c := lines("log", "--no-color", "--format=%h %s", "-n", "50", m.From+".."+m.To); c != nil {
+		out["commits"] = c
+	}
+	if f := lines("diff", "--no-color", "--name-status", m.From, m.To, "--"); f != nil {
+		out["files"] = f
+	}
+	return out, nil
 }

@@ -78,10 +78,12 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[int64]*live // by task
-	closed  bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	// releases are the releases moving on here (P3), by release.
+	releases map[int64]bool
+	closed   bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
 }
 
 type live struct {
@@ -103,7 +105,7 @@ func New(cfg Config) *Runner {
 		cfg.RetryAfter = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, ctx: ctx, cancel: cancel}
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, ctx: ctx, cancel: cancel}
 }
 
 // Start recovers what a previous process left (a dispatch not yet sent
@@ -117,6 +119,7 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.cfg.Logf("teamrun: recovered %d not sent, %d unclear", retried, unclear)
 	}
 	r.recoverLoop(ctx)
+	r.recoverReleases(ctx)
 	r.wg.Add(1)
 	go r.loop()
 	r.Wake()
@@ -173,6 +176,7 @@ func (r *Runner) loop() {
 
 // pass starts every task that may start now, each in its own goroutine.
 func (r *Runner) pass() {
+	r.passReleases()
 	ids, err := team.Ready(r.ctx, r.cfg.DB)
 	if err != nil {
 		r.cfg.Logf("teamrun: ready tasks: %v", err)
@@ -931,5 +935,168 @@ func (r *Runner) recoverLoop(ctx context.Context) {
 				r.postAssess(ctx, env, p.id, w.Step.ID)
 			}
 		}
+	}
+}
+
+// Releases (P3): the runner moves approved releases on step by step (the
+// release program does each step; no model is called), and posts each
+// release's cards once.
+
+// passReleases starts every release that may move on, each in its own
+// goroutine, and posts the cards that are due.
+func (r *Runner) passReleases() {
+	r.releaseCards(r.ctx)
+	ids, err := team.ReleasesToRun(r.ctx, r.cfg.DB)
+	if err != nil {
+		r.cfg.Logf("teamrun: releases: %v", err)
+		return
+	}
+	for _, id := range ids {
+		r.mu.Lock()
+		busy := r.releases[id] || r.closed
+		if !busy {
+			r.releases[id] = true
+			r.wg.Add(1)
+			go func(id int64) {
+				defer r.wg.Done()
+				defer func() {
+					r.mu.Lock()
+					delete(r.releases, id)
+					r.mu.Unlock()
+				}()
+				r.runRelease(r.ctx, id)
+			}(id)
+		}
+		r.mu.Unlock()
+	}
+}
+
+// runRelease runs release id's steps until it waits.
+func (r *Runner) runRelease(ctx context.Context, id int64) {
+	db := r.cfg.DB
+	var teamID int64
+	if err := db.QueryRowContext(ctx, "SELECT team_id FROM team_release WHERE id=?", id).Scan(&teamID); err != nil {
+		return
+	}
+	env, err := r.cfg.Env(ctx, teamID)
+	if err != nil {
+		r.cfg.Logf("teamrun: release env: %v", err)
+		return
+	}
+	for ctx.Err() == nil {
+		more, err := team.RunRelease(ctx, db, env, id)
+		if err != nil {
+			r.cfg.Logf("teamrun: release %d: %v", id, err)
+			return
+		}
+		if !more {
+			break
+		}
+	}
+	r.releaseCards(context.WithoutCancel(ctx))
+}
+
+// releaseCards posts each release's card its state calls for, once: the
+// card is recorded first and marked when posted (by Result).
+func (r *Runner) releaseCards(ctx context.Context) {
+	if r.cfg.Result == nil {
+		return
+	}
+	db := r.cfg.DB
+	rows, err := db.QueryContext(ctx, "SELECT id,team_id FROM team_release WHERE state NOT IN ('approved','running','cancelled') ORDER BY id")
+	if err != nil {
+		return
+	}
+	type pair struct{ id, team int64 }
+	var list []pair
+	for rows.Next() {
+		var p pair
+		if rows.Scan(&p.id, &p.team) == nil {
+			list = append(list, p)
+		}
+	}
+	rows.Close()
+	for _, p := range list {
+		rel, err := team.ReleaseByID(ctx, db, p.id)
+		if err != nil {
+			continue
+		}
+		kind := team.ReleaseCardKind(rel)
+		if kind == "" || !team.ReleaseCardPending(ctx, db, p.id, kind, r.cfg.Now().UnixMilli()) {
+			continue
+		}
+		r.postReleaseCard(ctx, p.team, p.id, kind)
+	}
+}
+
+func (r *Runner) postReleaseCard(ctx context.Context, teamID, id int64, kind string) {
+	env, err := r.cfg.Env(ctx, teamID)
+	if err != nil {
+		return
+	}
+	c, err := team.ReleaseCard(ctx, r.cfg.DB, env, id, false)
+	if err != nil {
+		r.cfg.Logf("teamrun: release card %d: %v", id, err)
+		return
+	}
+	c.Step = 0
+	c.Code = kind
+	r.cfg.Result(context.WithoutCancel(ctx), c)
+}
+
+// recoverReleases runs at start: a write action under way when AgentRelay
+// stopped becomes unclear (never sent again); the cards recorded but not
+// posted are posted (notices only: nothing is run again).
+func (r *Runner) recoverReleases(ctx context.Context) {
+	db := r.cfg.DB
+	rows, err := db.QueryContext(ctx, "SELECT DISTINCT team_id FROM team_release")
+	if err != nil {
+		return
+	}
+	var teams []int64
+	for rows.Next() {
+		var t int64
+		if rows.Scan(&t) == nil {
+			teams = append(teams, t)
+		}
+	}
+	rows.Close()
+	for _, t := range teams {
+		if env, err := r.cfg.Env(ctx, t); err == nil {
+			if _, err := team.RecoverReleases(ctx, db, env); err != nil {
+				r.cfg.Logf("teamrun: recover releases: %v", err)
+			}
+			break // RecoverReleases covers every team's releases
+		}
+	}
+	if r.cfg.Result == nil {
+		return
+	}
+	due, err := team.UnpostedReleaseCards(ctx, db)
+	if err != nil {
+		return
+	}
+	for id, kinds := range due {
+		var t int64
+		if db.QueryRowContext(ctx, "SELECT team_id FROM team_release WHERE id=?", id).Scan(&t) != nil {
+			continue
+		}
+		rel, err := team.ReleaseByID(ctx, db, id)
+		if err != nil {
+			continue
+		}
+		for _, k := range kinds {
+			if k == team.ReleaseCardKind(rel) {
+				r.postReleaseCard(ctx, t, id, k)
+			}
+		}
+	}
+}
+
+// Post posts a phone card now (a release's confirm card, asked for by a
+// tap); nothing is recorded or run.
+func (r *Runner) Post(ctx context.Context, c team.Card) {
+	if r.cfg.Result != nil {
+		r.cfg.Result(context.WithoutCancel(ctx), c)
 	}
 }

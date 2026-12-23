@@ -92,7 +92,7 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o)
+	return o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive
@@ -102,6 +102,11 @@ var resendOptionRE = regexp.MustCompile(`^resend-v[1-9][0-9]{0,2}-[1-9][0-9]?$`)
 // assessOptionRE are the options of a test loop's result card (P2.3.4):
 // 看证据 / 查看评估, 安排补验, 交给研发处理 and the options of a 需要你决定
 // problem, each naming the check step (assess-v12, rule-v12-o2).
+// releaseOptionRE are the options of a release card (P3): 查看发布计划,
+// 批准, 暂不发布, 查看回滚方案 and 人工接管, each naming the release and, for
+// the decisions, the first characters of its plan digest.
+var releaseOptionRE = regexp.MustCompile(`^rel(?:(?:view|rb)-v[1-9][0-9]{0,8}|(?:ok|no|man)-v[1-9][0-9]{0,8}-[0-9a-f]{7})$`)
+
 var assessOptionRE = regexp.MustCompile(`^((assess|supp|todev)-v[1-9][0-9]{0,8}|rule-v[1-9][0-9]{0,8}-o[1-4])$`)
 
 // designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,

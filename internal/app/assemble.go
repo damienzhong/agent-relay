@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -339,13 +340,20 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			var rcpt *team.Recipient
 			var why string
-			if _, _, ok := team.ParseResendOption(option); ok || team.EvidenceOption(option) {
+			if _, _, ok := team.ParseResendOption(option); ok || team.EvidenceOption(option) || team.IsReleaseOption(option) {
+				// A release card's buttons (P3) act only for the project's
+				// owner: the tap must come from the verified private chat.
 				// 重新发送原件, and 看证据 of a test loop's card (P2.3.4): to
 				// the private chat this tap came from, confirmed again now
 				// (not verified, another binding or a group: nothing sent).
 				rcpt, why = ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding)
 			}
-			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, logf)
+			post := func(ctx context.Context, c team.Card) {
+				if sys.TeamRun != nil {
+					sys.TeamRun.Post(ctx, c)
+				}
+			}
+			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, post, logf)
 		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
@@ -513,6 +521,23 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				sys.Ops.Titled(ctx, scheduler.NoticeTeamDesign, c.Title, c.Plain, c.Body, c.Task, n)
 				return
 			}
+			if c.Kind == "release" {
+				// A release card: release << 32 | digest's first 7 hex
+				// digits << 4 | blocked 8 | variant. Recorded before (team
+				// runner), marked posted here.
+				var d7 int64
+				if len(c.Digest) >= 7 {
+					d7, _ = strconv.ParseInt(c.Digest[:7], 16, 64)
+				}
+				n := int(c.Release<<32 | d7<<4 | int64(c.Variant))
+				if c.NoPass {
+					n |= 8
+				}
+				if sys.Ops.Titled(ctx, scheduler.NoticeTeamRelease, c.Title, c.Plain, c.Body, c.Task, n) && c.Code != "" {
+					team.ReleaseCardPosted(context.WithoutCancel(ctx), d.DB, c.Release, c.Code)
+				}
+				return
+			}
 			if c.Kind == "assess" {
 				// A test loop's result card: the check step names its
 				// buttons; marked once posted.
@@ -644,7 +669,7 @@ func ideHook(home string) string {
 
 // teamPhone answers a button of an AI team result card for task id; rcpt
 // (why when nil) is where 重新发送原件 may send.
-func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, request string, rcpt *team.Recipient, why string, logf func(string, ...any)) (string, string, bool) {
+func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, request string, rcpt *team.Recipient, why string, post func(context.Context, team.Card), logf func(string, ...any)) (string, string, bool) {
 	tid, err := team.TeamOf(ctx, db, id)
 	if err != nil {
 		return "", "找不到协作任务 " + team.Code(id) + "，它可能已经被删除了。", false
@@ -654,8 +679,9 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 		return "", "找不到 " + team.Code(id) + " 所在的团队，它可能已经被删除了。", false
 	}
 	env.Phone, env.PhoneWhy = rcpt, why
+	env.Post = post // a release's confirm card
 	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
-	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil || team.LoopOption(option) && err == nil {
+	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil || (team.LoopOption(option) || team.ReleaseWakes(option)) && err == nil {
 		s.WakeTeam() // an approval may have made a develop step ready
 	}
 	if err != nil {

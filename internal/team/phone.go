@@ -62,6 +62,13 @@ type Card struct {
 	Step    int64
 	Variant int
 	Options int
+	// A release card (Kind release, P3): the release and its plan digest
+	// (its buttons carry the first characters).
+	Release int64
+	Digest  string
+	// Code is the kind of a release card as recorded (notice, live…):
+	// marked posted under it.
+	Code string
 }
 
 // Add adds line to the end of the card, with or without buttons.
@@ -222,8 +229,16 @@ func ResultCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 		if w.Run.Started > 0 && w.Run.Ended > w.Run.Started {
 			foot += " · " + minutes(time.Duration(w.Run.Ended-w.Run.Started)*time.Millisecond)
 		}
-		if w.Run.Used > 0 {
-			foot += " · " + credits(w.Run.Used) + " credits"
+		// This step's use and the whole need's, each in the tool's own
+		// unit (Kiro credits; other tools report none).
+		unit := map[string]string{"kiro": "credits"}[w.Run.Tool]
+		if unit != "" && (w.Run.Credits > 0 || w.Run.Used > 0) {
+			foot += " · 这一步用了 " + credits(w.Run.Credits) + " " + unit
+			if w.SourceKind == "need" {
+				foot += "，整件需求累计 " + credits(w.Run.Used) + " " + unit
+			}
+		} else if w.Run.Tool != "" && w.Run.Tool != "kiro" {
+			foot += " · " + toolName(w.Run.Tool) + " 的用量统计不到"
 		}
 	}
 	line("%s", foot)
@@ -282,6 +297,13 @@ func PhoneAction(ctx context.Context, db *sql.DB, env Env, id int64, option, req
 	}
 	e := w.Evidence
 	title = project + " · " + w.Title
+	if IsReleaseOption(option) {
+		if w.SourceKind != "need" {
+			return "", "", false, Invalid("无法识别这项操作。")
+		}
+		title, text, err = releasePhone(ctx, db, env, w, project+" / "+Code(w.ID), option, request)
+		return title, text, false, err
+	}
 	if assessOptionRE.MatchString(option) || ruleOptionRE.MatchString(option) {
 		if w.SourceKind != "need" {
 			return "", "", false, Invalid("无法识别这项操作。")

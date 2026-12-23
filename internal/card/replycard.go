@@ -75,6 +75,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
 	scheduler.NoticeTeamResend:        {"附件没有送达", replyWarn},
 	scheduler.NoticeTeamAssess:        {"AI 团队 · 测试结果", replyInfo},
+	scheduler.NoticeTeamRelease:       {"AI 团队 · 发布", replyInfo},
 }
 
 // replyCard is the Lark card of a command reply (design「卡片」指令回复),
@@ -212,6 +213,51 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			c.Buttons = []im.Button{
 				{Text: "查看成品", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "preview-v" + strconv.Itoa(version)}},
 				{Text: "重新发送原件", Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "resend-v" + strconv.Itoa(version) + "-" + strconv.Itoa(file)}},
+			}
+			if r.ButtonText != "" {
+				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body
+				if r.Reason != "" {
+					c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+				}
+			}
+		case scheduler.NoticeTeamRelease:
+			// A release card: the buttons name the release and its plan
+			// digest, so an old card's tap moves nothing. DingTalk shows it
+			// as text that says to go back to the computer.
+			rel := r.Count >> 32
+			d7 := fmt.Sprintf("%07x", (r.Count>>4)&0xfffffff)
+			variant := r.Count & 0x7
+			c.Title, c.Status = [...]string{"等待你批准发布", "确认发布", "上线验证通过", "线上异常 · 建议回滚", "确认回滚", "应用已回滚", "发布状态"}[min(variant, 6)],
+				[...]string{replyWarn, replyInfo, replyOK, replyError, replyError, replyInfo, replyWarn}[min(variant, 6)]
+			if r.Reason != "" {
+				c.Body = "**" + e(r.Reason) + "**\n" + c.Body
+			}
+			if r.Chat.Channel == DingTalk {
+				break
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			v := "-v" + strconv.Itoa(rel)
+			team := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch variant {
+			case 0:
+				c.Buttons = []im.Button{team("查看发布计划", "relview"+v, true)}
+			case 1:
+				c.Buttons = []im.Button{team("暂不发布", "relno"+v+"-"+d7, false), team("批准合并并发布", "relok"+v+"-"+d7, true)}
+			case 2:
+				c.Buttons = []im.Button{team("查看发布报告", "relview"+v, true)}
+			case 3:
+				c.Buttons = []im.Button{team("查看回滚方案", "relrb"+v, true)}
+			case 4:
+				c.Buttons = []im.Button{team("人工接管", "relman"+v+"-"+d7, false)}
+				if r.Count&0x8 == 0 { // not blocked
+					c.Buttons = append(c.Buttons, team("确认回滚", "relok"+v+"-"+d7, true))
+				}
+			case 5:
+				c.Buttons = []im.Button{team("查看恢复报告", "relview"+v, true)}
+			default:
+				c.Buttons = []im.Button{team("查看状态", "relview"+v, true)}
 			}
 			if r.ButtonText != "" {
 				c.Body, c.Plain = noticeBody(r.ButtonText, e), c.Body

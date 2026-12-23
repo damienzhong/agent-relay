@@ -21,6 +21,7 @@
   let error = "", note = "", busy = "", sessions = [], query = "", sessionError = "", conflict = false;
   // 协作任务: section picks the team page's tab; works is the list, work the
   // open task, intake the 新建协作任务 form. Nothing here starts an AI.
+  let rc = null;
   let section = "members", works = null, work = null, intake = null, reportText = "", fallbackOpen = false;
   // 验证已有成果 (verify: the picked commit, the goal, the confirmation),
   // the team just created (created), 安排补验 in a task (supp), the whole
@@ -177,7 +178,7 @@
         "<small>填已添加文件夹里面的一个子文件夹。它还没添加时，创建团队时会把它添加为项目（和「连接」里添加文件夹一样检查），不用先去「连接」。</small>" : ""}
       ${input("handoff","交接目录 · 可选",draft.handoff,2048,"已有文件夹的完整路径")}
       <small>只记录目录位置，不读取历史任务，也不授予成员目录权限。</small>`);
-    if (!create) return head(team.name,"团队设置","") + info + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
+    if (!create) return head(team.name,"团队设置","") + info + releaseCfgBox() + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
     const preset = box("选择团队模板",Object.entries(presets).map(([key,p]) => choice("template:"+key,p[0],key === draft.preset,p[1])).join(""));
     const preview = box("成员与会话", draft.members.map((a,i)=>`<div class="tm-line">${person(a,a.deliverable)}${select("preset-"+i,"AI 工具",a.tool,Object.entries(tools))}</div>`).join("") || "创建后可自由添加成员。");
     return head("我的团队　/　创建团队","新建 AI 团队","") + steps(["基本信息","成员与会话","确认创建"]) +
@@ -188,6 +189,26 @@
         pair("首个模块",draft.module_name)+pair("交接目录",draft.handoff||"未设置")+
         draft.members.map(a=>pair(a.name,tools[a.tool]+" · 专属会话 · 默认模型")).join(""))) +
       foot("只保存配置，暂不启用自动协作。",btn("cancel","取消")+(step ? btn("back","上一步") : "")+btn(step===2?"submit":"next",["下一步 · 配置成员","下一步 · 确认创建","创建团队"][step],"pri"));
+  }
+  // releaseCfgBox is the team's release program (P3): an absolute path to
+  // a local executable and the environments it may release to. Saving
+  // checks the file and records its SHA-256; AgentRelay never runs it here.
+  function releaseCfgBox() {
+    if (!rc) return box("发布执行程序", "<small>正在读取发布配置…</small>");
+    const sv = rc.saved;
+    const state = !sv ? "<small>还没有配置。没有配置时，「准备发布」只写明缺什么条件，不出计划。</small>" :
+      sv.problem ? tip("现在不能调用：" + sv.problem + "重新保存后才能准备发布。", "warn") :
+      pair("已记录", "SHA-256 " + sv.sha256.slice(0, 12) + "… · " + sv.size + " 字节 · " + when(sv.at));
+    const rows = rc.envs.map((e, i) => `<div class="tm-row" style="align-items:flex-end;justify-content:flex-start;gap:12px"><label style="flex:0 1 320px">环境名称<input data-rf="env-${i}" value="${esc(e.name)}" maxlength="32" placeholder="例如 生产环境" autocomplete="off"></label>${btn("rcprod:" + i, e.production ? "✓ 生产环境" : "不是生产环境", e.production ? "pri" : "")}${btn("rcdel:" + i, "删除", "link")}</div>`).join("");
+    return box("发布执行程序", `<small>合并、部署、验证和回滚都由这个本机程序完成，AgentRelay 只编排、核对和记录。每次调用前都会核对它的 SHA-256，文件变了就停下，要你重新保存。</small>
+      <label>程序路径 · 绝对路径<input data-rf="program" value="${esc(rc.program)}" maxlength="1024" placeholder="例如 /Users/you/bin/release-tool" autocomplete="off"></label>${state}
+      <div class="tm-line"><b>环境</b>${btn("rcadd", "添加环境", "link", rc.envs.length >= 8)}</div>${rows || "<small>至少要有一个环境。</small>"}
+      <div class="tm-row"><small>保存时检查：文件存在、是普通文件、不是符号链接、可执行、别人不能改。</small>${btn("rcsave", "保存发布配置", "pri", !rc.program.trim() || !rc.envs.length)}</div>`);
+  }
+  async function loadRc() {
+    const r = await wpost({ op: "release_config" });
+    const c = r.config;
+    rc = { program: c?.program || "", envs: (c?.envs?.length ? c.envs : [{ name: "生产环境", production: true }]).map(e => ({ ...e })), saved: c };
   }
   function moduleForm() {
     const copy = mode === "copyModule", edit = mode === "renameModule";
@@ -305,7 +326,17 @@
     ({ "等你审核": "审核设计稿：提出修改或批准", "等你体验": "体验研发交付的成品", "待你发送": "复制交接指令，在 IDE 里发送", "设计中": "产品成员在出设计稿", "研发中": "研发成员在独立副本里实现",
       "等产品开始": w.reason || "产品成员的工具和会话可用时自动开始", "等研发开始": w.reason || "研发成员的工具和会话可用时自动开始",
       "等测试开始": w.reason || "质量成员的工具和会话可用时自动开始", "测试中": "质量成员在测试副本里测试", "测试有结论": "查看测试报告",
-      "等你审核设计": "研发改动超出设计：交回产品或按设计重做" })[w.label] || "";
+      "等你审核设计": "研发改动超出设计：交回产品或按设计重做",
+      "修复中": "修复成员在隔离副本里修复", "复验中": "独立质量成员在复验受影响的检查项", "暂缓上线": w.assessment?.head || "查看评估：交研发处理或重新核对",
+      "复验通过": "问题已修复：看还缺哪几项，再补验或结束需求", "需要补验": "安排补验缺条件的检查项", "需要决定": "补验或交研发处理", "等你决定": "选一个选项，写进验收要求", "评估完成": "建议上线：准备发布，生成发布计划",
+      "待你授权": "核对发布计划，批准或暂不发布", "待你确认回滚": "核对回滚方案，确认回滚或人工接管", "发布中": "发布执行程序在执行已批准的计划",
+      "已暂停": "核对现状后继续或人工接管", "待核对": "向发布执行程序查询上一个请求的结果", "待你重新确认": "程序确认上一个请求没执行：重新确认后再执行",
+      "人工接管": "由你在发布平台处理并记录结果", "转人工接管": "回滚条件不满足：由你处理", "发布失败": "查看失败原因，处理后重新准备发布",
+      "验证失败": "查看回滚方案，确认回滚或人工接管", "已上线": "已上线，本次授权已用完", "已回滚": "应用已恢复：交给团队重新核验",
+      "计划已失效": w.release_void === "expired" ? "计划已过期：重新生成计划" : "主分支或环境变了：交给团队重新核验" })[w.label] || "";
+  // relLabels are the list states a release owns: the release program
+  // does the work, not the member of the last step.
+  const relLabels = ["待你授权", "待你确认回滚", "发布中", "已暂停", "待核对", "待你重新确认", "人工接管", "转人工接管", "发布失败", "验证失败", "已上线", "已回滚", "计划已失效"];
   const clock = ms => ms ? new Date(ms).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const credits = r => r.used ? String(Math.round(r.used * 100) / 100) : r.state === "sent" ? "结束后统计" : "0";
   const shortV = v => /^[0-9a-f]{40}$/.test(v || "") ? v.slice(0, 7) : (v || "").replace(/^sha256:/, "摘要 ").slice(0, 14);
@@ -335,7 +366,7 @@
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
     const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : w.step.kind === "fix" ? "修复第 " + w.step.round + " 轮" : w.step.kind === "recheck" ? "复验第 " + w.step.round + " 次" : "设计第 " + w.step.round + " 版"}</small></td>
-      <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
+      <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${relLabels.includes(w.label) ? "发布执行程序<small>团队设置里配置的本机程序</small>" : esc(w.step.member.name) + "<small>" + esc(tools[w.step.member.tool] || "") + "</small>"}</td>
       <td title="${esc(w.reason || "")}">${esc(needNext(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>` : `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
       <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
       <td title="${esc(nextStep(w))}">${esc(listStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
@@ -837,7 +868,7 @@
   const productsOf = m => (m?.members || []).filter(a => a.role === "product");
   const devOf = m => (m?.members || []).find(a => a.role === "dev");
   const fileURL = (w, f) => "/api/console/teams/file?team=" + team.id + "&task=" + w.id + "&path=" + encodeURIComponent(f);
-  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "等修复开始": "ac", "修复中": "ac", "等复验开始": "ac", "复验中": "ac", "复验有结论": "wa", "暂缓上线": "bad", "需要补验": "wa", "等你决定": "wa", "需要决定": "wa", "评估完成": "ok", "复验通过": "ok", "已结束": "ok" })[w.label] ?? (states[w.state] || ["", ""])[1];
+  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "等修复开始": "ac", "修复中": "ac", "等复验开始": "ac", "复验中": "ac", "复验有结论": "wa", "暂缓上线": "bad", "需要补验": "wa", "等你决定": "wa", "需要决定": "wa", "评估完成": "ok", "复验通过": "ok", "已结束": "ok", "待你授权": "wa", "待你确认回滚": "wa", "发布中": "ac", "已暂停": "wa", "待核对": "wa", "待你重新确认": "wa", "人工接管": "wa", "转人工接管": "wa", "发布失败": "bad", "验证失败": "bad", "已上线": "ok", "已回滚": "ok", "计划已失效": "wa" })[w.label] ?? (states[w.state] || ["", ""])[1];
   const needPill = w => pill(w.state === "pending" && curDesign(w)?.kind === "question" ? "等你回复" : w.label || states[w.state][0], needTone(w));
   const curDesign = w => (w.designs || []).at(-1);
   const stepOf = w => w.step.kind === "develop" ? "dev" : ["acceptance", "fix", "recheck"].includes(w.step.kind) ? "test" : "design";
@@ -926,7 +957,7 @@
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
-    if (["acceptance", "fix", "recheck"].includes(w.step.kind)) { const t = loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
+    if (["acceptance", "fix", "recheck"].includes(w.step.kind)) { const t = (!rl?.eval && releaseDetail(w, headHTML)) || loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
     // An old version: read only.
     if (old) {
@@ -1106,7 +1137,7 @@
     const prev = w.products.find(x => x.n === p.n - 1);
     const report = showReport && w.evidence?.text && !old ? box("交付说明", `<pre class="tm-pre">${esc(w.evidence.text)}</pre>`) : "";
     const summary = box(p.n > 1 ? "本版改动" : "改动摘要", `<ul class="tm-points">${(p.summary || []).map(t => `<li>${esc(t)}</li>`).join("") || "<li>研发没有写改动摘要。</li>"}</ul>${p.howto ? `<small>怎么体验：${esc(p.howto)}</small>` : ""}` +
-      (prev?.decision?.kind === "revise" ? `<div class="tm-ok">${icon("check")}回应你对第 ${prev.n} 版的 ${(prev.marks || []).filter(k => k.sent).length} 条反馈</div>` : ""), prev?.decision?.kind === "revise" ? btn("pvorig", st.orig ? "收起原反馈" : "查看原反馈", "link") : "");
+      (prev?.decision?.kind === "revise" ? `<div class="tm-ok">${icon("check")}${(prev.marks || []).some(k => k.sent) ? `回应你对第 ${prev.n} 版的 ${(prev.marks || []).filter(k => k.sent).length} 条反馈` : "回应你的修改意见"}</div>` : ""), prev?.decision?.kind === "revise" ? btn("pvorig", st.orig ? "收起原反馈" : "查看原反馈", "link") : "");
     const orig = st.orig && prev ? feedbackList(prev, `第 ${prev.n} 版的原反馈`, true) : "";
     const cmp = prev?.decision?.kind === "revise" ? compareBox(w, prev, p) : "";
     const hist = st.hist ? productHistory(w) : "";
@@ -1230,16 +1261,207 @@
   function diffBox(a) {
     return box("体验后改了什么", a.diff.length ? `<ul class="tm-points">${a.diff.map(d => `<li><code>${esc(d)}</code></li>`).join("")}</ul><small>和你体验的${esc(a.experienced_name)}相比。</small>` : `<small>评估的就是你体验的${esc(a.experienced_name)}，没有改动。</small>`);
   }
+  // 发布授权、执行、上线验证与回滚 (P3): the need's latest release plan, from
+  // the latest 建议上线 assessment. AgentRelay only orchestrates and records;
+  // the team's release program merges, deploys, verifies and rolls back.
+  // Every screen says the conclusion, why and what next; nothing here
+  // calls a model.
+  let rl = null; // { env, branch, list, commit, diff, text, note }
+  const rlOf = () => rl || (rl = { env: "", branch: "", list: null, commit: "", diff: null, text: "", note: "", moved: null, changes: null });
+  const bw = b => !b ? "（没有）" : (b.version || b.id) + (b.commit ? " · " + String(b.commit).slice(0, 7) : "");
+  const actWords = { merge: "合并", deploy: "部署", verify: "上线验证", rollback: "回滚应用", plan: "核对计划", status: "查询结果" };
+  const stepState = s => ({ done: ["完成", "ok"], failed: ["失败", "bad"], unclear: ["结果不明", "wa"], sending: ["进行中", "ac"], not_run: ["没有执行", "wa"] })[s.state] || [s.state, ""];
+  const relTone = st => ({ live: "ok", rolled_back: "ok", plan: "wa", verify_failed: "bad", failed: "bad", void: "wa", unclear: "wa", reconfirm: "wa", paused: "wa", manual: "wa", blocked: "wa", running: "ac", approved: "ac", cancelled: "" })[st] || "";
+  // changesBox is 查看新增改动: the commits and files the main branch
+  // gained after the assessed base (local git, read-only).
+  function changesBox(st) {
+    const c = st.changes;
+    if (!c) return "";
+    const body = c.problem ? tip(c.problem, "warn") :
+      `<b>提交（${c.commits.length}）</b><ul class="tm-points">${c.commits.map(x => `<li><code>${esc(x)}</code></li>`).join("") || "<li><small>没有新提交。</small></li>"}</ul>
+       <b>文件（${c.files.length}）</b><ul class="tm-points">${c.files.map(x => `<li><code>${esc(x)}</code></li>`).join("") || "<li><small>没有改动的文件。</small></li>"}</ul>`;
+    return box("主分支新增的改动 · " + esc(c.from.slice(0, 7)) + " → " + esc(c.to.slice(0, 7)), body + `<small>这些改动没有和评估的版本一起验收过。交给团队重新核验后，再重新生成计划。</small>`);
+  }
+  function releasePrep(w) {
+    const st = rlOf(), a = w.assessment;
+    if (w.release_problem) return `<section><h2>准备发布</h2>${tip(w.release_problem, "warn")}${/没有配置/.test(w.release_problem) ? btn("rlcfg", "去配置发布执行程序", "link") : ""}</section>`;
+    const envs = w.release_envs || [];
+    if (!st.env && envs.length) st.env = (envs.find(e => e.production) || envs[0]).name;
+    const list = st.list;
+    const rows = list?.commits?.length ? `<div class="tm-radios" role="radiogroup">${list.commits.slice(0, 12).map((c, i) => `<button type="button" class="tm-radio2 ${st.commit === c.commit ? "on" : ""}" role="radio" aria-checked="${st.commit === c.commit}" data-team="rlpick:${i}"><i></i><span><b>${esc(c.short)} ${esc(c.subject)}</b><small>${esc(dayText(c.at))}</small></span></button>`).join("")}</div>` :
+      list?.problem ? tip(list.problem, "warn") : `<small>从本地分支选一个提交：它相对研发副本基线的改动必须和评估的${esc(a.target_name)}一致，才会生成发布计划。</small>`;
+    const diff = st.diff ? `<div class="tm-tip warn" role="alert">${esc(st.text)}<ul class="tm-points">${st.diff.map(d => `<li><code>${esc(d)}</code></li>`).join("")}</ul></div>` : st.text ? tip(st.text, "warn") : "";
+    if (st.moved) return `<section><h2>准备发布</h2>${diff}<div class="tm-row">${btn("rlchanges", st.changes ? "收起新增改动" : "查看新增改动")}${btn("rlrecheck", "交给团队重新核验", "pri")}</div><small>主分支离开了评估版本的基线，不能直接生成计划：新增的改动要先由研发整合、质量成员核验。</small></section>` + changesBox(st);
+    return `<section><h2>准备发布</h2><small>只有最新一次「建议上线」能准备发布。发布计划由团队配置的发布执行程序核对，AgentRelay 自己不合并、不部署。</small>
+      ${select("rlenv", "环境", st.env, envs.map(e => [e.name, e.name + (e.production && !/生产/.test(e.name) ? " · 生产" : "")]))}
+      <div class="tm-line"><b>已验收的提交</b>${btn("rllist", list ? "刷新提交列表" : "选择提交")}</div>${rows}${diff}
+      <div class="tm-line"><small>生成计划只调用发布执行程序的只读 plan 动作。</small>${btn("rlplan", "生成发布计划", "pri", !st.commit || !st.env)}</div></section>`;
+  }
+  function relPlanBox(r) {
+    const p = r.plan;
+    return box((r.kind === "rollback" ? "回滚计划 · " : "发布计划 · ") + esc(r.code), pair("项目", p.project) + pair("环境", p.env + (p.production && !/生产/.test(p.env) ? " · 生产" : "") + " · " + p.impact) +
+      (r.kind === "rollback" ? pair("当前版本", bw(p.live)) + pair("恢复目标", bw(p.previous)) + pair("数据兼容性", p.compatible ? "已核对 · 无需迁移" : "证明不了") :
+        pair("已验收提交", String(p.commit).slice(0, 7)) + pair("主分支 HEAD", String(p.main_head).slice(0, 7)) + pair("原线上版本", bw(p.live)) + pair("目标构建包", (p.build?.id || "") + " · " + bw(p.build) + (p.build?.digest ? " · " + String(p.build.digest).replace(/^sha256:/, "").slice(0, 7) : ""))) +
+      pair("有效期", new Date(r.expires).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " 前") + pair("计划摘要", String(r.digest).slice(0, 7)));
+  }
+  function relSteps(r) {
+    const rows = r.steps.filter(s => s.action !== "plan").map(s => { const [w, t] = stepState(s); return `<li class="${s.state === "done" ? "" : "now"}"><time>${esc(clock(s.started))}</time><b>${esc(actWords[s.action] || s.action)} ${pill(w, t)}</b><small>请求编号 ${esc(s.request)}${s.receipt?.message ? " · 回执：" + esc(s.receipt.message) : ""}${s.receipt?.live ? " · 线上 " + esc(bw(s.receipt.live)) : ""}${s.receipt?.main_head ? " · 主分支 " + esc(String(s.receipt.main_head).slice(0, 7)) : ""}</small>${s.log ? `<small>程序日志（已脱敏）：${esc(s.log)}</small>` : ""}</li>`; }).join("");
+    const approved = r.approved_at ? `<li><time>${esc(clock(r.approved_at))}</time><b>主人已批准本次计划 ${pill("完成", "ok")}</b><small>${esc(({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[r.approved_channel] || "")}批准；只授权计划里的动作，只用一次。</small></li>` : "";
+    return `<section><h2>执行记录</h2><ol class="tm-log tm-dots">${approved}${rows || "<li><small>还没有执行任何动作。</small></li>"}</ol>
+      <div class="tm-tip">${icon("info")}已经生效的变化：${esc(r.done.join("、") || "无")}。</div></section>`;
+  }
+  function relTiers(r) {
+    const t = ["平台已接收", "版本已生效", "验证已通过"].map((n, i) => pill(n + (r.tiers[i] ? " ✓" : " ·"), r.tiers[i] ? "ok" : "")).join(" ");
+    const rows = (r.checks || []).map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.actual)}</td><td>${pill(c.pass ? "通过" : "失败", c.pass ? "ok" : "bad")}</td></tr>`).join("");
+    return `<section class="tm-flush tm-ev"><div class="tm-line tm-pad"><h2>${r.kind === "rollback" ? "恢复检查" : "生产环境检查"}</h2><span class="tm-count">${esc(r.window || "")}</span></div><div class="tm-pad">${t}</div>
+      ${rows ? `<table><thead><tr><th>检查项</th><th>实际结果</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="tm-pad"><small>还没有验证结果。条件缺失或验证没完成时，不会宣告成功。</small></div>`}</section>`;
+  }
+  function releaseDetail(w, headHTML) {
+    const rel = (w.releases || [])[0];
+    if (!rel) return null;
+    const r = rel.rollback && !["void", "cancelled"].includes(rel.rollback.state) ? rel.rollback : rel;
+    const label = r.kind === "rollback" && r.state === "plan" ? "待你确认回滚" : r.label, p = r.plan, base = rel;
+    const head = headHTML.replace(/<span class="pill[^"]*">[^<]*<\/span>/, pill(label, relTone(r.state)));
+    let banner = "", left = "", right = relPlanBox(r);
+    const until = new Date(r.expires).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    switch (r.state) {
+      case "plan":
+        if (r.kind === "rollback") {
+          banner = bannerOf("wa", "warn", `是否将${esc(p.env)}应用恢复到 ${esc(bw(p.previous))}？`, esc(base.reason || "") + " 回滚只恢复应用版本，要你单独确认；原发布授权不能用来回滚。", btn("rlview", "查看故障记录"));
+          left = box("这次回滚会改变什么", `<ul class="tm-points"><li><b>恢复上一个应用版本</b><small>重新部署已核对的 ${esc(bw(p.previous))}。</small></li><li><b>保留现有数据和代码</b><small>不恢复数据库，不撤销主分支合并，不自动重新上线。</small></li><li><b>切换后验证</b><small>${esc(p.verify)}。验证失败时通知你接管。</small></li><li><b>执行前再次检查</b><small>线上版本、旧包或数据兼容条件有变化时停止，重新核对方案。</small></li></ul>`) +
+            foot(`仅允许本次应用回滚和验证 · ${until} 前确认，过期后重新核对`, btn("rlmanual", "人工接管") + btn("rlok", "确认回滚到 " + bw(p.previous), "k-danger"));
+          right += box("仍需跟进的风险", `<p>回滚无法补回未保存的账目。需要另外核对失败请求，以及已发链接的后续处理。</p><small>${icon("lock")}本次不会修改用户数据或重新发布。</small>`);
+        } else {
+          banner = bannerOf("wa", "warn", `是否将${esc(w.assessment?.target_name || "这一版")}发布到${esc(p.env)}？`, `${esc(w.assessment?.head || "")}。发布后：${esc(p.impact)}。`, btn("rleval", "查看上线评估"));
+          left = box("本次允许执行的操作", `<ul class="tm-points"><li><b>合并已验收的版本</b><small>仅将 ${esc(String(p.commit).slice(0, 7))} 合并到主分支（现在是 ${esc(String(p.main_head).slice(0, 7))}）。主分支有新提交时停止。</small></li>
+            <li><b>部署到${esc(p.env)}</b><small>使用已核对的构建包 ${esc(bw(p.build))}，替换 ${esc(bw(p.live))}。</small></li><li><b>上线后验证</b><small>${esc(p.verify || "按发布执行程序的检查项")}。任一项失败就暂停。</small></li>
+            <li><b>回滚前再问我</b><small>${esc(p.recover || "回滚是另一份计划，要你单独确认。")}</small></li></ul>`) +
+            foot(`仅本次有效 · ${until} 前确认。版本或环境变化后自动失效`, btn("rlcancel", "暂不发布") + btn("rlok", "批准合并并发布到" + (p.production ? "生产" : p.env), "pri"));
+          right += box("本次没有授权什么", `<ul class="tm-points">${["不删除账目，不修改已有成员权限", "不自动回滚，也不允许 AI 追加其他操作", "这份授权只用一次，不授权以后的发布"].map(t => `<li>${esc(t)}</li>`).join("")}</ul><small>${icon("lock")}仅项目主人可批准，聊天回复不生效。设计批准、体验通过、测试通过都不是发布授权。</small>`);
+        }
+        break;
+      case "void":
+        if (r.void_kind === "expired") {
+          banner = bannerOf("wa", "warn", `原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已过期`, "尚未合并或部署。" + esc(r.reason) + "只因过期失效：重新生成时会再核对主分支、线上版本和构建包，再由你批准。", btn("rlnew", "重新生成计划", "pri"));
+          left = box("重新生成前需要知道", `<ul class="tm-points"><li><b>原计划 · ${esc(clock(r.created))}</b><small>${esc(w.assessment?.target_name || "")}，基于主分支 ${esc(String(p.main_head).slice(0, 7))}。</small></li><li><b>只是过期</b><small>没有执行任何操作。重新生成时会再核对主分支、线上版本和构建包。</small></li><li><b>重新授权</b><small>新计划有新的编号和摘要，旧手机卡片的按钮不再生效。</small></li></ul>`);
+          right = box("已失效的计划 · " + esc(r.code), pair("环境", p.env) + pair("原线上版本", bw(p.live)) + pair("原目标版本", bw(p.build)) + pair("已执行操作", "无"));
+          break;
+        }
+        banner = bannerOf("wa", "warn", `${esc(r.diff[0] || "计划条件变了")}，原${r.kind === "rollback" ? "回滚方案" : "发布计划"}已失效`, "尚未合并或部署。" + esc(r.reason), r.moved_to ? btn("rlchanges", rlOf().changes ? "收起新增改动" : "查看新增改动") : "");
+        left = box("重新发布前需要做什么", `<ul class="tm-points"><li><b>原计划 · ${esc(clock(r.created))}</b><small>${esc(w.assessment?.target_name || "")}，基于主分支 ${esc(String(p.main_head).slice(0, 7))}。</small></li>${r.diff.map(d => `<li><b>变化</b><small>${esc(d)}</small></li>`).join("")}
+          <li><b>由研发整合变更，交质量成员核验</b><small>新增改动没有经过本次验收，可沿用的检查要写明理由。</small></li><li><b>核验完成后重新授权</b><small>新版本必须重新生成计划，旧手机卡片同步失效。</small></li></ul>`) +
+          foot("将创建一次核验任务，不会发布。", btn("rlrecheck", "交给团队重新核验", "pri")) + changesBox(rlOf());
+        right = box("已失效的计划 · " + esc(r.code), pair("环境", p.env) + pair("原线上版本", bw(p.live)) + pair("原目标版本", bw(p.build)) + pair("已执行操作", "无")) + box("为什么停下", `<p>测试结论只针对当时的版本。版本或环境变了，旧计划不能再用。</p><small>${icon("lock")}重复点击旧按钮不会启动新任务。</small>`);
+        break;
+      case "approved": case "running":
+        banner = bannerOf("ac", "pulse", r.tiers[1] ? "新版本已部署，正在验证线上表现" : "已批准，正在按顺序发布", esc(r.done.join("、")) + "。异常时会立即通知你。", r.pause_after ? `<span class="pill">已要求暂停后续操作</span>` : btn("rlpause", "暂停后续操作"));
+        left = relSteps(r) + `<div class="tm-tip">${icon("info")}暂停只会阻止后续步骤，已上线版本仍提供服务。</div>`;
+        right += box("无需守着电脑", `<p>检查由已配置的发布执行程序完成。你可以关闭此页面，结果将发到你的私聊。</p><small>${icon("info")}等待和状态查询不调用 AI。</small>`);
+        break;
+      case "unclear":
+        banner = bannerOf("wa", "warn", "回执中断，先确认线上版本", esc(r.reason), btn("rlstatus", "只查询执行结果", "pri"));
+        left = relSteps(r) + `<div class="tm-tip warn">${icon("warn")}仍查不到时，请到发布平台核实并交由人工接管。 ${btn("rlmanual", "人工接管", "link")}</div>`;
+        right += box("核对后会怎样", `<p>若已执行，继续原定步骤。若确定未执行，结束本次尝试，重新确认后再执行。</p><small>${icon("lock")}核对期间不会重复部署或自动回滚。</small>`);
+        break;
+      case "reconfirm":
+        banner = bannerOf("wa", "warn", "确认没有执行，等你重新确认", esc(r.reason), btn("rlmanual", "人工接管") + btn("rlreconfirm", "重新确认后执行", "pri"));
+        left = relSteps(r);
+        break;
+      case "paused":
+        banner = bannerOf("wa", "warn", "已暂停后续操作", esc(r.reason), btn("rlmanual", "人工接管", "pri"));
+        left = relSteps(r);
+        break;
+      case "live":
+        banner = bannerOf("ok", "check", `已上线，${r.checks.length} 项上线验证全部通过`, `${esc(p.impact)}可使用新版本。${esc(r.window || "")} 观察期间各项表现正常。`, btn("report", showReport ? "收起发布报告" : "查看发布报告"));
+        left = relTiers(r) + `<div class="tm-tip">${icon("check")}本次交付已完成。检查仅覆盖上述范围和时段。</div>`;
+        right += box("本次交付", `<p>${esc(w.assessment?.head || "")}。证据已归档。</p><small>${icon("lock")}本次授权已用完，不可再次发布。</small>`);
+        break;
+      case "verify_failed":
+        banner = bannerOf("bad", "warn", "上线验证没有通过，建议回滚", esc(r.reason), btn("rlrollback", "查看回滚方案", "pri"));
+        left = relTiers(r) + `<div class="tm-tip warn">${icon("warn")}已通知项目主人。已经生效的变化：${esc(r.done.join("、"))}。 ${btn("rlmanual", "人工接管", "link")}</div>`;
+        right += box("可以恢复到哪里", `<p>${esc(p.recover || "可恢复上一个应用版本")}。主分支也会保留本次合并。</p><small>${icon("lock")}回滚需由项目主人单独确认。</small>`);
+        break;
+      case "failed":
+        banner = bannerOf("bad", "warn", "发布没有完成", esc(r.reason), (r.tiers[0] ? btn("rlrollback", "查看回滚方案") : "") + btn("rlmanual", "人工接管", "pri"));
+        left = relSteps(r);
+        break;
+      case "rolled_back":
+        banner = bannerOf("ok", "check", `已恢复 ${esc(bw(p.previous))}，恢复检查通过`, "新功能已撤下，故障原因和失败请求仍需排查。数据库和主分支合并都没有恢复或撤销。", btn("report", showReport ? "收起恢复报告" : "查看恢复报告"));
+        left = relTiers(r) + foot("沿用原需求，附上脱敏记录和失败证据。", btn("rlrecheck", "交给研发排查", "pri"));
+        right = box("回滚记录 · " + esc(r.code), pair("恢复授权", clock(r.approved_at) + " · 项目主人") + pair("恢复版本", bw(p.previous)) + pair("主分支", "仍为 " + String(p.main_head).slice(0, 7))) +
+          box("下次上线之前", `<p>定位异常原因，核实数据影响，再对修复版本进行验收。合并记录仍在，请勿直接重新部署。</p><small>${icon("lock")}重新上线需要新的发布授权。</small>`);
+        break;
+      case "blocked": case "manual":
+        banner = bannerOf("wa", "warn", r.state === "manual" ? "已转人工接管" : "不能自动回滚，转人工接管", esc(r.reason), r.state === "blocked" ? btn("rlmanual", "人工接管", "pri") : "");
+        left = relSteps(r) + (r.state === "manual" ? box("你记录的结果（人工来源）", `<p>${esc(r.manual_note || "还没有记录。")}</p><label class="tm-area"><textarea data-nf="rlnote" rows="3" maxlength="1000" placeholder="例如：已在发布平台确认部署成功">${esc(rlOf().note)}</textarea></label>${btn("rlnote", "保存记录")}`) : "");
+        break;
+      case "cancelled":
+        return null;
+    }
+    const report = showReport ? box("完整记录", `<pre class="tm-pre">${esc(JSON.stringify(r.steps.map(s => ({ 动作: s.action, 请求编号: s.request, 状态: s.state, 回执: s.receipt })), null, 2))}</pre>`) : "";
+    return head + banner + `<div class="tm-split"><div>${left}${report}</div><aside>${right}${timelineBox(w, "协作记录")}</aside></div>` +
+      `<div class="tm-tip">${icon("info")}发布由团队配置的发布执行程序完成；等待、查询和通知都不调用模型。</div>`;
+  }
+  function bannerOf(tone, ic, h, p, acts) {
+    return `<section class="tm-banner ${tone} tm-wide">${icon(ic)}<div><h2>${h}</h2><p>${p}</p>${near()}</div><div class="tm-row">${acts}</div></section>`;
+  }
+  async function relPost(op, body, key) {
+    await perform(key, async () => {
+      let r;
+      try { r = await wpost({ op, [op]: { request: rid(), ...body } }); }
+      finally { await loadWork(work.id).catch(() => {}); }
+      note = r.text || "";
+      if (r.moved) { rlOf().moved = r.moved; rlOf().text = r.text; rlOf().diff = null; rlOf().changes = null; }
+      else if (r.diff) { rlOf().diff = r.diff; rlOf().text = r.text; } else if (op === "release_plan" && !r.release) { rlOf().text = r.text; rlOf().diff = null; }
+      else if (op === "release_plan") rl = null;
+    });
+  }
+  function relKey(key, val) {
+    const st = rlOf(), rel = (work?.releases || [])[0];
+    const r = rel && rel.rollback && !["void", "cancelled"].includes(rel.rollback.state) ? rel.rollback : rel;
+    switch (key) {
+      case "rllist": return perform("rllist", async () => { st.list = await wpost({ op: "commits", branch: st.branch }); });
+      case "rlpick": st.commit = st.list.commits[Number(val)].commit; st.diff = null; st.text = ""; return true;
+      case "rlplan": return relPost("release_plan", { task: work.id, commit: st.commit, env: st.env }, key);
+      case "rlnew": rl = null; work.releases = []; return true;
+      case "rlchanges": {
+        if (st.changes) { st.changes = null; return true; }
+        const m = st.moved || (r?.moved_to ? { from: r.plan.main_head, to: r.moved_to } : null);
+        if (!m) return true;
+        return perform(key, async () => { st.changes = await wpost({ op: "release_changes", release_changes: m }); });
+      }
+      case "rlok": {
+        const p = r.plan;
+        if (!confirm(r.kind === "rollback" ? `确认把${p.env}恢复到 ${bw(p.previous)}？\n只恢复应用版本：不恢复数据库、不撤销合并、不自动重新上线。只用这一次。` :
+          `批准 ${r.code}？\n只授权：合并 ${String(p.commit).slice(0, 7)}、部署 ${bw(p.build)} 到${p.env}、上线后验证。只用这一次；回滚要另行确认。`)) return true;
+        return relPost("release_ok", { release: r.id, digest: r.digest }, key);
+      }
+      case "rlcancel": return relPost("release_act", { release: r.id, kind: "cancel" }, key);
+      case "rlpause": return relPost("release_act", { release: r.id, kind: "pause" }, key);
+      case "rlstatus": return relPost("release_act", { release: r.id, kind: "status" }, key);
+      case "rlreconfirm": if (!confirm("发布执行程序确认上一个请求没有执行。用新的请求编号再执行一次？执行前照样重新核对现状。")) return true; return relPost("release_act", { release: r.id, kind: "reconfirm" }, key);
+      case "rlmanual": if (!confirm("人工接管后，AgentRelay 不再为这次发布发出任何动作，结果由你记录。确认接管？")) return true; return relPost("release_act", { release: r.id, kind: "manual" }, key);
+      case "rlnote": return relPost("release_act", { release: r.id, kind: "manual", note: st.note }, key);
+      case "rlrollback": return relPost("release_act", { release: rel.id, kind: "rollback" }, key);
+      case "rlrecheck":
+        if (!confirm("交给团队重新核验？研发在原需求下整合变更出新版，再由质量成员核验；不会发布。")) return true;
+        return perform(key, async () => { let x; try { x = await wpost({ op: "loop", loop: { task: work.id, step: work.assessment.step, kind: "handoff", request: rid() } }); } finally { await loadWork(work.id).catch(() => {}); } note = x.text; rl = null; });
+      case "rleval": case "rlview": rl = { ...st, eval: !st.eval }; return true;
+      case "rlcfg": return handle("edit");
+    }
+    return false;
+  }
   function loopDetail(w, headHTML) {
     const a = w.assessment;
     if (!a) return null;
     const live = ["pending", "unclear"].includes(w.state);
     const report = showReport && w.evidence?.text ? box("完整报告", `<pre class="tm-pre">${esc(w.evidence.text)}</pre>`) : "";
-    const left = (live ? decideBox(a) + suppPanel(w, a) + (supp ? suppBox(w) : "") : "") + checksBox(a) + issuesBox(a) + roundsBox(a) + report +
+    const prep = a.verdict === "release" && !(w.releases || []).some(r => !["void", "cancelled"].includes(r.state)) ? releasePrep(w) : "";
+    const left = prep + (live ? decideBox(a) + suppPanel(w, a) + (supp ? suppBox(w) : "") : "") + checksBox(a) + issuesBox(a) + roundsBox(a) + report +
       (w.state === "ready" && manual(w) && w.instruction ? box("交接指令", needHandover(w, false)) : "");
     const right = (live ? scopeBox(a) + diffBox(a) : memberBox(w, loopWords[w.step.kind] === "测试" ? "质量成员" : "本轮信息")) + timelineBox(w, "协作记录");
     return headHTML + loopBanner(w, a) + `<div class="tm-split"><div>${left}</div><aside>${right}</aside></div>` +
-      `<div class="tm-tip">${icon("info")}等待、刷新和浏览都不调用模型。本阶段到上线建议为止，没有发布入口。</div>`;
+      `<div class="tm-tip">${icon("info")}等待、刷新和浏览都不调用模型。${a.verdict === "release" ? "发布由团队配置的发布执行程序执行，每次都要你批准计划；AgentRelay 自己不合并、不部署。" : "只有「建议上线」的评估才能准备发布。"}</div>`;
   }
   async function loopPost(op, body, key) {
     await perform(key, async () => {
@@ -1485,6 +1707,7 @@
         });
       }
       case "supp": supp={items:{}}; break;
+      case "rllist": case "rlpick": case "rlplan": case "rlnew": case "rlok": case "rlcancel": case "rlpause": case "rlstatus": case "rlreconfirm": case "rlmanual": case "rlnote": case "rlrollback": case "rlrecheck": case "rleval": case "rlview": case "rlcfg": case "rlchanges": { const r = relKey(key, val); if (r && r.then) return r; break; }
       case "lpopt": case "lpmode": case "lpev": case "lpchoose": case "lpdev": case "lpsupp": case "lprecheck": { const r = loopKey(key, val); if (r && r.then) return r; break; }
       case "scancel": supp=null; break;
       case "sres": {
@@ -1603,7 +1826,14 @@
       case "create":
         reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
         template(val);draft.name=autoName(draft);plan();break;
-      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible};break;
+      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible}; rc=null; return perform("rcload", loadRc);
+      case "rcadd": rc.envs.push({ name: "", production: false }); break;
+      case "rcdel": rc.envs.splice(Number(val), 1); break;
+      case "rcprod": rc.envs[Number(val)].production = !rc.envs[Number(val)].production; break;
+      case "rcsave": return perform("rcsave", async () => {
+        const r = await wpost({ op: "release_config", release_config: { program: rc.program.trim(), envs: rc.envs.map(e => ({ name: e.name.trim(), production: !!e.production })) } });
+        rc.saved = r.config; note = "已保存发布执行程序，SHA-256 " + r.config.sha256.slice(0, 12) + "…。";
+      });
       case "template": template(val);break;
       case "renameModule": case "addModule": case "copyModule":
         mode=key;draft={module_name:key==="renameModule"?mod.name:""};
@@ -1679,6 +1909,12 @@
       if(k==="pvoverall"){ const st=pvOf(); const was=!!st.overall.trim(); st.overall=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="pvoverall"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
       if(k==="goal"&&need){ const was=!!need.goal.trim(); need.goal=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-nf="goal"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
     }
+    if(el.closest(".tm")&&el.dataset.rf&&rc){
+      const k=el.dataset.rf;
+      if(k==="program"){ const was=!!rc.program.trim(); rc.program=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-rf="program"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } return; }
+      const m=/^env-(\d+)$/.exec(k); if(m&&rc.envs[Number(m[1])]) rc.envs[Number(m[1])].name=el.value;
+      return;
+    }
     if(el.closest(".tm")&&el.dataset.wr){
       const was=!!reportText.trim(); reportText=el.value;
       if(was!==!!reportText.trim()) draw();
@@ -1715,6 +1951,7 @@
     if(k==="rscreen"&&review){ review.screen=v; draw(); return; }
     if(k==="vbranch"){ verify.branch=v; verify.sel=null; verify.shows={}; return perform("vrefresh", loadCommits); }
     if(k==="vmember"){ verify.member=Number(v); draw(); return; }
+    if(k==="rlenv"){ rlOf().env=v; draw(); return; }
     if(k==="preset"&&mode==="create"){ template(v); if(!draft.nameTouched) draft.name=autoName(draft); draft.edit=-1; draw(); return; }
     if(/^mmodel-\d+$/.test(k)&&draft?.members){ draft.members[Number(k.slice(7))].model=v; draw(); return; }
     if(k==="wmodule"){ intake.module=Number(v); intake.preview=null; intake.fields=null; draw(); return; }
