@@ -124,6 +124,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	running map[string]bool // step keys whose check is running
+	ide     ConsoleIDE      // the IDE sessions 对话 lists (SetIDE)
 	logins  map[string]*loginProc
 	models  map[string][]Model // executor profile ID key → cached model list
 	// direct are the Kiro models without a proxy (DirectModels), read at

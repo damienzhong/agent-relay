@@ -353,3 +353,61 @@ func (s *Service) CleanupStaging(now time.Time) (int, error) {
 	}
 	return n, errors.Join(errs...)
 }
+
+// LocalFile is a file the owner gave on this Mac (the console's 对话):
+// its name, kind (image or file) and content.
+type LocalFile struct {
+	Name string
+	Kind string
+	Data []byte
+}
+
+// StageLocal keeps files the console uploaded the way Stage keeps a
+// message's: in a new staging directory, with the same manifest, so
+// Receive moves them into the task's inbox when the round starts. Files
+// over the Lark limits are refused, as on the phone.
+func (s *Service) StageLocal(files []LocalFile) Staged {
+	if len(files) == 0 {
+		return Staged{}
+	}
+	m := manifest{}
+	limits := LimitsFor("lark")
+	var dir string
+	var out Staged
+	for i, f := range files {
+		e := entry{Kind: normKind(f.Kind), Name: f.Name, Size: int64(len(f.Data))}
+		switch {
+		case e.Size > limits.of(e.Kind):
+			e.Refused = ReasonTooLarge
+		case dir == "":
+			name, err := newStaging(filepath.Join(s.cfg.AppData, incomingDir))
+			if err != nil {
+				s.logf("attachments: staging: %v", err)
+				e.Refused = ReasonFailed
+				break
+			}
+			m.Staging, dir = name, filepath.Join(s.cfg.AppData, incomingDir, name)
+		}
+		if e.Refused == "" {
+			e.Staged = strconv.Itoa(i + 1)
+			if err := os.WriteFile(filepath.Join(dir, e.Staged), f.Data, 0o600); err != nil {
+				s.logf("attachments: staging a console file: %v", err)
+				e.Refused, e.Staged = ReasonFailed, ""
+			} else {
+				sum := sha256.Sum256(f.Data)
+				e.SHA256 = hex.EncodeToString(sum[:])
+			}
+		}
+		if e.Refused != "" {
+			out.Refused = append(out.Refused, Refusal{Name: f.Name, Kind: e.Kind, Reason: e.Refused})
+		}
+		m.Files = append(m.Files, e)
+	}
+	if dir != "" && !anyStaged(m) {
+		os.Remove(dir)
+		m.Staging = ""
+	}
+	b, _ := json.Marshal(m)
+	out.Manifest = string(b)
+	return out
+}

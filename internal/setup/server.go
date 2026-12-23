@@ -230,6 +230,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == "/api/console/teams":
 		s.teams(w, r)
 		return
+	case r.URL.Path == chatAPI:
+		s.chats(w, r)
+		return
 	case r.URL.Path == teamDigestAPI && r.Method == http.MethodGet:
 		out, err := s.svc.teamDigest(ctx)
 		s.teamAnswer(w, out, err)

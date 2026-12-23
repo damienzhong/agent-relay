@@ -110,6 +110,7 @@
   }
   const act = (body) => send("/api/action", body);
   window.ARTeams.init({ render, expired, refresh: () => refresh(false) });
+  window.ARChat.init({ render, expired, csrf: () => st.csrf });
   Z.init({ st, act, send, render: () => render(), reload: () => refresh(false) });
 
   // apply shows a state. An action's answer sets the error; a poll keeps
@@ -173,10 +174,16 @@
       // Drawn again on every poll: keep what is typed (fill) and where each
       // list was scrolled to.
       const same = st.drawnTab === K.K.tab;
-      const scrolls = same ? [...document.querySelectorAll("[id].ar-keep,#ar-main")].map((el) => [el.id, el.scrollTop]) : [];
-      fill(app, K.page(v, st.error));
+      const html = K.page(v, st.error);
+      if (same && K.K.tab === "chat" && app.querySelector(".ar-chat")) {
+        window.ARChat.patch(app, html); // the message box stays as it is
+      } else {
+        const scrolls = same ? [...document.querySelectorAll("[id].ar-keep,#ar-main")].map((el) => [el.id, el.scrollTop]) : [];
+        fill(app, html);
+        for (const [id, top] of scrolls) { const el = document.getElementById(id); if (el) el.scrollTop = top; }
+      }
       st.drawnTab = K.K.tab;
-      for (const [id, top] of scrolls) { const el = document.getElementById(id); if (el) el.scrollTop = top; }
+      if (K.K.tab === "chat") window.ARChat.after();
       return marks();
     }
     if (Z.isNew(v)) { fill(app, Z.page(v)); return marks(); }

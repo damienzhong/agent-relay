@@ -26,7 +26,14 @@ type ID string
 // before every turn, Kiro in the agent configuration's prompt and Codex in
 // the thread's developerInstructions. internal/attachments takes those
 // lines out of the final reply, checks the paths and sends the files.
-const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是工作区或收件目录里的文件"
+// It also asks for the conclusion first and the details under a 「## 证据」
+// heading at the end (EvidenceHeading), which the console's 对话 folds
+// until the owner opens 证据 (v7, 需求第 59 条).
+const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是工作区或收件目录里的文件。" +
+	"回复先用几句话写结论；复现步骤、关键代码、命令和测试输出这类细节，放在最后单独一节，标题写「## 证据」"
+
+// EvidenceHeading starts the part of a reply the console folds under 证据.
+const EvidenceHeading = "## 证据"
 
 // WorkspaceKind is the kind of the task's workspace (workspace.kind).
 type WorkspaceKind string

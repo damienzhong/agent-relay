@@ -243,7 +243,7 @@ func (h handler) message(ctx context.Context, a router.Action, forceNew bool) er
 	} else if ok {
 		notes = append(notes, fmt.Sprintf("%s%d-%d", NoteOfflinePrefix, gap.From.UnixMilli(), gap.To.UnixMilli()))
 	}
-	h.s.newRound(ctx, h.chat, h.ev.MessageID, in.Prompt, out, notes...)
+	h.s.newRound(ctx, h.chat, h.ev.MessageID, task.ConvPhone, in.Prompt, out, notes...)
 	if len(staged.Refused) > 0 {
 		h.reply(ctx, Reply{Kind: ReplyFilesNotReceived, Number: out.Number, Files: staged.Refused})
 	}
@@ -264,11 +264,16 @@ func (h handler) workspaceMoved(ctx context.Context) {
 
 // newRound shows a round just accepted (正在做) or queued (排队中), with
 // notes for the whole round (NoteOfflinePrefix), and starts it.
-func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, prompt string, out task.Intake, notes ...string) {
+func (s *Scheduler) newRound(ctx context.Context, chat Chat, replyTo, source, prompt string, out task.Intake, notes ...string) {
 	t, err := s.store.Task(ctx, out.TaskID)
 	if err != nil {
 		s.logf("scheduler: task %d: %v", out.TaskID, err)
 		return
+	}
+	// 对话: what the owner said, for the console (the prompt itself is
+	// cleared when the round ends).
+	if err := s.store.AddOwnerMessage(ctx, t.ID, out.RoundID, source, prompt); err != nil {
+		s.logf("scheduler: message of #%d: %v", t.Number, err)
 	}
 	card, err := s.store.RegisterCard(ctx, task.CardInput{Kind: task.CardTask, TaskID: t.ID, RoundID: out.RoundID,
 		Channel: string(chat.Channel), ChatID: chat.ChatID})
