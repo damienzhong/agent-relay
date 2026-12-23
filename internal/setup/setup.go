@@ -58,9 +58,13 @@ type Config struct {
 	// Version and Executable are this program's (the console's 帮助 and the
 	// diagnostics bundle say them).
 	Version, Executable string
-	Home                string // the owner's home directory
-	User                string
-	TmpDir              string // real path of the owner's $TMPDIR
+	// Who is the owner's full name (the macOS account's) and this Mac's
+	// name, for the console's greeting and its 这台 Mac card; nil or ""
+	// leaves them out.
+	Who    func() (owner, computer string)
+	Home   string // the owner's home directory
+	User   string
+	TmpDir string // real path of the owner's $TMPDIR
 	// Shell is the owner's login shell; empty uses $SHELL, then /bin/zsh.
 	Shell string
 	// Proxy is the system proxy (netproxy.System), read for each CLI the

@@ -189,6 +189,9 @@ type Settings struct {
 	Lang      string `json:"lang,omitempty"`
 	SkipMove  bool   `json:"skip_move,omitempty"` // 「先不移，继续」
 
+	// Appearance is the console's 外观: "" (跟随系统), "light" or "dark".
+	Appearance string `json:"appearance,omitempty"`
+
 	// Console (控制台「权限」) settings; the zero value is the default.
 	// NoRoundGrant turns off 「同意一次后，这一轮里别的『先问你』也直接做」.
 	NoRoundGrant bool `json:"no_round_grant,omitempty"`

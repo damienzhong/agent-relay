@@ -39,14 +39,16 @@ type StageView struct {
 
 // View is everything the page renders.
 type View struct {
-	Mode       string      `json:"mode"` // "wizard" or "configured"
-	CSRF       string      `json:"csrf,omitempty"`
-	Flow       Flow        `json:"flow"`
-	Stages     []StageView `json:"stages,omitempty"`
-	Resume     string      `json:"resume,omitempty"` // the earliest step that has not passed
-	Busy       bool        `json:"busy"`             // a check is running: refresh soon
-	Waiting    bool        `json:"waiting"`          // a check waits for someone: refresh now and then
-	Notify     NotifyState `json:"notify"`
+	Mode    string      `json:"mode"` // "wizard" or "configured"
+	CSRF    string      `json:"csrf,omitempty"`
+	Flow    Flow        `json:"flow"`
+	Stages  []StageView `json:"stages,omitempty"`
+	Resume  string      `json:"resume,omitempty"` // the earliest step that has not passed
+	Busy    bool        `json:"busy"`             // a check is running: refresh soon
+	Waiting bool        `json:"waiting"`          // a check waits for someone: refresh now and then
+	Notify  NotifyState `json:"notify"`
+	// Appearance is 外观 (Settings.Appearance): system, light or dark.
+	Appearance string      `json:"appearance"`
 	Configured *Configured `json:"configured,omitempty"`
 	// Banner: problems with this Mac shown above the wizard.
 	Banner []Banner `json:"banner,omitempty"`
@@ -58,7 +60,7 @@ type View struct {
 func (s *Service) View(ctx context.Context) (View, error) {
 	f := s.flow()
 	v := View{Flow: f}
-	s.state.read(func(p *persisted) { v.Notify = p.Notify })
+	s.state.read(func(p *persisted) { v.Notify, v.Appearance = p.Notify, appearanceShown(p.Settings.Appearance) })
 	lines, err := s.Lines(ctx)
 	if err != nil {
 		return v, err

@@ -117,6 +117,7 @@
   function apply(v, jump, fromAction) {
     const entering = v.mode === "configured" && (!st.view || st.view.mode !== "configured");
     st.view = v;
+    window.ARTheme.apply(v.appearance);
     if (v.csrf) st.csrf = v.csrf;
     if (fromAction || v.error) st.error = v.error || "";
     if (v.mode === "wizard" && (jump || !find(st.cur))) st.cur = v.resume;
@@ -132,8 +133,11 @@
   const find = (key) => st.view && all().find((s) => s.key === key);
   const titleOf = (key) => { const s = find(key); return s ? s.t : key; };
 
-  function offline() { $("#app").innerHTML = `<div class="expired"><h4>连不上 AgentRelay</h4><p>AgentRelay 的后台好像没在运行。重新打开引导页，会打开新的页面。进度都保存着。</p></div>`; }
-  function expired() { clearTimeout(st.timer); $("#app").innerHTML = `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，引导页的地址只能打开一次。请重新打开引导页：在 AgentRelay 里双击打开，或者在终端运行 <code>setup</code> 命令（脚本安装的，见「先看我」），会打开新的页面。进度都保存着。</p></div>`; }
+  // In AgentRelay's own window the app gets a new ticket itself (reopen).
+  const inApp = () => document.documentElement.classList.contains("ar-app");
+  const reopenBtn = () => inApp() ? `<button class="b pri" data-a="reopen">重新打开</button>` : "";
+  function offline() { document.body.classList.remove("ar-on"); $("#app").innerHTML = `<div class="expired"><h4>连不上 AgentRelay</h4><p>AgentRelay 的后台好像没在运行。${inApp() ? "等后台起来后点「重新打开」。" : "重新打开引导页，会打开新的页面。"}进度都保存着。</p>${reopenBtn()}</div>`; }
+  function expired() { clearTimeout(st.timer); document.body.classList.remove("ar-on"); $("#app").innerHTML = inApp() ? `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，页面的登录只在这一个窗口里有效，后台重启后要重新打开。进度都保存着。</p>${reopenBtn()}</div>` : `<div class="expired"><h4>这个页面已经过期</h4><p>为了安全，引导页的地址只能打开一次。请重新打开引导页：在 AgentRelay 里双击打开，或者在终端运行 <code>setup</code> 命令（脚本安装的，见「先看我」），会打开新的页面。进度都保存着。</p></div>`; }
 
   // fill replaces the page and keeps what the owner was typing: the page
   // renders again on every poll (the AI helper's safety check, the scan),
@@ -164,7 +168,17 @@
     clearInterval(st.demo);
     const app = $("#app");
     app.className = Z.isNew(v) ? "" : "page";
-    if (v.mode === "configured") { app.innerHTML = K.page(v, st.error); return marks(); }
+    document.body.classList.toggle("ar-on", v.mode === "configured");
+    if (v.mode === "configured") {
+      // Drawn again on every poll: keep what is typed (fill) and where each
+      // list was scrolled to.
+      const same = st.drawnTab === K.K.tab;
+      const scrolls = same ? [...document.querySelectorAll("[id].ar-keep,#ar-main")].map((el) => [el.id, el.scrollTop]) : [];
+      fill(app, K.page(v, st.error));
+      st.drawnTab = K.K.tab;
+      for (const [id, top] of scrolls) { const el = document.getElementById(id); if (el) el.scrollTop = top; }
+      return marks();
+    }
     if (Z.isNew(v)) { fill(app, Z.page(v)); return marks(); }
     const s = find(st.cur) || all()[0];
     st.cur = s.key;
@@ -319,6 +333,7 @@
       return;
     }
     switch (k) {
+      case "reopen": try { window.webkit.messageHandlers.agentrelay.postMessage({ op: "reopen" }); } catch (e) { /* a browser */ } return;
       case "z": return Z.click(v, el);
       case "next": return next();
       case "prev": return prev();

@@ -8,12 +8,14 @@ enum Outcome {
     case failure(code: String, message: String)
 }
 
-/// The GUI process (LSUIElement, no windows). Opened from Finder it makes
-/// sure the background runs (loading the LaunchAgent, Agent.swift),
-/// asks control.sock for a one-time ticket and opens the setup page in the
-/// default browser. Then it stays and takes the requests that need a GUI
-/// session (gui-next, gui-result). Started by the background with
-/// --gui-requests, it only takes requests.
+/// The GUI process (LSUIElement). Opened from Finder it makes sure the
+/// background runs (loading the LaunchAgent, Agent.swift), asks
+/// control.sock for a one-time ticket and opens the console in its own
+/// window (Window.swift; 「在浏览器里打开」 in the menu opens the same page in
+/// the default browser). While the window is open the app has a Dock icon
+/// and a menu bar. It stays and takes the requests that need a GUI session
+/// (gui-next, gui-result). Started by the background with --gui-requests,
+/// it only takes requests.
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let client = ControlClient(path: (dataDirectory() as NSString).appendingPathComponent("control.sock"))
     let requestsOnly = CommandLine.arguments.contains("--gui-requests")
@@ -25,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// reopen event is taken as the same open.
     private var lastOpened: Date?
     let reopenQuiet: TimeInterval = 15
+    /// The console window, and whether it is open (read by pollLoop).
+    lazy var console = ConsoleWindow(ticket: { try self.pageURL() }, changed: { open in self.windowChanged(open) })
+    private var windowOpen = false
 
     /// Quit after this long without a GUI request; the background starts
     /// the app again (open -a) when it needs it.
@@ -49,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        NSApp.mainMenu = mainMenu()
         if !requestsOnly {
             flows.async {
                 // A new version opened outside 「应用程序」 on a Mac with an
@@ -64,6 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// a reopen right after the page was opened (a second click while the
     /// app starts, or the background's open -a) does not open another tab.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if console.isOpen {
+            console.show(URL(string: "about:blank")!)
+            return false
+        }
         lock.lock()
         let recent = lastOpened.map { Date().timeIntervalSince($0) < reopenQuiet } ?? false
         lock.unlock()
@@ -80,12 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         lastOpened = Date()
         lock.unlock()
         do {
-            try ensureBackground()
-            let reply = try client.call(["op": "ticket"], timeout: 15)
-            guard let s = reply["url"] as? String, let url = URL(string: s) else {
-                throw ControlError.io("no setup page address")
+            if DispatchQueue.main.sync(execute: { self.console.isOpen }) {
+                DispatchQueue.main.async { self.console.show(URL(string: "about:blank")!) }
+                return
             }
-            DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+            try ensureBackground()
+            let url = try pageURL()
+            DispatchQueue.main.async { self.console.show(url) }
         } catch AppError.loginItemOff {
             alert("AgentRelay 的后台被关掉了",
                   "在「系统设置 → 通用 → 登录项」里打开 AgentRelay，后台才能运行。打开之后再双击 AgentRelay。",
@@ -94,6 +105,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             alert("AgentRelay 的后台没有启动", "\(error)", loginItems: true)
         }
     }
+
+    /// pageURL is the console's address with a new one-time ticket.
+    func pageURL() throws -> URL {
+        let reply = try client.call(["op": "ticket"], timeout: 15)
+        guard let s = reply["url"] as? String, let url = URL(string: s) else {
+            throw ControlError.io("no setup page address")
+        }
+        return url
+    }
+
+    /// windowChanged: with the console window open the app shows in the
+    /// Dock and the menu bar and does not quit when idle.
+    func windowChanged(_ open: Bool) {
+        lock.lock()
+        windowOpen = open
+        lock.unlock()
+        touch()
+        NSApp.setActivationPolicy(open ? .regular : .accessory)
+        if open { NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    func mainMenu() -> NSMenu {
+        let menu = NSMenu()
+        func sub(_ title: String, _ items: [NSMenuItem]) {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let m = NSMenu(title: title)
+            items.forEach { m.addItem($0) }
+            top.submenu = m
+            menu.addItem(top)
+        }
+        func item(_ t: String, _ a: Selector?, _ k: String, _ target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.target = target
+            return i
+        }
+        sub("AgentRelay", [item("在浏览器里打开", #selector(openInBrowser), "b", self), .separator(),
+                           item("隐藏 AgentRelay", #selector(NSApplication.hide(_:)), "h"),
+                           item("退出 AgentRelay 窗口", #selector(NSApplication.terminate(_:)), "q")])
+        sub("编辑", [item("撤销", Selector(("undo:")), "z"), item("重做", Selector(("redo:")), "Z"), .separator(),
+                   item("剪切", #selector(NSText.cut(_:)), "x"), item("拷贝", #selector(NSText.copy(_:)), "c"),
+                   item("粘贴", #selector(NSText.paste(_:)), "v"), item("全选", #selector(NSText.selectAll(_:)), "a")])
+        sub("显示", [item("重新载入", #selector(reloadPage), "r", self)])
+        sub("窗口", [item("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"),
+                   item("关闭", #selector(NSWindow.performClose(_:)), "w")])
+        return menu
+    }
+
+    @objc func openInBrowser() { console.openInBrowser() }
+    @objc func reloadPage() { console.reload() }
 
     enum AppError: Error, CustomStringConvertible {
         case loginItemOff
@@ -226,7 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if Date().timeIntervalSince(goneSince!) > goneQuit { quit() }
                 Thread.sleep(forTimeInterval: 1)
             }
-            if idle() > idleQuit { quit() }
+            lock.lock()
+            let open = windowOpen
+            lock.unlock()
+            if idle() > idleQuit && !open { quit() }
         }
     }
 

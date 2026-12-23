@@ -6,9 +6,14 @@
 (function () {
   const W = window.ARW, C = window.ARC;
   const { esc, req, pill } = W;
-  const K = { tab: "home", data: null, audit: null, filter: "all", folder: 0, modal: null, toast: "", loading: false };
+  const K = { tab: "home", data: null, audit: null, filter: "all", folder: 0, modal: null, toast: "", loading: false, teams: null, teamsAt: 0 };
 
-  const TABS = [["home", "概览"], ["tasks", "任务"], ["teams", "AI 团队"], ["perm", "权限"], ["conn", "连接"], ["wt", "工作站点"], ["notify", "通知"], ["log", "记录"], ["help", "帮助"]];
+  // The pages (v7): 总览, 对话, 等你拍板, a team, 工作站点, 记录 and 设置, whose
+  // tabs are 通用, 权限, 连接, 通知 and 帮助 (the earlier pages, kept whole).
+  const SETTINGS = [["general", "通用"], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["help", "帮助"]];
+  const inSettings = (t) => SETTINGS.some(([k]) => k === t);
+  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", wt: "工作站点", log: "记录" };
+  const ic = (n, cls) => `<svg class="i ${cls || ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
   // ---- formatting
   const pad = (n) => String(n).padStart(2, "0");
@@ -45,6 +50,7 @@
     try {
       const r = await fetch("/api/console", { credentials: "same-origin" });
       if (r.ok) K.data = await r.json();
+      if (Date.now() - K.teamsAt > 8000 || !K.teams) await loadTeams();
       // A saved form's message goes where the list is (savedNote); others up top.
       if (K.data && K.data.wt_note) { if (K.wtSaved && !K.wtSaved.note) K.wtSaved.note = K.data.wt_note; else K.toast = K.data.wt_note; }
       if (K.tab === "log") await loadAudit(false);
@@ -54,6 +60,13 @@
     // 工作站点 while a background check runs: read again until it is done.
     clearTimeout(K.wtTimer);
     if (K.tab === "wt" && live()) K.wtTimer = setTimeout(() => { if (K.tab === "wt") load(render); }, 3000);
+  }
+  // loadTeams reads the AI teams for 总览, 等你拍板 and the sidebar.
+  async function loadTeams() {
+    try {
+      const r = await fetch("/api/console/teams/digest", { credentials: "same-origin" });
+      if (r.ok) { K.teams = await r.json(); K.teamsAt = Date.now(); }
+    } catch (e) { /* the state request reports a lost connection */ }
   }
   async function loadAudit(more) {
     const rows = more && K.audit ? K.audit.rows : [];
@@ -78,15 +91,66 @@
     return { kind: "ok", title: `正在运行，可以在 ${esc(l.channel_name || "聊天工具")} 上派活了`, text: `${esc(l.channel_name || "")} · ${esc(l.executor_name || "")} · ${folders} 个文件夹` };
   }
 
-  function header(v) {
-    const s = status(v), c = v.configured;
-    const dot = s.kind === "ok" ? "" : s.kind;
-    const on = c.intake === "open";
-    return `<div class="wz-h"><div class="logo"><i>AR</i>AgentRelay</div><div class="k-hs"><span class="k-dot ${dot}"></span>${s.kind === "ok" ? "正在运行" : esc(s.title)}</div><label class="k-take">接活 <input type="checkbox" class="k-sw" data-c="req" data-req="${req({ action: "settings" })}" data-arg="intake" data-on="open" data-off="paused" ${on ? "checked" : ""}></label></div>`;
+  // ---- the shell (v7): a top bar, the sidebar, the page.
+  const homePath = (p) => { const h = (K.view && K.view.configured && K.view.configured.home) || ""; return h && p && p.startsWith(h) ? "~" + p.slice(h.length) : p || ""; };
+  // projects are the AI teams by project folder, each with its color (the
+  // order the projects first appear in) and its name: the workspace's
+  // when one has the folder, else the folder's.
+  function projects() {
+    const out = [], c = (K.view && K.view.configured) || {};
+    for (const t of K.teams || []) {
+      let p = out.find((x) => x.path === t.project);
+      if (!p) {
+        const ws = (c.workspaces || []).find((w) => (w.folders || []).some((f) => f.path === t.project));
+        p = { path: t.project, name: ws ? ws.name : t.project.split("/").filter(Boolean).pop() || t.project, color: out.length % 5, teams: [] };
+        out.push(p);
+      }
+      p.teams.push(t);
+    }
+    return out;
   }
-  function nav() {
-    const n = K.data ? K.data.counts.pending : 0;
-    return `<nav class="k-nav">${TABS.map(([k, t], i) => `${k === "perm" || k === "log" ? '<div class="k-sep"></div>' : ""}<button class="${K.tab === k ? "on" : ""}" data-a="ktab:${k}">${t}${k === "tasks" && n ? `<span class="k-bd">${n}</span>` : ""}</button>`).join("")}</nav>`;
+  const projectOf = (tid) => projects().find((p) => p.teams.some((t) => t.id === tid));
+  const activeWork = (w) => !["closed", "cancelled", "draft"].includes(w.state);
+  const busyTeams = () => (K.teams || []).filter((t) => t.works.some(activeWork));
+  function quotaLeft() {
+    const q = K.data && K.data.quota;
+    if (!q || !q.known || !q.limit) return null;
+    return Math.max(0, Math.round(((q.limit - q.used) / q.limit) * 100));
+  }
+  function topBar(v) {
+    const s = status(v), title = inSettings(K.tab) ? "设置" : K.tab === "teams" ? teamName() : TITLES[K.tab];
+    const c = (K.data && K.data.counts) || {};
+    let pill;
+    if (s.kind === "bad") pill = `<a href="#" class="pill warn" data-a="ktab:conn" title="${esc(s.text)}"><span class="dot o"></span>${esc(s.title)}</a>`;
+    else if (s.kind === "off") pill = `<a href="#" class="pill" data-a="ktab:general"><span class="dot g"></span>已暂停接活</a>`;
+    else if (busyTeams().length) pill = `<a href="#" class="pill ok" data-a="ktab:home"><span class="dot"></span>${busyTeams().length} 个团队在干活</a>`;
+    else if (c.running) pill = `<a href="#" class="pill blue" data-a="ktab:chat"><span class="dot b"></span>${c.running} 件在做</a>`;
+    else pill = `<span class="pill ok"><span class="dot"></span>正在运行</span>`;
+    const act = activity().find((a) => a[2] && a[0] === "wt");
+    const left = quotaLeft();
+    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}</div></header>`;
+  }
+  const teamName = () => { const t = (K.teams || []).find((x) => x.id === window.ARTeams.current()); return t ? t.name : "AI 团队"; };
+  function nav(v) {
+    const n = inboxItems(v).length;
+    const b = (tab, icon, text, extra, on) => `<button class="${on ?? K.tab === tab ? "on" : ""}" data-a="ktab:${tab}">${ic(icon)}<span>${text}</span>${extra || ""}</button>`;
+    let h = b("home", "home", "总览") + b("chat", "msg", "对话") + b("inbox", "hand", "等你拍板", n ? `<span class="ar-bd">${n}</span>` : "");
+    h += `<div class="ar-grp">项目 · 团队</div>`;
+    for (const p of projects()) for (const t of p.teams) {
+      const on = K.tab === "teams" && window.ARTeams.current() === t.id;
+      h += `<button class="ar-team ${on ? "on" : ""}" data-a="kteam:${t.id}">${ic("users")}<span>${esc(t.name)}<small>${esc(t.modules.join(" · ") || p.name)}</small></span><span class="ar-sd c${p.color}"></span></button>`;
+    }
+    h += `<button class="ar-add" data-a="kteam:new">${ic("plus")}<span>新建团队</span></button><div class="ar-grp"></div>`;
+    h += b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
+    return `<nav class="ar-nav">${h}</nav>`;
+  }
+  function who(v) {
+    const d = K.data || {}, c = v.configured, s = status(v);
+    const name = d.computer || "这台 Mac";
+    const chans = (c.lines || []).filter((l) => !l.reconfigure_text && !l.offline).map((l) => l.channel_name);
+    const text = s.kind === "bad" ? esc(s.title) : `在线${chans.length ? " · 手机已连 " + esc(chans.join("、")) : ""}`;
+    const av = (d.owner || name).trim().charAt(0) || "我";
+    return `<div class="ar-who"><div class="ar-av">${esc(av)}</div><div><b>${esc(name)}</b><small><span class="dot ${s.kind === "bad" ? "o" : s.kind === "off" ? "g" : ""}"></span>${text}</small></div></div>`;
   }
 
   // ---- shared blocks
@@ -113,20 +177,120 @@
     return `<table class="k-t"><tr><th>时间</th><th>任务</th><th>文件夹</th><th>结果</th><th>耗时</th><th>credits</th></tr>${rows.map((r) => `<tr><td>${when(r.at)}</td><td>${title(r)}${r.model || r.route ? `<div class="small muted">${esc([r.model, r.effort, r.route].filter(Boolean).join(" · "))}</div>` : ""}</td><td>${esc(r.workspace)}</td><td>${result(r)}</td><td>${dur(r.seconds)}</td><td>${credits(r.credits)}</td></tr>`).join("")}</table>`;
   }
 
-  // ---- tabs
+  // ---- 总览: only to look at (v7 05-home). Talking, asking and new work
+  // are on 对话.
+  const greet = () => { const h = new Date().getHours(); return h < 5 ? "夜深了" : h < 11 ? "早上好" : h < 13 ? "中午好" : h < 18 ? "下午好" : "晚上好"; };
+  function ago(ms) {
+    if (!ms) return "";
+    const m = Math.round((Date.now() - ms) / 60000);
+    if (m < 2) return "刚刚";
+    const d = new Date(ms), now = new Date();
+    if (d.toDateString() === now.toDateString()) return pad(d.getHours()) + ":" + pad(d.getMinutes());
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return "昨天";
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }
+  // convTag is a conversation's tag: 在聊, 等你, 做完了, or how it ended.
+  function convTag(r) {
+    if (r.state === "waiting_approval" || r.state === "needs_owner") return ["等你", "wa"];
+    if (r.state === "done") return ["做完了", "ok"];
+    if (r.state === "not_done") return r.reason === "cancelled" ? ["已中止", ""] : ["出错了", "bad"];
+    return ["在聊", "blue"];
+  }
+  // conversations are the tasks, newest first, each with its last round.
+  function conversations() {
+    const d = K.data || {}, seen = new Set(), out = [];
+    for (const r of [...(d.running || []), ...(d.recent || [])].sort((a, b) => b.at - a.at)) {
+      if (seen.has(r.task_id)) continue;
+      seen.add(r.task_id);
+      out.push(r);
+    }
+    return out;
+  }
+  // inboxItems are 等你拍板: everything only the owner can do, across the
+  // phone tasks, the work sites, the lines and the AI teams. Each has the
+  // one button that handles it.
+  function inboxItems(v) {
+    const d = K.data || {}, w = d.wt || {}, out = [];
+    for (const p of d.pending || []) out.push({ icon: "send", title: `对话 · ${p.title || "#" + p.number}`, note: `AI 想做：${p.rule_title}，等你点头`, btn: "去看看", a: "ktab:inbox", full: true });
+    for (const x of w.writes || []) out.push({ icon: "alert", title: `工作站点 · ${x.name}`, note: x.env === "prod" ? "电脑上的 AI 想在生产上做写操作" : "电脑上的 AI 想做写操作", btn: "去看看", a: "ktab:inbox", full: true });
+    for (const x of w.codes || []) out.push({ icon: "lock", title: `工作站点 · ${x.name}`, note: "自动登录要 OTP 验证码", btn: "填验证码", a: "ktab:inbox", full: true });
+    if (w.enabled) for (const x of w.sites || []) if (x.login && x.login.state === "login") out.push({ icon: "link", title: `工作站点 · ${x.name}`, note: x.browser === "curl" ? "要粘贴 curl" : "要登录，AI 用到它时拿不到内容", btn: "去登录", a: "ktab:wt", full: true });
+    for (const l of (v && v.configured && v.configured.lines) || []) {
+      if (l.state !== "paused" && !l.reconfigure_text) continue;
+      out.push({ icon: "alert", title: `${l.channel_name} · ${l.executor_name || ""}`, note: l.state === "paused" ? (l.reason_text || "要回到电脑前处理") : "连不上 " + l.channel_name + "，手机上派的活先排着", btn: "去处理", a: "ktab:conn", full: true });
+    }
+    for (const p of projects()) for (const t of p.teams) for (const x of t.works) {
+      const r = window.ARTeams.digestRow(x);
+      if (!r.owner) continue;
+      const btn = /审核|审稿/.test(r.label) ? "看设计稿" : /体验/.test(r.label) ? "去体验" : /授权/.test(r.label) ? "去授权" : /决定|回复/.test(r.label) ? "去决定" : "去处理";
+      out.push({ icon: /审核/.test(r.label) ? "doc" : /决定/.test(r.label) ? "alert" : "users", title: `${p.name} · ${x.title}`, note: r.next || r.label, btn, a: `kwork:${t.id}:${x.id}`, project: p.path });
+    }
+    return out;
+  }
+  const inboxRow = (x) => `<div class="ar-wt"><div class="ar-ic">${ic(x.icon, "s")}</div><div><b>${esc(x.title)}</b><div class="ar-note">${esc(x.note)}</div></div><button class="b sm acc" data-a="${esc(x.a)}">${esc(x.btn)}</button></div>`;
+  function projectCard(p, items) {
+    const waiting = items.filter((x) => x.project === p.path).length;
+    const rows = [];
+    for (const t of p.teams) for (const w of t.works) {
+      const r = window.ARTeams.digestRow(w);
+      const cls = r.tone === "wa" ? "stuck" : r.tone === "ac" ? "run" : r.tone === "ok" ? "ok" : r.tone === "bad" ? "bad" : "";
+      const dots = r.stages.map((x) => `<i class="${x.done ? "d" : x.now ? "n" : ""} ${x.gate ? "g" : ""}" title="${esc(x.t)}"></i>`).join("");
+      rows.push(`<div class="ar-tr3" data-a="kwork:${t.id}:${w.id}"><span class="ar-tchip" title="${esc(t.name + " · " + (w.module_name || ""))}">${esc(w.module_name || t.name)}</span><span class="ar-gl" title="${esc(w.title)}">${esc(w.title)}</span><span class="dts">${dots}</span><span class="ar-ss ${cls}" title="${esc(r.next)}">${esc(r.label)}${r.next && r.next !== r.label ? " · " + esc(r.next) : ""}</span></div>`);
+    }
+    const first = p.teams[0];
+    const body = rows.length ? rows.slice(0, 6).join("") + (rows.length > 6 ? `<div class="ar-tr3 ar-moreline" data-a="kteam:${first.id}"><span></span><span class="ar-note">还有 ${rows.length - 6} 件 ›</span></div>` : "")
+      : `<div class="ar-tr3" data-a="kteam:${first.id}"><span class="ar-tchip">空闲</span><span class="ar-gl ar-note">没有在做的目标</span><span></span><span class="ar-ss">在「对话」里说一句，或者进项目交给团队</span></div>`;
+    return `<div class="card ar-pj"><div class="ar-pjh"><span class="dot c${p.color}"></span><b>${esc(p.name)}</b><span class="ar-note" title="${esc(p.path)}">${esc(homePath(p.path))}</span>${waiting ? `<span class="pill warn">${waiting} 件等你</span>` : ""}<button class="ar-more ${waiting ? "" : "ar-push"}" data-a="kteam:${first.id}">进项目 ›</button></div>${body}</div>`;
+  }
+  function todayBox() {
+    const d = K.data || {}, t = d.today || {}, q = d.quota;
+    let h = `<div class="card ar-box"><h3>今天</h3>`;
+    if ((K.teams || []).length) h += `<div class="ar-big"><b>${t.handoffs || 0}</b><span>次交接，你一次都没复制</span></div>`;
+    h += `<div class="ar-big"><b>${t.done || 0}</b><span>轮对话做完了</span></div>`;
+    h += `<div class="ar-zt">${ic("bolt", "s")}<div><b>本地处理了 ${t.local || 0} 件事，没花 token</b><br>查进度、确认、停止这类指令</div></div>`;
+    if (q) {
+      const left = quotaLeft();
+      if (!q.known) h += `<div class="ar-qt"><b>Kiro 额度</b><span class="ar-note">查不到，kiro-cli 下次运行时刷新</span></div>`;
+      else if (left == null) h += `<div class="ar-qt"><b>Kiro 额度</b><span class="ar-note">本月用了 ${credits(q.used)} credits</span></div>`;
+      else {
+        const today = Math.round(((d.counts && d.counts.credits_today) || 0) / q.limit * 100);
+        h += `<div class="ar-qt"><b>Kiro 额度</b><span class="ar-note">今天用了 ${today}% · 还剩 ${left}%</span></div><progress class="ar-bar ${left <= 10 ? "wa" : ""}" max="100" value="${left}"></progress>`;
+      }
+    }
+    return h + `</div>`;
+  }
   function home(v) {
     const d = K.data, s = status(v);
-    let h = `<div class="k-big ${s.kind}"><span class="k-dot ${s.kind === "ok" ? "" : s.kind}"></span><div class="grow"><b>${s.kind === "bad" ? esc(s.title) : s.title}</b><span>${s.text}</span></div>${s.kind === "bad" ? `<button class="b pri" data-a="ktab:conn">去处理</button>` : ""}</div>`;
-    if (!d) return h + `<div class="small muted">正在读取…</div>`;
-    h += `<div class="k-todo-slot">${todo(v)}</div>`;
-    const c = d.counts;
-    h += `<div class="k-stats ${d.quota ? "k-stats4" : ""}"><div><small>正在做</small><b>${c.running}<em>件</em></b><span>排队 ${c.queued} 件</span></div><div><small>等你确认</small><b class="${c.pending ? "wa" : ""}">${c.pending}<em>件</em></b><span>一直等你回复</span></div><div><small>今天做完</small><b>${c.done_today}<em>件</em></b><span>用了 ${credits(c.credits_today)} credits</span></div>${quota(d.quota)}</div>`;
-    if ((d.pending || []).length) h += `<h3>等你确认</h3>` + d.pending.map(approvalCard).join("");
-    const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
-    if (run.length) h += `<h3>正在做</h3>` + run.map(runningCard).join("");
-    h += `<h3>最近做完的 <button class="b link" data-a="ktab:tasks">全部任务 →</button></h3><div class="card">${table((d.recent || []).slice(0, 3))}</div>`;
-    h += `<h3>健康状态</h3><div class="k-health">${health(v)}</div>`;
-    return h;
+    if (!d) return `<div class="ar-note">正在读取…</div>`;
+    const items = inboxItems(v), ps = projects(), busy = busyTeams().length, c = d.counts || {};
+    const name = d.owner ? "，" + esc(d.owner) : "";
+    const lead = ps.length ? `${ps.length} 个项目、${busy} 个团队在干活` : c.running ? `${c.running} 件在做` : "现在没有在做的事";
+    const ask = items.length ? `，<b>${items.length} 件事等你拍板</b>。` : "，没有要你拍板的事。";
+    let l = `<div class="ar-hd"><div><h1>${greet()}${name}</h1><div class="ar-sub">${lead}${ask}</div></div><button class="b pri" data-a="knew">${ic("msg", "s")} 新对话</button></div>`;
+    l += `<div class="ar-note ar-gap10">这一页只用来看。要说点什么、派活、问问题，都去「对话」。</div>`;
+    if (s.kind === "bad") l += `<div class="card ar-empty ar-warnbox">${ic("alert")}<div><b>${esc(s.title)}</b><p>${esc(s.text)}</p></div><button class="b sm acc" data-a="ktab:conn">去处理</button></div>`;
+    l += `<div class="ar-sec"><h2>项目</h2><span class="ar-note">一个项目可以有好几个团队 · 每个目标的阶段是按活配的</span></div>`;
+    l += ps.length ? ps.map((p) => projectCard(p, items)).join("") : `<div class="card ar-empty">${ic("users", "l")}<div><b>还没有 AI 团队</b><p>给一个项目建团队，大活交给团队按流程做；小活在「对话」里直接做完。</p></div><button class="b" data-a="kteam:new">${ic("plus", "s")} 新建团队</button></div>`;
+    const convs = conversations().slice(0, 3);
+    l += `<div class="ar-sec"><h2>最近的对话</h2><span class="ar-note">小活在对话里直接做完</span><button class="ar-more" data-a="ktab:chat">去对话 ›</button></div>`;
+    l += `<div class="card ar-solo">${convs.length ? convs.map((r) => { const [t, k] = convTag(r); return `<div class="ar-rw" data-a="kconv:${r.task_id}"><span class="pill ${k}">${t}</span><span>${esc(r.workspace)} · ${esc(r.title || "（没有标题）")}</span><span class="ar-note">${ago(r.at)}</span></div>`; }).join("") : `<div class="ar-rw ar-none"><span class="ar-note">还没有对话。点右上角「新对话」，或者在手机上给机器人发一句话。</span></div>`}</div>`;
+    const top = items.slice(0, 5);
+    let r = `<div class="card ar-box"><h3>等你拍板</h3>${top.length ? top.map(inboxRow).join("") : `<div class="ar-wt calm"><div class="ar-ic">${ic("check", "s")}</div><div><b>没有要你拍板的事</b><div class="ar-note">有了会推到手机，也会出现在这里</div></div></div>`}${items.length > top.length ? `<button class="ar-more ar-gap10" data-a="ktab:inbox">还有 ${items.length - top.length} 件 ›</button>` : ""}</div>`;
+    r += todayBox();
+    return `<div class="ar-cols"><div class="ar-l">${l}</div><div class="ar-r">${r}</div></div>`;
+  }
+  // inbox is 等你拍板 on its own page: the confirmations in full, then the rest.
+  function inbox(v) {
+    const d = K.data;
+    if (!d) return `<div class="ar-note">正在读取…</div>`;
+    const items = inboxItems(v);
+    let h = `<h1>等你拍板</h1><div class="ar-sub">只有你能处理的事都在这里：手机任务的确认、工作站点、线路和 AI 团队的关口。处理完就从这里消失。</div><div class="ar-inbox">`;
+    h += (d.pending || []).map(approvalCard).join("") + todos(v).join("");
+    const rest = items.filter((x) => !x.full);
+    if (rest.length) h += `<div class="card ar-box">${rest.map(inboxRow).join("")}</div>`;
+    if (!items.length) h += `<div class="card ar-empty">${ic("check", "l")}<div><b>没有要你拍板的事</b><p>有新的会推到手机，也会出现在这里。</p></div></div>`;
+    return h + `</div>`;
   }
   // todo is 「等你处理」: what only the owner can do, in one place, each
   // with the button that does it: writes from the IDE on work sites
@@ -173,21 +337,29 @@
     if (over) return `<div><small>Kiro 额度</small><b class="wa">超出 ${credits(q.used - q.limit)}</b>${bar}<span>本月用了 ${credits(q.used)} / ${credits(q.limit)}${reset}</span></div>`;
     return `<div><small>Kiro 额度</small><b>${credits(q.limit - q.used)}<em>/ ${credits(q.limit)}</em></b>${bar}<span>本月还剩${reset}</span></div>`;
   }
+  // hrow is a row of 这台 Mac: the part, its state (a pill), and the note
+  // or button that handles a problem.
+  function hrow(name, text, cls, why, title) {
+    const k = cls === "bad" ? "bad" : cls === "wa" ? "warn" : "ok";
+    const btns = /<button/.test(why || "") ? why.match(/<button[\s\S]*<\/button>/)[0] : "";
+    const note = (why || "").replace(btns, "");
+    return `<div class="ar-li ${note ? "top" : ""}" ${title ? `title="${esc(title)}"` : ""}><div class="grow"><b>${esc(name)}</b>${note}</div>${btns}<span class="pill ${k}">${esc(text)}</span></div>`;
+  }
   function health(v) {
+    // The rows of 设置 → 通用 → 这台 Mac: each part, how it is, what to do.
     const c = v.configured;
     const cells = [];
     for (const l of c.lines || []) {
       const ok = !l.reconfigure_text && !l.offline;
-      cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(l.channel_name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "连接在线" : "连不上"}</span></div>`);
+      cells.push(hrow(l.channel_name, ok ? "连接在线" : "连不上", ok ? "" : "bad", ok ? "" : `<button class="b sm" data-a="ktab:conn">去处理</button>`));
     }
     for (const e of c.executors || []) {
       if (!(c.lines || []).some((l) => l.executor === e.executor)) continue;
       const paused = (c.lines || []).some((l) => l.executor === e.executor && l.state === "paused");
       const ok = e.ready && !paused;
-      cells.push(`<div class="${ok ? "" : "bad"}"><b>${esc(e.name)}</b><span class="${ok ? "okc" : "badc"}">● ${ok ? "已登录" + (e.found && e.found.version ? " · " + esc(e.found.version) : "") : paused ? "需要处理" : "没登录"}</span></div>`);
+      cells.push(hrow(e.name, ok ? "已登录" + (e.found && e.found.version ? " · " + e.found.version : "") : paused ? "需要处理" : "没登录", ok ? "" : "bad", ok ? "" : `<button class="b sm" data-a="ktab:conn">去处理</button>`));
     }
-    cells.push(`<div class="${c.intake === "open" ? "" : "wa"}"><b>接活</b><span class="${c.intake === "open" ? "okc" : "wac"}">● ${c.intake === "open" ? "开着" : "暂停中"}</span></div>`);
-    const ws = wtHealth();
+        const ws = wtHealth();
     if (ws) cells.push(ws);
     // The model services and the power (checked in the background, a minute old at most).
     for (const f of (K.data && K.data.health) || []) {
@@ -201,10 +373,10 @@
         why = f.text.startsWith("连不上代理") ? "连不上代理软件：打开它，或在系统设置里关掉代理。"
           : f.text.startsWith("经代理") ? `代理软件开着，但它的线路连不上 ${who}，换一条线路试试。`
           : `这台 Mac 连不上 ${who}，检查一下网络。`;
-        why = `<small class="k-why">${esc(why)}1 分钟后会自动再查。</small>${K.rechecking ? `<small class="k-why">正在查…</small>` : `<a href="#" class="link k-re" data-a="khealth">再查一次</a>`}`;
+        why = `<small class="k-why">${esc(why)}1 分钟后会自动再查。</small>${K.rechecking ? `<small class="k-why">正在查…</small>` : `<button class="b sm" data-a="khealth">再查一次</button>`}`;
       }
-      if (f.action === "stop_bridge") why = `<small class="k-why">${esc(f.hint)}</small>${K.stoppingBridge ? `<small class="k-why">正在停…</small>` : `<a href="#" class="link k-re" data-a="kbridge">帮我停掉旧桥接</a>`}`;
-      cells.push(`<div class="${cls}" title="${esc(f.hint || f.text)}"><b>${esc(f.name)}</b><span class="${cls ? cls + "c" : "okc"}">● ${esc(text)}</span>${why}</div>`);
+      if (f.action === "stop_bridge") why = `<small class="k-why">${esc(f.hint)}</small>${K.stoppingBridge ? `<small class="k-why">正在停…</small>` : `<button class="b sm" data-a="kbridge">帮我停掉旧桥接</button>`}`;
+      cells.push(hrow(f.name, text, cls, why, f.hint || f.text));
     }
     return cells.join("");
   }
@@ -219,17 +391,58 @@
     let text = `${ok}/${ss.length} 个已登录`;
     if (bad.length) text = bad.length === 1 ? `${bad[0].name} 要处理` : `${bad.length} 个站点要处理`;
     else if (unknown) text += `，${unknown} 个在检查`;
-    const why = bad.length ? `<small class="k-why">${esc(bad.map((s) => s.name + "：" + (s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了")).join("；"))}</small><a href="#" class="link k-re" data-a="ktab:wt">去处理</a>` : "";
-    return `<div class="${bad.length ? "wa" : ""}"><b>工作站点</b><span class="${bad.length ? "wac" : "okc"}">● ${esc(text)}</span>${why}</div>`;
+    const why = bad.length ? `<small class="k-why">${esc(bad.map((s) => s.name + "：" + (s.login.state === "login" ? "要登录" : s.login.state === "unreachable" ? "访问不到" : "出错了")).join("；"))}</small><button class="b sm" data-a="ktab:wt">去处理</button>` : "";
+    return hrow("工作站点", text, bad.length ? "wa" : "", why);
   }
   function tasks() {
     const d = K.data;
     if (!d) return `<div class="small muted">正在读取…</div>`;
-    let h = `<h1>任务</h1><p class="lead">在聊天工具里派的活都在这里。</p><h3>等你确认</h3>`;
+    let h = `<h1>对话</h1><p class="lead">在聊天工具里派的活都在这里。</p><h3>等你确认</h3>`;
     h += (d.pending || []).length ? d.pending.map(approvalCard).join("") : `<div class="card small muted">没有要你确认的事。</div>`;
     const run = (d.running || []).filter((r) => r.state !== "waiting_approval");
     h += `<h3>正在做</h3>` + (run.length ? run.map(runningCard).join("") : `<div class="card small muted">现在没有在做的事。</div>`);
     return h + `<h3>最近 30 天</h3><div class="card">${table(d.recent || [])}</div>`;
+  }
+  // ---- 设置 → 通用 (v7 16-settings): 外观, 这台 Mac, the AI assistants
+  // and chat tools, and what members may do; each card links to its tab.
+  function general(v) {
+    const c = v.configured, d = K.data || {}, g = d.global || {};
+    const pref = v.appearance || "system";
+    const seg = [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]].map(([k, t]) => `<button class="${pref === k ? "on" : ""}" data-a="ktheme:${k}" aria-pressed="${pref === k}">${t}</button>`).join("");
+    const look = `<div class="card ar-bx"><h2>${ic("eye", "s")} 外观</h2><div class="ar-li"><div class="grow"><b>跟着系统切换浅色和深色</b><div class="ar-note">macOS 换成深色，AgentRelay 也跟着换；选了浅色或深色就一直用它</div></div><span class="ar-seg">${seg}</span></div></div>`;
+    const s = status(v), on = c.intake === "open";
+    const power = (d.health || []).find((f) => /电源/.test(f.name));
+    const mac = `<div class="card ar-bx"><h2>${ic("mac", "s")} 这台 Mac</h2>
+      <div class="ar-mc">${ic("mac")}<div><b>${esc(d.computer || "这台 Mac")}</b><div class="ar-note">${s.kind === "bad" ? esc(s.title) : "在线"}${power ? " · " + esc(power.text) : ""}${busyTeams().length ? ` · ${busyTeams().length} 个团队在这台上干活` : ""}</div></div><span class="pill ${s.kind === "bad" ? "warn" : "ok"}">${s.kind === "bad" ? "要处理" : "在线"}</span></div>
+      <div class="ar-li"><div class="grow"><b>接活</b><div class="ar-note">关掉后，手机上发来的新活会回一句「暂停中」，不会去做；停止和确认照常处理</div></div><input type="checkbox" class="k-sw" data-c="req" data-req="${req({ action: "settings" })}" data-arg="intake" data-on="open" data-off="paused" ${on ? "checked" : ""} aria-label="接活"></div>
+      <div class="ar-hl">${health(v)}</div>
+      <div class="ar-note ar-gap8">另一台 Mac 装上 AgentRelay、连上自己的 Lark 机器人，手机上就能分别控制。</div></div>`;
+    const execs = (c.executors || []).filter((e) => (c.lines || []).some((l) => l.executor === e.executor) || e.ready);
+    let tools = execs.map((e) => {
+      const paused = (c.lines || []).some((l) => l.executor === e.executor && l.state === "paused");
+      const ok = e.ready && !paused;
+      return `<div class="ar-li"><span class="ar-tool ${esc(e.executor)}">${esc(e.executor === "kiro" ? "kiro-cli" : e.name)}</span><span class="grow">${ok ? "已登录" + (e.found && e.found.version ? " · " + esc(e.found.version) : "") : paused ? "要处理" : "没登录"}</span><span class="pill ${ok ? "ok" : "warn"}">${ok ? "正常" : "要处理"}</span></div>`;
+    }).join("");
+    if (c.kiro) tools += `<div class="ar-li"><span class="ar-tool ide">Kiro IDE</span><span class="grow">${c.features && c.features.ide_push ? "做完推到手机（备用）" : "可接手空闲会话"}</span><span class="pill ok">正常</span></div>`;
+    tools += (c.lines || []).map((l) => { const ok = !l.reconfigure_text && !l.offline && l.state !== "paused"; return `<div class="ar-li"><span class="ar-tool chat">聊天工具</span><span class="grow">${esc(l.channel_name)} · 只有一个私聊</span><span class="pill ${ok ? "ok" : "warn"}">${ok ? "正常" : "要处理"}</span></div>`; }).join("");
+    tools += `<div class="ar-li"><span class="ar-tool chat">模型</span><span class="grow">${g.auto_model === false ? "固定模型" : "模型和思考强度自动选"}</span><button class="b sm" data-a="ktab:conn">去连接</button></div>`;
+    const ai = `<div class="card ar-bx"><h2>${ic("spark", "s")} AI 助手和聊天工具</h2>${tools}</div>`;
+    const mode = g.full_access ? "完全权限" : g.strict ? "严格模式" : "和 IDE 一样";
+    const allow = g.allow || {};
+    const ask = [["push", "推送和合并"], ["deploy", "部署、连服务器"], ["upload", "上传文件、写数据库"], ["delete", "删除文件夹以外的东西"], ["sudo", "sudo"]].filter(([k]) => g.strict || !allow[k]).map(([, t]) => t);
+    const perm = `<div class="card ar-bx"><h2>${ic("shield", "s")} 成员能做什么</h2>
+      <div class="ar-li top"><span class="ar-zone z1">直接做</span><div class="ar-tl">${g.full_access ? "所有事，不再问你" : g.strict ? "在选的文件夹里改文件、跑测试、装依赖、本地提交" : "改文件、跑测试、装依赖、切分支、本地提交、跑模拟器"}</div></div>
+      ${g.full_access ? "" : `<div class="ar-li top"><span class="ar-zone z3">先问你</span><div class="ar-tl">${esc(ask.join(" · ") || "都放开了")}<div class="ar-note">在手机上点同意才做；「权限」里可以按类放开</div></div></div>
+      <div class="ar-li top"><span class="ar-zone z4">始终问你</span><div class="ar-tl">读写密码和密钥 · 删工作区或它的上级文件夹 · 改 AgentRelay 自己</div></div>`}
+      <div class="ar-li"><div class="grow"><b>现在：${mode}</b><div class="ar-note">${g.strict ? "AI 在 macOS 沙箱里跑，只能改选的文件夹。适合公司电脑" : g.full_access ? "和你自己在 Mac 上用 IDE 一样，什么都直接做" : "AI 不在沙箱里跑，和你在电脑上用 Kiro IDE 一样"}</div></div><button class="b sm" data-a="ktab:perm">改权限</button></div></div>`;
+    return `<div class="ar-scols"><div class="ar-sc">${perm}${look}</div><div class="ar-sc">${ai}${mac}</div></div>`;
+  }
+  function settings(v) {
+    const tab = K.tab;
+    const body = { general, perm, conn, notify, help }[tab](v);
+    return `<h1>设置</h1><div class="ar-sub">对这台 Mac 上所有的对话和团队生效。每个团队还能在「团队设置」里单独调。</div>
+      <div class="ar-stabs" role="tablist">${SETTINGS.map(([k, t]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? "on" : ""}" data-a="ktab:${k}">${t}</button>`).join("")}</div>
+      ${tab === "general" ? body : `<div class="ar-sub2">${body}</div>`}`;
   }
   function perm() {
     const d = K.data;
@@ -461,10 +674,10 @@
       if (d.wt_note) K.toast = d.wt_note; // shown at the next drawing
       K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt });
     } catch (e) { return; }
-    const slot = document.querySelector(".k-act-slot");
-    if (slot) slot.innerHTML = activityBar();
-    const todoSlot = document.querySelector(".k-todo-slot");
-    if (todoSlot && !todoSlot.contains(document.activeElement)) todoSlot.innerHTML = todo(K.view);
+    const top = document.querySelector(".ar-top");
+    if (top && K.view) top.outerHTML = topBar(K.view);
+    const nv = document.querySelector(".ar-nav");
+    if (nv && K.view) nv.outerHTML = nav(K.view);
   }
   // errBox is an error: its first sentence (what happened, what to do),
   // and what comes after it (addresses, the original error) folded.
@@ -496,8 +709,10 @@
   function page(v, error) {
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
-    const body = { home, tasks, teams: window.ARTeams.page, perm, conn, wt: wtPage, notify, log, help }[K.tab](v);
-    return `<div class="k-wrap">${header(v)}<div class="k-act-slot">${activityBar()}</div><div class="k-body">${nav()}<main class="k-main">${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
+    if (K.tab === "tasks") K.tab = "chat";
+    const fn = inSettings(K.tab) ? settings : { home, chat: tasks, inbox, teams: window.ARTeams.page, wt: wtPage, log }[K.tab] || home;
+    const body = fn(v);
+    return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-${K.tab}" id="ar-main">${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}${body}</main></div></div>${modal()}`;
   }
 
   // ---- 工作站点: the work sites the AI reaches with the owner's login.
@@ -715,6 +930,10 @@
   // ---- events; act posts /api/action and re-renders, render redraws.
   function click(k, val, act, render) {
     switch (k) {
+      case "ktheme": window.ARTheme.set(val); act({ action: "console_setting", args: { key: "appearance", value: val } }); return true;
+      case "kteam": K.toast = ""; if (val === "new") { K.tab = "teams"; window.ARTeams.create(K.view); } else { K.tab = "teams"; window.ARTeams.show(Number(val)); } render(); return true;
+      case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
+      case "knew": case "kconv": K.tab = "chat"; K.toast = ""; render(); return true;
       case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); K.toast = ""; K.wtSaved = null; if (val === "log") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
@@ -836,7 +1055,7 @@
   // 概览 and 任务 always, 工作站点 while a site is being checked and no form
   // is open (a redraw would drop what is typed).
   function live() {
-    if (["home", "tasks"].includes(K.tab)) return true;
+    if (["home", "tasks", "chat", "inbox"].includes(K.tab)) return true;
     const w = K.data && K.data.wt;
     return K.tab === "wt" && !K.wtEdit && !!w && (w.headed || (w.sites || []).some((s) => s.checking));
   }

@@ -70,6 +70,21 @@ type ConsoleView struct {
 	// Version and Program are this AgentRelay's (帮助).
 	Version string `json:"version,omitempty"`
 	Program string `json:"program,omitempty"`
+	// Owner and Computer are the greeting's name and 这台 Mac ("" unknown).
+	Owner    string `json:"owner,omitempty"`
+	Computer string `json:"computer,omitempty"`
+	// Today is the overview's 「今天」.
+	Today TodayView `json:"today"`
+}
+
+// TodayView is the overview's 「今天」: rounds that ended today, the
+// handoffs the AI teams made (one per dispatch to a member, each with its
+// task package) and what AgentRelay answered by itself without a model
+// (commands, confirmations, stops).
+type TodayView struct {
+	Done     int `json:"done"`
+	Handoffs int `json:"handoffs"`
+	Local    int `json:"local"`
 }
 
 // QuotaView is the overview's 「Kiro 额度」.
@@ -200,6 +215,16 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		return v, err
 	}
 	v.Counts = ConsoleCounts{Running: c.Running, Queued: c.Queued, Pending: c.Pending, DoneToday: c.DoneToday, CreditsToday: c.CreditsToday}
+	v.Today.Done = c.DoneToday
+	if v.Today.Local, err = s.tasks.LocalToday(ctx, day); err != nil {
+		return v, err
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_run WHERE created_at >= ?", day.UnixMilli()).Scan(&v.Today.Handoffs); err != nil {
+		return v, err
+	}
+	if s.cfg.Who != nil {
+		v.Owner, v.Computer = s.cfg.Who()
+	}
 	pend, err := s.tasks.PendingApprovals(ctx)
 	if err != nil {
 		return v, err
@@ -592,6 +617,16 @@ func (s *Service) setPerm(ctx context.Context, rootID int64, key string, allowed
 // 通用), audits it, applies it to the running background and tells the
 // owner.
 func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
+	if key == "appearance" {
+		// Only how the console looks: no audit record, no notice.
+		if value != "system" && value != "light" && value != "dark" {
+			return ErrWorkspace{"没有这个选项"}
+		}
+		if value == "system" {
+			value = ""
+		}
+		return s.state.update(func(p *persisted) { p.Settings.Appearance = value })
+	}
 	var target, shown string
 	switch key {
 	case "round_grant":
@@ -745,6 +780,14 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 		s.cfg.Console.Notice(ctx, "setting", fmt.Sprintf("你在电脑上的控制台里把「%s」改成了：%s。", target, shown))
 	}
 	return nil
+}
+
+// appearanceShown is the console's 外观 as the page names it.
+func appearanceShown(v string) string {
+	if v == "light" || v == "dark" {
+		return v
+	}
+	return "system"
 }
 
 // ApplyConsoleSettings applies the saved console settings to the running

@@ -1,0 +1,45 @@
+/* v7 简洁科技风的配色（设计稿 agentrelay-ideal-v7 的 theme.py）。
+   默认跟随系统；设置里选了浅色或深色时，<html data-theme> 固定成那一种。
+   其他样式只用这里的变量，不写死颜色。 */
+:root{color-scheme:light;
+  --bg:#F3F4F6;--paper:#FBFBFC;--side:#F7F8FA;--card:#FFFFFF;--fill:#F4F5F8;--fill2:#EEF0F4;
+  --ink:#0B0D12;--ink2:#4A5160;--ink3:#8B93A1;--line:#E5E7EC;--line2:#EFF1F4;--line3:#D6DAE1;
+  --accent:#F26B1D;--accent-bg:#FFF3EA;--accent-line:#FFD5BA;
+  --ok:#0EA673;--ok-ink:#0B7F58;--ok-bg:#E7F8F1;--ok-line:#A6EBCF;
+  --blue:#3D5AFE;--blue-ink:#2443B8;--blue-bg:#EEF1FF;--blue-line:#D4DEFB;
+  --warn:#9A6A00;--warn-ink:#8A5A00;--warn-bg:#FFF6DC;--warn-line:#F5E3B8;
+  --bad:#D92D20;--bad-ink:#B42318;--bad-bg:#FDECEC;--bad-line:#F3C4C4;
+  --purple:#8B5CF6;--purple-bg:#F1ECFF;
+  --pri:#0B0D12;--pri-ink:#FFFFFF;--pri-shadow:0 1px 0 rgba(255,255,255,.12) inset;
+  --me:#0B0D12;--me-ink:#FFFFFF;
+  --dotgrid:rgba(15,20,35,.07);--shadow:rgba(15,20,35,.08);--overlay:rgba(11,13,18,.4);
+  --sw-off:#CDD2DB;--knob:#FFFFFF;
+  --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,monospace;
+  --sans:-apple-system,"SF Pro Text","Inter","PingFang SC","Helvetica Neue",sans-serif;
+  --grad:linear-gradient(135deg,#3D5AFE 0%,#00C2FF 100%)}
+:root[data-theme=dark]{color-scheme:dark;
+  --bg:#07080B;--paper:#0B0D11;--side:#0E1015;--card:#13161C;--fill:#191C23;--fill2:#1C2028;
+  --ink:#ECEEF2;--ink2:#A2A9B6;--ink3:#6B7382;--line:#232731;--line2:#1A1D25;--line3:#2E3340;
+  --accent-bg:rgba(242,107,29,.13);--accent-line:rgba(242,107,29,.38);
+  --ok-ink:#7FE3BE;--ok-bg:rgba(14,166,115,.14);--ok-line:rgba(14,166,115,.4);
+  --blue:#6B83FF;--blue-ink:#AEBBFF;--blue-bg:rgba(107,131,255,.14);--blue-line:rgba(107,131,255,.35);
+  --warn:#F5C451;--warn-ink:#F5C451;--warn-bg:rgba(245,190,40,.12);--warn-line:rgba(245,190,40,.35);
+  --bad:#FF6B5E;--bad-ink:#FF9B91;--bad-bg:rgba(255,90,80,.13);--bad-line:rgba(255,90,80,.38);
+  --purple:#A78BFA;--purple-bg:rgba(139,92,246,.16);
+  --pri:linear-gradient(135deg,#3D5AFE 0%,#00C2FF 100%);--pri-ink:#FFFFFF;--pri-shadow:0 4px 16px rgba(61,90,254,.35);
+  --me:#2A3142;--me-ink:#FFFFFF;
+  --dotgrid:rgba(255,255,255,.045);--shadow:rgba(0,0,0,.25);--overlay:rgba(0,0,0,.6);
+  --sw-off:#2E3340;--knob:#ECEEF2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;
+  --bg:#07080B;--paper:#0B0D11;--side:#0E1015;--card:#13161C;--fill:#191C23;--fill2:#1C2028;
+  --ink:#ECEEF2;--ink2:#A2A9B6;--ink3:#6B7382;--line:#232731;--line2:#1A1D25;--line3:#2E3340;
+  --accent-bg:rgba(242,107,29,.13);--accent-line:rgba(242,107,29,.38);
+  --ok-ink:#7FE3BE;--ok-bg:rgba(14,166,115,.14);--ok-line:rgba(14,166,115,.4);
+  --blue:#6B83FF;--blue-ink:#AEBBFF;--blue-bg:rgba(107,131,255,.14);--blue-line:rgba(107,131,255,.35);
+  --warn:#F5C451;--warn-ink:#F5C451;--warn-bg:rgba(245,190,40,.12);--warn-line:rgba(245,190,40,.35);
+  --bad:#FF6B5E;--bad-ink:#FF9B91;--bad-bg:rgba(255,90,80,.13);--bad-line:rgba(255,90,80,.38);
+  --purple:#A78BFA;--purple-bg:rgba(139,92,246,.16);
+  --pri:linear-gradient(135deg,#3D5AFE 0%,#00C2FF 100%);--pri-ink:#FFFFFF;--pri-shadow:0 4px 16px rgba(61,90,254,.35);
+  --me:#2A3142;--me-ink:#FFFFFF;
+  --dotgrid:rgba(255,255,255,.045);--shadow:rgba(0,0,0,.25);--overlay:rgba(0,0,0,.6);
+  --sw-off:#2E3340;--knob:#ECEEF2}}
