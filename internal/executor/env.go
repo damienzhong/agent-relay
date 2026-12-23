@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -31,6 +33,31 @@ type Env struct {
 	// so kiro-cli, Codex and the tools they run go the way the owner's
 	// browser does. The zero value adds nothing.
 	Proxy netproxy.Settings
+	// Sandboxed: the run is inside Kiro's command sandbox (严格模式),
+	// which reads and writes neither the application data directory nor
+	// the home (only the workspace and TMPDIR). Its caches and git config
+	// then live under SandboxDir(TmpDir) instead (the owner, 12-24: 接受
+	// AI 能改这份 git 配置).
+	Sandboxed bool
+}
+
+// SandboxDir is where a sandboxed run keeps its caches and git config.
+func SandboxDir(tmpDir string) string { return filepath.Join(tmpDir, "agentrelay-sandbox") }
+
+// CacheDirOf is the cache directory of a run with env e.
+func CacheDirOf(e Env) string {
+	if e.Sandboxed && e.TmpDir != "" {
+		return filepath.Join(SandboxDir(e.TmpDir), "cache")
+	}
+	return CacheDir(e.DataDir)
+}
+
+// GitConfigOf is the git config file of a run with env e.
+func GitConfigOf(e Env) string {
+	if e.Sandboxed && e.TmpDir != "" {
+		return filepath.Join(SandboxDir(e.TmpDir), "gitconfig")
+	}
+	return GitConfigPath(e.DataDir)
 }
 
 // DefaultLang is LANG when none was recorded. launchd starts the backend
@@ -104,9 +131,9 @@ func (e Env) shared() map[string]string {
 		set(vars, name, value)
 	}
 	if e.DataDir != "" {
-		set(vars, "GIT_CONFIG_GLOBAL", GitConfigPath(e.DataDir))
+		set(vars, "GIT_CONFIG_GLOBAL", GitConfigOf(e))
 		for _, c := range cacheVars {
-			set(vars, c.name, filepath.Join(CacheDir(e.DataDir), c.dir))
+			set(vars, c.name, filepath.Join(CacheDirOf(e), c.dir))
 		}
 	}
 	return vars
@@ -153,6 +180,62 @@ func GitConfig(home string) string {
 // gitQuote writes s as a quoted git config value.
 func gitQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(s) + `"`
+}
+
+// SandboxGitConfig is the git config of a sandboxed run: the sandbox
+// cannot read ~/.gitconfig, so instead of including it the owner's
+// identity is copied in (user.name, user.email), with the same gc and
+// maintenance settings. Nothing else of ~/.gitconfig goes in.
+func SandboxGitConfig(name, email string) string {
+	var b strings.Builder
+	if name != "" || email != "" {
+		b.WriteString("[user]\n")
+		if name != "" {
+			b.WriteString("\tname = " + gitQuote(name) + "\n")
+		}
+		if email != "" {
+			b.WriteString("\temail = " + gitQuote(email) + "\n")
+		}
+	}
+	b.WriteString("[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
+	return b.String()
+}
+
+// PrepareSandbox makes SandboxDir(e.TmpDir) with its cache directory and
+// writes its git config (the owner's identity read from ~/.gitconfig by
+// AgentRelay, outside the sandbox). Owner-only permissions.
+func PrepareSandbox(ctx context.Context, e Env) error {
+	dir := SandboxDir(e.TmpDir)
+	if err := os.MkdirAll(filepath.Join(dir, "cache"), 0o700); err != nil {
+		return fmt.Errorf("executor: sandbox dir: %w", err)
+	}
+	get := func(key string) string {
+		cmd := exec.CommandContext(ctx, "git", "config", "--file", filepath.Join(e.Home, ".gitconfig"), "--get", key)
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	f, err := os.CreateTemp(dir, ".gitconfig-*")
+	if err != nil {
+		return fmt.Errorf("executor: sandbox git config: %w", err)
+	}
+	_, err = f.WriteString(SandboxGitConfig(get("user.name"), get("user.email")))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o600)
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), filepath.Join(dir, "gitconfig"))
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return fmt.Errorf("executor: sandbox git config: %w", err)
+	}
+	return nil
 }
 
 // WriteGitConfig writes GitConfig(home) to GitConfigPath(dataDir), readable

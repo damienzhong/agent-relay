@@ -69,7 +69,7 @@ func TestAgentConfig(t *testing.T) {
 	if read == nil || read.Effect != "deny" {
 		t.Fatalf("app data read rule %+v", read)
 	}
-	for _, p := range []string{e.inbox, executor.CacheDir(e.appData), executor.GitConfigPath(e.appData)} {
+	for _, p := range []string{e.inbox} {
 		if !contains(read.Exclude, p) {
 			t.Fatalf("app data read rule does not exclude %s: %v", p, read.Exclude)
 		}
@@ -82,7 +82,7 @@ func TestAgentConfig(t *testing.T) {
 		}
 	}
 	write := ruleFor(a, "fs_write", e.appData)
-	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, executor.CacheDir(e.appData)) {
+	if write == nil || write.Effect != "deny" || contains(write.Exclude, e.inbox) || !contains(write.Exclude, sandboxCache(e.tmp)) {
 		t.Fatalf("app data write rule %+v", write)
 	}
 	if r := ruleFor(a, "fs_write", e.inbox); r == nil || r.Effect != "deny" {
@@ -92,7 +92,7 @@ func TestAgentConfig(t *testing.T) {
 	if all == nil || all.Effect != "deny" {
 		t.Fatalf("/** rule %+v", all)
 	}
-	wantWritable := []string{e.ws, e.tmp, executor.CacheDir(e.appData)}
+	wantWritable := []string{e.ws, e.tmp, sandboxCache(e.tmp)}
 	for _, p := range wantWritable {
 		if !contains(all.Exclude, p) || !contains(all.Exclude, p+"/**") {
 			t.Fatalf("/** rule does not exclude %s: %v", p, all.Exclude)
@@ -136,7 +136,7 @@ func TestAgentConfigPlain(t *testing.T) {
 		t.Fatalf("result %+v", r)
 	}
 	all := ruleFor(readAgent(t, e), "fs_write", "/**")
-	want := trees(e.ws, e.tmp, executor.CacheDir(e.appData))
+	want := trees(e.ws, e.tmp, sandboxCache(e.tmp))
 	if all == nil || !reflect.DeepEqual(all.Exclude, want) {
 		t.Fatalf("/** excludes %v; want %v", all.Exclude, want)
 	}
@@ -159,7 +159,7 @@ func TestAgentConfigMoreFolders(t *testing.T) {
 	a := readAgent(t, e)
 	webReal, _ := filepath.EvalSymlinks(web)
 	all := ruleFor(a, "fs_write", "/**")
-	want := trees(e.ws, webReal, e.tmp, executor.CacheDir(e.appData))
+	want := trees(e.ws, webReal, e.tmp, sandboxCache(e.tmp))
 	if all == nil || !reflect.DeepEqual(all.Exclude, want) {
 		t.Fatalf("/** excludes %v; want %v", all.Exclude, want)
 	}
@@ -310,3 +310,6 @@ func TestAgentConfigLoose(t *testing.T) {
 	e.script(fakeScript{Stream: "stream-success.jsonl"})
 	e.refused(e.run().Result, ErrAgentOverride, "")
 }
+
+// sandboxCache is the cache of a 严格模式 run (under TMPDIR).
+func sandboxCache(tmp string) string { return filepath.Join(executor.SandboxDir(tmp), "cache") }

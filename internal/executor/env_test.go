@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -184,5 +185,30 @@ func TestGitConfigFile(t *testing.T) {
 	}
 	if _, err := WriteGitConfig(filepath.Join(data, "missing"), home); err == nil {
 		t.Fatal("wrote into a missing directory")
+	}
+}
+
+// 严格模式（Kiro 的命令沙箱）：缓存和 git 配置放在 TMPDIR 下，git 配置不引用
+// ~/.gitconfig，只带用户名和邮箱。
+func TestSandboxedEnv(t *testing.T) {
+	home, tmp := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = 明忠\n\temail = me@example.com\n[credential]\n\thelper = osxkeychain\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := Env{Home: home, TmpDir: tmp, DataDir: "/data", Sandboxed: true}
+	if err := PrepareSandbox(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	vars := e.shared()
+	if vars["GOCACHE"] != filepath.Join(tmp, "agentrelay-sandbox", "cache", "go-build") || vars["GIT_CONFIG_GLOBAL"] != filepath.Join(tmp, "agentrelay-sandbox", "gitconfig") {
+		t.Fatalf("vars %v", vars)
+	}
+	b, err := os.ReadFile(vars["GIT_CONFIG_GLOBAL"])
+	if err != nil || !strings.Contains(string(b), `name = "明忠"`) || !strings.Contains(string(b), `email = "me@example.com"`) || strings.Contains(string(b), "include") || strings.Contains(string(b), "credential") {
+		t.Fatalf("git config %v %s", err, b)
+	}
+	e.Sandboxed = false
+	if v := e.shared(); v["GOCACHE"] != "/data/cache/go-build" || v["GIT_CONFIG_GLOBAL"] != "/data/gitconfig" {
+		t.Fatalf("not sandboxed %v", v)
 	}
 }

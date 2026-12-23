@@ -260,8 +260,8 @@ func (e *Executor) realScope(req executor.Request, hookExec string) (scope, erro
 		src string
 	}{
 		{&s.home, req.Env.Home}, {&s.appData, req.Env.DataDir}, {&s.workspace, req.Workspace}, {&s.inbox, req.Inbox},
-		{&s.tmp, req.Env.TmpDir}, {&s.cache, executor.CacheDir(req.Env.DataDir)},
-		{&s.gitconf, executor.GitConfigPath(req.Env.DataDir)},
+		{&s.tmp, req.Env.TmpDir}, {&s.cache, executor.CacheDirOf(req.Env)},
+		{&s.gitconf, executor.GitConfigOf(req.Env)},
 	} {
 		if *f.dst, err = real(f.src); err != nil {
 			return s, err
