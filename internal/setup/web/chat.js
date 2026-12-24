@@ -154,11 +154,20 @@
   // headings, paragraphs (a single newline is a line break), and lists
   // that nest by indentation, keep their numbers (3. stays 3, also after a
   // blank line or a sub-list) and carry indented lines under their item.
-  // Inline: code, bold, italics, strike-through; links show their text.
+  // Inline: code, bold, italics, strike-through; links (Markdown or bare) open in the browser.
   function md(text) {
+    // A Markdown link or a bare http(s) address becomes a link that opens in
+    // the browser. A bare address ends before a space, a Chinese character, a
+    // quote or an escaped < > and drops trailing punctuation.
+    const LINK = /\[([^\]]+)\]\((https?:[^)\s]+)\)|https?:\/\/(?:(?!&lt;|&gt;|&quot;|&#39;)[^\s<>"'\u3000-\u9fff\uff00-\uffef])+/g;
+    const link = (m, label, url) => {
+      let href = url || m, tail = "";
+      if (!url) { const t = href.match(/(?:[.,;:!?)\]]|&amp;)+$/); if (t) { tail = t[0]; href = href.slice(0, -tail.length); } if (!/^https?:\/\/[^/?#]+/.test(href)) return m; }
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label || href}</a>${tail}`;
+    };
     const inline = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
       .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/~~([^~]+)~~/g, "<s>$1</s>")
-      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1");
+      .split(/(<code>.*?<\/code>)/).map((seg, i) => (i % 2 ? seg : seg.replace(LINK, link))).join("");
     const indent = (l) => l.replace(/\t/g, "    ").match(/^ */)[0].length;
     const ITEM = /^(\s*)([-*•+]|(\d+)[.)、])\s+(.*)$/;
     const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");

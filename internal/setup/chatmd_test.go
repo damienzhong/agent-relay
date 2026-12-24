@@ -37,6 +37,8 @@ func TestChatMarkdown(t *testing.T) {
 		{"- a\n\n结尾", `</ul><p>结尾</p>`},
 		{"## 证据\n- x", `<p class="ar-h">证据</p><ul><li>x</li></ul>`},
 		{"1. 跑：\n   ```\n   go test\n   ```\n2. 好", `<li>跑：<pre class="ar-code"><code>go test</code></pre></li><li>好</li>`},
+		{"看 https://a.com/x?a=1&b=2。好", `看 <a href="https://a.com/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://a.com/x?a=1&amp;b=2</a>。好`},
+		{"[文档](https://b.com/d) `https://no.com`", `<a href="https://b.com/d" target="_blank" rel="noopener noreferrer">文档</a> <code>https://no.com</code>`},
 		{"<b>x</b> **y**", `&lt;b&gt;x&lt;/b&gt; <b>y</b>`},
 	}
 	var js strings.Builder
