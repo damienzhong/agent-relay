@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/redact"
 	"agentrelay/internal/task"
 )
 
@@ -204,20 +206,154 @@ func (s *Scheduler) handoff(ctx context.Context, rs *runState, ex executor.Execu
 		failed()
 		return nil, res.Credits
 	}
-	path, err := s.saveHandoff(info, res.Reply)
+	notes := strings.TrimSpace(res.Reply)
+	if facts := s.handoffFacts(db, info.Task.ID, info.RoundID); facts != "" {
+		notes += "\n\n" + facts
+	}
+	path, err := s.saveHandoff(info, notes)
 	if err != nil {
 		s.logf("scheduler: handoff notes of #%d: %v", info.Task.Number, err)
 		failed()
 		return nil, res.Credits
 	}
 	req.SessionID = ""
-	req.Prompt = handedOffPrompt(res.Reply, path, req.Prompt)
+	req.Prompt = handedOffPrompt(notes, path, req.Prompt)
 	rs.handedOff = true
 	s.editRound(info.RoundID, func(m *roundMem) {
 		m.notes = dropNote(m.notes, NoteHandoffPrefix+n)
 		m.notes = addNote(m.notes, NoteHandoffDonePrefix+n)
 	})
 	return nil, res.Credits
+}
+
+// Bounds of the facts a handoff adds to the notes.
+const (
+	factOwnerLines = 8   // the owner's latest messages
+	factRounds     = 8   // the latest rounds' results
+	factTextRunes  = 300 // one message
+	factFiles      = 8   // files named per round
+)
+
+// handoffFacts is what AgentRelay itself recorded of the conversation,
+// added under the old session's notes: the owner's own words (latest
+// first-hand, verbatim up to a bound) and how each round ended, from the
+// stored evidence (branch, files, test, pushes and PRs). It needs no model,
+// and the new session gets it even when the notes miss a decision or a
+// path (Kiro Crew's session ledger: the record, not a summary, is the
+// authority). The round being handed over is left out: its message
+// follows the notes. "" when nothing is recorded.
+func (s *Scheduler) handoffFacts(ctx context.Context, taskID, current int64) string {
+	ms, _, err := s.store.ConvMessages(ctx, taskID)
+	if err != nil {
+		s.logf("scheduler: handoff facts of task %d: %v", taskID, err)
+		return ""
+	}
+	var said, ended []string
+	for _, m := range ms {
+		if m.RoundID == current || m.Earlier {
+			continue
+		}
+		at := m.At.Format("01-02 15:04")
+		switch m.Role {
+		case "owner":
+			if t := oneLine(redact.Screen(m.Text), factTextRunes); t != "" {
+				said = append(said, fmt.Sprintf("- %s「%s」", at, t))
+			}
+		case "ai":
+			ended = append(ended, "- "+at+" "+roundFact(m))
+		}
+	}
+	if len(said) == 0 && len(ended) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## AgentRelay 记下的事实\n以下由 AgentRelay 从记录里整理，不是 AI 写的；和上面的说明对不上时，以这里为准。\n")
+	if len(said) > 0 {
+		b.WriteString("\n主人说过的话（原文，最近的在后）：\n")
+		b.WriteString(strings.Join(tail(said, factOwnerLines), "\n"))
+		b.WriteString("\n")
+	}
+	if len(ended) > 0 {
+		b.WriteString("\n每一轮的结果：\n")
+		b.WriteString(strings.Join(tail(ended, factRounds), "\n"))
+		b.WriteString("\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// roundFact is one round's end in words, from its evidence.
+func roundFact(m task.ConvMessage) string {
+	parts := []string{roundStateWords(m.State, m.Reason)}
+	var ev answerEvidence
+	if m.Evidence != "" && json.Unmarshal([]byte(m.Evidence), &ev) == nil {
+		if ev.Branch != "" {
+			parts = append(parts, "分支 "+ev.Branch)
+		}
+		if ev.FilesTotal > 0 {
+			var names []string
+			for i, f := range ev.Files {
+				if i == factFiles {
+					break
+				}
+				names = append(names, f.Path)
+			}
+			more := ""
+			if ev.FilesTotal > len(names) {
+				more = " 等"
+			}
+			parts = append(parts, fmt.Sprintf("改了 %d 个文件：%s%s", ev.FilesTotal, strings.Join(names, "、"), more))
+		}
+		if ev.Test != nil {
+			res := "通过"
+			switch {
+			case ev.Test.ExitCode < 0:
+				res = "结果不明"
+			case ev.Test.ExitCode > 0:
+				res = fmt.Sprintf("没通过（退出码 %d）", ev.Test.ExitCode)
+			}
+			parts = append(parts, "测试 "+oneLine(redact.Screen(ev.Test.Command), 80)+" "+res)
+		}
+		for _, p := range ev.Proxies {
+			what := "推送"
+			if p.Kind == "pr" {
+				what = "开 PR"
+			}
+			res := map[string]string{"succeeded": "成功", "failed": "没成功"}[p.State]
+			if res == "" {
+				res = "结果不明"
+			}
+			if p.State == "succeeded" && strings.HasPrefix(p.Result, "http") {
+				res += " " + p.Result
+			}
+			parts = append(parts, what+" "+p.Branch+" "+res)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func roundStateWords(state, reason string) string {
+	switch state {
+	case task.RoundDone:
+		return "做完了"
+	case task.RoundNeedsOwner:
+		return "要主人回到电脑前"
+	case task.RoundNotDone:
+		if reason == task.ReasonCancelled {
+			return "主人中止了"
+		}
+		return "没做完"
+	}
+	if state == "" {
+		return "结果不明"
+	}
+	return state
+}
+
+func tail(xs []string, n int) []string {
+	if len(xs) > n {
+		return xs[len(xs)-n:]
+	}
+	return xs
 }
 
 // saveHandoff keeps the notes with the task's data (R12.3), readable by

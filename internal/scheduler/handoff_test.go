@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentrelay/internal/executor"
 	"agentrelay/internal/task"
@@ -34,6 +35,10 @@ func TestSessionHandoff(t *testing.T) {
 	r1 := f.lastRound(chatA)
 	f.waitRound(r1, task.RoundDone)
 	t1 := f.taskOf(r1)
+	// The answer is stored just after the round ends (the result card).
+	for i := 0; i < 200 && f.count(`SELECT COUNT(*) FROM conv_message WHERE round_id=? AND role='ai'`, r1) == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	k.then(reply("## 交接说明\n登录页改到一半", 66, "", 0.1), reply("第二轮做完了", 9, "kiro-session-new", 0.2))
 	r2 := f.followUp(t1, "接着改按钮颜色", false)
@@ -44,6 +49,11 @@ func TestSessionHandoff(t *testing.T) {
 		"handoff request %+v", h.req)
 	checkf(t, n.req.SessionID == "" && strings.Contains(n.req.Prompt, "登录页改到一半") && strings.HasSuffix(n.req.Prompt, "接着改按钮颜色"),
 		"new session request %+v", n.req)
+	// AgentRelay's own record follows the notes: the owner's words of the
+	// earlier round and how it ended, not this round's message.
+	facts := n.req.Prompt[strings.Index(n.req.Prompt, "登录页改到一半"):strings.Index(n.req.Prompt, "主人这一轮的消息")]
+	checkf(t, strings.Contains(facts, "AgentRelay 记下的事实") && strings.Contains(facts, "「改一下登录页」") && strings.Contains(facts, "做完了") &&
+		!strings.Contains(facts, "接着改按钮颜色"), "facts %q", facts)
 	checkf(t, f.taskOf(r2).SessionID == "kiro-session-new", "session %q", f.taskOf(r2).SessionID)
 	checkf(t, f.str(`SELECT handoff || ' ' || round(credits, 2) || ' ' || context_pct FROM run WHERE round_id=?`, r2) == "1 0.3 9.0",
 		"run %s", f.str(`SELECT handoff || ' ' || round(credits, 2) || ' ' || context_pct FROM run WHERE round_id=?`, r2))
@@ -52,7 +62,7 @@ func TestSessionHandoff(t *testing.T) {
 	if len(files) == 1 {
 		b, _ := os.ReadFile(files[0])
 		fi, _ := os.Stat(files[0])
-		checkf(t, strings.Contains(string(b), "登录页改到一半") && fi.Mode().Perm() == 0o600, "notes %q %v", b, fi.Mode())
+		checkf(t, strings.Contains(string(b), "登录页改到一半") && strings.Contains(string(b), "「改一下登录页」") && fi.Mode().Perm() == 0o600, "notes %q %v", b, fi.Mode())
 		checkf(t, strings.Contains(n.req.Prompt, files[0]), "the prompt names the notes file")
 	}
 	checkf(t, slices.Contains(f.endCard(r2).Notes, NoteHandoffDonePrefix+"65") && !slices.Contains(f.endCard(r2).Notes, NoteHandoffPrefix+"65"),
@@ -113,4 +123,17 @@ func TestParseDirectives(t *testing.T) {
 			t.Errorf("%q: %+v %q", c.in, d, rest)
 		}
 	}
+}
+
+// roundFact: a round's end in words from its evidence; secrets are screened.
+func TestRoundFact(t *testing.T) {
+	ev := `{"branch":"fix/a","files_total":10,"files":[{"Path":"a.go","Change":"modified"},{"Path":"b.go","Change":"added"}],` +
+		`"test":{"command":"go test ./... token=ghp_abcdefghijklmnopqrstuvwxyz0123456789","exit_code":1},` +
+		`"proxies":[{"kind":"pr","branch":"fix/a","state":"succeeded","result":"https://github.com/x/y/pull/3"},{"kind":"push","branch":"fix/a","state":"unknown"}]}`
+	got := roundFact(task.ConvMessage{State: task.RoundDone, Evidence: ev})
+	want := "做完了 · 分支 fix/a · 改了 10 个文件：a.go、b.go 等 · 测试 go test ./... "
+	checkf(t, strings.HasPrefix(got, want) && !strings.Contains(got, "ghp_") && strings.Contains(got, "没通过（退出码 1）") &&
+		strings.Contains(got, "开 PR fix/a 成功 https://github.com/x/y/pull/3") && strings.HasSuffix(got, "推送 fix/a 结果不明"), "fact %q", got)
+	checkf(t, roundFact(task.ConvMessage{State: task.RoundNotDone, Reason: task.ReasonCancelled}) == "主人中止了", "cancelled")
+	checkf(t, roundFact(task.ConvMessage{State: task.RoundDone, Evidence: "not json"}) == "做完了", "bad evidence")
 }
