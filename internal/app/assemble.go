@@ -355,6 +355,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if option == "retro-ok" || option == "retro-no" {
+				// 复盘: the proposals still waiting, all at once.
+				title, text, err := team.RetroDecide(ctx, d.DB, id, option == "retro-ok", time.Now())
+				if err != nil {
+					logf("team retro %d %s: %v", id, option, err)
+					return "", "没能处理，请回到电脑「记忆与规矩」里看。", false
+				}
+				return title, text, false
+			}
 			if option == team.CheckToDev || option == team.CheckSkip {
 				// 长期团队的汇报: 交给研发 makes a need for the project's
 				// dev team (its product member starts), 先不管 notes it.
@@ -619,6 +628,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		// 长期团队的汇报: a card at once when it is over the line (at night
 		// too when the team says so); at night the others wait for the
 		// morning as progress text.
+		Retro: func(ctx context.Context, r team.Retro) {
+			waiting := 0
+			for _, m := range r.Proposed {
+				if m.State == "proposed" {
+					waiting++
+				}
+			}
+			body := team.RetroText(r)
+			if waiting > 0 {
+				body += "\n「全部采纳」只认这次复盘的提议；要一条条挑，回电脑「记忆与规矩」。"
+			}
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamRetro, "复盘 · "+r.Title, body, body, r.ID, waiting)
+		},
 		Check: func(ctx context.Context, c team.CheckCard) {
 			if sys.Ops.Quiet() && !(c.Over && c.Night) {
 				sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, c.Title+"\n"+c.Text)

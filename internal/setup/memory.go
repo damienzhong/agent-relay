@@ -1,9 +1,12 @@
 package setup
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"agentrelay/internal/team"
 )
@@ -61,4 +64,26 @@ func (s *Server) memory(w http.ResponseWriter, r *http.Request) {
 		out.Teams = append(out.Teams, MemoryTeam{ID: t.ID, Name: t.Name, Project: t.Project})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// retroAPI is a need's retro (复盘, 11-retro): GET ?task=; 404 when it has
+// none yet.
+const retroAPI = "/api/console/teams/retro"
+
+func (s *Server) retro(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
+		return
+	}
+	id, _ := strconv.ParseInt(r.URL.Query().Get("task"), 10, 64)
+	rt, err := team.RetroOf(r.Context(), s.svc.db, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "还没有复盘。"})
+		return
+	}
+	if err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rt)
 }

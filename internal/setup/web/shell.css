@@ -450,3 +450,14 @@ svg.i.l{width:22px;height:22px}
 .ar-mrt{flex:1;min-width:0;line-height:1.55}.ar-mrt .ar-note{margin-top:2px}
 .ar-mrt textarea{width:100%;box-sizing:border-box}
 .ar-mra{display:flex;gap:6px;flex:none}
+
+/* 复盘（11-retro） */
+.ar-retro{background:transparent !important;box-shadow:none !important;padding:0 !important}
+.ar-rts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:10px 0 14px}
+.ar-rt{padding:14px 16px;display:flex;flex-direction:column;gap:4px}.ar-rt b{font:700 22px var(--mono)}
+.tm small.ar-worse{color:var(--accent)}.tm small.ar-better{color:var(--ok)}
+.ar-rs{display:grid;grid-template-columns:110px 1fr 140px;gap:12px;align-items:center;padding:8px 0;font-size:14px}
+.ar-rbar{height:8px;background:var(--fill2);border-radius:99px;overflow:hidden}.ar-rbar .ar-rfill{display:block;height:100%;background:var(--blue);border-radius:99px}
+.ar-rfill.rf1{width:10%}.ar-rfill.rf2{width:20%}.ar-rfill.rf3{width:30%}.ar-rfill.rf4{width:40%}.ar-rfill.rf5{width:50%}.ar-rfill.rf6{width:60%}.ar-rfill.rf7{width:70%}.ar-rfill.rf8{width:80%}.ar-rfill.rf9{width:90%}.ar-rfill.rf10{width:100%}
+.ar-good{margin:0;padding-left:18px;line-height:1.8}
+.tm-row.ar-left{justify-content:flex-start;gap:8px}.tm-row.ar-nowrap{flex-wrap:nowrap;gap:10px}.ar-gap6{margin-top:6px}.ar-push{margin-left:auto}
