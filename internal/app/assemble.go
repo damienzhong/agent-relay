@@ -432,6 +432,31 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return title, out
 		},
+		// 记忆与规矩: a new conversation session carries the global rules,
+		// and those of the team whose project holds the workspace.
+		Memory: func(ctx context.Context, workspace string, round int64) string {
+			var tid int64
+			_ = d.DB.QueryRowContext(ctx, `SELECT id FROM ai_team WHERE ?=project OR ? LIKE project || '/%' ORDER BY length(project) DESC, id LIMIT 1`, workspace, workspace).Scan(&tid)
+			ms, err := team.CarriedMemories(ctx, d.DB, tid, team.MemoryBudget)
+			if err != nil || len(ms) == 0 {
+				if err != nil {
+					logf("memory: %v", err)
+				}
+				return ""
+			}
+			if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
+				logf("memory receipt: %v", err)
+			}
+			return "以下是主人在 AgentRelay「记忆与规矩」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+		},
+		Remember: func(ctx context.Context, text, quote string) string {
+			out, err := team.Remember(ctx, d.DB, text, quote, time.Now())
+			if err != nil {
+				logf("remember: %v", err)
+				return ""
+			}
+			return out
+		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
 		PushProxy:          &pushproxy.Proxy{Store: store}, Sessions: sys.Sessions, Attachments: att,

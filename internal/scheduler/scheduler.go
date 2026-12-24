@@ -118,6 +118,10 @@ type Config struct {
 	Notifier  Notifier
 	PushProxy PushProxy // nil: approved pushes are reported as not performed
 	Sessions  Sessions  // nil until task 18: /list, /use answer ReplyUnavailable
+	// Memory is what a new session carries from 记忆与规矩 (the global
+	// rules, and the team's when the workspace is a team's project), with
+	// its receipt kept for round; "" when there is nothing. Nil: none.
+	Memory func(ctx context.Context, workspace string, round int64) string
 	// WorkSiteWrite answers a work site write from this Mac (允许 / 不允许
 	// in the notification chat) and says what happened; nil: there are none.
 	WorkSiteWrite func(ctx context.Context, id int64, approve bool) string
@@ -136,6 +140,9 @@ type Config struct {
 	// Menu answers the bot menu's 总览 (overview), 等你拍板 (pending) and
 	// 额度 (quota) locally; nil: 现在查不到.
 	Menu func(ctx context.Context, key string) string
+	// Remember records 「记住：…」 (text, the owner's whole message quote)
+	// as a global rule and says what it did; nil answers that it cannot.
+	Remember func(ctx context.Context, text, quote string) string
 	// TeamWord's text is the reply's words (the change of a need when the
 	// word is 「change」: a reply that is no fixed word).
 	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)

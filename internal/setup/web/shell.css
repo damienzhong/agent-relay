@@ -436,3 +436,17 @@ svg.i.l{width:22px;height:22px}
 .ar-rp:first-of-type{border-top:0}
 .ar-rp>.ar-note{width:118px;flex:none;padding-top:2px;white-space:nowrap}
 .ar-rp>div{flex:1;min-width:0}.ar-rp .ar-row{gap:8px}.ar-rp .pill{margin-left:auto}
+
+/* 记忆与规矩（12-memory） */
+.ar-bd.blue{background:var(--blue)}
+.ar-mhd{display:flex;align-items:flex-start;gap:16px}.ar-mhd>div{flex:1;min-width:0}
+.ar-mscope{display:flex;align-items:center;gap:6px;white-space:nowrap;margin-top:12px}.ar-mscope select{width:auto}
+.ar-mgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+@media (max-width:1100px){.ar-mgrid{grid-template-columns:1fr}}
+.ar-mprop{box-shadow:0 0 0 1.5px var(--accent-line) !important;background:var(--accent-bg)}
+.ar-mprop .ar-boxh svg{color:var(--accent)}
+.ar-mr{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line2);font-size:14px}
+.ar-mr:first-of-type{border-top:0}
+.ar-mrt{flex:1;min-width:0;line-height:1.55}.ar-mrt .ar-note{margin-top:2px}
+.ar-mrt textarea{width:100%;box-sizing:border-box}
+.ar-mra{display:flex;gap:6px;flex:none}

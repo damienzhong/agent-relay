@@ -111,6 +111,7 @@
   const act = (body) => send("/api/action", body);
   window.ARTeams.init({ render, expired, refresh: () => refresh(false) });
   window.ARChat.init({ render, expired, csrf: () => st.csrf });
+  window.ARMem.init({ render, expired, csrf: () => st.csrf });
   Z.init({ st, act, send, render: () => render(), reload: () => refresh(false) });
 
   // apply shows a state. An action's answer sets the error; a poll keeps

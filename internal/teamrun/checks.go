@@ -93,6 +93,11 @@ func (r *Runner) passChecks() time.Time {
 			let()
 			continue
 		}
+		if c.Problem == "" {
+			if err := team.Receipt(r.ctx, r.cfg.DB, "check", c.ID, c.Rules); err != nil {
+				r.cfg.Logf("teamrun: memory receipt of check %d: %v", c.ID, err)
+			}
+		}
 		if c.Problem != "" {
 			let()
 			r.cfg.Logf("teamrun: check %d of team %d skipped: %s", c.ID, c.Team.ID, c.Problem)
