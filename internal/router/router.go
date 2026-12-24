@@ -45,6 +45,7 @@ const (
 	TeamWord        Kind = "team_word"        // 暂停 / 继续 / 取消 / 先做 / 进度 replying to an AI team card: Number is the task, Word the code
 	PlanChoice      Kind = "plan_choice"      // 交给研发团队 / 就在这里做 on a proposal: Number is the round, Word hand or keep
 	Verify          Kind = "verify"           // the setup verification button (tasks 16, 17)
+	Remember        Kind = "remember"         // 记住：… : a global rule in the owner's words (Text), done locally
 	Ignore          Kind = "ignore"           // nothing to do: an empty message, an unknown button or menu key
 )
 
@@ -232,6 +233,14 @@ func message(ev im.Event, q *Quote) Action {
 	if strings.HasPrefix(text, "/") && !directive(text) {
 		if a, ok := command(text, files); ok {
 			return a
+		}
+	}
+	// 记住：… (记忆与规矩): the owner's own rule, recorded locally, no model.
+	if !files && q == nil {
+		for _, p := range rememberWords {
+			if rest := strings.TrimSpace(strings.TrimPrefix(text, p)); strings.HasPrefix(text, p) && rest != "" {
+				return Action{Kind: Remember, Text: rest}
+			}
 		}
 	}
 	if m := writeReply.FindStringSubmatch(text); m != nil && !files {
@@ -470,5 +479,8 @@ var teamWords = map[string]string{
 }
 
 // planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).
+// rememberWords start a rule the owner makes in a conversation (team.RememberWords).
+var rememberWords = []string{"记住：", "记住:", "以后都记住：", "以后都记住:", "定个规矩：", "定个规矩:"}
+
 var planWords = map[string]string{"交给团队": im.OptionHand, "交给研发团队": im.OptionHand, "交给研发": im.OptionHand,
 	"就在这里做": im.OptionKeep, "就在这里接着聊": im.OptionKeep, "在这里做": im.OptionKeep}

@@ -236,6 +236,15 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == chatAPI:
 		s.chats(w, r)
 		return
+	case r.URL.Path == retroAPI:
+		s.retro(w, r)
+		return
+	case r.URL.Path == memoryAPI:
+		s.memory(w, r)
+		return
+	case r.URL.Path == configAPI:
+		s.config(w, r)
+		return
 	case r.URL.Path == teamReadAPI:
 		s.teamRead(w, r)
 		return

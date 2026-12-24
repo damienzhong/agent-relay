@@ -93,6 +93,11 @@ func (r *Runner) passChecks() time.Time {
 			let()
 			continue
 		}
+		if c.Problem == "" {
+			if err := team.Receipt(r.ctx, r.cfg.DB, "check", c.ID, c.Rules); err != nil {
+				r.cfg.Logf("teamrun: memory receipt of check %d: %v", c.ID, err)
+			}
+		}
 		if c.Problem != "" {
 			let()
 			r.cfg.Logf("teamrun: check %d of team %d skipped: %s", c.ID, c.Team.ID, c.Problem)
@@ -123,23 +128,45 @@ func (r *Runner) passChecks() time.Time {
 // runCheck runs check c in its member's session and records the report.
 func (r *Runner) runCheck(ctx context.Context, c *team.LongCheck, ws workspace) {
 	bg := context.WithoutCancel(ctx)
-	end := func(e team.Ended) {
-		rep, err := team.EndCheck(bg, r.cfg.DB, c, e, r.cfg.Now())
-		if err != nil {
-			r.cfg.Logf("teamrun: end check %d: %v", c.ID, err)
-			return
-		}
-		r.postCheck(bg, c, rep, rep.Over > 0)
-	}
-	m := c.Member
-	ex, _ := r.cfg.Executors.Get(executor.ID(m.Tool))
-	inbox := filepath.Join(r.cfg.AppData, "inbox", "team-check-"+strconv.FormatInt(c.ID, 10))
-	if err := os.MkdirAll(inbox, 0o700); err != nil {
-		end(team.Ended{Error: "AgentRelay 没能准备检查用的目录。"})
+	e := r.readOnly(ctx, readTurn{key: c.ID, base: team.CheckBase, what: "检查", name: "team-check-", code: c.Team.Name + " 的定期检查",
+		member: c.Member, session: c.Session, project: c.Team.Project, prompt: c.Prompt, ws: ws,
+		setSession: func(sid string) { _ = team.CheckSession(bg, r.cfg.DB, c, sid) }})
+	rep, err := team.EndCheck(bg, r.cfg.DB, c, e, r.cfg.Now())
+	if err != nil {
+		r.cfg.Logf("teamrun: end check %d: %v", c.ID, err)
 		return
 	}
+	r.postCheck(bg, c, rep, rep.Over > 0)
+}
+
+// readTurn is one read-only turn of a member outside a team task (a
+// long-term team's check, a retrospective): key and base make its
+// executor request ids (base+key), name its inbox folder, code names it in
+// a device refusal.
+type readTurn struct {
+	key, base  int64
+	what, name string
+	code       string
+	member     team.Member
+	session    string
+	project    string
+	prompt     string
+	ws         workspace
+	setSession func(sid string)
+}
+
+// readOnly runs t: the member's own session, the team's rules, never the
+// owner's 完全权限; nothing in the project is written (only the temporary
+// and cache folders), nothing waits for the owner.
+func (r *Runner) readOnly(ctx context.Context, t readTurn) team.Ended {
+	m, ws := t.member, t.ws
+	ex, _ := r.cfg.Executors.Get(executor.ID(m.Tool))
+	inbox := filepath.Join(r.cfg.AppData, "inbox", t.name+strconv.FormatInt(t.key, 10))
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		return team.Ended{Error: "AgentRelay 没能准备" + t.what + "用的目录。"}
+	}
 	pe := policy.Env{Home: r.cfg.Home, AppDataDir: r.cfg.AppData, AppBundle: r.cfg.AppBundle, TempDir: r.cfg.TmpDir,
-		CacheDir: executor.CacheDir(r.cfg.AppData), WorkspaceKind: policy.WorkspaceKind(ws.kind), Workspace: c.Team.Project,
+		CacheDir: executor.CacheDir(r.cfg.AppData), WorkspaceKind: policy.WorkspaceKind(ws.kind), Workspace: t.project,
 		DefaultBranch: ws.branch, Inbox: inbox, Loose: m.Tool == "kiro", MoreTemp: []string{sharedTmp}, ExportsToTemp: true}
 	outputs := func(sid string) []string {
 		if m.Tool != "kiro" || sid == "" {
@@ -147,29 +174,28 @@ func (r *Runner) runCheck(ctx context.Context, c *team.LongCheck, ws workspace) 
 		}
 		return sessionOutputs(r.cfg.AppData, r.cfg.Home, ws.folder, sid)
 	}
-	pe.Readable = outputs(c.Session)
+	pe.Readable = outputs(t.session)
 	pol, err := policy.New(pe)
 	if err != nil {
-		end(team.Ended{Error: "AgentRelay 没能准备这个项目的权限规则。"})
-		return
+		return team.Ended{Error: "AgentRelay 没能准备这个项目的权限规则。"}
 	}
-	run := team.CheckBase - team.RunBase + c.ID // the resources' key: never a team_run id
-	// Only reads: the report is the reply, nothing in the project is
-	// written (report "" is no file).
-	j := &judge{pol: pol, report: filepath.Join(inbox, ".none"), project: c.Team.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp},
-		res: r.res, run: run, code: c.Team.Name + " 的定期检查", sid: c.Session, only: msgOnlyRead}
+	run := t.base - team.RunBase + t.key // the resources' key: never a team_run id
+	// Only reads: the answer is the reply, nothing in the project is
+	// written (the report is no file).
+	j := &judge{pol: pol, report: filepath.Join(inbox, ".none"), project: t.project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp},
+		res: r.res, run: run, code: t.code, sid: t.session, only: msgOnlyRead}
 	j.rebuild = func(sid string) (*policy.Policy, error) {
 		e := pe
 		e.Readable = outputs(sid)
 		return policy.New(e)
 	}
 	defer r.res.release(run)
-	kind, prompt := ws.kind, c.Prompt
-	if ws.folder != c.Team.Project {
+	kind, prompt := ws.kind, t.prompt
+	if ws.folder != t.project {
 		kind = "plain"
 		prompt = "注意：这个会话是在上级文件夹 " + ws.folder + " 里打开的，当前目录不是项目。\n" + prompt
 		j.session, j.home = ws.folder, r.cfg.Home
-		j.readable = []string{c.Team.Project, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
+		j.readable = []string{t.project, r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), inbox}
 	}
 	ports := ""
 	if first, ok := r.res.ports(run); ok {
@@ -181,8 +207,8 @@ func (r *Runner) runCheck(ctx context.Context, c *team.LongCheck, ws workspace) 
 		proxy = r.cfg.Proxy(ctx)
 	}
 	req := executor.Request{
-		Task: team.CheckBase + c.ID, Run: team.CheckBase + c.ID, Workspace: ws.folder, Kind: executor.WorkspaceKind(kind),
-		Inbox: inbox, SessionID: c.Session, Prompt: prompt,
+		Task: t.base + t.key, Run: t.base + t.key, Workspace: ws.folder, Kind: executor.WorkspaceKind(kind),
+		Inbox: inbox, SessionID: t.session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
 		Model: m.Model, Effort: m.Effort,
@@ -195,14 +221,14 @@ func (r *Runner) runCheck(ctx context.Context, c *team.LongCheck, ws workspace) 
 		Judge:   j.decide,
 		Session: func(sid string) {
 			j.setSession(sid)
-			if sid != c.Session {
-				_ = team.CheckSession(bg, r.cfg.DB, c, sid)
+			if sid != t.session {
+				t.setSession(sid)
 			}
 		},
 	}
 	res, runErr := ex.Run(rctx, req, cb)
-	if res.SessionID != "" && res.SessionID != c.Session {
-		_ = team.CheckSession(bg, r.cfg.DB, c, res.SessionID)
+	if res.SessionID != "" && res.SessionID != t.session {
+		t.setSession(res.SessionID)
 	}
 	e := team.Ended{OK: runErr == nil && res.Outcome == executor.Succeeded && rctx.Err() == nil, Reply: res.Reply, Credits: res.Credits}
 	switch {
@@ -210,18 +236,18 @@ func (r *Runner) runCheck(ctx context.Context, c *team.LongCheck, ws workspace) 
 	case runErr != nil:
 		e.Error = "AgentRelay 和 " + toolName(m.Tool) + " 的连接中途断了"
 	case res.Outcome == executor.Cancelled && ctx.Err() != nil:
-		e.Error = "AgentRelay 退出时这次检查还没做完"
+		e.Error = "AgentRelay 退出时这次" + t.what + "还没做完"
 	case res.Outcome == executor.Cancelled:
-		e.Error = fmt.Sprintf("超过 %s 还没查完，已停下", durationText(r.cfg.Limit))
+		e.Error = fmt.Sprintf("超过 %s 还没做完，已停下", durationText(r.cfg.Limit))
 	case res.Outcome == executor.Failed:
 		e.Error = failReason(res.ErrorCode, m.Tool)
 	default:
 		e.Error = "这一轮没有正常结束"
 	}
 	if e.OK && j.refused > 0 && strings.TrimSpace(res.Reply) == "" {
-		e.OK, e.Error = false, "它想做的操作超出了只读检查，已拒绝，没有写出汇报"
+		e.OK, e.Error = false, "它想做的操作超出了只读范围，已拒绝，没有写出结果"
 	}
-	end(e)
+	return e
 }
 
 // postCheck sends the report to the phone: a check over the line at once

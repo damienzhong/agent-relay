@@ -74,6 +74,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
 	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
+	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -169,6 +170,18 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("交给研发", "chk-dev", true), b("先不管", "chk-skip", false)}
 			case r.Count&scheduler.TeamCheckAdvice != 0:
 				c.Buttons = []im.Button{b("交给研发排", "chk-dev", false), b("知道了", "chk-skip", false)}
+			}
+		case scheduler.NoticeTeamRetro:
+			// 复盘 (⑮): the proposals, all at once; one by one on the computer.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			if r.Count > 0 {
+				id := strconv.FormatInt(r.Number, 10)
+				c.Buttons = []im.Button{
+					{Text: "全部采纳", Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "retro-ok"}},
+					{Text: "都不要", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "retro-no"}},
+				}
 			}
 		case scheduler.NoticeTeamResult, scheduler.NoticeTeamReply, scheduler.NoticeTeamSupplement:
 			if r.Reason != "" {

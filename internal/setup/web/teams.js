@@ -413,7 +413,30 @@
   const evidenceOf = e => !e ? e : { ...e, checks: Array.isArray(e.checks) ? e.checks : [], gaps: Array.isArray(e.gaps) ? e.gaps : [],
     tested: e.tested || 0, total: e.total || 0, passed: e.passed || 0, failed: e.failed || 0, manual: e.manual || 0, omitted: e.omitted || 0,
     open: Array.isArray(e.open) ? e.open : [], ambiguous: Array.isArray(e.ambiguous) ? e.ambiguous : [], unplaced: e.unplaced || 0 };
-  async function loadWork(id) { const w = await request(workAPI + "?team=" + team.id + "&task=" + id); w.evidence = evidenceOf(w.evidence); work = w; }
+  async function loadWork(id) {
+    const w = await request(workAPI + "?team=" + team.id + "&task=" + id); w.evidence = evidenceOf(w.evidence);
+    if (isNeed(w) && ["closed"].includes(w.state) || relLabels.includes(w.label)) w.retro = await request("/api/console/teams/retro?task=" + id).catch(() => null);
+    work = w;
+  }
+  // retroBox (11-retro): a done need's retro — the numbers from the
+  // records, where it got stuck, what went well, the proposals to accept.
+  function retroBox(w) {
+    const r = w.retro;
+    if (!r) return "";
+    const s = r.stats, a = s.avg;
+    const cmp = (now, avg, unit) => { if (!a) return `<small class="tm-muted">第一次复盘，还没有平均可比</small>`; const d = Math.round((now - avg) * 10) / 10;
+      return d > 0.05 ? `<small class="ar-worse">比平均多 ${d}${unit}</small>` : d < -0.05 ? `<small class="ar-better">比平均少 ${-d}${unit}</small>` : `<small class="tm-muted">和平均差不多</small>`; };
+    const tile = (k, v, sub) => `<div class="card ar-rt"><small>${k}</small><b>${v}</b>${sub}</div>`;
+    const tiles = `<div class="ar-rts">${tile("用时", s.hours + " 小时", cmp(s.hours, a?.hours, " 小时"))}${tile("返工", s.rework + " 轮", cmp(s.rework, a?.rework, " 轮"))}${tile("找你", s.asked + " 次", cmp(s.asked, a?.asked, " 次"))}${tile("额度", s.credits, cmp(s.credits, a?.credits, ""))}${tile("故障", s.failures + " 次", `<small class="tm-muted">派活 ${s.dispatches} 次</small>`)}</div>`;
+    const max = Math.max(1, ...s.stages.map(x => x.hours));
+    const stages = s.stages.length ? s.stages.map(x => `<div class="ar-rs"><b>${esc(x.name)}</b><span class="ar-rbar"><span class="ar-rfill rf${Math.max(1, Math.round(x.hours / max * 10))}"></span></span><span>${x.hours} 小时 · ${x.turns} 次</span></div>`).join("") : `<p class="tm-muted">没有派活记录。</p>`;
+    const kindName = { rule: "新规矩", pref: "偏好", pit: "踩过的坑", fact: "项目知识" };
+    const props = r.proposed.length ? r.proposed.map(m => `<div class="ar-mr"><div class="ar-mrt"><div><span class="pill">${m.team === 0 && m.kind === "rule" ? "升全局" : kindName[m.kind]}</span> ${esc(m.text)}</div></div><div class="ar-mra">${m.state === "proposed" ? btn("rprop:" + m.id + ":accept", "采纳", "pri") + btn("rprop:" + m.id + ":reject", "不要") : `<small class="tm-muted">${m.state === "active" ? "已采纳" : ""}</small>`}</div></div>`).join("") + `<small class="tm-muted">规矩要你确认才生效；采纳后在「记忆与规矩」里随时能删。</small>` : `<p class="tm-muted">这次没有提议。</p>`;
+    const note = r.state === "running" ? tip("产品成员正在写「卡在哪」和提议，写完会发到手机。") : r.error ? tip(r.error, r.state === "failed" ? "warn" : "") : "";
+    return `<section class="ar-retro"><div class="tm-line"><h2>复盘 · ${esc(s.outcome)}</h2><small>${r.doc ? "已存到交接目录的 " + esc(r.doc) : ""}</small></div>${note}${tiles}
+      <div class="tm-split"><div>${box("时间花在哪", `<small>成员干活的时间；从提出到做完一共 ${s.hours} 小时，其余是排队和等你。</small>` + stages)}${r.stuck ? box("卡在哪", `<p>${esc(r.stuck)}</p>`) : ""}</div>
+      <aside>${box("它的提议", props)}${r.good.length ? box("做得好的", `<ul class="ar-good">${r.good.map(g => `<li>${esc(g)}</li>`).join("")}</ul>`) : ""}</aside></div></section>`;
+  }
   const wpost = body => request(workAPI, { team: team.id, ...body });
 
   function workList() {
@@ -652,7 +675,7 @@
     const rows = d.members.map((a, i) => {
       const ok = ready(a.tool, p);
       const tick = a.on === undefined ? "" : `<button type="button" class="tm-tick ${a.on ? "on" : ""}" role="checkbox" aria-checked="${!!a.on}" aria-label="要不要${esc(a.name)}" data-team="mtick:${i}" ${busy ? "disabled" : ""}>${a.on ? "✓" : ""}</button>`;
-      const row = `<tr class="${a.on === false ? "tm-off" : ""}"><td><div class="tm-row" style="justify-content:flex-start;gap:10px;flex-wrap:nowrap">${tick}${person(a, a.why || roles[a.role][5])}</div></td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
+      const row = `<tr class="${a.on === false ? "tm-off" : ""}"><td><div class="tm-row ar-left ar-nowrap">${tick}${person(a, a.why || roles[a.role][5])}</div></td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
         <td>${ok ? pill("已配置", "ok") : pill("待连接", "wa")}</td>
         <td>${btn("madjust:" + i, d.edit === i ? "收起" : "调整", "link")}${ok ? "" : ` <button class="b link" data-a="ktab:conn">去连接</button>`}</td></tr>`;
       if (d.edit !== i) return row;
@@ -1054,7 +1077,7 @@
     const live = !["cancelled", "closed"].includes(w.state);
     const old = viewing && d && viewing !== d.version ? (w.designs || []).find(x => x.version === viewing) : null;
     const actions = (d && (w.designs || []).length > 1 ? btn("nhistory", history ? "收起版本记录" : "查看版本记录") : "") + (live ? btn("wact:cancel", "取消需求", "k-danger") : "") + btn("workBack", "返回任务列表");
-    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn();
+    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w);
     const steps3 = (at) => `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === at ? "on" : i < at ? "done" : ""}"><i>${i < at ? "✓" : i + 1}</i>${t}</li>`).join("")}</ol>`;
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
@@ -1864,6 +1887,10 @@
         const r = await request(api + "/check", { check: Number(val), option: "chk-" + extra, key: rid().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) });
         teams = null; await load(team.id, mod?.id); note = r.text;
       });
+      case "rprop": return perform("rprop:" + val + ":" + extra, async () => {
+        await request("/api/console/memory", { action: extra, id: Number(val) });
+        await loadWork(work.id); note = extra === "accept" ? "采纳了，下一次派活起就带上。" : "不要了。";
+      });
       case "lpause": return save("lpause",{action:"long",long:{...longOut(longDraft(team.long)),paused:!team.long.paused}},team.long.paused?"已继续，按时检查。":"已暂停，到点也不叫醒它。");
       case "gplan": draft.gates.plan=!draft.gates.plan; break;
       case "gdesign": draft.gates.design=!draft.gates.design; break;
@@ -2261,7 +2288,7 @@
       const body = r.state !== "done" ? r.error : [r.summary, r.advice && r.advice !== r.summary ? "建议：" + r.advice : ""].filter(Boolean).join("　");
       const asks = r.state === "done" && !r.decision && (r.over || (r.kind === "weekly" && r.advice));
       const done = r.decision === "dev" ? `<div class="ar-note ar-gap8">已交给研发 · ${esc("T-" + r.need_task)} <button type="button" class="b link" data-a="kwork:${r.need_team}:${r.need_task}">打开</button></div>` : r.decision === "skip" ? `<div class="ar-note ar-gap8">你选了先不管</div>` : "";
-      const acts = asks ? `<div class="tm-row ar-gap8" style="justify-content:flex-start;gap:8px">${btn("chk:" + r.id + ":dev", r.over ? "交给研发" : "交给研发排", r.over ? "pri" : "")}${btn("chk:" + r.id + ":skip", r.over ? "先不管" : "知道了")}</div>` : "";
+      const acts = asks ? `<div class="tm-row ar-gap8 ar-left">${btn("chk:" + r.id + ":dev", r.over ? "交给研发" : "交给研发排", r.over ? "pri" : "")}${btn("chk:" + r.id + ":skip", r.over ? "先不管" : "知道了")}</div>` : "";
       return `<div class="ar-rp"><span class="ar-note">${esc(longWhen(r.at))}</span><div><div class="ar-row"><b>${r.kind === "weekly" ? "每周小结" : "每日检查"}</b><span class="pill ${tone}">${esc(tag)}</span></div><div class="ar-evt">${esc(body || "（没有写结论）")}</div>${done}${acts}</div></div>`; };
     const rs = l.reports || [];
     const reports = `<div class="card ar-box"><div class="ar-boxh">${svg("doc")}<h2>最近的汇报</h2></div>${rs.length ? rs.map(rep).join("") : `<div class="ar-note">还没有汇报。${l.next ? "第一次检查：" + esc(longWhen(l.next)) + "。" : ""}</div>`}</div>`;

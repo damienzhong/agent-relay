@@ -146,6 +146,9 @@ type Job struct {
 	Used, Today float64
 	// Tries is how many dispatches of this attempt were confirmed not sent.
 	Tries int
+	// Memories are the rules, preferences, pitfalls and facts the prompt
+	// carries (a receipt is kept when it is sent).
+	Memories []Rule
 	// Asides are what the owner said to the member while watching it, not
 	// carried yet: Prompt ends with them, and Claim records them as
 	// delivered by this dispatch.
@@ -315,11 +318,10 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	}
 	j.Report = filepath.Join(env.Handoff, reportOf(w))
 	j.Prompt = Prompt(w, env.Handoff, j.Project, *cur)
-	rules, err := RulesOf(ctx, db, w.TeamID)
-	if err != nil {
+	if j.Memories, err = CarriedMemories(ctx, db, w.TeamID, MemoryBudget); err != nil {
 		return nil, "", err
 	}
-	j.Prompt += rulesPrompt(rules)
+	j.Prompt += rulesPrompt(j.Memories)
 	as, err := pendingAsides(ctx, db, cur.ID)
 	if err != nil {
 		return nil, "", err

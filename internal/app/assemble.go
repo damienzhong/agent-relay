@@ -23,6 +23,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/devchat"
 	"agentrelay/internal/kiroauth"
+	"agentrelay/internal/kiroconf"
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/machine"
@@ -355,6 +356,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if option == "retro-ok" || option == "retro-no" {
+				// 复盘: the proposals still waiting, all at once.
+				title, text, err := team.RetroDecide(ctx, d.DB, id, option == "retro-ok", time.Now())
+				if err != nil {
+					logf("team retro %d %s: %v", id, option, err)
+					return "", "没能处理，请回到电脑「记忆与规矩」里看。", false
+				}
+				return title, text, false
+			}
 			if option == team.CheckToDev || option == team.CheckSkip {
 				// 长期团队的汇报: 交给研发 makes a need for the project's
 				// dev team (its product member starts), 先不管 notes it.
@@ -431,6 +441,31 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				s.WakeTeam()
 			}
 			return title, out
+		},
+		// 记忆与规矩: a new conversation session carries the global rules,
+		// and those of the team whose project holds the workspace.
+		Memory: func(ctx context.Context, workspace string, round int64) string {
+			var tid int64
+			_ = d.DB.QueryRowContext(ctx, `SELECT id FROM ai_team WHERE ?=project OR ? LIKE project || '/%' ORDER BY length(project) DESC, id LIMIT 1`, workspace, workspace).Scan(&tid)
+			ms, err := team.CarriedMemories(ctx, d.DB, tid, team.MemoryBudget)
+			if err != nil || len(ms) == 0 {
+				if err != nil {
+					logf("memory: %v", err)
+				}
+				return ""
+			}
+			if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
+				logf("memory receipt: %v", err)
+			}
+			return "以下是主人在 AgentRelay「记忆与规矩」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+		},
+		Remember: func(ctx context.Context, text, quote string) string {
+			out, err := team.Remember(ctx, d.DB, text, quote, time.Now())
+			if err != nil {
+				logf("remember: %v", err)
+				return ""
+			}
+			return out
 		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
@@ -512,6 +547,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 	svcRef.Store(sys.Setup)
 	sys.closers = append(sys.closers, func() { sys.Setup.Close() })
+	// 需求 84: the global rules go to ~/.kiro/steering too, after each change.
+	syncRules := func(ctx context.Context) {
+		if st, err := setup.SyncGlobalRules(ctx, d.DB, home); err != nil {
+			logf("app: write global rules: %v", err)
+		} else if st == kiroconf.SyncTaken {
+			logf("app: global rules: ~/.kiro/steering/%s is the owner's own file; left alone", kiroconf.RulesFile)
+		}
+	}
+	team.OnMemoryChange(syncRules)
+	sys.closers = append(sys.closers, func() { team.OnMemoryChange(nil) })
+	syncRules(context.Background())
 	if sys.Page, err = setup.Listen(sys.Setup, setup.ServerOptions{}); err != nil {
 		return nil, err
 	}
@@ -594,6 +640,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		// 长期团队的汇报: a card at once when it is over the line (at night
 		// too when the team says so); at night the others wait for the
 		// morning as progress text.
+		Retro: func(ctx context.Context, r team.Retro) {
+			waiting := 0
+			for _, m := range r.Proposed {
+				if m.State == "proposed" {
+					waiting++
+				}
+			}
+			body := team.RetroText(r)
+			if waiting > 0 {
+				body += "\n「全部采纳」只认这次复盘的提议；要一条条挑，回电脑「记忆与规矩」。"
+			}
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamRetro, "复盘 · "+r.Title, body, body, r.ID, waiting)
+		},
 		Check: func(ctx context.Context, c team.CheckCard) {
 			if sys.Ops.Quiet() && !(c.Over && c.Night) {
 				sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, c.Title+"\n"+c.Text)
