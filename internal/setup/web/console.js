@@ -238,7 +238,7 @@
       const r = window.ARTeams.digestRow(x);
       if (!r.owner) continue;
       const btn = /方案/.test(r.label) ? "看方案" : /审核|审稿/.test(r.label) ? "看设计稿" : /体验/.test(r.label) ? "去体验" : /授权/.test(r.label) ? "去授权" : /决定|回复/.test(r.label) ? "去决定" : "去处理";
-      out.push({ icon: /审核/.test(r.label) ? "doc" : /决定/.test(r.label) ? "alert" : "users", title: `${p.name} · ${x.title}`, note: r.next || r.label, btn, a: `kwork:${t.id}:${x.id}`, project: p.path });
+      out.push({ icon: /审核/.test(r.label) ? "doc" : /决定/.test(r.label) ? "alert" : "users", title: `${p.name} · ${x.title}`, note: r.next || r.label, btn, a: `kwork:${t.id}:${x.id}`, project: p.path, gate: r.label, since: x.updated || 0 });
     }
     return out;
   }
@@ -714,6 +714,16 @@
   function glossary() {
     return `<div class="card"><b>这些说法是什么意思</b><dl class="k-gl">${GLOSSARY.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="small muted">${esc(v)}</dd>`).join("")}</dl></div>`;
   }
+  // gateBar (10b ①): a team checkpoint waiting for the owner, at the top
+  // of every page but 等你拍板 itself and 对话: the one waiting longest,
+  // with 「去看」 to it and how many more.
+  const gateWaited = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? "刚到" : m < 60 ? `等了 ${m} 分钟` : m < 1440 ? `等了 ${Math.floor(m / 60)} 小时` : `等了 ${Math.floor(m / 1440)} 天`; };
+  function gateBar(v) {
+    const gs = inboxItems(v).filter(x => x.gate).sort((a, b) => (a.since || Infinity) - (b.since || Infinity));
+    if (!gs.length) return "";
+    const g = gs[0];
+    return `<div class="ar-gbar" role="status">${ic("hand", "s")}<span class="ar-gbt"><b>${esc(g.title)}</b>　${esc(g.gate)}${g.since ? "，" + esc(gateWaited(g.since)) : ""}</span>${gs.length > 1 ? `<button class="ar-gbm" data-a="ktab:inbox">还有 ${gs.length - 1} 件 ›</button>` : ""}<button class="ar-gbgo" data-a="${esc(g.a)}">${esc(g.btn)} →</button></div>`;
+  }
   function page(v, error) {
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
@@ -721,7 +731,7 @@
     const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, wt: wtPage, log }[K.tab] || home;
     const body = fn(v);
     const chat = K.tab === "chat";
-    const notes = chat ? "" : `${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
+    const notes = chat ? "" : `${K.tab === "inbox" ? "" : gateBar(v)}${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
     return `<div class="k-wrap ar">${topBar(v)}<div class="ar-body"><aside class="ar-side"><div class="ar-brand"><div class="ar-logo">R</div><b>AgentRelay</b></div>${nav(v)}${who(v)}</aside><main class="ar-main k-main ar-tab-${K.tab} ${chat ? "ar-flush" : ""}" id="ar-main">${notes}${body}</main></div></div>${modal()}`;
   }
 
