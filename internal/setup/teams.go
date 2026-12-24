@@ -271,7 +271,11 @@ func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) 
 			c.Handoff = h
 		}
 	}
-	return team.Apply(ctx, s.db, c, s.checkBinding)
+	id, err := team.Apply(ctx, s.db, c, s.checkBinding)
+	if err == nil && c.Long != nil {
+		s.WakeTeam() // the next check of a long-term team moved
+	}
+	return id, err
 }
 
 // sessionFolders are the folders a session bound for project may be

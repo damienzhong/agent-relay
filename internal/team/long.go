@@ -34,6 +34,8 @@ type Long struct {
 	// the console; zero when none is set or the team is paused.
 	Next     int64  `json:"next,omitempty"`
 	NextKind string `json:"next_kind,omitempty"`
+	// Reports are the last checks, newest first.
+	Reports []Report `json:"reports"`
 }
 
 // KR is one key result: Name Op Target, such as 闪退率 < 0.2 %. Value is
@@ -55,7 +57,7 @@ const MaxKRs = 8
 // DefaultLong is a new goal's checks: every day 09:00, the weekly summary
 // on Monday 09:05, over the line told at night too.
 func DefaultLong(goal string) Long {
-	return Long{Goal: goal, KRs: []KR{}, Daily: 9 * 60, WeekDay: int(time.Monday), WeekAt: 9*60 + 5, Night: true}
+	return Long{Goal: goal, KRs: []KR{}, Reports: []Report{}, Daily: 9 * 60, WeekDay: int(time.Monday), WeekAt: 9*60 + 5, Night: true}
 }
 
 // Over reports whether the reading misses the target. A key result not
@@ -159,7 +161,7 @@ func longs(ctx context.Context, q querier) (map[int64]*Long, error) {
 	}
 	for rows.Next() {
 		var id int64
-		l := &Long{KRs: []KR{}}
+		l := &Long{KRs: []KR{}, Reports: []Report{}}
 		if err := rows.Scan(&id, &l.Goal, &l.Daily, &l.Quiet, &l.WeekDay, &l.WeekAt, &l.Night, &l.Paused); err != nil {
 			rows.Close()
 			return nil, err
@@ -189,7 +191,16 @@ func longs(ctx context.Context, q querier) (map[int64]*Long, error) {
 			l.KRs = append(l.KRs, k)
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for id, l := range out {
+		if l.Reports, err = reportsOf(ctx, q, id, 0, 5); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // setLong saves team's goal as l; an empty goal removes it (the team is
