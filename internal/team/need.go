@@ -861,6 +861,9 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 			return Decided{}, err
 		}
 		text = "你在" + channelNames[d.Channel] + "回答了产品成员的问题：" + strings.Join(said, "，") + "。"
+		if d.Channel == "auto" {
+			text = "按你的习惯（交给它定的事：有推荐就按推荐选）回答了产品成员的问题：" + strings.Join(said, "，") + "。"
+		}
 		if d.Text != "" {
 			text += "补充：" + clipRunes(oneLine(d.Text), 200) + "。"
 		}
@@ -916,8 +919,17 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 	if err := event(ctx, tx, w.ID, d.Step, 0, kind, d.Request, text, now); err != nil {
 		return Decided{}, err
 	}
+	if d.Kind == "answer" && d.Channel != "auto" {
+		// The owner's own answers: what 交给它定 learns from.
+		if err := noteHabit(ctx, tx, w, d.Step, cur.Questions, d.Answers, now); err != nil {
+			return Decided{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Decided{}, err
+	}
+	if d.Kind == "answer" && d.Channel != "auto" {
+		postProposals(ctx, db)
 	}
 	prepare(ctx, db, env, w.ID)
 	if d.Kind != "approve" || plan {

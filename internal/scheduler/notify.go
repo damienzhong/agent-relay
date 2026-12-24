@@ -291,6 +291,10 @@ const (
 	// Reason is the title, Number the change, Count which buttons
 	// (ConfigWaiting 批准合进 main · 不要, ConfigFailed 重做, ConfigUndo 撤回).
 	NoticeConfig = "config_change"
+	// NoticeDelegate: 交给它定的事; Reason is the title, Number the
+	// decision made (Count DelegateUse + 10×options + 100×chosen, the one
+	// question's) or the proposal (Count DelegateProposal).
+	NoticeDelegate = "delegate"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.
@@ -465,4 +469,11 @@ const (
 	ConfigWaiting = 1 // 批准合进 main · 不要
 	ConfigFailed  = 2 // 按最新 main 重做
 	ConfigUndo    = 3 // 撤回
+)
+
+// Kinds of a NoticeDelegate card (Count % 10).
+const (
+	DelegateUse      = 1 // 改选 B … · 收回
+	DelegateProposal = 2 // 交给它定 · 还是问我
+	DelegateMulti    = 3 // several questions: 收回 only (改选 on the computer)
 )

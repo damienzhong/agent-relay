@@ -473,6 +473,10 @@ svg.i.l{width:22px;height:22px}
 .ar-cdiff{font-family:var(--mono);font-size:12px;line-height:1.6;background:var(--paper);border-radius:8px;box-shadow:0 0 0 1px var(--line);padding:8px 12px;margin-top:8px;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto}
 .ar-cda{background:var(--ok-bg);color:var(--ok-ink);margin:0 -12px;padding:0 12px}.ar-cdd{background:var(--bad-bg);color:var(--bad-ink);margin:0 -12px;padding:0 12px}.ar-cdk{color:var(--ink3)}
 .ar-cbad{color:var(--bad-ink)}
+.ar-dcol{display:flex;flex-direction:column;gap:14px;min-width:0}
+.ar-dok{font-size:13px;color:var(--ok-ink)}.ar-dwarn{color:var(--accent) !important}
+.ar-dwhen{width:96px;flex:none;padding-top:2px}
+.ar-dnever{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}.ar-dnever span{font-size:12.5px;border-radius:8px;padding:4px 10px;background:var(--fill2);color:var(--ink2)}
 .ar .ar-ctext,.ar-ctext{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:12.5px;line-height:1.55;margin:10px 0;resize:vertical}
 
 /* 复盘（11-retro） */

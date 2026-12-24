@@ -97,11 +97,13 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
+	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive
 // (P2.3.3): the version and the file's place (resend-v2-3).
+var delegateOptionRE = regexp.MustCompile(`^dlg-(ok|no|back|re-[0-9]-[0-9])$`)
+
 var resendOptionRE = regexp.MustCompile(`^resend-v[1-9][0-9]{0,2}-[1-9][0-9]?$`)
 
 // assessOptionRE are the options of a test loop's result card (P2.3.4):

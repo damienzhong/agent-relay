@@ -358,6 +358,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if strings.HasPrefix(option, "dlg-") {
+				// 交给它定的事: only the owner, from the verified private chat.
+				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
+					return "交给它定的事", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 交给它定的事」里处理。", false
+				}
+				text, err := delegateTap(ctx, d.DB, s, id, option)
+				if err != nil {
+					logf("delegate %d %s: %v", id, option, err)
+					return "交给它定的事", "没能处理，请回到电脑「记忆与规矩 → 交给它定的事」里看。", false
+				}
+				s.WakeTeam()
+				return "交给它定的事", text, false
+			}
 			if strings.HasPrefix(option, "cfg-") {
 				// 写回项目文件: merging into main acts only for the owner,
 				// from the verified private chat.
@@ -594,6 +607,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 	}
 	team.OnMemoryChange(syncRules)
+	// 交给它定的事: a decision made for the owner, or a proposal: a card.
+	team.OnDelegate(func(ctx context.Context, c team.DelegateCard) {
+		if sys.Ops == nil {
+			return
+		}
+		title, body, number, count := delegateCard(c)
+		sys.Ops.Titled(ctx, scheduler.NoticeDelegate, title, body, body, number, count)
+	})
+	sys.closers = append(sys.closers, func() { team.OnDelegate(nil) })
 	sys.closers = append(sys.closers, func() { team.OnMemoryChange(nil) })
 	syncRules(context.Background())
 	if sys.Page, err = setup.Listen(sys.Setup, setup.ServerOptions{}); err != nil {
@@ -955,4 +977,79 @@ func configCard(c confchange.Change) (string, string, int) {
 	}
 	lines = append(lines, "**卡在**："+c.Problem, "没有合进 "+c.BaseName+"。可以按最新的 "+c.BaseName+" 再提交一次，或者先不管。")
 	return "配置改动没合进去，停下了", strings.Join(lines, "\n"), scheduler.ConfigFailed
+}
+
+// delegateCard is a phone card of 交给它定的事 (手机 ㉗㉘): its title, text,
+// number and buttons (scheduler.Delegate*).
+func delegateCard(c team.DelegateCard) (string, string, int64, int) {
+	if p := c.Proposal; p != nil {
+		body := p.Team + " · 产品成员的问题\n**" + p.Why + "**\n以后每个问题都有推荐时，就按推荐选，选完告诉你、你可以改选。有一个没推荐就照样问你。"
+		return "要不要交给它定？", body, p.ID, scheduler.DelegateProposal
+	}
+	u := c.Use
+	lines := []string{u.Team + " · " + u.Code + " · 产品成员问的"}
+	for i, q := range u.Questions {
+		lines = append(lines, "**"+q.Q+"**")
+		chosen := ""
+		for _, a := range u.Answers {
+			if a.Q == q.Q {
+				chosen = a.A
+			}
+		}
+		for j, o := range q.Options {
+			mark := "　"
+			if o.Label == chosen {
+				mark = "✓"
+			}
+			line := fmt.Sprintf("%s %c · %s", mark, 'A'+j, o.Label)
+			if o.Recommended {
+				line += "（推荐）"
+			}
+			lines = append(lines, line)
+		}
+		if i == 0 && len(u.Questions) > 1 {
+			continue
+		}
+	}
+	lines = append(lines, "按你的习惯选了打 ✓ 的，产品成员接着做。你交给它定的：有推荐就按推荐选。")
+	if len(u.Questions) != 1 || len(u.Questions[0].Options) > 4 {
+		lines = append(lines, "要改选，回电脑「记忆与规矩 → 交给它定的事」。")
+		return "替你定了 · 按你的习惯", strings.Join(lines, "\n"), u.ID, scheduler.DelegateMulti
+	}
+	chosen := 0
+	for j, o := range u.Questions[0].Options {
+		if len(u.Answers) > 0 && o.Label == u.Answers[0].A {
+			chosen = j
+		}
+	}
+	return "替你定了 · 按你的习惯", strings.Join(lines, "\n"), u.ID, scheduler.DelegateUse + 10*len(u.Questions[0].Options) + 100*chosen
+}
+
+// delegateTap carries out a button of a 交给它定的事 card.
+func delegateTap(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option string) (string, error) {
+	now := time.Now()
+	switch option {
+	case "dlg-ok":
+		return team.DecideDelegation(ctx, db, id, "accept", "phone", now)
+	case "dlg-no":
+		return team.DecideDelegation(ctx, db, id, "decline", "phone", now)
+	case "dlg-back":
+		return team.RevokeByWord(ctx, db, id, now)
+	}
+	var qi, oi int
+	if _, err := fmt.Sscanf(option, "dlg-re-%d-%d", &qi, &oi); err != nil {
+		return "这个按钮现在用不了，请回到电脑处理。", nil
+	}
+	u, err := team.UseOf(ctx, db, id)
+	if err != nil {
+		return "找不到这一次了。", nil
+	}
+	if qi >= len(u.Questions) || oi >= len(u.Questions[qi].Options) {
+		return "这个按钮现在用不了，请回到电脑处理。", nil
+	}
+	env, err := s.TeamEnv(ctx, u.TeamID)
+	if err != nil {
+		return "读不到这个团队的配置，请回到电脑处理。", nil
+	}
+	return team.Rechoose(ctx, db, env, id, map[string]string{u.Questions[qi].Q: u.Questions[qi].Options[oi].Label}, "phone")
 }

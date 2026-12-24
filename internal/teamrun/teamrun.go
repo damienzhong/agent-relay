@@ -787,6 +787,11 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 
 func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out team.Result, e team.Ending, refused int, where string) {
 	need := job.Work.SourceKind == "need"
+	if need && job.Work.Step.Kind == team.StepDesign && team.Delegated(ctx, r.cfg.DB, job.Work.Step.ID) {
+		// 交给它定的事 answered the questions: its card was posted.
+		r.Wake()
+		return
+	}
 	if need && out.State == "pending" && job.Work.Step.Kind == team.StepDesign && r.cfg.Result != nil {
 		// A design version (or the product member's questions) waits for
 		// the owner: the design card, its buttons naming the version.
