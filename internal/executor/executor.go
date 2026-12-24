@@ -108,6 +108,11 @@ type Request struct {
 	// Env.Loose). Off is 严格模式: the sandbox, the path rules, and the
 	// folder's hook and MCP files only once the owner let them.
 	Loose bool
+	// Project is the project the run is for when it is not Workspace (a team
+	// member whose session was opened on a folder that contains it).
+	Project string
+	// Skills is what 「技能」 gives the run; nil leaves the CLI as it is.
+	Skills *SkillSet
 	// ModelCheck (Kiro, AI team dispatches): before the session is touched,
 	// the account's model list is read with the run's environment (its
 	// proxy too) and the run does not start when Model, or a default model,

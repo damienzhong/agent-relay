@@ -12,7 +12,7 @@
   // tabs are 通用, 权限, 连接, 通知 and 帮助 (the earlier pages, kept whole).
   const SETTINGS = [["general", "通用"], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["help", "帮助"]];
   const inSettings = (t) => SETTINGS.some(([k]) => k === t);
-  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "记忆与规矩", evo: "进化", wt: "工作站点", log: "记录" };
+  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "技能与记忆", evo: "进化", wt: "工作站点", log: "记录" };
   const ic = (n, cls) => `<svg class="i ${cls || ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
   // ---- formatting
@@ -156,7 +156,7 @@
     }
     h += `<button class="ar-add" data-a="kteam:new">${ic("plus")}<span>新建团队</span></button><div class="ar-grp"></div>`;
     const mp = window.ARMem.proposed();
-    h += b("mem", "book", "记忆与规矩", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("evo", "spark", "进化") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
+    h += b("mem", "book", "技能与记忆", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("evo", "spark", "进化") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
     return `<nav class="ar-nav">${h}</nav>`;
   }
   function who(v) {

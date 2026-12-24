@@ -118,7 +118,7 @@ type Config struct {
 	Notifier  Notifier
 	PushProxy PushProxy // nil: approved pushes are reported as not performed
 	Sessions  Sessions  // nil until task 18: /list, /use answer ReplyUnavailable
-	// Memory is what a new session carries from 记忆与规矩 (the global
+	// Memory is what a new session carries from 技能与记忆 (the global
 	// rules, and the team's when the workspace is a team's project), with
 	// its receipt kept for round; "" when there is nothing. Nil: none.
 	Memory func(ctx context.Context, workspace string, round int64) string

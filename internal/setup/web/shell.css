@@ -435,7 +435,7 @@ svg.i.l{width:22px;height:22px}
 .ar-rp>.ar-note{width:118px;flex:none;padding-top:2px;white-space:nowrap}
 .ar-rp>div{flex:1;min-width:0}.ar-rp .ar-row{gap:8px}.ar-rp .pill{margin-left:auto}
 
-/* 记忆与规矩（12-memory） */
+/* 技能与记忆（12-memory） */
 .ar-bd.blue{background:var(--blue)}
 .ar-mhd{display:flex;align-items:flex-start;gap:16px}.ar-mhd>div{flex:1;min-width:0}
 .ar-mscope{display:flex;align-items:center;gap:6px;white-space:nowrap;margin-top:12px}.ar-mscope select{width:auto}
@@ -521,3 +521,24 @@ svg.i.l{width:22px;height:22px}
 .ar-rfill.rf1{width:10%}.ar-rfill.rf2{width:20%}.ar-rfill.rf3{width:30%}.ar-rfill.rf4{width:40%}.ar-rfill.rf5{width:50%}.ar-rfill.rf6{width:60%}.ar-rfill.rf7{width:70%}.ar-rfill.rf8{width:80%}.ar-rfill.rf9{width:90%}.ar-rfill.rf10{width:100%}
 .ar-good{margin:0;padding-left:18px;line-height:1.8}
 .tm-row.ar-left{justify-content:flex-start;gap:8px}.tm-row.ar-nowrap{flex-wrap:nowrap;gap:10px}.ar-gap6{margin-top:6px}.ar-push{margin-left:auto}
+
+/* 技能（技能与记忆的第一个标签） */
+#ks-list{display:contents}
+.sk-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.sk-sum .b.link{padding:0;border:0;line-height:inherit;vertical-align:baseline}
+.sk-big{font:700 26px/1.4 var(--mono)}.sk-big span{font:500 13px var(--sans);color:var(--ink2)}
+.sk-bar{display:flex;align-items:center;gap:12px;font-size:13.5px;flex-wrap:wrap}
+.ar .sk-bar input[type=search]{width:260px;flex:none}.ar .sk-bar select{width:auto}
+.sk-bar label{display:flex;gap:6px;align-items:center;white-space:nowrap;margin:0}.ar .sk-bar input[type=checkbox]{width:auto;margin:0}
+.sk-ok{color:var(--ok-ink)}.sk-err{color:var(--bad-ink)}
+.sk-r{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,104px);align-items:center;border-top:1px solid var(--line2)}
+.sk-r.sk-h{border-top:0}.sk-h h2{white-space:nowrap}
+.sk-t{display:flex;align-items:center;gap:8px;min-width:0;padding:11px 12px 11px 0;background:none;border:0;color:inherit;font:inherit;text-align:left}
+button.sk-t{cursor:pointer}.sk-t b{white-space:nowrap;font-size:14px}.sk-t .pill{flex:none}
+.sk-t .ar-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sk-r.sub .sk-t{padding-left:20px}
+.sk-c{display:flex;justify-content:center;align-items:center;position:relative}.sk-hc{font-size:12.5px;font-weight:600;color:var(--ink2)}
+.sk-n{position:absolute;left:0;font-size:11px}
+.tm-sw.part{opacity:.55}
+.sk-d{padding:4px 0 14px;font-size:13.5px}.sk-d p{margin:0 0 10px;color:var(--ink2)}
+.sk-pick{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}.sk-pick .ar-cpath{max-width:none}
