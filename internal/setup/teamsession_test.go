@@ -1,0 +1,74 @@
+package setup
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"agentrelay/internal/idesessions"
+)
+
+// memberIDE reads one Kiro session, k-1, for 进入成员会话.
+type memberIDE struct{ fakeIDESessions }
+
+func (i *memberIDE) ConsoleTurns(_ context.Context, id string) (idesessions.ConsoleSession, []idesessions.Turn, error) {
+	if id != "k-1" {
+		return idesessions.ConsoleSession{}, nil, idesessions.ErrNoSession
+	}
+	return idesessions.ConsoleSession{ID: id}, []idesessions.Turn{
+		{User: "读交接包，按设计稿实现", Last: "录音页做好了 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789。\n\n## 证据\nflutter test 通过"},
+	}, nil
+}
+
+// 进入成员会话: the member, its latest dispatch and its session's turns
+// (screened); a member of another tool says where its session is; an
+// unknown member is 404. Reading sends nothing.
+func TestMemberSession(t *testing.T) {
+	f := newFixture(t)
+	f.svc.SetIDE(&memberIDE{})
+	now := f.clock.Now().UnixMilli()
+	for _, q := range []string{
+		`INSERT INTO ai_team (id, name, project) VALUES (1, '骑牛记账本', '/p/huiying')`,
+		`INSERT INTO team_module (id, team_id, name) VALUES (10, 1, '研发')`,
+		`INSERT INTO team_member (id, module_id, name, role, deliverable, prompt, tool, per_task, daily) VALUES (5, 10, 'App', 'dev', '代码', '', 'kiro', 0, 0)`,
+		`INSERT INTO team_member (id, module_id, name, role, deliverable, prompt, tool, per_task, daily) VALUES (6, 10, '验收', 'qa', '报告', '', 'codex', 0, 0)`,
+		`INSERT INTO team_task (id, team_id, module_id, title, source, source_file, source_sha, version, version_kind, version_check, basis, round, flow, deliverables, dedupe, state, created_at, updated_at)
+			VALUES (3, 1, 10, '鸿蒙录音页', '需求', '', '', 'v1', 'digest', 'local', '', 1, 1, '[]', 'd3', 'running', ?1, ?1)`,
+		`INSERT INTO team_step (id, task_id, kind, member_id, member, round, input_version, state) VALUES (7, 3, 'acceptance', 5, '{}', 1, 'v1', 'waiting_report')`,
+		`INSERT INTO team_attempt (id, step_id, n, mode, state, created_at) VALUES (8, 7, 1, 'manual', 'started', ?1)`,
+		`INSERT INTO team_run (task_id, attempt_id, member_id, tool, session_id, session_key, write_dir, state, created_at, started_at, last_at, last_step)
+			VALUES (3, 8, 5, 'kiro', 'k-1', 'key', '/w', 'sent', ?1, ?1, ?1, '改 module.json5 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789')`,
+		`INSERT INTO team_run (task_id, attempt_id, member_id, tool, session_id, session_key, write_dir, state, created_at)
+			VALUES (3, 8, 6, 'codex', 'thread-9', 'key2', '/w', 'ended', ?1)`,
+	} {
+		if _, err := f.db.Exec(q, now); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	p := newPage(t, f)
+	p.open()
+	get := func(id string) (int, MemberSession, []byte) {
+		resp, b := p.do(http.MethodGet, teamSessionAPI+"?member="+id, nil)
+		var v MemberSession
+		json.Unmarshal(b, &v)
+		return resp.StatusCode, v, b
+	}
+	code, v, b := get("5")
+	if code != 200 || v.Member.Name != "App" || v.Member.Team != "骑牛记账本" || v.Member.Module != "研发" || v.Session != "k-1" || v.Bound ||
+		!v.Running || v.Run == nil || v.Run.Code != "T-3" || v.Run.Title != "鸿蒙录音页" || strings.Contains(v.Run.Step, "ghp_") ||
+		len(v.Turns) != 2 || v.Turns[0].Role != "owner" || v.Turns[1].Detail != "flutter test 通过" || strings.Contains(string(b), "ghp_") {
+		t.Fatalf("kiro member: %d %s", code, b)
+	}
+	code, v, b = get("6")
+	if code != 200 || v.Running || v.Session != "thread-9" || len(v.Turns) != 0 || !strings.Contains(v.Unread, "Codex") {
+		t.Fatalf("codex member: %d %s", code, b)
+	}
+	if code, _, b = get("404"); code != http.StatusNotFound {
+		t.Fatalf("unknown member: %d %s", code, b)
+	}
+	if resp, _ := p.do(http.MethodPost, teamSessionAPI+"?member=5", map[string]string{}); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("post: %d", resp.StatusCode)
+	}
+}

@@ -1,0 +1,158 @@
+package setup
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"agentrelay/internal/redact"
+	"agentrelay/internal/task"
+	"agentrelay/internal/team"
+)
+
+// 进入成员会话 (v7 10-session, 第 6 步): watching one member of an AI
+// team. GET /api/console/teams/session?member= reads what it works on, how
+// its last dispatch went and its session's latest turns. Reading never
+// sends anything to the member.
+const teamSessionAPI = "/api/console/teams/session"
+
+// MemberSession is a member as 进入成员会话 shows it.
+type MemberSession struct {
+	Member struct {
+		ID     int64  `json:"id"`
+		Name   string `json:"name"`
+		Role   string `json:"role"`
+		Tool   string `json:"tool"`
+		Team   string `json:"team"`
+		TeamID int64  `json:"team_id"`
+		Module string `json:"module"`
+	} `json:"member"`
+	// Session is the session it works in, Bound whether it was taken over
+	// from the owner's Kiro IDE (收编) rather than made by AgentRelay.
+	Session string `json:"session,omitempty"`
+	Bound   bool   `json:"bound,omitempty"`
+	// Run is its latest dispatch, Running whether it still goes on.
+	Run     *MemberRun `json:"run,omitempty"`
+	Running bool       `json:"running,omitempty"`
+	// Turns are the session's latest exchanges, oldest first; Unread says
+	// why there are none to show ("" when they are shown or the member has
+	// no session yet).
+	Turns  []ChatMessage `json:"turns"`
+	Unread string        `json:"unread,omitempty"`
+}
+
+// MemberRun is one dispatch of a member.
+type MemberRun struct {
+	TaskID  int64   `json:"task_id"`
+	Code    string  `json:"code"`
+	Title   string  `json:"title"`
+	State   string  `json:"state"`
+	Step    string  `json:"step,omitempty"` // its last step (screened)
+	Started int64   `json:"started,omitempty"`
+	Last    int64   `json:"last,omitempty"`
+	Ended   int64   `json:"ended,omitempty"`
+	Outcome string  `json:"outcome,omitempty"`
+	Credits float64 `json:"credits,omitempty"`
+}
+
+func (s *Server) teamSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
+		return
+	}
+	id, _ := strconv.ParseInt(r.URL.Query().Get("member"), 10, 64)
+	out, err := s.svc.memberSession(r.Context(), id)
+	if errors.Is(err, task.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "找不到这位成员了，刷新一下再试。"})
+		return
+	}
+	s.chatAnswer(w, out, err)
+}
+
+// maxMemberTurns bounds the exchanges shown.
+const maxMemberTurns = 20
+
+func (s *Service) memberSession(ctx context.Context, id int64) (MemberSession, error) {
+	var out MemberSession
+	var bound, own string
+	m := &out.Member
+	err := s.db.QueryRowContext(ctx, `SELECT tm.id, tm.name, tm.role, tm.tool, tm.session_id, tm.own_session, t.name, t.id, md.name
+		FROM team_member tm JOIN team_module md ON md.id = tm.module_id JOIN ai_team t ON t.id = md.team_id WHERE tm.id = ?`, id).
+		Scan(&m.ID, &m.Name, &m.Role, &m.Tool, &bound, &own, &m.Team, &m.TeamID, &m.Module)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, task.ErrNotFound
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Turns = []ChatMessage{}
+	run, runSession, err := lastMemberRun(ctx, s.db, id)
+	if err != nil {
+		return out, err
+	}
+	out.Run = run
+	out.Running = run != nil && (run.State == "recorded" || run.State == "sent")
+	switch {
+	case bound != "":
+		out.Session, out.Bound = bound, true
+	case runSession != "":
+		out.Session = runSession
+	default:
+		out.Session = own
+	}
+	if out.Session == "" {
+		return out, nil
+	}
+	if m.Tool != "kiro" {
+		out.Unread = map[string]string{"codex": "Codex 成员的会话要在 Codex 里看。", "claude": "Claude Code 成员的会话要在 Claude Code 里看。"}[m.Tool]
+		return out, nil
+	}
+	s.mu.Lock()
+	ide := s.ide
+	s.mu.Unlock()
+	if ide == nil {
+		out.Unread = "后台还没准备好，过一会儿再看。"
+		return out, nil
+	}
+	_, turns, err := ide.ConsoleTurns(ctx, out.Session)
+	if err != nil {
+		s.logf("team session: member %d: %v", id, err)
+		out.Unread = "读不出这个会话，可能还没写下第一轮，或者已经被删掉了。"
+		return out, nil
+	}
+	if len(turns) > maxMemberTurns {
+		turns = turns[len(turns)-maxMemberTurns:]
+	}
+	for _, t := range turns {
+		if u := strings.TrimSpace(t.User); u != "" {
+			out.Turns = append(out.Turns, ChatMessage{Role: "owner", Text: redact.Screen(u)})
+		}
+		if a := strings.TrimSpace(t.Last); a != "" {
+			text, detail := splitAnswer(redact.Screen(a))
+			out.Turns = append(out.Turns, ChatMessage{Role: "ai", Text: text, Detail: detail})
+		}
+	}
+	return out, nil
+}
+
+// lastMemberRun is a member's latest dispatch and the session it ran in;
+// nil when it never had one.
+func lastMemberRun(ctx context.Context, db *sql.DB, member int64) (*MemberRun, string, error) {
+	var r MemberRun
+	var session string
+	err := db.QueryRowContext(ctx, `SELECT r.task_id, t.title, r.state, r.last_step, r.started_at, r.last_at, r.ended_at, r.outcome, r.credits, r.session_id
+		FROM team_run r JOIN team_task t ON t.id = r.task_id WHERE r.member_id = ? ORDER BY r.id DESC LIMIT 1`, member).
+		Scan(&r.TaskID, &r.Title, &r.State, &r.Step, &r.Started, &r.Last, &r.Ended, &r.Outcome, &r.Credits, &session)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	r.Code = team.Code(r.TaskID)
+	r.Step = oneLine(redact.Screen(r.Step), 160)
+	return &r, session, nil
+}

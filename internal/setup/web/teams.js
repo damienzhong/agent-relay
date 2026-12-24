@@ -27,6 +27,8 @@
   // the team just created (created), 安排补验 in a task (supp), the whole
   // record shown (allLog) and the report shown (showReport).
   let verify = null, created = false, supp = null, allLog = false, showReport = false, moreOpen = false;
+  // 进入成员会话 (v7 10-session): the member watched and what was read.
+  let watch = null;
   const draw = () => { if (window.ARK.K.tab === "teams" && document.getElementById("app")?.querySelector(".k-wrap")) host.render(); };
   const folders = () => [...new Set((view.configured.workspaces || []).flatMap(w => w.folders.map(f => f.path)))];
   // The project of a new team: an added folder, or a folder inside one
@@ -162,7 +164,7 @@
       <td>${esc(model(a))}<small>${esc(a.effort || (a.model ? "固定模型" : "跟随工具或会话"))}</small></td>
       <td>${a.session ? `<span title="${esc(a.session)}">已绑定 · …${esc(a.session.slice(-6))}</span>` : "专属会话"}</td>
       <td>${ready(a.tool,team.project) ? pill("已配置","ok") : pill("待连接","wa")}</td>
-      <td>${btn("member:"+a.id,"配置","link")} ${btn("copy:"+a.id,"复制","link")}</td></tr>`).join("");
+      <td>${btn("watch:"+a.id,"看会话","link")} ${btn("member:"+a.id,"配置","link")} ${btn("copy:"+a.id,"复制","link")}</td></tr>`).join("");
     const toolbar = `<div class="tm-row">${select("module","当前模块",mod.id,team.modules.map(m => [m.id,m.name]))}<span>${members.length} 位成员</span></div>
       <div class="tm-row">${btn("renameModule","模块设置","link")}${btn("addModule","添加模块")}${btn("copyModule","复制模块配置")}${btn("member:0","添加成员","pri")}</div>`;
     const table = `<div class="tm-table"><table><thead><tr>${["成员与职责","AI 工具","模型","独立会话","状态","操作"].map(s => `<th>${s}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
@@ -1655,11 +1657,42 @@
         kind === "revise" ? "修改意见已发给产品成员，下一版仍由你审核。" : "已把你的选择发给产品成员，他会接着出设计稿。") : r.text;
     });
   }
+  // ---- 进入成员会话: what the member works on, how far its last
+  // dispatch got and its session's latest turns. Watching sends nothing.
+  async function loadWatch() {
+    try { watch.v = await request(api + "/session?member=" + watch.id); watch.error = ""; }
+    catch (e) { watch.error = e.message; }
+  }
+  const ago = ms => { if (!ms) return ""; const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? "刚刚" : m < 60 ? m + " 分钟前" : m < 1440 ? Math.floor(m / 60) + " 小时前" : Math.floor(m / 1440) + " 天前"; };
+  const RUNSTATE = { recorded: "正在准备开始", sent: "正在做", ended: "做完了这一步", not_sent: "没有发出去", unclear: "结果不明，到 IDE 里看看", stopped: "停下了" };
+  function watchPage() {
+    const v = watch.v;
+    if (!v) return head("成员", "正在读取…", btn("watchBack", "返回成员列表")) + (watch.error ? tip(watch.error, "warn") : "");
+    const m = v.member, r = v.run;
+    const turns = v.turns.map(t => t.role === "owner"
+      ? `<div class="tm-wt"><small>交给它的话</small><div class="tm-wtme">${esc(t.text)}</div></div>`
+      : `<div class="tm-wt"><div class="tm-wtai">${esc(t.text)}</div>${t.detail ? `<details><summary>证据</summary><pre>${esc(t.detail)}</pre></details>` : ""}</div>`).join("");
+    const body = turns || `<p class="tm-muted">${esc(v.unread || (v.session ? "这个会话还没有内容。" : "它还没有开始过，派活后这里会出现它的会话。"))}</p>`;
+    const state = r ? `<span class="pill ${v.running ? "blue" : r.state === "ended" ? "ok" : "wa"}">${esc(RUNSTATE[r.state] || r.state)}</span>` : "";
+    const hand = r ? box("它手上的活", `<div><b>${esc(r.code)}</b>　${esc(r.title)}</div>` +
+      `<small>${r.started ? "开始于 " + ago(r.started) : "还没开始"}${r.credits ? " · 用了 " + (Math.round(r.credits * 100) / 100) + " " + unit(m.tool) : ""}</small>`,
+      btn("workOpen:" + r.task_id, "打开任务", "link")) : box("它手上的活", `<p class="tm-muted">还没有派给它的活。</p>`);
+    const last = box("上一轮做到哪了", r && r.step ? `<p>${esc(r.step)}</p><small>${esc(ago(r.last || r.ended))}</small>` : `<p class="tm-muted">还没有记下步骤。</p>`) +
+      `<small class="tm-muted">换成员、换会话、重启后都从这里接着做。</small>`;
+    const tag = `<span class="tm-wtag">${esc(tools[m.tool] || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
+    return head(m.team + "　/　" + m.module + "　/　成员", m.name + " 的会话", btn("watchRefresh", "↻ 刷新") + btn("watchBack", "返回成员列表")) +
+      `<div class="tm-row">${tag}${state}</div>` +
+      tip("你在旁观：这里只读，不会给它发消息，也不会打断它。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
+      (watch.error ? tip(watch.error, "warn") : "") +
+      `<div class="tm-watch"><section class="tm-wthread">${body}</section><div class="tm-wside">${hand}${last}</div></div>`;
+  }
+
   function page(v) {
     view=v;
     if (mode === "need" && need && teams) return `<div class="tm">${needNew()}</div>`;
     if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : isNeed(work) ? needDetail() : workDetail()}</div>`;
     if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
+    if (mode === "watch" && watch) return `<div class="tm">${watchPage()}</div>`;
     const feedback = error ? `<div role="alert" class="tm-tip warn">${esc(error)} ${conflict || !teams ? btn("reload","重新加载团队","link") : ""}</div>` :
       note ? `<div role="status" class="good">${esc(note)}</div>` : "";
     const html = !teams ? (busy ? "正在读取团队…" : "") : mode==="member" ? memberForm() :
@@ -1801,6 +1834,9 @@
         break;
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
+      case "watch": reset(); mode = "watch"; watch = { id: Number(val), v: null, error: "" }; loadWatch().then(draw); break;
+      case "watchBack": reset(); watch = null; section = "members"; break;
+      case "watchRefresh": return perform("watchRefresh", loadWatch);
       case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null;
         review = null; viewing = 0; answers = null; history = false; need = null; pv = null; lp = null; return perform("reload", () => loadWork(Number(val)));
       case "needNew": reset(); created = false; mode = "need"; verify = null; startNeed(); break;
@@ -2040,7 +2076,8 @@
   const moving = w => w.state === "running" || w.state === "review" && isNeed(w) || (w.state === "ready" && !w.reason && !manual(w));
   setInterval(() => {
     if (busy || window.ARK?.K?.tab !== "teams" || document.hidden) return;
-    if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
+    if (mode === "watch" && watch && watch.v && watch.v.running) loadWatch().then(draw, () => {});
+    else if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
     else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
   }, 4000);
   // ---- 团队页的概览 (v7 09-team): the project's teams, the goals with their
