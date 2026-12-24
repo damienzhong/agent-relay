@@ -112,6 +112,13 @@ type Change struct {
 	// Long (edit, long): the long-term goal and its checks; nil leaves
 	// them as they are, an empty goal removes them.
 	Long *Long `json:"long,omitempty"`
+	// Rules (create): the project facts and rules the owner ticked after
+	// the project was read (新建团队读项目).
+	Rules []Rule `json:"rules,omitempty"`
+	// Needs (create): the work in progress the owner ticked; each becomes
+	// a need draft for the new team's product member (not sent: nothing
+	// starts until the owner sends it).
+	Needs []string `json:"needs,omitempty"`
 }
 
 // busyErr refuses removing what an active collaboration task still holds.
@@ -228,11 +235,18 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		if c.Project == "" {
 			return Invalid("请选择项目目录。")
 		}
+		rules, err := cleanRules(c.Rules)
+		if err != nil {
+			return err
+		}
 		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible) VALUES(?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible)
 		if err != nil {
 			return err
 		}
 		if c.TeamID, err = r.LastInsertId(); err != nil {
+			return err
+		}
+		if err := saveRules(ctx, tx, c.TeamID, rules); err != nil {
 			return err
 		}
 	} else {

@@ -114,6 +114,7 @@ type LongCheck struct {
 	Member  Member
 	Session string // "" makes a new one
 	Own     bool   // Session is (or will be) AgentRelay's 专属会话
+	Rules   []Rule // the team's facts and rules
 	Prompt  string
 	// Problem: the check cannot run now; it is recorded skipped.
 	Problem string
@@ -188,6 +189,9 @@ func PrepareCheck(ctx context.Context, db *sql.DB, d Due, dayStart int64) (*Long
 		if recent, err = reportsOf(ctx, db, c.Team.ID, d.At.Add(-7*24*time.Hour).UnixMilli(), 20); err != nil {
 			return nil, err
 		}
+	}
+	if c.Rules, err = RulesOf(ctx, db, c.Team.ID); err != nil {
+		return nil, err
 	}
 	c.Prompt = checkPrompt(c, recent)
 	return c, nil
@@ -391,6 +395,9 @@ func checkPrompt(c *LongCheck, recent []Report) string {
 			}
 		}
 		b.WriteString("\n")
+	}
+	if len(c.Rules) > 0 {
+		b.WriteString(strings.TrimSpace(rulesPrompt(c.Rules)) + "\n\n")
 	}
 	fmt.Fprintf(&b, "项目在 %s。这次只读不改：不改项目里的文件，不提交、不推送、不部署，也不发消息给别人。临时文件写到 $TMPDIR。\n\n", c.Team.Project)
 	b.WriteString("做完后，在回复的最后按下面的格式写，AgentRelay 会把它整理成汇报发给主人：\n\n## 读数\n")
