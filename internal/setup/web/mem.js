@@ -9,7 +9,7 @@
   const ORIGIN = { owner: "你定的", confirmed: "你确认过的", inferred: "AI 提议" };
   let host, M = null, error = "", note = "", busy = "", scope = "all", edit = 0, text = "", adding = null;
   // 配置 (13-config): tab, the list, the file open, and which cards show all.
-  let tab = "mem", C = null, cerr = "", open = null, otext = "", more = {};
+  let tab = "mem", C = null, cerr = "", open = null, otext = "", more = {}, shown = {};
   const ic = (n) => `<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const day = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
   async function request(payload, url = api) {
@@ -72,7 +72,7 @@
   async function cchange(key, payload, done) {
     if (busy) return;
     busy = key; cerr = note = ""; host.render();
-    try { C = await request(payload, capi); note = done; open = null; }
+    try { C = await request(payload, capi); note = C.note || done; open = null; }
     catch (e) { cerr = e.message; }
     finally { busy = ""; host.render(); }
   }
@@ -89,9 +89,11 @@
       ? `<button type="button" class="tm-sw ${it.on ? "on" : ""}" role="switch" aria-checked="${it.on}" aria-label="${esc((it.on ? "停用 " : "启用 ") + it.name)}" data-a="kctog:${esc(it.id)}" ${busy ? "disabled" : ""}><i></i></button>`
       : `<span class="pill ${it.on ? "ok" : ""}">${it.on ? "启用中" : "已停用"}</span>`;
     const off = it.on === false && it.edit ? `<span class="pill">已停用</span>` : "";
+    const ch = !it.global && (C.changes || []).find((c) => c.shown === it.path && c.state !== "rejected");
+    const st = ch ? `<span class="pill ${(ST[ch.state] || [])[1] || ""}" title="${esc(ch.code)}">${esc((ST[ch.state] || [ch.state])[0])}</span>` : "";
     return `<div class="ar-cfr"><span class="ar-cic">${ic(CK.find((k) => k[0] === it.kind)[2])}</span>
       <div class="ar-cfrt"><div class="ar-row"><b>${esc(it.name)}</b>${tagOf(it)}${off}</div><div class="ar-note">${esc(it.note || "")}</div></div>
-      <button type="button" class="ar-cpath" data-a="kcopen:${esc(it.id)}" title="${esc(it.path)}" ${busy ? "disabled" : ""}>${esc(busy === "kcopen:" + it.id ? "打开中…" : it.path)}</button>${sw}</div>`;
+      <button type="button" class="ar-cpath" data-a="kcopen:${esc(it.id)}" title="${esc(it.path)}" ${busy ? "disabled" : ""}>${esc(busy === "kcopen:" + it.id ? "打开中…" : it.path)}</button>${st}${sw}</div>`;
   }
   function ccard([kind, label, icon, unit], items) {
     const all = more[kind] ? items : items.slice(0, SHOW);
@@ -101,23 +103,56 @@
     return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic(icon)}<h2>${esc(label)}</h2><span class="ar-note ar-push">${items.length} ${unit}</span></div>
       ${items.length ? all.map(crow).join("") : `<div class="ar-note ar-gap8">没有找到。</div>`}${foot}</div>`;
   }
+  const reqId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const proj = (o) => !o.global && o.rel;
   function cviewer() {
     const o = open;
-    const why = o.edit ? "" : o.ours ? "这份是 AgentRelay 按记忆页里的全局规矩写的，到「规矩与记忆」里改。" : o.big ? "文件太大，这里只显示前 256 KB，不能改。" : o.global ? "这个文件在这里只能看。" : "项目里的文件现在只能看；写回项目要按团队的「合进 main」开关走，下一步做。";
+    const why = o.edit ? "" : o.ours ? "这份是 AgentRelay 按记忆页里的全局规矩写的，到「规矩与记忆」里改。" : o.big ? "文件太大，这里只显示前 256 KB，不能改。" : o.global ? "这个文件在这里只能看。" : C.write ? "这个文件在这里只能看（项目不是 git 仓库，或者这类文件不能写回）。" : "项目里的文件现在只能看。";
+    const how = proj(o) && o.edit ? `<div class="ar-note ar-gap8">改的是 ${esc(o.main || "main")} 上的这份${o.exists === false ? "（main 上还没有，写进去就是新文件）" : ""}。不直接写你的工作区：AgentRelay 在本机把它提交到新分支，再按团队的「合进 main 前问我」开 PR、合进 ${esc(o.main || "main")}。你正在用的工作区、暂存区和当前分支都不动。</div>`
+      : why ? `<div class="ar-note ar-gap8">${esc(why)}</div>` : `<div class="ar-note ar-gap8">保存后直接写回这个文件，Kiro、Codex 下次读到的就是新的；改之前的内容会在 AgentRelay 的数据目录 config-backup 里留一份。</div>`;
+    const steps = proj(o) && o.edit ? `<div class="ar-chow"><b>接下来会怎样</b><ol><li>AgentRelay 在本机把这个文件提交到新分支 <span class="ar-cfmono">agentrelay/config-…</span>。不调用 AI，不花额度，不动你的工作区。</li><li>本机核对：提交只动了这个文件，内容和你写的一字不差。对不上就停下告诉你。</li><li>团队的「合进 main 前问我」开着：手机和这里各来一张卡片，你批了才推分支、开 PR、合进 main。关着就自动做完，再通知你。</li></ol></div>` : "";
+    const save = !o.edit ? "" : proj(o) ? btn("kcpropose", "写进项目", "pri") : btn("kcsave", "保存", "pri");
     return `<div class="card ar-box ar-cview"><div class="ar-boxh">${ic(CK.find((k) => k[0] === o.kind)[2])}<h2>${esc(o.name)}</h2>${tagOf(o)}<span class="ar-push ar-note ar-cfmono">${esc(o.path)}</span></div>
-      ${why ? `<div class="ar-note ar-gap8">${esc(why)}</div>` : `<div class="ar-note ar-gap8">保存后直接写回这个文件，Kiro、Codex 下次读到的就是新的；改之前的内容会在 AgentRelay 的数据目录 config-backup 里留一份。</div>`}
+      ${how}
       <textarea id="kc-text" class="ar-ctext" rows="18" spellcheck="false" aria-label="文件内容" ${o.edit ? "" : "readonly"}>${esc(otext)}</textarea>
-      <div class="tm-row ar-left ar-gap6">${o.edit ? btn("kcsave", "保存", "pri") : ""}${link("kcclose", o.edit ? "取消" : "关上")}</div></div>`;
+      <div class="tm-row ar-left ar-gap6">${save}${link("kcclose", o.edit ? "取消" : "关上")}${proj(o) && o.edit ? `<span class="ar-note ar-push">提交只动这个文件</span>` : ""}</div>${steps}</div>`;
+  }
+  const ST = { preparing: ["提交中", "blue"], waiting: ["等你批", "wa"], merging: ["合并中", "blue"], merged: ["已合进", "ok"], failed: ["没合进", "bad"], rejected: ["不要了", ""] };
+  const diffBox = (lines) => `<div class="ar-cdiff">${lines.map((l) => l.op === "…" ? `<div class="ar-cdk">…</div>` : `<div class="${l.op === "+" ? "ar-cda" : l.op === "-" ? "ar-cdd" : ""}">${esc(l.op === " " ? "  " : l.op + " ")}${esc(l.text)}</div>`).join("")}</div>`;
+  function changeRow(c) {
+    const [label, cls] = ST[c.state] || [c.state, ""];
+    const what = c.remove ? "删掉这个文件" : `加了 ${c.added} 行、删了 ${c.removed} 行`;
+    const meta = [c.team_name, c.code, what, c.pr ? "PR #" + c.pr_number : "", c.auto ? "自动合并" : "", day(c.updated)].filter(Boolean).join(" · ");
+    const acts = c.state === "waiting" ? btn("kcappr:" + c.id, "批准合进 main", "pri") + btn("kcrej:" + c.id, "不要")
+      : c.state === "failed" ? btn("kcredo:" + c.id, "按最新 main 重做", "pri")
+      : c.state === "merged" ? link("kcundo:" + c.id, "撤回") : "";
+    return `<div class="ar-mr"><div class="ar-mrt"><div class="ar-row"><b class="ar-cfmono">${esc(c.shown)}</b><span class="pill ${cls}">${esc(label)}</span></div>
+      <div class="ar-note">${esc(meta)}</div>${c.problem && c.state === "failed" ? `<div class="ar-note ar-cbad">卡在：${esc(c.problem)}</div>` : ""}
+      ${shown["c" + c.id] ? diffBox(c.diff || []) : ""}<div class="tm-row ar-left ar-gap6">${acts}${link("kcdiff:c" + c.id, shown["c" + c.id] ? "收起改动" : "看改动")}</div></div></div>`;
+  }
+  function changes() {
+    const rank = { waiting: 0, failed: 1, preparing: 2, merging: 2, merged: 3 };
+    const cs = (C.changes || []).filter((c) => c.state !== "rejected").sort((a, b) => (rank[a.state] ?? 4) - (rank[b.state] ?? 4) || b.id - a.id);
+    if (!cs.length) return "";
+    const wait = cs.filter((c) => c.state === "waiting").length;
+    return `<div class="card ar-box ${wait ? "ar-mprop" : ""} ar-cview"><div class="ar-boxh">${ic(wait ? "hand" : "git")}<h2>${wait ? wait + " 件配置改动等你批" : "写回项目"}</h2><span class="ar-note">只合进 main，不打包、不部署；最近一周的都在这里</span></div>${cs.map(changeRow).join("")}</div>`;
+  }
+  function pendingBars() {
+    return (C.pending || []).map((p, i) => {
+      const n = p.missing ? `${p.missing} 条团队规矩还没写进项目` : p.extra ? `项目里的团队规矩比记忆页多 ${p.extra} 条` : "团队规矩和项目里的不一样";
+      return `<div class="ar-cbar">${ic("hand")}<div><b>${esc(p.teams.join("、"))}有 ${esc(n)}</b>　写进 <span class="ar-cfmono">${esc(p.path)}</span>${shown["p" + i] ? diffBox(p.diff) : ""}</div>
+        <span class="ar-push tm-row ar-left ar-nowrap">${btn("kcdiff:p" + i, shown["p" + i] ? "收起" : "看改动")}${btn("kcrules:" + i, "写进项目", "pri")}</span></div>`;
+    }).join("");
   }
   function cpage() {
     if (!C) { if (!busy && !cerr) cload(); return cerr ? `<div class="tm-tip warn" role="alert">${esc(cerr)}</div>` : `<div class="ar-sub">正在读取…</div>`; }
     const inScope = (it) => scope === "all" || it.global || (scope !== "global" && (it.teams || []).includes(teamName(Number(scope))));
     // A team picked: its project's files first.
     const items = C.items.filter(inScope).sort((a, b) => scope === "all" || scope === "global" ? 0 : Number(a.global) - Number(b.global));
-    const banner = `<div class="ar-cwb">${ic("swap")}<div>在这里改的配置会<b>写回原来的文件</b>，Kiro、Codex 直接读到，备用的 Kiro IDE 也照样生效。记忆页里的全局规矩会写到 <span class="ar-cfmono">${esc(C.rules)}</span>。项目里的文件现在先只能看。</div><span class="ar-note">偏好、踩过的坑、项目知识只留在 AgentRelay</span></div>`;
+    const banner = `<div class="ar-cwb">${ic("swap")}<div>在这里改的配置会<b>写回原来的文件</b>，Kiro、Codex 直接读到，备用的 Kiro IDE 也照样生效。记忆页里的全局规矩会写到 <span class="ar-cfmono">${esc(C.rules)}</span>。项目里的文件由 AgentRelay 提交到新分支，再按团队的「合进 main 前问我」开 PR 合并。</div><span class="ar-note">偏好、踩过的坑、项目知识只留在 AgentRelay</span></div>`;
     const taken = C.rules_taken ? `<div class="tm-tip warn" role="alert">${esc(C.rules)} 是你自己写的文件，AgentRelay 没有覆盖它，全局规矩这次没写进去。把它改个名字，AgentRelay 就会写。</div>` : "";
     return banner + taken + (cerr ? `<div class="tm-tip warn" role="alert">${esc(cerr)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
-      (open ? cviewer() : "") + `<div class="ar-mgrid">${CK.map((k) => ccard(k, items.filter((it) => it.kind === k[0]))).join("")}</div>`;
+      (open ? cviewer() : "") + pendingBars() + changes() + `<div class="ar-mgrid">${CK.map((k) => ccard(k, items.filter((it) => it.kind === k[0]))).join("")}</div>`;
   }
   function cclick(k, val) {
     switch (k) {
@@ -125,6 +160,13 @@
       case "kcclose": open = null; host.render(); return true;
       case "kcsave": cchange("kcsave", { action: "save", id: open.id, text: (document.getElementById("kc-text") || {}).value ?? otext, hash: open.hash }, "写回了 " + open.path + "。"); return true;
       case "kctog": { const it = C.items.find((x) => x.id === val); if (it) cchange(k + ":" + val, { action: "toggle", id: val, on: !it.on }, (it.on ? "停用了 " : "启用了 ") + it.name + "，写回了 " + it.path + "。"); return true; }
+      case "kcpropose": cchange("kcpropose", { action: "propose", id: open.id, text: (document.getElementById("kc-text") || {}).value ?? otext, hash: open.hash, request: reqId() }, ""); return true;
+      case "kcrules": { const p = C.pending[Number(val)]; if (p) cchange(k + ":" + val, { action: "rules", team: p.team, hash: p.hash, request: reqId() }, ""); return true; }
+      case "kcappr": cchange(k + ":" + val, { action: "approve", change: Number(val) }, ""); return true;
+      case "kcrej": cchange(k + ":" + val, { action: "reject", change: Number(val) }, ""); return true;
+      case "kcredo": cchange(k + ":" + val, { action: "redo", change: Number(val) }, ""); return true;
+      case "kcundo": if (confirm("撤回：把这个文件改回合并前的样子，再提交一次，同样按团队的开关走。")) cchange(k + ":" + val, { action: "undo", change: Number(val) }, ""); return true;
+      case "kcdiff": shown[val] = !shown[val]; host.render(); return true;
       case "kcmore": more[val] = true; host.render(); return true;
       case "kcless": more[val] = false; host.render(); return true;
       case "kcaddrule": tab = "mem"; scope = "global"; adding = "rule"; edit = 0; text = ""; note = cerr = ""; host.render(); setTimeout(() => document.getElementById("km-text")?.focus(), 0); return true;

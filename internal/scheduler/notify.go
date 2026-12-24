@@ -287,6 +287,10 @@ const (
 	// NoticeTeamRetro: a need's retro (复盘); Reason is the title, Number
 	// the retro, Count the proposals waiting (全部采纳, 都不要).
 	NoticeTeamRetro = "team_retro"
+	// NoticeConfig: a write-back of a project's configuration (写回项目文件);
+	// Reason is the title, Number the change, Count which buttons
+	// (ConfigWaiting 批准合进 main · 不要, ConfigFailed 重做, ConfigUndo 撤回).
+	NoticeConfig = "config_change"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.
@@ -455,3 +459,10 @@ func (TaskCard) intent()     {}
 func (ApprovalCard) intent() {}
 func (Reply) intent()        {}
 func (IDENotice) intent()    {}
+
+// Buttons of a NoticeConfig card (its Count).
+const (
+	ConfigWaiting = 1 // 批准合进 main · 不要
+	ConfigFailed  = 2 // 按最新 main 重做
+	ConfigUndo    = 3 // 撤回
+)
