@@ -68,7 +68,29 @@ func TestMemberSession(t *testing.T) {
 	if code, _, b = get("404"); code != http.StatusNotFound {
 		t.Fatalf("unknown member: %d %s", code, b)
 	}
-	if resp, _ := p.do(http.MethodPost, teamSessionAPI+"?member=5", map[string]string{}); resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("post: %d", resp.StatusCode)
+	if resp, _ := p.do(http.MethodPut, teamSessionAPI+"?member=5", map[string]string{}); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("put: %d", resp.StatusCode)
+	}
+
+	// 插一句话: kept for its next dispatch and shown as waiting; the same
+	// key again is the same aside; an empty one is refused in words.
+	post := func(body map[string]any) (int, MemberSession, []byte) {
+		resp, b := p.do(http.MethodPost, teamSessionAPI, body)
+		var v MemberSession
+		json.Unmarshal(b, &v)
+		return resp.StatusCode, v, b
+	}
+	code, v, b = post(map[string]any{"member": 5, "text": "先别等我，识别那块留个接口", "key": "a1"})
+	if code != 200 || len(v.Asides) != 1 || v.Asides[0].Text != "先别等我，识别那块留个接口" || v.Asides[0].Run != 0 {
+		t.Fatalf("aside: %d %s", code, b)
+	}
+	if code, v, b = post(map[string]any{"member": 5, "text": "先别等我，识别那块留个接口", "key": "a1"}); code != 200 || len(v.Asides) != 1 {
+		t.Fatalf("aside again: %d %s", code, b)
+	}
+	if code, _, b = post(map[string]any{"member": 5, "text": "  ", "key": "a2"}); code != http.StatusConflict || !strings.Contains(string(b), "先写一句") {
+		t.Fatalf("empty aside: %d %s", code, b)
+	}
+	if code, _, b = post(map[string]any{"member": 5, "text": "x", "key": "a3", "extra": 1}); code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d %s", code, b)
 	}
 }

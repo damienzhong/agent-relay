@@ -264,4 +264,8 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-wtag{display:inline-flex;align-items:center;font:600 12px var(--mono);color:#8B5CF6;background:rgba(139,92,246,.12);border-radius:6px;padding:3px 8px}
 .tm-muted{color:var(--ink3)}
 @media (max-width:1100px){.tm-watch{grid-template-columns:1fr}}
+.tm-wmain{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tm-wtme.wait{opacity:.7;outline:1.5px dashed var(--line3);outline-offset:2px}
+.tm-wcomp{display:flex;gap:10px;align-items:flex-end;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px 14px}
+.tm-wcomp textarea{flex:1;min-width:0;border:0;background:none;resize:vertical;font:inherit;font-size:14px;line-height:1.5;color:var(--ink);outline:none;min-height:44px}
 

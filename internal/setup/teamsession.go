@@ -3,7 +3,9 @@ package setup
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,7 +44,20 @@ type MemberSession struct {
 	// no session yet).
 	Turns  []ChatMessage `json:"turns"`
 	Unread string        `json:"unread,omitempty"`
+	// Asides are what the owner said to it here (插一句话), oldest first:
+	// waiting for its next dispatch, or carried by one.
+	Asides []team.Aside `json:"asides"`
 }
+
+// asideSend is POST /api/console/teams/session: 插一句话.
+type asideSend struct {
+	Member int64  `json:"member"`
+	Text   string `json:"text"`
+	Key    string `json:"key"`
+}
+
+// maxAsides is how many asides 进入成员会话 shows.
+const maxAsides = 30
 
 // MemberRun is one dispatch of a member.
 type MemberRun struct {
@@ -59,11 +74,27 @@ type MemberRun struct {
 }
 
 func (s *Server) teamSession(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	var id int64
+	switch r.Method {
+	case http.MethodGet:
+		id, _ = strconv.ParseInt(r.URL.Query().Get("member"), 10, 64)
+	case http.MethodPost:
+		var in asideSend
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "没有发出去：内容太长或者格式不对。"})
+			return
+		}
+		if err := team.AddAside(r.Context(), s.svc.db, in.Member, in.Text, in.Key, s.svc.now()); err != nil {
+			s.chatAnswer(w, nil, err)
+			return
+		}
+		id = in.Member
+	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
 		return
 	}
-	id, _ := strconv.ParseInt(r.URL.Query().Get("member"), 10, 64)
 	out, err := s.svc.memberSession(r.Context(), id)
 	if errors.Is(err, task.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "找不到这位成员了，刷新一下再试。"})
@@ -89,6 +120,12 @@ func (s *Service) memberSession(ctx context.Context, id int64) (MemberSession, e
 		return out, err
 	}
 	out.Turns = []ChatMessage{}
+	if out.Asides, err = team.Asides(ctx, s.db, id, maxAsides); err != nil {
+		return out, err
+	}
+	if out.Asides == nil {
+		out.Asides = []team.Aside{}
+	}
 	run, runSession, err := lastMemberRun(ctx, s.db, id)
 	if err != nil {
 		return out, err
