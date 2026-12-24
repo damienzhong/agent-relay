@@ -25,16 +25,20 @@ func TestPlanChoice(t *testing.T) {
 	}
 }
 
-// 长按团队卡片回复固定词：本机照办（TeamWord）；别的话照常交给 AI，不带卡片的任务。
+// 长按团队卡片回复固定词：本机照办（TeamWord）；别的话是改需求（change），也在本机处理；带文件的照常交给 AI。
 func TestTeamWords(t *testing.T) {
 	q := &Quote{Kind: QuoteTeam, TeamTask: 12}
-	for text, want := range map[string]string{"暂停": "pause", "继续。": "resume", "取消": "cancel", "这个急，先做": "first", "进度？": "progress"} {
+	for text, want := range map[string]string{"暂停": "pause", "继续。": "resume", "取消": "cancel", "这个急，先做": "first", "进度？": "progress",
+		"按新计划做": "replan", "做完再加。": "later", "先不加": "drop"} {
 		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != 12 || a.Word != want {
 			t.Errorf("%q: %+v", text, a)
 		}
 	}
-	if a := Parse(im.Event{Kind: im.EventMessage, Text: "暂停一下，先看看设计稿"}, q); a.Kind != Message || a.TaskID != 0 {
+	if a := Parse(im.Event{Kind: im.EventMessage, Text: "再加个按住说话就开始录"}, q); a.Kind != TeamWord || a.Word != "change" || a.Number != 12 || a.Text != "再加个按住说话就开始录" {
 		t.Fatalf("other words %+v", a)
+	}
+	if a := Parse(im.Event{Kind: im.EventMessage, Text: "看看这个", Attachments: []im.Attachment{{Name: "a.png"}}}, q); a.Kind != Message || a.TaskID != 0 {
+		t.Fatalf("with a file %+v", a)
 	}
 	if a := Parse(im.Event{Kind: im.EventMessage, Text: "暂停"}, nil); a.Kind == TeamWord {
 		t.Fatalf("no card %+v", a)

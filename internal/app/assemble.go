@@ -387,7 +387,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			return id
 		},
 		// 暂停、继续、取消、先做、进度 replying to a team card: local, no AI.
-		TeamWord: func(ctx context.Context, id int64, word, request string) (string, string) {
+		TeamWord: func(ctx context.Context, id int64, word, request, text string) (string, string) {
 			s := svcRef.Load()
 			if s == nil {
 				return "", "AgentRelay 还在启动，请稍后再说。"
@@ -400,15 +400,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if err != nil {
 				return "", "读不到这个团队的配置，请回到电脑处理。"
 			}
-			title, text, err := team.DoWord(ctx, d.DB, env, id, word, request)
+			title, out, err := team.DoWord(ctx, d.DB, env, id, word, request, text)
 			if err != nil {
 				logf("team word %s %s: %v", team.Code(id), word, err)
 				return "", ""
 			}
-			if word != team.WordProgress {
+			if word != team.WordProgress && word != team.WordChange {
 				s.WakeTeam()
 			}
-			return title, text
+			return title, out
 		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },

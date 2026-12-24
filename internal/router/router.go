@@ -204,10 +204,14 @@ func message(ev im.Event, q *Quote) Action {
 		return Action{Kind: Ignore}
 	}
 	// A reply to an AI team card: a fixed word is done locally (no model);
-	// anything else is an ordinary message.
+	// other words change the task's need (中途改需求, 需求 41), also
+	// without a model. A reply with files is an ordinary message.
 	if q != nil && q.Kind == QuoteTeam {
-		if w, ok := teamWords[strings.Trim(text, "。.！!？?，, ")]; ok && !files {
-			return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}
+		if !files {
+			if w, ok := teamWords[strings.Trim(text, "。.！!？?，, ")]; ok {
+				return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}
+			}
+			return Action{Kind: TeamWord, Number: q.TeamTask, Word: "change", Source: SourceReply, Text: text}
 		}
 		q = nil
 	}
@@ -454,6 +458,10 @@ var teamWords = map[string]string{
 	"取消": "cancel", "不做了": "cancel",
 	"先做": "first", "先做这个": "first", "这个急": "first", "这个急，先做": "first", "急，先做": "first",
 	"进度": "progress", "看进度": "progress", "到哪了": "progress", "做到哪了": "progress",
+	// The answers to a change of the need (中途改需求).
+	"按新计划做": "replan", "按新计划": "replan", "重排": "replan",
+	"做完再加": "later", "做完这个再加": "later",
+	"先不加": "drop", "不加了": "drop",
 }
 
 // planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).

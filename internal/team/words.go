@@ -42,7 +42,10 @@ func CardTask(ctx context.Context, db *sql.DB, platformID string) (int64, error)
 // DoWord carries a fixed word out on task (from the phone): request is
 // the channel's event key (a repeated delivery does nothing again). The
 // answer is the reply's title and text.
-func DoWord(ctx context.Context, db *sql.DB, env Env, task int64, word, request string) (string, string, error) {
+//
+// WordChange carries text, the owner's change to a need (中途改需求); the
+// answers to it are WordReplan, WordLater and WordDrop.
+func DoWord(ctx context.Context, db *sql.DB, env Env, task int64, word, request, text string) (string, string, error) {
 	w, err := load(ctx, db, task)
 	if err != nil {
 		return "", "", err
@@ -102,6 +105,20 @@ func DoWord(ctx context.Context, db *sql.DB, env Env, task int64, word, request 
 		return title, Code(task) + " 已插队到最前面：正在做的不打断，空出来就先做它。", nil
 	case WordProgress:
 		return title, progressText(ctx, db, env, w), nil
+	case WordChange, WordReplan, WordLater, WordDrop:
+		if w.SourceKind != "need" {
+			return title, Code(task) + " 是验收任务，没有需求可以改。要指挥它，长按卡片回复「暂停」「继续」「取消」「先做」或「进度」。", nil
+		}
+		var out string
+		if word == WordChange {
+			out, err = proposeChange(ctx, db, env, w, text, req)
+		} else {
+			out, err = decideChange(ctx, db, env, w, word, req)
+		}
+		if err != nil {
+			return "", "", err
+		}
+		return title, out, nil
 	}
 	return "", "", Invalid("无法识别这项操作。")
 }
