@@ -358,6 +358,20 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if option == "mem-ok" || option == "mem-no" {
+				// 分工提议: only the owner, from the verified private chat.
+				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
+					return "分工提议", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 成员表现」里处理。", false
+				}
+				action := map[string]string{"mem-ok": "accept", "mem-no": "decline"}[option]
+				text, err := team.DecideMember(ctx, d.DB, id, action, "phone", time.Now())
+				if err != nil {
+					logf("member proposal %d %s: %v", id, option, err)
+					return "分工提议", "没能处理，请回到电脑「记忆与规矩 → 成员表现」里看。", false
+				}
+				s.WakeTeam()
+				return map[string]string{"accept": "换好了", "decline": "不换"}[action], text, false
+			}
 			if strings.HasPrefix(option, "dlg-") {
 				// 交给它定的事: only the owner, from the verified private chat.
 				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
@@ -616,6 +630,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		sys.Ops.Titled(ctx, scheduler.NoticeDelegate, title, body, body, number, count)
 	})
 	sys.closers = append(sys.closers, func() { team.OnDelegate(nil) })
+	// 分工提议: a card with 换成 <tool> and 不换.
+	team.OnMemberProposal(func(ctx context.Context, p team.MemberProposal) {
+		if sys.Ops == nil {
+			return
+		}
+		body := team.ProposalText(p)
+		sys.Ops.Titled(ctx, scheduler.NoticeMember, "分工提议", body, body, p.ID, map[string]int{"kiro": 1, "codex": 2, "claude": 3}[p.To])
+	})
+	sys.closers = append(sys.closers, func() { team.OnMemberProposal(nil) })
 	sys.closers = append(sys.closers, func() { team.OnMemoryChange(nil) })
 	syncRules(context.Background())
 	if sys.Page, err = setup.Listen(sys.Setup, setup.ServerOptions{}); err != nil {
