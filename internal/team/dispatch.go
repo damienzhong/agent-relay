@@ -146,6 +146,10 @@ type Job struct {
 	Used, Today float64
 	// Tries is how many dispatches of this attempt were confirmed not sent.
 	Tries int
+	// Asides are what the owner said to the member while watching it, not
+	// carried yet: Prompt ends with them, and Claim records them as
+	// delivered by this dispatch.
+	Asides []int64
 }
 
 // Prepare checks task id before a dispatch: still 自动开始, the handoff
@@ -311,6 +315,14 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	}
 	j.Report = filepath.Join(env.Handoff, reportOf(w))
 	j.Prompt = Prompt(w, env.Handoff, j.Project, *cur)
+	as, err := pendingAsides(ctx, db, cur.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	j.Prompt += asidePrompt(as, nil)
+	for _, a := range as {
+		j.Asides = append(j.Asides, a.ID)
+	}
 	return j, "", nil
 }
 
@@ -420,6 +432,19 @@ func Claim(ctx context.Context, db *sql.DB, env Env, job *Job, p Plan) (int64, s
 		where = "会话 " + p.Session + " 里"
 	}
 	text := fmt.Sprintf("派发%s：%s在%s做这一步（尝试 A-%d），已记下这次派发，正在核对工具和会话。", map[bool]string{true: "（自动重试）", false: ""}[p.Auto], memberWho(job.Member), where, w.Step.Attempt.ID)
+	carried := 0
+	for _, id := range job.Asides {
+		u, err := tx.ExecContext(ctx, "UPDATE team_aside SET run_id=?,delivered_at=? WHERE id=? AND member_id=? AND run_id=0", run, now, id, job.Member.ID)
+		if err != nil {
+			return 0, "", err
+		}
+		if n, _ := u.RowsAffected(); n == 1 {
+			carried++
+		}
+	}
+	if carried > 0 {
+		text += fmt.Sprintf("这次带上了你插的 %d 句话。", carried)
+	}
 	if err := event(ctx, tx, w.ID, w.Step.ID, w.Step.Attempt.ID, "dispatched", "", text, now); err != nil {
 		return 0, "", err
 	}

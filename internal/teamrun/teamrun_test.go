@@ -691,3 +691,45 @@ func TestParentFolderSession(t *testing.T) {
 		t.Fatal("something was written next to the project")
 	}
 }
+
+// 插一句话: what the owner said to a member waits for its next dispatch,
+// goes into that prompt word for word, is recorded as carried by it, and
+// is not carried again.
+func TestAsideCarriedByNextDispatch(t *testing.T) {
+	f := newFx(t, team.Member{})
+	f.kiro.do = f.reviewer("sess_aaaaaaaa-0000-4000-8000-000000000002", 0.5)
+	if err := f.r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := team.AddAside(f.ctx, f.db, f.qa.ID, "  先别等我，识别那块留个接口  ", "k1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := team.AddAside(f.ctx, f.db, f.qa.ID, "again", "k1", time.Now()); err != nil {
+		t.Fatal(err) // the same key: the same aside
+	}
+	id := f.create(1)
+	f.r.Wake()
+	w := f.wait(id, "pending")
+	req := f.kiro.req(0)
+	if !strings.Contains(req.Prompt, "## 主人插的话（原文）") || !strings.Contains(req.Prompt, "「先别等我，识别那块留个接口」") || strings.Contains(req.Prompt, "again") {
+		t.Fatalf("prompt %q", req.Prompt)
+	}
+	as, err := team.Asides(f.ctx, f.db, f.qa.ID, 10)
+	if err != nil || len(as) != 1 || as[0].Run != w.Run.ID || as[0].Task != team.Code(id) || as[0].Delivered == 0 {
+		t.Fatalf("asides %+v %v", as, err)
+	}
+	f.kiro.do = f.reviewer("sess_aaaaaaaa-0000-4000-8000-000000000002", 0.5)
+	id2 := f.create(2)
+	f.r.Wake()
+	f.wait(id2, "pending")
+	if strings.Contains(f.kiro.req(1).Prompt, "主人插的话") {
+		t.Fatal("an aside carried twice")
+	}
+	var bad team.Invalid
+	if err := team.AddAside(f.ctx, f.db, f.qa.ID, "  ", "k2", time.Now()); !errors.As(err, &bad) {
+		t.Fatalf("empty aside: %v", err)
+	}
+	if err := team.AddAside(f.ctx, f.db, 99999, "hi", "k3", time.Now()); !errors.As(err, &bad) {
+		t.Fatalf("unknown member: %v", err)
+	}
+}

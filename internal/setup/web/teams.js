@@ -1672,7 +1672,8 @@
     const turns = v.turns.map(t => t.role === "owner"
       ? `<div class="tm-wt"><small>交给它的话</small><div class="tm-wtme">${esc(t.text)}</div></div>`
       : `<div class="tm-wt"><div class="tm-wtai">${esc(t.text)}</div>${t.detail ? `<details><summary>证据</summary><pre>${esc(t.detail)}</pre></details>` : ""}</div>`).join("");
-    const body = turns || `<p class="tm-muted">${esc(v.unread || (v.session ? "这个会话还没有内容。" : "它还没有开始过，派活后这里会出现它的会话。"))}</p>`;
+    const asides = (v.asides || []).map(a => `<div class="tm-wt"><small>你 · ${esc(ago(a.at))}插了一句 · ${a.run ? "已带给它（" + esc(a.task) + " 的那次开工）" : "等它下次开工时读到"}</small><div class="tm-wtme ${a.run ? "" : "wait"}">${esc(a.text)}</div></div>`).join("");
+    const body = (turns || (asides ? "" : `<p class="tm-muted">${esc(v.unread || (v.session ? "这个会话还没有内容。" : "它还没有开始过，派活后这里会出现它的会话。"))}</p>`)) + asides;
     const state = r ? `<span class="pill ${v.running ? "blue" : r.state === "ended" ? "ok" : "wa"}">${esc(RUNSTATE[r.state] || r.state)}</span>` : "";
     const hand = r ? box("它手上的活", `<div><b>${esc(r.code)}</b>　${esc(r.title)}</div>` +
       `<small>${r.started ? "开始于 " + ago(r.started) : "还没开始"}${r.credits ? " · 用了 " + (Math.round(r.credits * 100) / 100) + " " + unit(m.tool) : ""}</small>`,
@@ -1682,9 +1683,12 @@
     const tag = `<span class="tm-wtag">${esc(tools[m.tool] || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
     return head(m.team + "　/　" + m.module + "　/　成员", m.name + " 的会话", btn("watchRefresh", "↻ 刷新") + btn("watchBack", "返回成员列表")) +
       `<div class="tm-row">${tag}${state}</div>` +
-      tip("你在旁观：这里只读，不会给它发消息，也不会打断它。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
+      tip("你在旁观。插一句话不会打断它当前这一步，它做完这一步、下次开工时就会读到。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
+      (note ? `<div role="status" class="good">${esc(note)}</div>` : "") +
       (watch.error ? tip(watch.error, "warn") : "") +
-      `<div class="tm-watch"><section class="tm-wthread">${body}</section><div class="tm-wside">${hand}${last}</div></div>`;
+      `<div class="tm-watch"><div class="tm-wmain"><section class="tm-wthread">${body}</section>
+        <div class="tm-wcomp"><textarea id="tm-aside" rows="2" maxlength="2000" placeholder="插一句话给 ${esc(m.name)}…" aria-label="插一句话给 ${esc(m.name)}">${esc(watch.text || "")}</textarea>${btn("aside", "发给它", "pri", !!busy)}</div></div>
+        <div class="tm-wside">${hand}${last}</div></div>`;
   }
 
   function page(v) {
@@ -1834,7 +1838,16 @@
         break;
       case "workNew": reset(); mode = "workNew"; startIntake(); break;
       case "workBack": reset(); work = null; section = "work"; return perform("reload", loadWorks);
-      case "watch": reset(); mode = "watch"; watch = { id: Number(val), v: null, error: "" }; loadWatch().then(draw); break;
+      case "watch": reset(); mode = "watch"; watch = { id: Number(val), v: null, error: "", text: "", key: rid() }; loadWatch().then(draw); break;
+      case "aside": {
+        const text = (watch.text || "").trim();
+        if (!text) { watch.error = "先写一句要对它说的话。"; break; }
+        return perform("aside", async () => {
+          try { watch.v = await request(api + "/session", { member: watch.id, text, key: watch.key }); watch.text = ""; watch.key = rid(); watch.error = ""; note = "记下了。它做完手上这一步、下次开工时会读到这句话。";
+            const box = document.getElementById("tm-aside"); if (box) box.value = ""; }
+          catch (e) { watch.error = e.message; }
+        });
+      }
       case "watchBack": reset(); watch = null; section = "members"; break;
       case "watchRefresh": return perform("watchRefresh", loadWatch);
       case "workOpen": reset(); mode = "workView"; reportText = ""; work = null; fallbackOpen = false; supp = null; showReport = false; allLog = false; verify = null;
@@ -1981,6 +1994,7 @@
   },true);
   document.addEventListener("input",e=>{
     const el=e.target;
+    if(el.id==="tm-aside"&&watch){ watch.text=el.value; return; }
     if(el.closest(".tm")&&el.dataset.wf&&intake){
       if(el.dataset.wf==="file") intake.file=el.value; else if(intake.fields) intake.fields[el.dataset.wf]=el.value;
       return;
@@ -2076,7 +2090,13 @@
   const moving = w => w.state === "running" || w.state === "review" && isNeed(w) || (w.state === "ready" && !w.reason && !manual(w));
   setInterval(() => {
     if (busy || window.ARK?.K?.tab !== "teams" || document.hidden) return;
-    if (mode === "watch" && watch && watch.v && watch.v.running) loadWatch().then(draw, () => {});
+    if (mode === "watch" && watch && watch.v && watch.v.running) loadWatch().then(() => {
+      // The box keeps what is being typed and where the cursor is.
+      const a = document.activeElement, focused = a && a.id === "tm-aside", s0 = focused ? a.selectionStart : 0, s1 = focused ? a.selectionEnd : 0;
+      draw();
+      const b = focused && document.getElementById("tm-aside");
+      if (b) { b.focus(); b.setSelectionRange(s0, s1); }
+    }, () => {});
     else if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
     else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
   }, 4000);
