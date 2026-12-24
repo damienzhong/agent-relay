@@ -109,7 +109,7 @@
       ${gateRow("lweek", "每周小结", l.week_day < 0 ? "关着：不发每周小结" : "这一周的读数、交出去的活和建议", l.week_day >= 0)}
       ${l.week_day >= 0 ? `<div class="tm-row tm-when"><select data-lf="week_day" aria-label="每周哪天" ${busy ? "disabled" : ""}>${WEEK.map((w, i) => `<option value="${i}" ${i === l.week_day ? "selected" : ""}>${w}</option>`).join("")}</select>${time("week_at", l.week_at, "每周小结的时间")}</div>` : ""}
       ${gateRow("lnight", "越线时夜里也发", l.night ? "越线马上告诉你，夜里也发" : "关着：夜里越线留到早上再发", l.night)}
-      <small>时间到了由 AgentRelay 在本地叫醒成员，不到点不花 token。到点叫醒成员检查的部分下一版接上，现在先保存目标和时间。</small>` : "";
+      <small>时间到了由 AgentRelay 在本地叫醒团队的第一位成员，在它自己的会话里只读检查一次，不到点不花 token。AgentRelay 没开着错过了，开起来 6 小时内补查一次。</small>` : "";
     return box("长期目标", `<small>写下长期目标，这个团队就是长期团队（比如运维）：它不会「做完」，一直盯着，按时检查、给你汇报。不写就是按需求干活的团队，删掉目标就变回来。</small>
       <label>长期目标<input data-lf="goal" value="${esc(l.goal)}" maxlength="200" placeholder="比如 线上稳定：出问题当天发现、当天给出处理建议" autocomplete="off"></label>${sched}`);
   }
@@ -2193,7 +2193,7 @@
   // 长期团队 on the team's page (09b-team-long): the goal and its key
   // results, the reports, the regular checks.
   const longWhen = ms => { if (!ms) return ""; const d = new Date(ms), t = new Date(); const day = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
-    return (day === 0 ? "今天" : day === 1 ? "明天" : day === -1 ? "昨天" : md(ms) + " " + WEEK[d.getDay()]) + " " + hm(ms); };
+    return (day === 0 ? "今天" : day === 1 ? "明天" : day === -1 ? "昨天" : (d.getMonth() + 1) + "-" + d.getDate() + " " + WEEK[d.getDay()]) + " " + hm(ms); };
   function longCards(l) {
     const kr = k => { const read = k.value !== null && k.value !== undefined;
       return `<div class="ar-kr"><div class="ar-row"><b>${esc(k.name)}</b><span class="ar-note">目标 ${esc(opText(k.op))} ${esc(num(k.target))}${esc(k.unit)}</span></div>
@@ -2202,7 +2202,11 @@
     const goal = `<div class="card ar-box ar-long"><div class="ar-boxh">${svg("spark")}<h2>长期目标</h2><span class="ar-note">不会「做完」，一直盯着；读数由它每次检查时记下</span></div>
       <div class="ar-lgoal">${esc(l.goal)}</div>
       ${l.krs.length ? `<div class="ar-krs">${l.krs.map(kr).join("")}</div>` : `<div class="ar-note">还没有关键结果。${btn("edit", "去团队设置加", "link")}</div>`}</div>`;
-    const reports = `<div class="card ar-box"><div class="ar-boxh">${svg("doc")}<h2>最近的汇报</h2></div><div class="ar-note">还没有汇报。${l.next ? "第一次检查：" + esc(longWhen(l.next)) + "。" : ""}</div></div>`;
+    const rep = r => { const [tag, tone] = r.state !== "done" ? ["没查成", "gray"] : r.over ? ["越线 " + r.over + " 项", "warn"] : r.kind === "weekly" ? ["小结", "blue"] : ["正常", "ok"];
+      const body = r.state !== "done" ? r.error : [r.summary, r.advice && r.advice !== r.summary ? "建议：" + r.advice : ""].filter(Boolean).join("　");
+      return `<div class="ar-rp"><span class="ar-note">${esc(longWhen(r.at))}</span><div><div class="ar-row"><b>${r.kind === "weekly" ? "每周小结" : "每日检查"}</b><span class="pill ${tone}">${esc(tag)}</span></div><div class="ar-evt">${esc(body || "（没有写结论）")}</div></div></div>`; };
+    const rs = l.reports || [];
+    const reports = `<div class="card ar-box"><div class="ar-boxh">${svg("doc")}<h2>最近的汇报</h2></div>${rs.length ? rs.map(rep).join("") : `<div class="ar-note">还没有汇报。${l.next ? "第一次检查：" + esc(longWhen(l.next)) + "。" : ""}</div>`}</div>`;
     const row = (k, v) => `<div class="ar-kv"><span>${k}</span><b>${esc(v)}</b></div>`;
     const sched = `<div class="card ar-box"><div class="ar-boxh">${svg("bolt")}<h2>定期检查</h2>${l.paused ? `<span class="pill warn">已暂停</span>` : ""}</div>
       ${row("每天", l.daily < 0 ? "不做每日检查" : hhmm(l.daily) + (l.quiet ? " 检查，越线才发" : " 检查，正常也发一条"))}

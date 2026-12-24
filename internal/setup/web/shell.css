@@ -432,3 +432,7 @@ svg.i.l{width:22px;height:22px}
 .ar-gbar button{border:0;background:none;font:inherit;color:var(--accent);cursor:pointer;white-space:nowrap;padding:2px 4px}
 .ar-gbm{font-size:13px}
 .ar-gbgo{margin-left:auto;font-weight:800}
+.ar-rp{display:flex;gap:14px;padding:10px 0;border-top:1px solid var(--line2);font-size:13.5px}
+.ar-rp:first-of-type{border-top:0}
+.ar-rp>.ar-note{width:118px;flex:none;padding-top:2px;white-space:nowrap}
+.ar-rp>div{flex:1;min-width:0}.ar-rp .ar-row{gap:8px}.ar-rp .pill{margin-left:auto}
