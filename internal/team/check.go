@@ -190,7 +190,7 @@ func PrepareCheck(ctx context.Context, db *sql.DB, d Due, dayStart int64) (*Long
 			return nil, err
 		}
 	}
-	if c.Rules, err = RulesOf(ctx, db, c.Team.ID); err != nil {
+	if c.Rules, err = CarriedMemories(ctx, db, c.Team.ID, MemoryBudget); err != nil {
 		return nil, err
 	}
 	c.Prompt = checkPrompt(c, recent)

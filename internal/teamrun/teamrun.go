@@ -441,6 +441,9 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	if run == 0 {
 		return outcome{} // the task changed meanwhile
 	}
+	if err := team.Receipt(context.WithoutCancel(ctx), db, "run", run, job.Memories); err != nil {
+		r.cfg.Logf("teamrun: memory receipt %s: %v", job.Work.Code, err)
+	}
 	r.mu.Lock()
 	if l := r.running[job.Work.ID]; l != nil {
 		l.run = run

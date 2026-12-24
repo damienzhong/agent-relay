@@ -346,6 +346,13 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 			prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
 		}
 	}
+	if s.cfg.Memory != nil && info.Task.SessionID == "" {
+		// A new session: what the owner taught goes first. A resumed one
+		// has it already.
+		if m := s.cfg.Memory(db, rs.work.workDir, info.RoundID); m != "" {
+			prompt = strings.TrimSpace(m) + "\n\n---\n\n" + prompt
+		}
+	}
 	if sp, ok := s.cfg.Sessions.(SessionPrompts); ok {
 		var notes []string
 		prompt, notes = sp.Prompt(db, info, rs.work.workDir, prompt)
