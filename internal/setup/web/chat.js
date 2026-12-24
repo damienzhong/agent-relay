@@ -9,7 +9,7 @@
   const API = "/api/console/chats";
   // open: { kind: "new" } | { kind: "task", id } | { kind: "ide", id }.
   const CH = { list: null, open: null, view: null, filter: "all", q: "", files: [], sending: false, error: "", note: "",
-    ev: {}, more: {}, loading: false, timer: 0, stick: true, ws: 0, last: "",
+    ev: {}, stp: {}, opts: [], more: {}, loading: false, timer: 0, stick: true, ws: 0, last: "",
     // pan: the round whose 安排 panel is open (0: none); seen: proposals
     // opened once by themselves; goal and pick: what the panel holds.
     pan: 0, seen: {}, goal: {}, pick: {}, planBusy: "" };
@@ -102,7 +102,8 @@
       if (CH.filter === "live" && t !== "在聊") continue;
       if (CH.filter === "done" && t !== "做完了") continue;
       if (q && !(c.title + " " + c.workspace).toLowerCase().includes(q)) continue;
-      items.push({ ws: c.workspace_id, name: c.workspace, at: c.last, html: row(`ctask:${c.task_id}`, c.title || "（没有标题）", when(c.last), t, k, isOpen("task", c.task_id)) });
+      const sub = t === "等你" && c.wait ? "等你 · " + c.wait : when(c.last);
+      items.push({ ws: c.workspace_id, name: c.workspace, at: c.last, html: row(`ctask:${c.task_id}`, c.title || "（没有标题）", sub, t, k, isOpen("task", c.task_id), t === "等你" && c.wait) });
     }
     if (CH.filter === "all") for (const x of L.sessions) {
       if (q && !(x.title + " " + x.workspace).toLowerCase().includes(q)) continue;
@@ -117,8 +118,8 @@
     return [...by.entries()].sort((a, b) => b[1].at - a[1].at);
   }
   const isOpen = (kind, id) => !!CH.open && CH.open.kind === kind && CH.open.id === id;
-  function row(a, title, sub, t, k, on) {
-    return `<button class="ar-cv ${on ? "on" : ""}" data-a="${esc(a)}"><div><div class="ar-ct">${esc(title)}</div><div class="ar-note">${esc(sub)}</div></div><span class="ar-ctag ${k}">${esc(t)}</span></button>`;
+  function row(a, title, sub, t, k, on, waits) {
+    return `<button class="ar-cv ${on ? "on" : ""}" data-a="${esc(a)}"><div><div class="ar-ct">${esc(title)}</div><div class="ar-note ${waits ? "ar-waits" : ""}">${esc(sub)}</div></div><span class="ar-ctag ${k}">${esc(t)}</span></button>`;
   }
   // colors are the projects' dots, the same as on 总览 when a team has the folder.
   function dot(wsID, i) {
@@ -226,7 +227,6 @@
     // A test whose exit code belongs to another command (go test | tail) is
     // 结果不明, not a failure.
     if (e.test) items.push(e.test.exit_code === 0 ? "测试通过" : e.test.exit_code < 0 ? "测试结果不明" : "测试没过");
-    if (e.files_total) items.push(`改了 ${e.files_total} 个文件`);
     for (const p of e.proxies || []) if (p.kind === "pr" && p.state === "succeeded") items.push("PR");
     if (e.branch && !items.includes("PR")) items.push("分支 " + e.branch);
     return { items, failed: !!(e.test && e.test.exit_code > 0) };
@@ -245,8 +245,6 @@
     }
     if (e.not_sent && e.not_sent.length) li.push(`<li><b>没发出的文件</b>${e.not_sent.map(esc).join("、")}</li>`);
     if (li.length) h += `<ul class="ar-evl">${li.join("")}</ul>`;
-    const meta = [e.model, e.effort, e.elapsed_ms ? "用了 " + Math.max(1, Math.round(e.elapsed_ms / 60000)) + " 分钟" : "", e.credits ? (Math.round(e.credits * 100) / 100) + " credits" : ""].filter(Boolean);
-    if (meta.length) h += `<div class="ar-note">${esc(meta.join(" · "))}</div>`;
     return h || `<div class="ar-note">这一轮没有留下证据。</div>`;
   }
   // planBubble is a proposal (v7 06-chat): why it is big, and the choice.
@@ -289,22 +287,54 @@
       <div class="ar-note ar-gap10">方案、设计稿和复盘存到团队的交接目录；产品成员出稿后，手机上会收到审稿卡片。</div>
       <div class="ar-row ar-gap12"><button class="b pri" data-a="cphand:${p.round_id}" ${busy || c.problem ? "disabled" : ""}>${busy === "hand" ? `<span class="spin"></span>` : ""}确认开工</button><button class="b" data-a="cpkeep:${p.round_id}" ${busy ? "disabled" : ""}>就在对话里做</button></div></aside>`;
   }
-  function aiBubble(m, i) {
+  // OPTS is the 【选项】 line of an answer (executor.OptionsMarker): the
+  // ways the owner may pick, shown as buttons that send the pick.
+  const OPTS = /^[ \t]*【选项】[ \t]*(\S.*?)[ \t]*$/m;
+  function options(text) {
+    const m = String(text || "").match(OPTS);
+    if (!m) return { text, opts: [] };
+    const opts = m[1].split(/[｜|]/).map((x) => x.trim()).filter(Boolean).slice(0, 4).map((x) => [...x].slice(0, 20).join(""));
+    return { text: text.replace(OPTS, "").replace(/\n{3,}/g, "\n\n").trim(), opts };
+  }
+  const secs = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`; };
+  // stepsLine is 「已完成 N 个步骤」 above an answer; it opens the last few.
+  function stepsLine(m, i) {
+    const e = m.evidence || {}, n = e.steps || 0;
+    if (!n) return "";
+    const list = e.step_list || [], open = !!CH.stp[i];
+    const body = open && list.length ? `<ul class="ar-stpl">${list.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${n > list.length ? `<div class="ar-note">只留下了最后 ${list.length} 步</div>` : ""}` : "";
+    return `<button class="ar-stp ${open ? "on" : ""}" data-a="cstp:${i}" aria-expanded="${open}" ${list.length ? "" : "disabled"}>${ic("chev", "s")} 已完成 ${n} 个步骤</button>${body}`;
+  }
+  // foot is the line under an answer: the model, credits, time, files and 证据.
+  function foot(m, i) {
+    const e = m.evidence || {}, L = CH.list || {}, bits = [];
+    if (e.model) bits.push(`<span title="${esc(e.effort ? "思考强度 " + e.effort : "")}">${L.auto_model !== false ? "自动选了 " : ""}${esc(e.model)}</span>`);
+    if (e.credits) bits.push(`<span>${Math.round(e.credits * 100) / 100} 额度</span>`);
+    if (e.elapsed_ms) bits.push(`<span>${secs(e.elapsed_ms)}</span>`);
+    if (e.files_total) bits.push(`<button class="ar-ffiles" data-a="cev:${i}">改了 ${e.files_total} 个文件 ${ic("chev", "s")}</button>`);
+    const ev = evidence(m), open = !!CH.ev[i];
+    const evb = ev.items.length || m.detail || e.files_total ? `<button class="ar-evb ${ev.failed ? "bad" : ""} ${open ? "on" : ""}" data-a="cev:${i}" aria-expanded="${open}">${ic(ev.failed ? "alert" : "check", "s")} 证据 ${open ? "▴" : "▾"}${ev.items.length ? `<span class="ar-note">${esc(ev.items.join(" · "))}</span>` : ""}</button>` : "";
+    if (!bits.length && !evb) return "";
+    return `<div class="ar-ft">${bits.join(`<span class="ar-fsep">·</span>`)}${evb}</div>`;
+  }
+  function aiBubble(m, i, last) {
     if (m.plan) return planBubble(m);
     const notDone = m.state && m.state !== "done";
     let head = "";
     if (m.state === "needs_owner") head = `<span class="pill wa">要你回到电脑前</span> `;
     else if (m.state === "not_done") head = `<span class="pill ${m.reason === "cancelled" ? "" : "bad"}">${m.reason === "cancelled" ? "已中止" : "没做完"}</span> `;
-    let text = m.text ? md(m.text) : notDone ? `<p>${esc(REASON[m.reason] || (m.state === "needs_owner" ? "要你回到电脑前处理一下，处理好后接着做。" : "这一轮没做完。"))}</p>` : `<p class="ar-note">（没有回复）</p>`;
-    const ev = evidence(m), open = !!CH.ev[i];
-    const evb = ev.items.length || m.detail ? `<button class="ar-evb ${ev.failed ? "bad" : ""} ${open ? "on" : ""}" data-a="cev:${i}" aria-expanded="${open}">${ic(ev.failed ? "alert" : "check", "s")} 证据 ${open ? "▴" : "▾"}<span class="ar-note">${esc(ev.items.join(" · "))}</span></button>` : "";
-    return `<div class="m-ai">${head}${text}${evb}${open ? `<div class="ar-evbox">${evidenceBody(m)}</div>` : ""}</div>`;
+    const o = options(m.text);
+    let text = o.text ? md(o.text) : notDone ? `<p>${esc(REASON[m.reason] || (m.state === "needs_owner" ? "要你回到电脑前处理一下，处理好后接着做。" : "这一轮没做完。"))}</p>` : `<p class="ar-note">（没有回复）</p>`;
+    const open = !!CH.ev[i];
+    let opts = "";
+    if (o.opts.length) {
+      const can = last && CH.list && CH.list.can_send && !CH.sending;
+      opts = `<div class="ar-opts">${o.opts.map((t) => { CH.opts.push(t); return `<button class="ar-opt" data-a="copt:${CH.opts.length - 1}" ${can ? "" : "disabled"}>${esc(t)}</button>`; }).join("")}${can ? `<span class="ar-note">点了直接发出</span>` : ""}</div>`;
+    }
+    return `<div class="ar-aiw">${stepsLine(m, i)}<div class="m-ai">${head}${text}${open ? `<div class="ar-evbox">${evidenceBody(m)}</div>` : ""}</div>${foot(m, i)}${opts}</div>`;
   }
   function liveBubble(lv, chat) {
-    if (lv.approval_id) {
-      return `<div class="m-ai ar-ask"><div class="ar-askh">${ic("hand", "s")} <b>AI 想做：${esc(lv.rule_title || "一件要你点头的事")}</b>${lv.proxied ? `<span class="ar-note">（同意后由 AgentRelay 代为执行）</span>` : ""}</div>
-        ${lv.summary ? `<pre class="ar-req">${esc(lv.summary)}</pre>` : ""}<div class="ar-row"><button class="b sm ok" data-a="kappr:${lv.approval_id}:approved">同意</button><button class="b sm" data-a="kappr:${lv.approval_id}:declined">不同意</button><span class="ar-note">在这里点和在手机上点一样，只认第一次</span></div></div>`;
-    }
+    if (lv.approval_id) return `<div class="ar-waitl">${ic("hand", "s")} 等你决定 · 在下面的卡片上点<span class="ar-note">手机 Lark 上也收到了同一张卡片，在哪边点都行</span></div>`;
     if (lv.state === "queued") return `<div class="m-ai ar-live"><span class="ar-note">排着队，前面那一轮做完就开始</span></div>`;
     // 最近步骤, as the phone card shows them (the scheduler's last steps).
     const steps = (lv.steps || []).length ? `<div class="ar-steps"><b>最近步骤（共 ${Math.max(lv.step_count || 0, lv.steps.length)} 步）</b><ul>${lv.steps.map((t, i) => `<li class="${i === lv.steps.length - 1 && !lv.stopping ? "now" : ""}">${esc(t)}</li>`).join("")}</ul></div>` : "";
@@ -312,7 +342,7 @@
   }
   function thread() {
     const L = CH.list || {}, v = CH.view;
-    const auto = L.auto_model !== false ? `<span class="ar-auto">${ic("spark", "s")} 模型和思考强度自动选</span>` : "";
+    const auto = "";
     if (CH.open.kind === "new") {
       return `<div class="ar-chd"><div><b>新对话</b><div class="ar-note">说一句要做什么；选好项目，AI 在那个文件夹里做</div></div>${auto}</div>
         <div class="ar-thread ar-keep" id="c-thread"><div class="ar-hello">${ic("msg", "l")}<b>想让 AI 做什么？</b><span class="ar-note">查问题、改代码、整理文件都行。做完它把结论发回来，细节在「证据」里。<br>手机上也会收到这条对话的卡片，长按卡片回复就能接着聊。</span></div></div>`;
@@ -325,21 +355,51 @@
     }
     const c = v.chat, ms = v.messages || [];
     let h = "", prev = null, earlier = false;
+    CH.opts = [];
+    const lastAI = !v.live && !c.handed ? ms.length - 1 : -1;
     ms.forEach((m, i) => {
       const d = new Date(m.at);
       if (!prev || !sameDay(prev, d) || m.at - prev.getTime() > 3 * 3600 * 1000) h += `<div class="ar-daysep">${esc(when(m.at, true))}</div>`;
       prev = d;
       if (m.earlier && !earlier) { earlier = true; h += `<div class="ar-daysep">以前的对话只留下了开头和结论的第一页</div>`; }
-      h += m.role === "owner" ? `<div class="m-me" title="${m.source === "phone" ? "在手机上说的" : m.source === "console" ? "在电脑上说的" : ""}">${esc(m.text)}</div>` : aiBubble(m, i);
+      h += m.role === "owner" ? `<div class="m-me" title="${m.source === "phone" ? "在手机上说的" : m.source === "console" ? "在电脑上说的" : ""}">${esc(m.text)}</div>` : aiBubble(m, i, i === lastAI);
     });
     if (v.live) h += liveBubble(v.live, c);
     return `<div class="ar-chd"><div><b>${esc(c.title || "（没有标题）")}</b><div class="ar-note">${esc(c.workspace)} · ${esc(when(c.started, true))} 开始${c.imported ? " · 从 Kiro IDE 接过来的" : ""}</div></div>${auto}</div>
       <div class="ar-thread ar-keep" id="c-thread">${h}</div>`;
   }
+  // askCard is the action the round waits on, above the message box: what
+  // it wants to do, the request word for word, 允许这一次 or 拒绝.
+  function askCard() {
+    const lv = CH.open && CH.open.kind === "task" && CH.view && CH.view.live;
+    if (!lv || !lv.approval_id) return "";
+    return `<div class="ar-rl" role="alert"><div class="ar-row"><span class="ar-rlh">${ic("shield", "s")} 要你点头：${esc(lv.rule_title || "一件要你决定的事")}</span>
+      <span class="ar-rlb"><button class="b sm" data-a="kappr:${lv.approval_id}:declined">拒绝</button><button class="b sm ar-allow" data-a="kappr:${lv.approval_id}:approved">允许这一次</button></span></div>
+      <div class="ar-note ar-gap6">它还没有运行${lv.proxied ? "，允许后由 AgentRelay 代为执行" : ""}。在这里点和在手机上点一样，只认第一次。</div>
+      ${lv.summary ? `<pre class="ar-req">${esc(lv.summary)}</pre>` : ""}</div>`;
+  }
+  // sbar is the line under the message box: the project, the branch and the
+  // context the conversation's session has used, and the automatic model.
+  function sbar() {
+    const L = CH.list || {}, v = CH.view, bits = [];
+    if (CH.open.kind === "task" && v) {
+      bits.push(`<span>${ic("folder", "s")} ${esc(v.chat.workspace)}</span>`);
+      const evs = (v.messages || []).filter((m) => m.role === "ai" && m.evidence).map((m) => m.evidence);
+      const branch = evs.map((e) => e.branch).filter(Boolean).pop();
+      const ctx = evs.map((e) => e.ctx_pct).filter((x) => typeof x === "number").pop();
+      if (branch) bits.push(`<span>${ic("git", "s")} <b class="ar-mono">${esc(branch)}</b></span>`);
+      if (typeof ctx === "number") {
+        const pct = Math.max(0, Math.min(100, Math.round(ctx)));
+        bits.push(`<span title="这个对话的会话用掉的上下文；到 60% 会自动写好交接、换新会话接着做">上下文 <i class="ar-ctx"><i class="w${Math.round(pct / 10)}"></i></i> <b class="ar-mono">${pct}%</b></span>`);
+      }
+    }
+    if (L.auto_model !== false) bits.push(`<span>${ic("spark", "s")} 模型和思考强度自动选</span>`);
+    return `<div class="ar-sbar">${bits.join("")}</div>`;
+  }
   function composer() {
     const L = CH.list || { places: [] }, v = CH.view;
     let place;
-    if (CH.open.kind === "task" && v) place = `<span class="chip">${ic("folder", "s")} ${esc(v.chat.workspace)}</span>`;
+    if (CH.open.kind === "task" && v) place = ""; // the project is in the line under the box
     else if (CH.open.kind === "ide") place = `<span class="chip">${ic("folder", "s")} ${esc((L.sessions.find((s) => s.id === CH.open.id) || {}).workspace || "")}</span>`;
     else {
       const ws = CH.ws || L.current || (L.places[0] || {}).id || 0;
@@ -349,11 +409,11 @@
     const files = CH.files.map((f, i) => `<span class="ar-file">${ic(f.kind === "image" ? "eye" : "doc", "s")}${esc(f.name)}<button data-a="cunfile:${i}" aria-label="去掉 ${esc(f.name)}">${ic("x", "s")}</button></span>`).join("");
     const ph = CH.open.kind === "new" ? "说一句要做什么…" : "接着说，或者开一件新活…";
     const can = CH.list && CH.list.can_send;
-    return `<div class="ar-cmsg">${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : CH.good ? `<div class="ar-cgood" role="status">${esc(CH.good)}</div>` : ""}</div>
+    return `<div class="ar-cmsg">${askCard()}${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : CH.good ? `<div class="ar-cgood" role="status">${esc(CH.good)}</div>` : ""}</div>
       <div class="card ar-comp"><div class="ar-files">${files}</div><div class="ar-row"><textarea id="c-text" rows="1" placeholder="${ph}" aria-label="消息"></textarea>
       <button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
       <button class="b pri sm ar-send" data-a="csend" ${CH.sending || !can ? "disabled" : ""} aria-label="发送" title="${can ? "发送（回车）" : "后台还没准备好"}">${CH.sending ? `<span class="spin"></span>` : ic("send", "s")}</button></div>
-      <input type="file" id="c-file" class="hidden" multiple></div>`;
+      <input type="file" id="c-file" class="hidden" multiple></div>${sbar()}`;
   }
   function page() {
     if (!CH.list && !CH.loading) load();
@@ -371,7 +431,7 @@
     if (!app.querySelector("#c-text") || !tmp.querySelector("#c-text")) return false;
     const swap = (sel) => { const a = app.querySelector(sel), b = tmp.querySelector(sel); if (a && b) a.replaceWith(b); };
     const listTop = (app.querySelector("#c-list") || {}).scrollTop || 0;
-    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-send"].forEach(swap);
+    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-send", ".ar-sbar"].forEach(swap);
     const l = app.querySelector("#c-list");
     if (l) l.scrollTop = listTop;
     const t = app.querySelector("#c-thread"), nt = tmp.querySelector("#c-thread");
@@ -415,14 +475,14 @@
     }
     host.render();
   }
-  async function send() {
+  async function send(picked) {
     const ta = document.getElementById("c-text");
-    const text = (ta ? ta.value : "").trim();
+    const text = picked !== undefined ? picked : (ta ? ta.value : "").trim();
     if (CH.sending) return;
     if (!text && !CH.files.length) { CH.error = "先写一句要做什么。"; host.render(); return; }
     CH.sending = true; CH.error = ""; CH.note = ""; CH.good = "";
     host.render();
-    const body = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).slice(0, 64), text, files: CH.files };
+    const body = { key: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).slice(0, 64), text, files: picked !== undefined ? [] : CH.files };
     if (CH.open.kind === "task") body.task_id = CH.open.id;
     else if (CH.open.kind === "ide") body.session = CH.open.id;
     else body.workspace_id = Number((document.getElementById("c-ws") || {}).value || CH.ws || 0);
@@ -434,15 +494,15 @@
       if (!r.ok) CH.error = v.error || "没有发出去，再试一次。";
       else {
         ok = true;
-        CH.files = [];
+        if (picked === undefined) CH.files = [];
         if (v.refused && v.refused.length) CH.note = "这几个文件没收下：" + v.refused.join("、");
         const t = document.getElementById("c-text");
-        if (t) t.value = "";
+        if (t && picked === undefined) t.value = "";
         CH.open = { kind: "task", id: v.task_id }; CH.stick = true;
       }
     } catch (e) { CH.error = "连不上 AgentRelay 后台，确认它在运行后再发。"; }
     CH.sending = false;
-    if (ok) { await load(); const t = document.getElementById("c-text"); if (t) { t.value = ""; t.focus(); } }
+    if (ok) { await load(); const t = document.getElementById("c-text"); if (t) { if (picked === undefined) t.value = ""; t.focus(); } }
     else { host.render(); }
   }
 
@@ -482,6 +542,8 @@
       case "cfile": { const f = document.getElementById("c-file"); if (f) f.click(); return true; }
       case "cunfile": CH.files.splice(Number(val), 1); host.render(); return true;
       case "csend": send(); return true;
+      case "copt": { const t = CH.opts[Number(val)]; if (t) send(t); return true; }
+      case "cstp": CH.stp[val] = !CH.stp[val]; CH.stick = false; host.render(); return true;
       case "cplan": CH.pan = Number(val); host.render(); return true;
       case "cpclose": CH.pan = 0; host.render(); return true;
       case "cphand": planAct("hand", Number(val)); return true;

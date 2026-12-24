@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentrelay/internal/attachments"
+	"agentrelay/internal/redact"
 	"agentrelay/internal/task"
 )
 
@@ -137,6 +138,13 @@ type answerEvidence struct {
 	ElapsedMs  int64           `json:"elapsed_ms,omitempty"`
 	Credits    float64         `json:"credits,omitempty"`
 	ErrorCode  string          `json:"error_code,omitempty"`
+	// Steps is how many steps the round took and StepList its last few
+	// (screened, one line each): 对话 folds them into 「已完成 N 个步骤」.
+	Steps    int      `json:"steps,omitempty"`
+	StepList []string `json:"step_list,omitempty"`
+	// CtxPct is the session's context usage (0–100) the round's latest run
+	// reported, for the status under 对话's message box; nil when none did.
+	CtxPct *float64 `json:"ctx_pct,omitempty"`
 }
 
 type evidenceTest struct {
@@ -149,6 +157,20 @@ type evidenceProxy struct {
 	Branch string `json:"branch"`
 	State  string `json:"state"`
 	Result string `json:"result,omitempty"`
+}
+
+// stepLine is a step as 证据 keeps it: screened, its first line, at most
+// 120 runes.
+func stepLine(s string) string {
+	s = redact.Screen(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 120 {
+		s = string(r[:120]) + "…"
+	}
+	return s
 }
 
 // maxEvidenceFiles bounds the files listed under 证据; the count covers all.
@@ -173,6 +195,16 @@ func (s *Scheduler) saveAnswer(ctx context.Context, t task.TaskInfo, roundID int
 	}
 	for _, n := range notSent {
 		ev.NotSent = append(ev.NotSent, n.Name)
+	}
+	ev.Steps = m.stepsN
+	for _, st := range m.steps {
+		if st = stepLine(st); st != "" {
+			ev.StepList = append(ev.StepList, st)
+		}
+	}
+	if r.ContextKnown {
+		pct := r.ContextPct
+		ev.CtxPct = &pct
 	}
 	b, _ := json.Marshal(ev)
 	if err := s.store.SetAIMessage(ctx, t.ID, roundID, reply, r.State, reason, string(b)); err != nil {

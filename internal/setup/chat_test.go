@@ -160,3 +160,15 @@ func TestConsoleChats(t *testing.T) {
 		t.Fatalf("no CSRF: %d", resp.StatusCode)
 	}
 }
+
+// chatWait: the list says what a conversation waits on the owner for.
+func TestChatWait(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	cases := map[string]string{"needs_owner": "要你回到电脑前", "waiting_approval": "要你点头", "done": "", "running": ""}
+	for state, want := range cases {
+		if got := f.svc.chatWait(ctx, task.Conversation{TaskID: 404, State: state}); got != want {
+			t.Errorf("%s: %q, want %q", state, got, want)
+		}
+	}
+}

@@ -87,3 +87,22 @@ func TestRoundSteps(t *testing.T) {
 		t.Fatal("not a copy")
 	}
 }
+
+// stepLine: a step as 证据 keeps it, one screened line of at most 120 runes.
+func TestStepLine(t *testing.T) {
+	long := strings.Repeat("长", 130)
+	cases := []struct{ in, want string }{
+		{"  读代码  ", "读代码"},
+		{"跑测试\n第二行不要", "跑测试"},
+		{long, strings.Repeat("长", 120) + "…"},
+		{"\n", ""},
+	}
+	for _, c := range cases {
+		if got := stepLine(c.in); got != c.want {
+			t.Errorf("stepLine(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := stepLine("git push https://gho_SyntheticToken0123456789abcdef@github.com/x/y"); strings.Contains(got, "gho_Synthetic") {
+		t.Errorf("a secret was kept: %q", got)
+	}
+}

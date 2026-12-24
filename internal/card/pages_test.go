@@ -206,3 +206,19 @@ func TestLongReplySendsWholeReplyAsFile(t *testing.T) {
 		}
 	}
 }
+
+// phoneOptions: a reply's 【选项】 line becomes what to reply with on the
+// phone; one in a code block stays as it is.
+func TestPhoneOptions(t *testing.T) {
+	in := "要删 3 个文件吗？\n【选项】删掉这 3 个｜先留着\n\n```\n【选项】不是选项\n```\n【选项】  "
+	want := "要删 3 个文件吗？\n可以长按这张卡片回复：删掉这 3 个 / 先留着\n\n```\n【选项】不是选项\n```\n【选项】  "
+	if got := phoneOptions(in); got != want {
+		t.Fatalf("phoneOptions:\n%q\nwant\n%q", got, want)
+	}
+	if got := phoneOptions("A|B 不在行首【选项】"); got != "A|B 不在行首【选项】" {
+		t.Fatalf("not an options line: %q", got)
+	}
+	if got := phoneOptions("【选项】照删 | 先别删 |"); got != "可以长按这张卡片回复：照删 / 先别删" {
+		t.Fatalf("ascii bars: %q", got)
+	}
+}

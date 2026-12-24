@@ -72,6 +72,9 @@ type ChatItem struct {
 	Last        int64  `json:"last"`
 	// Handed is the AI team's task the conversation was handed to (T-n).
 	Handed string `json:"handed,omitempty"`
+	// Wait says what the conversation waits on the owner for (the rule of
+	// the action it asks about), for the list's line under the title.
+	Wait string `json:"wait,omitempty"`
 }
 
 // IDEItem is a Kiro IDE session 对话 lists (not taken over yet).
@@ -220,6 +223,22 @@ func chatItem(c task.Conversation) ChatItem {
 		Stopping: c.Stopping, Started: c.Started.UnixMilli(), Last: c.Last.UnixMilli(), Handed: handedCode(c.HandedWork)}
 }
 
+// chatWait is what a conversation waits on the owner for: the action an
+// approval holds, or the computer. "" when it does not wait.
+func (s *Service) chatWait(ctx context.Context, c task.Conversation) string {
+	switch c.State {
+	case "needs_owner":
+		return "要你回到电脑前"
+	case "waiting_approval":
+		_, live, err := s.tasks.ConvMessages(ctx, c.TaskID)
+		if err != nil || live == nil || live.ApprovalID == 0 {
+			return "要你点头"
+		}
+		return "要你点头：" + policy.RuleTitle(live.RuleID)
+	}
+	return ""
+}
+
 func handedCode(id int64) string {
 	if id == 0 {
 		return ""
@@ -246,7 +265,9 @@ func (s *Service) chatList(ctx context.Context) (ChatList, error) {
 		return out, err
 	}
 	for _, c := range cs {
-		out.Chats = append(out.Chats, chatItem(c))
+		it := chatItem(c)
+		it.Wait = s.chatWait(ctx, c)
+		out.Chats = append(out.Chats, it)
 	}
 	for _, exec := range Executors {
 		ws, err := s.Workspaces(ctx, exec)
