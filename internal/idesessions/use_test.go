@@ -200,7 +200,7 @@ func TestSecondImportStartsOverWithLastTurns(t *testing.T) {
 		t.Fatalf("runs %+v", reqs)
 	}
 	p := reqs[0].Prompt
-	for _, want := range []string{"原会话没法直接续上", "【主人】第二问\n【助手】第二答", "【主人】第三问\n【助手】第三答", "【主人】第四问\n【助手】第四答"} {
+	for _, want := range []string{"原会话没法直接续上", "【用户】第二问\n【助手】第二答", "【用户】第三问\n【助手】第三答", "【用户】第四问\n【助手】第四答"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, p)
 		}
@@ -225,7 +225,7 @@ func TestSummaryTextLimits(t *testing.T) {
 	long := strings.Repeat("长", maxSummaryPart+500)
 	turns := []Turn{{User: "最早的问题", Assistant: long}, {User: long, Assistant: long}, {User: "最后的问题", Assistant: "最后的回答"}}
 	got := summaryText(turns)
-	if strings.Contains(got, "最早的问题") || !strings.Contains(got, "【主人】最后的问题\n【助手】最后的回答") {
+	if strings.Contains(got, "最早的问题") || !strings.Contains(got, "【用户】最后的问题\n【助手】最后的回答") {
 		t.Fatalf("summary keeps the wrong turns:\n%.200s", got)
 	}
 	if strings.Contains(got, strings.Repeat("长", maxSummaryPart+1)) || !strings.Contains(got, strings.Repeat("长", maxSummaryPart)+"…") {
@@ -309,7 +309,7 @@ func TestCodexListUseAndForkCleanup(t *testing.T) {
 	f.waitDone(r)
 	reqs = f.codexEx.requests()
 	last := reqs[len(reqs)-1]
-	if last.SessionID != "" || !strings.Contains(last.Prompt, "【主人】整理草稿\n【助手】整理好了") {
+	if last.SessionID != "" || !strings.Contains(last.Prompt, "【用户】整理草稿\n【助手】整理好了") {
 		t.Fatalf("run after a failed fork: %+v", last)
 	}
 	if err := f.svc.TaskCleaned(f.ctx, 2); err != nil || len(f.codex.deleted) != 2 {

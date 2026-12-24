@@ -69,7 +69,7 @@ func TestConfirmWorkSite(t *testing.T) {
 		t.Fatal("the second write was not asked about")
 	}
 	f.approve(chatA, b, false)
-	if c := <-out; c.ok || c.why != "主人不同意" {
+	if c := <-out; c.ok || c.why != "用户不同意" {
 		t.Fatalf("declined: %+v", c)
 	}
 	f.waitRound(round, "done")
@@ -85,7 +85,7 @@ func TestConfirmWorkSiteTimeout(t *testing.T) {
 	f.send(f.text(chatA, "删一下"))
 	f.started(task.Codex)
 	c := <-out
-	if c.ok || c.why != "主人在 0 秒内没有回复，按不同意处理" {
+	if c.ok || c.why != "用户在 0 秒内没有回复，按不同意处理" {
 		t.Fatalf("timeout: %+v", c)
 	}
 	tk := f.taskOf(f.lastRound(chatA))

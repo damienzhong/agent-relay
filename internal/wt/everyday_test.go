@@ -233,7 +233,7 @@ func TestEverydayChrome(t *testing.T) {
 	if _, err := s.Action(ctx, map[string]string{"op": "save_site", "id": "x", "url": srv.URL, "env": EnvProd, "browser": "safari"}); err == nil {
 		t.Fatal("an unknown browser was saved")
 	}
-	if r := s.Do(ctx, Request{Cmd: "sites"}, Caller{}); !strings.Contains(r.Text, "用主人平时的 Chrome") {
+	if r := s.Do(ctx, Request{Cmd: "sites"}, Caller{}); !strings.Contains(r.Text, "用用户平时的 Chrome") {
 		t.Fatalf("sites %q", r.Text)
 	}
 	r := s.Do(ctx, Request{Cmd: "text", Site: "intra"}, Caller{Phone: true})

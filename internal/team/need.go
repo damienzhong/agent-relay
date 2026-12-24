@@ -1130,7 +1130,7 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 		}
 		p("# 研发交接 · %s · 设计第 %d 版", w.Title, v)
 		p("")
-		p("> AgentRelay 根据主人批准的设计生成。只按这一版实现；需求讨论和产品成员的私聊不在这里。")
+		p("> AgentRelay 根据用户批准的设计生成。只按这一版实现；需求讨论和产品成员的私聊不在这里。")
 		p("")
 		p("- 批准的设计报告：%s（SHA-256 %s）", approved.Path, short(approved.SHA))
 		p("- 项目当时的提交：%s（独立副本从这个提交导出，工作区里没提交的改动不在副本里）", base)
@@ -1181,9 +1181,9 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 			p("# 需求 · %s · 设计第 %d 版", w.Title, w.Step.Round)
 		}
 		p("")
-		p("> AgentRelay 根据主人的需求生成。")
+		p("> AgentRelay 根据用户的需求生成。")
 		p("")
-		p("## 主人的需求")
+		p("## 用户的需求")
 		p("")
 		quote(w.Goal)
 		for _, d := range designs {
@@ -1196,7 +1196,7 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				if d.Kind != "plan" {
 					continue
 				}
-				p("## 主人批准的方案（第 %d 版）", d.Version)
+				p("## 用户批准的方案（第 %d 版）", d.Version)
 				p("")
 				p("- 方案报告：%s（SHA-256 %s）", d.Path, short(d.SHA))
 				p("- 这一版按批准的方案画静态设计稿：方案要点和研发验收要点沿用，可以补充，改动要写进「本轮变化」。")
@@ -1224,7 +1224,7 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				p("")
 				quote(d.Decision.Text)
 			case "answer":
-				p("## 主人对第 %d 版问题的回答", d.Version)
+				p("## 用户对第 %d 版问题的回答", d.Version)
 				p("")
 				for _, a := range d.Decision.Answers {
 					p("- %s → %s", a.Q, a.A)
@@ -1254,7 +1254,7 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 			}
 			if pr.Decision.Text != "" {
 				p("")
-				p("主人的补充：")
+				p("用户的补充：")
 				p("")
 				quote(pr.Decision.Text)
 			}
@@ -1262,7 +1262,7 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 	}
 	if len(materials) > 0 {
 		p("")
-		p("## 主人的附件")
+		p("## 用户的附件")
 		p("")
 		for _, m := range materials {
 			p("- %s（%d 字节，SHA-256 %s）", filepath.Join(handoff, m.Path), m.Size, short(m.SHA))
@@ -1374,7 +1374,7 @@ func needPackage(w *Work, handoff, project string) string {
 		p("")
 		p("- 只在测试副本 %s 里读代码、跑命令。研发的副本和项目 %s 的工作区都不在这次范围：不要在那里跑命令、改文件或切换分支。", w.Snapshot, project)
 		p("- 只写这份报告和测试副本里的临时文件；不修改业务代码，不推送，不合并，不发布。")
-		p("- 体验通过不等于质量通过；报告的结论只供主人核对，不会自动推进或触发任何授权。")
+		p("- 体验通过不等于质量通过；报告的结论只供用户核对，不会自动推进或触发任何授权。")
 		p("")
 		p("## 报告格式")
 		p("")
@@ -1383,7 +1383,7 @@ func needPackage(w *Work, handoff, project string) string {
 		p("## 怎么做")
 		p("")
 		p("1. 先读上面的研发交接，逐条看研发验收要点和设计稿。")
-		p("2. 在独立副本 %s 里实现，只在那里改文件、跑命令。项目 %s 的工作区可能有主人没提交的改动：不要在那里改文件、跑命令或切换分支。", copy, project)
+		p("2. 在独立副本 %s 里实现，只在那里改文件、跑命令。项目 %s 的工作区可能有用户没提交的改动：不要在那里改文件、跑命令或切换分支。", copy, project)
 		p("3. 能实际运行的自测就实际运行，记下做了什么、看到了什么。")
 		p("4. 把交付说明写到 %s。", report)
 		p("")
@@ -1397,8 +1397,8 @@ func needPackage(w *Work, handoff, project string) string {
 	} else if planStep(w.Step) {
 		p("## 怎么做")
 		p("")
-		p("1. 先读需求和主人的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
-		p("2. 没有要问的，就写产品方案：做什么、不做什么、交互流程，再写研发验收要点。这一版只写方案，不画设计稿；主人批准方案后，下一版再画。")
+		p("1. 先读需求和用户的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
+		p("2. 没有要问的，就写产品方案：做什么、不做什么、交互流程，再写研发验收要点。这一版只写方案，不画设计稿；用户批准方案后，下一版再画。")
 		p("3. 把方案报告写到 %s。", report)
 		p("")
 		p("## 权限")
@@ -1411,7 +1411,7 @@ func needPackage(w *Work, handoff, project string) string {
 	} else {
 		p("## 怎么做")
 		p("")
-		p("1. 先读需求和主人的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
+		p("1. 先读需求和用户的意见。只有影响功能行为或成本、而且你没法自己定的问题才问，所有问题一次问完（最多 3 个），每个问题给 2–4 个选项，标出你推荐的一个。")
 		p("2. 没有要问的，就整理方案要点、研发验收要点，画静态设计稿。设计稿是图片（PNG、JPG、WebP 或 SVG），放在 %s 里，最多 %d 张；小改动可以只写文字方案。", dir, maxScreens)
 		p("3. 把设计报告写到 %s。", report)
 		p("")
@@ -1472,12 +1472,12 @@ func needHeaderFormat(w *Work) string {
 		p("| 一条研发验收要点 | 实测通过 | 做了什么、看到了什么 |")
 		p("")
 		p("## 怎么体验")
-		p("- 主人怎么打开、运行或查看成品")
+		p("- 用户怎么打开、运行或查看成品")
 		p("```")
 		p("")
 		p("「结果」只写：实测通过、模拟通过、失败、未验证。没有实际运行过的不要写「实测通过」。没做完就把结论写「未完成」，说明卡在哪里。改动超出批准的设计时，结论写「超出设计」。")
 		p("")
-		p("有界面的改动，再写这两节（可选，主人在成品页看）：")
+		p("有界面的改动，再写这两节（可选，用户在成品页看）：")
 		p("")
 		p("```")
 		p("## 截图与录屏")
@@ -1489,7 +1489,7 @@ func needHeaderFormat(w *Work) string {
 		p("## 本机试用")
 		p("- 版本：成品第 %d 版", w.Step.Round)
 		p("- 设备：哪台模拟器或浏览器")
-		p("- 身份：测试账号（不用主人的真实账号）")
+		p("- 身份：测试账号（不用用户的真实账号）")
 		p("- 环境：本地或测试环境（不连生产）")
 		p("- 演示数据：合成数据")
 		p("- 打开方式：http://127.0.0.1:端口/路径")
@@ -1504,7 +1504,7 @@ func needHeaderFormat(w *Work) string {
 		p("```")
 		if w.Step.Round > 1 {
 			p("## 本轮变化")
-			p("- 这一版相对上一版改了什么，怎么回应了主人的意见")
+			p("- 这一版相对上一版改了什么，怎么回应了用户的意见")
 			p("")
 		}
 		p("## 方案要点")
@@ -1535,7 +1535,7 @@ func needHeaderFormat(w *Work) string {
 	p("```")
 	if w.Step.Round > 1 {
 		p("## 本轮变化")
-		p("- 这一版相对上一版改了什么，怎么回应了主人的意见")
+		p("- 这一版相对上一版改了什么，怎么回应了用户的意见")
 		p("")
 	}
 	p("## 方案要点")
@@ -1568,7 +1568,7 @@ func needInstruction(w *Work, handoff string) string {
 	}
 	if w.Step.Kind == StepTest {
 		n, _ := testOf(w.Step)
-		return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的独立测试：只测主人通过体验的成品第 %d 版。\n"+
+		return fmt.Sprintf("请以独立验收成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的独立测试：只测用户通过体验的成品第 %d 版。\n"+
 			"先读任务包：%s\n先按验收依据写检查清单，再读研发自测；研发没有实测的项保持「尚未实测」。\n"+
 			"在测试副本 %s 里跑命令，不改研发副本和项目工作区。\n"+
 			"报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、验收人、送验版本和结论，再写「检查项与证据」和「发现的问题」。\n"+
@@ -1577,7 +1577,7 @@ func needInstruction(w *Work, handoff string) string {
 	}
 	if w.Step.Kind == StepDevelop {
 		v, _ := devBase(w.Step)
-		return fmt.Sprintf("请以研发成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的研发实现：只按主人批准的设计第 %d 版实现。\n"+
+		return fmt.Sprintf("请以研发成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的研发实现：只按用户批准的设计第 %d 版实现。\n"+
 			"先读任务包：%s\n在独立副本 %s 里改文件、跑命令，不改项目工作区里的文件。\n"+
 			"交付说明写到：%s，开头按任务包里的格式填写任务、步骤、尝试、研发人、设计版本和结论，再写改动摘要、自测检查项和怎么体验。\n"+
 			"不推送、不合并、不发布。",
@@ -1585,13 +1585,13 @@ func needInstruction(w *Work, handoff string) string {
 	}
 	if planStep(w.Step) {
 		return fmt.Sprintf("请以产品成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的方案第 %d 版。\n"+
-			"先读任务包：%s\n先想清楚有没有必须由主人决定的问题：有就一次问完，没有就写产品方案：做什么、不做什么、交互流程和研发验收要点。这一版不画设计稿。\n"+
+			"先读任务包：%s\n先想清楚有没有必须由用户决定的问题：有就一次问完，没有就写产品方案：做什么、不做什么、交互流程和研发验收要点。这一版不画设计稿。\n"+
 			"方案报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、设计人、设计版本和结论。\n"+
 			"只写这个文件夹，不改项目代码，不开始研发。",
 			w.Step.Member.Name, Code(w.ID), w.Step.Round, filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, reportOf(w)))
 	}
 	return fmt.Sprintf("请以产品成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的设计第 %d 版。\n"+
-		"先读任务包：%s\n先想清楚有没有必须由主人决定的问题：有就一次问完，没有就整理方案、研发验收要点，画静态设计稿（图片放在 %s 里）。\n"+
+		"先读任务包：%s\n先想清楚有没有必须由用户决定的问题：有就一次问完，没有就整理方案、研发验收要点，画静态设计稿（图片放在 %s 里）。\n"+
 		"设计报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、设计人、设计版本和结论。\n"+
 		"只写这个文件夹，不改项目代码，不开始研发。",
 		w.Step.Member.Name, Code(w.ID), w.Step.Round, filepath.Join(handoff, packageOf(w)), filepath.Join(handoff, needDir(w)), filepath.Join(handoff, reportOf(w)))
@@ -1612,15 +1612,15 @@ func needPrompt(w *Work, handoff, project string, m Member) string {
 	case StepRecheck:
 		step = "复验"
 	}
-	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「%s」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID), step)
+	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「%s」步骤），不是用户在 IDE 里发的消息。\n", Code(w.ID), step)
 	if w.Step.Kind == StepFix {
 		fmt.Fprintf(&b, "修复副本：%s（从被测版本复制，AgentRelay 已经准备好）。先 cd 到修复副本里，只在那里改文件、跑命令。原测试报告和证据只读，项目 %s 的工作区不在范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else if w.Step.Kind == StepRecheck {
 		fmt.Fprintf(&b, "复验副本：%s（要复验的那一版，AgentRelay 已经复制好）。先 cd 到复验副本里，在那里读代码、跑命令。项目 %s 的工作区不在范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else if w.Step.Kind == StepTest {
-		fmt.Fprintf(&b, "测试副本：%s（主人体验过的那一版成品，AgentRelay 已经复制好）。先 cd 到测试副本里，在那里读代码、跑命令。项目 %s 的工作区和研发的副本都不在这次范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
+		fmt.Fprintf(&b, "测试副本：%s（用户体验过的那一版成品，AgentRelay 已经复制好）。先 cd 到测试副本里，在那里读代码、跑命令。项目 %s 的工作区和研发的副本都不在这次范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else if w.Step.Kind == StepDevelop {
-		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里改文件、跑命令。项目 %s 的工作区可能有主人没提交的改动：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
+		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里改文件、跑命令。项目 %s 的工作区可能有用户没提交的改动：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else {
 		fmt.Fprintf(&b, "项目：%s。可以读项目里的代码了解现状，但不要改它。\n", project)
 	}
@@ -1628,7 +1628,7 @@ func needPrompt(w *Work, handoff, project string, m Member) string {
 		fmt.Fprintf(&b, "\n你的角色（%s）：\n%s\n\n", m.Name, r)
 	}
 	b.WriteString(needInstruction(w, handoff))
-	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等主人回复。")
+	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等用户回复。")
 	return b.String()
 }
 

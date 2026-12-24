@@ -1444,7 +1444,7 @@
   }
   function relSteps(r) {
     const rows = r.steps.filter(s => s.action !== "plan").map(s => { const [w, t] = stepState(s); return `<li class="${s.state === "done" ? "" : "now"}"><time>${esc(clock(s.started))}</time><b>${esc(actWords[s.action] || s.action)} ${pill(w, t)}</b><small>请求编号 ${esc(s.request)}${s.receipt?.message ? " · 回执：" + esc(s.receipt.message) : ""}${s.receipt?.live ? " · 线上 " + esc(bw(s.receipt.live)) : ""}${s.receipt?.main_head ? " · 主分支 " + esc(String(s.receipt.main_head).slice(0, 7)) : ""}</small>${s.log ? `<small>程序日志（已脱敏）：${esc(s.log)}</small>` : ""}</li>`; }).join("");
-    const approved = r.approved_at ? `<li><time>${esc(clock(r.approved_at))}</time><b>${r.approved_channel === "auto" ? "自动批准" : "主人已批准本次计划"} ${pill("完成", "ok")}</b><small>${r.approved_channel === "auto" ? "发布前要我看关着，AgentRelay 自动批准：只合进 main、打 tag，不打包、不部署。" : esc(({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[r.approved_channel] || "") + "批准；只授权计划里的动作，只用一次。"}</small></li>` : "";
+    const approved = r.approved_at ? `<li><time>${esc(clock(r.approved_at))}</time><b>${r.approved_channel === "auto" ? "自动批准" : "你已批准本次计划"} ${pill("完成", "ok")}</b><small>${r.approved_channel === "auto" ? "发布前要我看关着，AgentRelay 自动批准：只合进 main、打 tag，不打包、不部署。" : esc(({ console: "控制台", phone: "手机", lark: "飞书", dingtalk: "钉钉" })[r.approved_channel] || "") + "批准；只授权计划里的动作，只用一次。"}</small></li>` : "";
     return `<section><h2>执行记录</h2><ol class="tm-log tm-dots">${approved}${rows || "<li><small>还没有执行任何动作。</small></li>"}</ol>
       <div class="tm-tip">${icon("info")}已经生效的变化：${esc(r.done.join("、") || "无")}。</div></section>`;
   }
@@ -1483,7 +1483,7 @@
             <li><b>部署到${esc(p.env)}</b><small>使用已核对的构建包 ${esc(bw(p.build))}，替换 ${esc(bw(p.live))}。</small></li><li><b>上线后验证</b><small>${esc(p.verify || "按发布执行程序的检查项")}。任一项失败就暂停。</small></li>
             <li><b>回滚前再问我</b><small>${esc(p.recover || "回滚是另一份计划，要你单独确认。")}</small></li></ul>`) +
             foot(`仅本次有效 · ${until} 前确认。版本或环境变化后自动失效`, btn("rlcancel", "暂不发布") + btn("rlok", "批准合并并发布到" + (p.production ? "生产" : p.env), "pri"));
-          right += box("本次没有授权什么", `<ul class="tm-points">${["不删除账目，不修改已有成员权限", "不自动回滚，也不允许 AI 追加其他操作", "这份授权只用一次，不授权以后的发布"].map(t => `<li>${esc(t)}</li>`).join("")}</ul><small>${icon("lock")}仅项目主人可批准，聊天回复不生效。设计批准、体验通过、测试通过都不是发布授权。</small>`);
+          right += box("本次没有授权什么", `<ul class="tm-points">${["不删除账目，不修改已有成员权限", "不自动回滚，也不允许 AI 追加其他操作", "这份授权只用一次，不授权以后的发布"].map(t => `<li>${esc(t)}</li>`).join("")}</ul><small>${icon("lock")}仅你本人可批准，聊天回复不生效。设计批准、体验通过、测试通过都不是发布授权。</small>`);
         }
         break;
       case "void":
@@ -1530,8 +1530,8 @@
         break;
       case "verify_failed":
         banner = relBanner("bad", "warn", "上线验证没有通过，建议回滚", esc(r.reason), btn("rlrollback", "查看回滚方案", "pri"));
-        left = relTiers(r) + `<div class="tm-tip warn">${icon("warn")}已通知项目主人。已经生效的变化：${esc(r.done.join("、"))}。 ${btn("rlmanual", "人工接管", "link")}</div>`;
-        right += box("可以恢复到哪里", `<p>${esc(p.recover || "可恢复上一个应用版本")}。主分支也会保留本次合并。</p><small>${icon("lock")}回滚需由项目主人单独确认。</small>`);
+        left = relTiers(r) + `<div class="tm-tip warn">${icon("warn")}已通知你。已经生效的变化：${esc(r.done.join("、"))}。 ${btn("rlmanual", "人工接管", "link")}</div>`;
+        right += box("可以恢复到哪里", `<p>${esc(p.recover || "可恢复上一个应用版本")}。主分支也会保留本次合并。</p><small>${icon("lock")}回滚需要你单独确认。</small>`);
         break;
       case "failed":
         banner = relBanner("bad", "warn", "发布没有完成", esc(r.reason), (r.tiers[0] ? btn("rlrollback", "查看回滚方案") : "") + btn("rlmanual", "人工接管", "pri"));
@@ -1540,7 +1540,7 @@
       case "rolled_back":
         banner = relBanner("ok", "check", `已恢复 ${esc(bw(p.previous))}，恢复检查通过`, "新功能已撤下，故障原因和失败请求仍需排查。数据库和主分支合并都没有恢复或撤销。", btn("report", showReport ? "收起恢复报告" : "查看恢复报告"));
         left = relTiers(r) + foot("沿用原需求，附上脱敏记录和失败证据。", btn("rlrecheck", "交给研发排查", "pri"));
-        right = box("回滚记录 · " + esc(r.code), pair("恢复授权", clock(r.approved_at) + " · 项目主人") + pair("恢复版本", bw(p.previous)) + pair("主分支", "仍为 " + String(p.main_head).slice(0, 7))) +
+        right = box("回滚记录 · " + esc(r.code), pair("恢复授权", clock(r.approved_at) + " · 你本人") + pair("恢复版本", bw(p.previous)) + pair("主分支", "仍为 " + String(p.main_head).slice(0, 7))) +
           box("下次上线之前", `<p>定位异常原因，核实数据影响，再对修复版本进行验收。合并记录仍在，请勿直接重新部署。</p><small>${icon("lock")}重新上线需要新的发布授权。</small>`);
         break;
       case "blocked": case "manual":

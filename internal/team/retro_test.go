@@ -51,7 +51,7 @@ func TestRetro(t *testing.T) {
 	if j.Stats.Asked != 1 || j.Stats.Outcome != "已结束" || j.Stats.Avg != nil {
 		t.Fatalf("stats %+v", j.Stats)
 	}
-	for _, want := range []string{"给安卓加分享到微信。", "【主人】", "## 卡在哪", "## 提议", "只读不改"} {
+	for _, want := range []string{"给安卓加分享到微信。", "【用户】", "## 卡在哪", "## 提议", "只读不改"} {
 		if !strings.Contains(j.Prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}

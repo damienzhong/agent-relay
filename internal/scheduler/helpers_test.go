@@ -322,7 +322,7 @@ func ask(actions ...policy.Action) play {
 			case j.Verdict == executor.Cancel:
 				return executor.Result{Outcome: executor.Cancelled}
 			case j.Paused:
-				return executor.Result{Outcome: executor.PausedForApproval, Reply: "要先问主人"}
+				return executor.Result{Outcome: executor.PausedForApproval, Reply: "要先问用户"}
 			}
 		}
 		return executor.Result{Outcome: executor.Succeeded, Reply: "做完了"}

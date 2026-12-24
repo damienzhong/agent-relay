@@ -303,7 +303,7 @@ const (
 )
 
 func curlLoginReply(site Site, why string) Reply {
-	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用主人粘贴的 curl 访问：请主人在 AgentRelay 控制台「工作站点」里给它重新粘贴一条 curl（在平时的 Chrome 里打开它，复制一条它的请求的 cURL）。"}
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用用户粘贴的 curl 访问：请用户在 AgentRelay 控制台「工作站点」里给它重新粘贴一条 curl（在平时的 Chrome 里打开它，复制一条它的请求的 cURL）。"}
 }
 
 // curlVisit sends a request with the site's pasted curl and records
@@ -316,7 +316,7 @@ func (s *Service) curlVisit(ctx context.Context, site Site, method string, u *ur
 		s.alerted[site.ID] = true
 		s.mu.Unlock()
 		s.record(site, "login", curlNone)
-		return curlResult{}, Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 还没有粘贴 curl：请主人在 AgentRelay 控制台「工作站点」里给它粘贴一条 curl。"}, false
+		return curlResult{}, Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 还没有粘贴 curl：请用户在 AgentRelay 控制台「工作站点」里给它粘贴一条 curl。"}, false
 	}
 	r, why, err := s.curlSend(ctx, site, p, method, u, body, extra)
 	if err != nil {

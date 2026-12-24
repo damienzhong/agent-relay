@@ -373,7 +373,7 @@ func (s *Service) convExport(ctx context.Context, c task.Conversation, p task.Pl
 		if m.RoundID == p.RoundID && m.Role == "ai" {
 			continue // the proposal itself
 		}
-		who := "主人"
+		who := "用户"
 		if m.Role == "ai" {
 			who = "AI"
 		}

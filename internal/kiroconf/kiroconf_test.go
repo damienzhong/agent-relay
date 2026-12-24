@@ -144,7 +144,7 @@ func TestSaveAndToggle(t *testing.T) {
 	}
 }
 
-// 全局规矩写到 ~/.kiro/steering/agentrelay-rules.md：变了才写，没有了就删；主人自己同名的文件不碰，也不能在配置页改我们写的那份。
+// 全局规矩写到 ~/.kiro/steering/agentrelay-rules.md：变了才写，没有了就删；用户自己同名的文件不碰，也不能在配置页改我们写的那份。
 func TestSyncRules(t *testing.T) {
 	home := t.TempDir()
 	at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
@@ -159,7 +159,7 @@ func TestSyncRules(t *testing.T) {
 	if st, _ := SyncRules(home, rs); st != SyncSame {
 		t.Fatalf("again %v", st)
 	}
-	it := byName(Scan(home, nil), Steering, "主人在 AgentRelay 里定的全局规矩")
+	it := byName(Scan(home, nil), Steering, "用户在 AgentRelay 里定的全局规矩")
 	if !it.Ours || it.Edit {
 		t.Fatalf("ours %+v", it)
 	}

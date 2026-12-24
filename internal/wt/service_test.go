@@ -340,9 +340,9 @@ func TestWritesWaitForTheOwner(t *testing.T) {
 	if strings.Contains(sum, "ghp_abcdefghij") {
 		t.Fatalf("a token in the summary:\n%s", sum)
 	}
-	answer = Verdict{Why: "主人不同意"}
+	answer = Verdict{Why: "用户不同意"}
 	if r := s.Do(ctx, Request{Cmd: "fetch", Site: "intra", Path: "/api/jobs/1", Method: "DELETE"}, Caller{}); r.Code != ExitRefused ||
-		!strings.Contains(r.Text, "主人不同意") || !strings.Contains(r.Text, "确认框") {
+		!strings.Contains(r.Text, "用户不同意") || !strings.Contains(r.Text, "确认框") {
 		t.Fatalf("declined write: %+v", r)
 	}
 	if r := s.Do(ctx, Request{Cmd: "text", Site: "intra", Path: "/jobinfo/trigger?id=3"}, Caller{}); r.Code != ExitRefused || len(asked) != 3 {

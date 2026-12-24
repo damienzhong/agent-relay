@@ -329,7 +329,7 @@ func commitSource(w *Work, materials []Material) string {
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	p("# 验证已有成果 · %s", w.Title)
 	p("")
-	p("> AgentRelay 根据主人在控制台里选的本地提交生成，不是研发写的送验单。")
+	p("> AgentRelay 根据用户在控制台里选的本地提交生成，不是研发写的送验单。")
 	p("")
 	p("- 来源：%s", w.Source)
 	if w.Branch != "" {

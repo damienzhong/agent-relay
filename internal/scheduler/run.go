@@ -337,13 +337,13 @@ func (s *Scheduler) prompt(ctx context.Context, rs *runState) (prompt string, im
 			s.logf("scheduler: attachments of #%d: %v", info.Task.Number, err)
 		}
 		for _, f := range rec.Files {
-			prompt += "\n主人发来了文件：" + f.Path + "（只读）"
+			prompt += "\n用户发来了文件：" + f.Path + "（只读）"
 			if f.Kind == im.AttachmentImage {
 				images = append(images, f.Path)
 			}
 		}
 		for _, r := range rec.Refused {
-			prompt += "\n主人发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
+			prompt += "\n用户发来的文件没有收到：" + r.Name + "（" + attachments.ReasonText(r.Reason) + "）"
 		}
 	}
 	if s.cfg.Memory != nil && info.Task.SessionID == "" {

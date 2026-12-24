@@ -127,7 +127,7 @@ func TestAttachmentsReachTheAIReadOnly(t *testing.T) {
 	t1 := f.taskOf(r)
 	img := filepath.Join(f.inbox(t1), fmt.Sprintf("%d-1-白板.png", r))
 	doc := filepath.Join(f.inbox(t1), fmt.Sprintf("%d-2-纪要.txt", r))
-	if want := "看一下这两个附件\n主人发来了文件：" + img + "（只读）\n主人发来了文件：" + doc + "（只读）"; req.Prompt != want {
+	if want := "看一下这两个附件\n用户发来了文件：" + img + "（只读）\n用户发来了文件：" + doc + "（只读）"; req.Prompt != want {
 		t.Errorf("prompt %q, want %q", req.Prompt, want)
 	}
 	if len(req.Images) != 1 || req.Images[0] != img || req.Inbox != f.inbox(t1) {
@@ -205,9 +205,9 @@ func TestAttachmentRefusalsAndPause(t *testing.T) {
 	req := <-seen
 	r := f.lastRound(chatA)
 	t1 := f.taskOf(r)
-	want := attachmentOnlyPrompt + "\n主人发来了文件：" + filepath.Join(f.inbox(t1), fmt.Sprintf("%d-3-ok.txt", r)) + "（只读）" +
-		"\n主人发来的文件没有收到：大图.png（" + attachments.ReasonText(attachments.ReasonTooLarge) + "）" +
-		"\n主人发来的文件没有收到：p.txt（" + attachments.ReasonText(attachments.ReasonNoPermission) + "）"
+	want := attachmentOnlyPrompt + "\n用户发来了文件：" + filepath.Join(f.inbox(t1), fmt.Sprintf("%d-3-ok.txt", r)) + "（只读）" +
+		"\n用户发来的文件没有收到：大图.png（" + attachments.ReasonText(attachments.ReasonTooLarge) + "）" +
+		"\n用户发来的文件没有收到：p.txt（" + attachments.ReasonText(attachments.ReasonNoPermission) + "）"
 	if req.Prompt != want {
 		t.Errorf("prompt %q\nwant %q", req.Prompt, want)
 	}

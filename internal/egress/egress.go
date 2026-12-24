@@ -157,7 +157,7 @@ func (p *Proxy) refuse(w http.ResponseWriter, host string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	io.WriteString(w, "AgentRelay 外发限制：手机任务不能连 "+host+"（不在能连的网站名单里）。"+
-		"要访问工作站点请用 agentrelay wt；确实需要这个网站，请主人在 AgentRelay 控制台「工作站点」的「手机任务能连的网站」里加上。\n")
+		"要访问工作站点请用 agentrelay wt；确实需要这个网站，请用户在 AgentRelay 控制台「工作站点」的「手机任务能连的网站」里加上。\n")
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {

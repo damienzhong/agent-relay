@@ -25,7 +25,7 @@ func TestRulesInPrompt(t *testing.T) {
 	}
 	tx.Commit()
 	j, _, _ = Prepare(n.ctx, n.db, n.env, id, 0)
-	if !strings.Contains(j.Prompt, "## 项目情况\n- 技术：Java · Maven") || !strings.Contains(j.Prompt, "## 规矩（主人定的，照着做）\n- 回测一律用 PIT 票池（AGENTS.md）") || len(j.Memories) != 2 {
+	if !strings.Contains(j.Prompt, "## 项目情况\n- 技术：Java · Maven") || !strings.Contains(j.Prompt, "## 规矩（用户定的，照着做）\n- 回测一律用 PIT 票池（AGENTS.md）") || len(j.Memories) != 2 {
 		t.Fatalf("prompt:\n%s", j.Prompt)
 	}
 	if _, err := cleanRules(make([]Rule, 31)); err == nil {
@@ -36,7 +36,7 @@ func TestRulesInPrompt(t *testing.T) {
 	}
 }
 
-// 记忆：主人加的是「你定的」、马上生效；同一条不重复；改了还是主人的；删了就不再带上。
+// 记忆：用户加的是「你定的」、马上生效；同一条不重复；改了还是用户的；删了就不再带上。
 // 提议的不带上，采纳后才带；全局的所有团队都带，团队的只给自己。按谁教的排：你定的在前。
 func TestMemories(t *testing.T) {
 	n := newNeedFx(t, false)
@@ -126,7 +126,7 @@ func TestMemories(t *testing.T) {
 	}
 }
 
-// 对话里说「记住：……」：记成全局规矩，主人的原话留着；重复的不再记。
+// 对话里说「记住：……」：记成全局规矩，用户的原话留着；重复的不再记。
 func TestRemember(t *testing.T) {
 	n := newNeedFx(t, false)
 	now := time.Now()

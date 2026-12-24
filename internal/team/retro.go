@@ -362,14 +362,14 @@ func retroPrompt(j *RetroJob) string {
 	w, s := j.Work, j.Stats
 	var b strings.Builder
 	fmt.Fprintf(&b, "你是 AI 团队「%s」的成员「%s」。需求 %s「%s」%s了，请写一份简短的复盘。\n\n", j.Team.Name, j.Member.Name, w.Code, w.Title, s.Outcome)
-	fmt.Fprintf(&b, "主人的原始需求：\n%s\n\n", cut(w.Goal, 1500))
-	fmt.Fprintf(&b, "AgentRelay 从记录里算出的数：从提出到做完 %s 小时，成员干活 %s 小时；派活 %d 次，返工 %d 轮；找主人 %d 次；用了 %s 额度；故障 %d 次。\n",
+	fmt.Fprintf(&b, "用户的原始需求：\n%s\n\n", cut(w.Goal, 1500))
+	fmt.Fprintf(&b, "AgentRelay 从记录里算出的数：从提出到做完 %s 小时，成员干活 %s 小时；派活 %d 次，返工 %d 轮；找用户 %d 次；用了 %s 额度；故障 %d 次。\n",
 		num(s.Hours), num(s.WorkHours), s.Dispatches, s.Rework, s.Asked, credits(s.Credits), s.Failures)
 	for _, st := range s.Stages {
 		fmt.Fprintf(&b, "- %s：%d 次，%s 小时\n", st.Name, st.Turns, num(st.Hours))
 	}
 	if a := s.Avg; a != nil {
-		fmt.Fprintf(&b, "这个团队之前 %d 个需求的平均：%s 小时，返工 %s 轮，找主人 %s 次，%s 额度。\n", a.N, num(a.Hours), num(a.Rework), num(a.Asked), num(a.Credits))
+		fmt.Fprintf(&b, "这个团队之前 %d 个需求的平均：%s 小时，返工 %s 轮，找用户 %s 次，%s 额度。\n", a.N, num(a.Hours), num(a.Rework), num(a.Asked), num(a.Credits))
 	}
 	b.WriteString("\n这个需求的记录（按时间先后，最多 60 条）：\n")
 	evs := w.Events
@@ -379,7 +379,7 @@ func retroPrompt(j *RetroJob) string {
 	for _, e := range evs {
 		mark := ""
 		if ownerKinds[e.Kind] || strings.HasPrefix(e.Kind, "change") {
-			mark = "【主人】"
+			mark = "【用户】"
 		}
 		fmt.Fprintf(&b, "- %s %s%s\n", time.UnixMilli(e.At).Format("01-02 15:04"), mark, cut(oneLine(e.Text), 160))
 	}
@@ -400,7 +400,7 @@ func retroPrompt(j *RetroJob) string {
 - 升全局：……（所有团队都该照着做的）
 - 踩过的坑：现象 → 解法
 - 项目知识：……
-每条一行，最多 5 条，只写这次真的学到的；主人在记录里说过的话（标【主人】的）优先。没有就写「无」。提议不会自己生效，主人确认了才用。
+每条一行，最多 5 条，只写这次真的学到的；用户在记录里说过的话（标【用户】的）优先。没有就写「无」。提议不会自己生效，用户确认了才用。
 `)
 	return b.String()
 }

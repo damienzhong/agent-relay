@@ -174,7 +174,7 @@ func deviceKinds(command string) []string {
 
 // portsPrompt tells the member its ports.
 func portsPrompt(first int) string {
-	return fmt.Sprintf("\n\n## 本机端口\n要在本机起服务（后端、网页、调试服务器）时，只用 %d–%d 这 %d 个端口（环境变量 AGENTRELAY_PORTS 里也有）。别的端口可能是别的成员或主人的，甚至连着生产环境，不要用。",
+	return fmt.Sprintf("\n\n## 本机端口\n要在本机起服务（后端、网页、调试服务器）时，只用 %d–%d 这 %d 个端口（环境变量 AGENTRELAY_PORTS 里也有）。别的端口可能是别的成员或用户的，甚至连着生产环境，不要用。",
 		first, first+PortsPerRun-1, PortsPerRun)
 }
 

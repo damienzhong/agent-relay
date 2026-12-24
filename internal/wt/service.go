@@ -317,7 +317,7 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 	from := c.from()
 	conf := s.st.get()
 	if !conf.Enabled {
-		return Reply{Code: ExitOff, Text: "「工作站点」没有打开：请主人在 AgentRelay 控制台的「工作站点」里打开。"}
+		return Reply{Code: ExitOff, Text: "「工作站点」没有打开：请用户在 AgentRelay 控制台的「工作站点」里打开。"}
 	}
 	switch req.Cmd {
 	case "sites":
@@ -369,13 +369,13 @@ func (s *Service) Do(ctx context.Context, req Request, c Caller) Reply {
 	case site.Browser == BrowserEveryday && req.Cmd == "text":
 		r = s.everydayText(rctx, site, u)
 	case site.Browser == BrowserEveryday && req.Cmd == "shot":
-		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用的是主人平时的 Chrome，那里截不了图；用 text 读页面的文字"}
+		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用的是用户平时的 Chrome，那里截不了图；用 text 读页面的文字"}
 	case site.Browser == BrowserEveryday:
 		r = s.everydayFetch(rctx, site, u, method, req)
 	case site.Browser == BrowserCurl && req.Cmd == "text":
 		r = s.curlText(rctx, site, u)
 	case site.Browser == BrowserCurl && req.Cmd == "shot":
-		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用主人粘贴的 curl 访问，不开浏览器，截不了图；用 text 读页面或 fetch 调它的接口"}
+		r = Reply{Code: ExitUsage, Text: "站点 " + site.ID + " 用用户粘贴的 curl 访问，不开浏览器，截不了图；用 text 读页面或 fetch 调它的接口"}
 	case site.Browser == BrowserCurl:
 		r = s.curlFetch(rctx, site, u, method, req)
 	case req.Cmd == "text":
@@ -410,7 +410,7 @@ func (s *Service) confirm(ctx context.Context, c Caller, w Write, target string)
 	}
 	if s.cfg.Confirm == nil {
 		s.audit(ctx, c.from(), target, "refused")
-		return Reply{Code: ExitRefused, Text: "这是写操作（" + w.Method + " " + w.URL + "），这里没法找主人确认，没有发。"}, false
+		return Reply{Code: ExitRefused, Text: "这是写操作（" + w.Method + " " + w.URL + "），这里没法找用户确认，没有发。"}, false
 	}
 	return s.finish(ctx, c, w, target, how, s.cfg.Confirm(ctx, c, w))
 }
@@ -423,10 +423,10 @@ func (s *Service) finish(ctx context.Context, c Caller, w Write, target, how str
 	s.audit(ctx, c.from(), target, "write_declined")
 	why := v.Why
 	if why == "" {
-		why = "主人没有同意"
+		why = "用户没有同意"
 	}
 	return Reply{Code: ExitRefused, Text: "写操作没有发出（" + w.Method + " " + w.URL + "）：" + why + "（是用" + how +
-		"问的主人）。不要换个方法再发，停下来告诉主人你想做什么、为什么。"}, false
+		"问的用户）。不要换个方法再发，停下来告诉用户你想做什么、为什么。"}, false
 }
 
 func outcome(code int) string {
@@ -455,10 +455,10 @@ func sitesText(c Config) string {
 		}
 		fmt.Fprintf(&b, "%s\t%s\t%s\t%s", st.ID, env, st.Name, st.URL)
 		if st.Browser == BrowserEveryday {
-			b.WriteString("\t用主人平时的 Chrome（不能截图）")
+			b.WriteString("\t用用户平时的 Chrome（不能截图）")
 		}
 		if st.Browser == BrowserCurl {
-			b.WriteString("\t用主人粘贴的 curl 请求（不开浏览器，不能截图）")
+			b.WriteString("\t用用户粘贴的 curl 请求（不开浏览器，不能截图）")
 		}
 		b.WriteString("\n")
 	}
@@ -470,7 +470,7 @@ func failure(err error) Reply {
 	var un ErrUnreachable
 	switch {
 	case errors.Is(err, ErrNoChrome):
-		return Reply{Code: ExitBrowser, Text: "这台电脑没有装 Google Chrome，请主人先安装。"}
+		return Reply{Code: ExitBrowser, Text: "这台电脑没有装 Google Chrome，请用户先安装。"}
 	case errors.As(err, &un):
 		return Reply{Code: ExitUnreachable, Text: "访问不到（" + un.Text + "），多半是没连 VPN 或内网 DNS。"}
 	case strings.Contains(err.Error(), "start Chrome") || strings.Contains(err.Error(), "DevTools") || strings.Contains(err.Error(), "Chrome quit"):
@@ -622,7 +622,7 @@ func addCSRF(h http.Header, method string, u *url.URL, cookies []*http.Cookie) {
 }
 
 func loginReply(site Site, why string) Reply {
-	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。请主人在 AgentRelay 控制台「工作站点」里" + loginHow(site) + "。"}
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。请用户在 AgentRelay 控制台「工作站点」里" + loginHow(site) + "。"}
 }
 
 // loginHow is how the owner gets the site logged in again: an imported

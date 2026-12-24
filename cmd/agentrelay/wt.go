@@ -20,8 +20,8 @@ const wtUsage = `用法：
   agentrelay wt fetch [-X 方法] [-d 数据] [-H '名字: 值'] <站点> [路径]
                                               带登录态调接口
   都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
-写操作会先找主人确认（手机任务发确认卡片，电脑上弹确认框），命令等到主人回复
-退出码：0 成功；2 命令写错或站点没登记；3 不允许或主人没同意；4 登录失效；5 专用 Chrome 没能启动；6 访问不到；7 没有打开「工作站点」`
+写操作会先找用户确认（手机任务发确认卡片，电脑上弹确认框），命令等到用户回复
+退出码：0 成功；2 命令写错或站点没登记；3 不允许或用户没同意；4 登录失效；5 专用 Chrome 没能启动；6 访问不到；7 没有打开「工作站点」`
 
 // parseWT reads `agentrelay wt` arguments; the data directory flag may be
 // anywhere.
@@ -117,7 +117,7 @@ func (c *cli) cmdWT(args []string) int {
 	r, err := control.Call(ctx, app.ControlSocket(dir), control.Request{Op: control.OpWT, WT: body})
 	if err != nil {
 		if errors.Is(err, control.ErrNotRunning) {
-			c.errorf("AgentRelay 的后台没在运行：请主人打开 AgentRelay。\n")
+			c.errorf("AgentRelay 的后台没在运行：请用户打开 AgentRelay。\n")
 		} else {
 			c.errorf("agentrelay wt：%v\n", err)
 		}

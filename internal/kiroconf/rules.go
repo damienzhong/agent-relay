@@ -37,7 +37,7 @@ func RulesPath(home string) string { return filepath.Join(home, ".kiro", "steeri
 // RulesText is the file for rules.
 func RulesText(rules []Rule) []byte {
 	var b strings.Builder
-	b.WriteString("# 主人在 AgentRelay 里定的全局规矩\n\n")
+	b.WriteString("# 用户在 AgentRelay 里定的全局规矩\n\n")
 	b.WriteString(rulesMark + "\n")
 	b.WriteString("这份文件由 AgentRelay 按「记忆与规矩」里的全局规矩写出，所有项目、所有会话都照着做。手改会被覆盖；要改请到 AgentRelay 的记忆页。\n\n")
 	for _, r := range rules {

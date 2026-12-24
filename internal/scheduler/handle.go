@@ -14,7 +14,7 @@ import (
 
 // attachmentOnlyPrompt is the prompt of a message that has only files
 // (design「附件」, as the old bridge).
-const attachmentOnlyPrompt = "主人发来了附件，请查看并说明内容"
+const attachmentOnlyPrompt = "用户发来了附件，请查看并说明内容"
 
 // Handle carries out one event the adapter admitted (im.Gate: the bound
 // owner's private chat, BindingID set). The error reports a failure of

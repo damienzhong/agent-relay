@@ -44,7 +44,7 @@ func TestPlanPausesForApproval(t *testing.T) {
 	answers := map[string]executor.Judgement{
 		"ok":   {Verdict: executor.Accept},
 		"deny": {Verdict: executor.Decline, Message: "这一步不能做"},
-		"ask":  {Verdict: executor.Decline, Paused: true, Message: "这一步要主人确认"},
+		"ask":  {Verdict: executor.Decline, Paused: true, Message: "这一步要用户确认"},
 	}
 	res, err := e.Run(context.Background(), executor.Request{Task: 1, SessionID: "s"}, executor.Callbacks{Judge: judgeBy(answers)})
 	if err != nil || res.Outcome != executor.PausedForApproval || res.SessionID != "s" {

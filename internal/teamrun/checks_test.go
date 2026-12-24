@@ -95,7 +95,7 @@ func TestLongCheckRuns(t *testing.T) {
 }
 
 // 读数都在目标内、团队选了「正常不发」：不发消息；成员不能用时记成没查，
-// 并告诉主人原因。
+// 并告诉用户原因。
 func TestLongCheckQuietAndSkipped(t *testing.T) {
 	f := newFx(t, team.Member{})
 	f.long(true)

@@ -314,7 +314,7 @@ type everydayState struct {
 // everydayLogin is the reply when the site wants a login in the owner's
 // Chrome.
 func everydayLogin(site Site, why string) Reply {
-	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是主人平时的 Chrome：请主人在平时的 Chrome 里打开 " + site.URL + " 登录一下。如果你用了多个 Chrome 个人资料，请在登录这个站点的那个个人资料里保持它开着一个标签页——AgentRelay 会优先用已经打开这个站点的窗口，这样才拿得到你那个个人资料里的登录。"}
+	return Reply{Code: ExitLogin, Text: "站点 " + site.ID + " 需要登录（" + why + "）。这个站点用的是用户平时的 Chrome：请用户在平时的 Chrome 里打开 " + site.URL + " 登录一下。如果你用了多个 Chrome 个人资料，请在登录这个站点的那个个人资料里保持它开着一个标签页——AgentRelay 会优先用已经打开这个站点的窗口，这样才拿得到你那个个人资料里的登录。"}
 }
 
 // everydayRetry is how long everydayVisit waits between re-reads while a

@@ -400,14 +400,14 @@ func checkPrompt(c *LongCheck, recent []Report) string {
 		b.WriteString(strings.TrimSpace(rulesPrompt(c.Rules)) + "\n\n")
 	}
 	fmt.Fprintf(&b, "项目在 %s。这次只读不改：不改项目里的文件，不提交、不推送、不部署，也不发消息给别人。临时文件写到 $TMPDIR。\n\n", c.Team.Project)
-	b.WriteString("做完后，在回复的最后按下面的格式写，AgentRelay 会把它整理成汇报发给主人：\n\n## 读数\n")
+	b.WriteString("做完后，在回复的最后按下面的格式写，AgentRelay 会把它整理成汇报发给用户：\n\n## 读数\n")
 	if len(c.Long.KRs) == 0 {
 		b.WriteString("（没有关键结果，这一节写「无」）\n")
 	}
 	for _, k := range c.Long.KRs {
 		fmt.Fprintf(&b, "- %s：数字（一句说明）\n", k.Name)
 	}
-	b.WriteString("\n每项一行，名称照抄，数字不带单位。读不到就写「读不到（原因）」。\n\n## 结论\n一两句话：现在怎么样，有没有越线的，像是什么原因。\n\n## 建议\n要主人做什么或交给谁做；没有就写「无」。\n")
+	b.WriteString("\n每项一行，名称照抄，数字不带单位。读不到就写「读不到（原因）」。\n\n## 结论\n一两句话：现在怎么样，有没有越线的，像是什么原因。\n\n## 建议\n要用户做什么或交给谁做；没有就写「无」。\n")
 	return b.String()
 }
 

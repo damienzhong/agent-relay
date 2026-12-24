@@ -102,7 +102,7 @@ func triagePrompt(msg string, earlier []task.ConvMessage, team string) string {
 		if strings.TrimSpace(m.Text) == "" {
 			continue
 		}
-		who := "主人"
+		who := "用户"
 		if m.Role == "ai" {
 			who = "AI"
 		}
@@ -125,14 +125,14 @@ func triagePrompt(msg string, earlier []task.ConvMessage, team string) string {
 		msg = string(r[:3000])
 	}
 	return fmt.Sprintf(`你是 AgentRelay 的项目负责人，只输出一行 JSON，不要解释，不要调用任何工具。
-主人发来一句话（在电脑上的对话里，或者在手机上）。判断它是在对话里直接做完的小活，还是应该交给 AI 团队按流程做的大活。%s
+用户发来一句话（在电脑上的对话里，或者在手机上）。判断它是在对话里直接做完的小活，还是应该交给 AI 团队按流程做的大活。%s
 - small：问问题、查原因、看状态、改几行代码、修一个小 bug、改文案、整理文件、写一段脚本，或者是对前面那件事的继续和确认（「改吧」「好」「继续」）。
 - big：要先出产品方案或设计稿的新功能、改版、跨好几端或好几个模块的改动、要好几天的活。
 拿不准就选 small。
 输出（只这一行）：
 {"size":"small|big","reason":"不超过 30 个字，说为什么大（small 时留空）","goal":"big 时：交给团队的一句目标，写清要做什么","carry":"big 时：交接要带上的前面聊过的要点，一句话"}
 
-%s主人的话：
+%s用户的话：
 <<<
 %s
 >>>`, who, before, msg)

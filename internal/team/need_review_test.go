@@ -263,7 +263,7 @@ func TestNeedIdleIsNeverReady(t *testing.T) {
 }
 
 // 材料替换：需求带的附件在创建后被换掉，设计和研发的派发前核对都要发现，
-// 不能把换过的文件当成主人交的材料交出去。
+// 不能把换过的文件当成用户交的材料交出去。
 func TestNeedMaterialReplaced(t *testing.T) {
 	n := newNeedFx(t, false)
 	req := n.request()

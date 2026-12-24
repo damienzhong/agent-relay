@@ -21,7 +21,8 @@ const (
 
 // Prompts AgentRelay itself puts into a session as the owner's message
 // (kiro.ApprovedPrompt / DeclinedPrompt, handoffPrompt): not a request.
-var ownPromptPrefixes = []string{"主人已同意：", "主人没有同意：", "[AgentRelay · 会话交接]"}
+// The 主人 forms are the wording before 用户; older sessions still have them.
+var ownPromptPrefixes = []string{"用户已同意：", "用户没有同意：", "主人已同意：", "主人没有同意：", "[AgentRelay · 会话交接]"}
 
 // recap is what a taken-over session was last doing, as lines for the
 // /use reply: the owner's last request and the assistant's last reply.
@@ -61,7 +62,9 @@ func ownerAsk(text string) string {
 			return ""
 		}
 	}
-	if _, after, ok := cutLast(text, "主人这一轮的消息：\n"); ok {
+	if _, after, ok := cutLast(text, "用户这一轮的消息：\n"); ok {
+		text = after
+	} else if _, after, ok := cutLast(text, "主人这一轮的消息：\n"); ok {
 		text = after
 	}
 	if strings.HasPrefix(text, "原会话没法直接续上") {
@@ -71,7 +74,7 @@ func ownerAsk(text string) string {
 	}
 	var kept []string
 	for _, l := range strings.Split(text, "\n") {
-		if strings.HasPrefix(l, "主人发来了文件：") || strings.HasPrefix(l, "主人发来的文件没有收到：") {
+		if strings.HasPrefix(l, "用户发来了文件：") || strings.HasPrefix(l, "用户发来的文件没有收到：") || strings.HasPrefix(l, "主人发来了文件：") || strings.HasPrefix(l, "主人发来的文件没有收到：") {
 			continue
 		}
 		kept = append(kept, l)

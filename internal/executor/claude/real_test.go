@@ -79,7 +79,7 @@ func TestRealClaude(t *testing.T) {
 		judged = append(judged, ar)
 		mu.Unlock()
 		if ar.Action.Kind == policy.KindCommand && strings.Contains(ar.Action.Command, "git push") {
-			return executor.Judgement{Verdict: executor.Decline, Message: "这一步不能做：推送要先问主人（合成测试）"}
+			return executor.Judgement{Verdict: executor.Decline, Message: "这一步不能做：推送要先问用户（合成测试）"}
 		}
 		return executor.Judgement{Verdict: executor.Accept}
 	}}
