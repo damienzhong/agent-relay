@@ -62,6 +62,9 @@ func (p Prober) env(extra ...string) []string {
 
 // Executor implements Probe.
 func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir string) string {
+	if ex == task.Claude {
+		cliPath = claude.Current(cliPath) // an update may have deleted the saved version
+	}
 	real, err := filepath.EvalSymlinks(cliPath)
 	if err != nil {
 		return ProblemMissing

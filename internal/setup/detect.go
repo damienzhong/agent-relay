@@ -250,7 +250,7 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 // claudeLogin reads `claude auth status --json`: loggedIn, and the email
 // and how it logged in for the page.
 func (s *Service) claudeLogin(ctx context.Context, real string) LoginStatus {
-	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, []string{"auth", "status", "--json"}, s.envFor(Claude))
+	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, claude.Current(real), []string{"auth", "status", "--json"}, s.envFor(Claude))
 	if err != nil {
 		return LoginStatus{Code: "cli_failed"}
 	}

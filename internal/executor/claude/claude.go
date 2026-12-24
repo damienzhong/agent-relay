@@ -84,12 +84,37 @@ func parse(v string) ([3]int, bool) {
 
 const versionTimeout = 30 * time.Second
 
-// Resolve returns the real path of bin (symbolic links resolved: the native
+// versionsDir is where the native installer keeps its versions, relative
+// to the home directory; ~/.local/bin/claude links to the current one.
+const versionsDir = ".local/share/claude/versions"
+
+// Current returns the path to use for a saved CLI path. Claude Code updates
+// itself and deletes old versions, so a saved versions/<version> may be
+// gone: then it is the installer's link of the same home directory, which
+// points at the current version. Any other path is returned as it is, and
+// so is a missing one when the link leads nowhere.
+func Current(bin string) string {
+	home, ok := strings.CutSuffix(filepath.Dir(bin), "/"+versionsDir)
+	if !ok {
+		return bin
+	}
+	if _, err := os.Stat(bin); !os.IsNotExist(err) {
+		return bin
+	}
+	link := filepath.Join(home, ".local", "bin", "claude")
+	if _, err := os.Stat(link); err != nil {
+		return bin
+	}
+	return link
+}
+
+// Resolve returns the real path of bin (Current, then symbolic links
+// resolved: the native
 // install points ~/.local/bin/claude at versions/<version>) and the version
 // that real binary reports. Run starts the real path, so the version read
 // is the version that runs.
 func Resolve(bin string, env []string) (path, version string, err error) {
-	path, err = filepath.EvalSymlinks(bin)
+	path, err = filepath.EvalSymlinks(Current(bin))
 	if err != nil {
 		return "", "", fmt.Errorf("claude: resolve %s: %w", bin, err)
 	}
