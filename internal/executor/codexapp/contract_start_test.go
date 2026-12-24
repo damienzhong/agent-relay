@@ -46,7 +46,7 @@ func TestResolveFollowsLinks(t *testing.T) {
 func TestAccepts(t *testing.T) {
 	for v, want := range map[string]bool{
 		"0.174.0": true, "0.174.1": true, "0.177.4": true, "0.178.0-alpha.5": true, "0.180.0-alpha.5": true, "1.0.0": true,
-		"0.173.9": false, "0.174.0-alpha.2": false, "0.99.0": false, "": false, "0.175": false, "0.175.x": false, "0.175.0-": false, "-1.0.0": false, "0.175.0.1": false,
+		"0.173.9": false, "0.174.0-alpha.2": false, "0.99.0": false, "": false, "0.175": true, "0.175.x": false, "0.175.0-": false, "-1.0.0": false, "0.175.0.1": true,
 	} {
 		if Accepts(v) != want {
 			t.Errorf("Accepts(%q) = %v", v, !want)

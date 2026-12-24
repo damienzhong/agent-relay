@@ -25,7 +25,7 @@
 
 Codex 自己的安装器把版本放在 `~/.codex/packages/standalone/releases/<版本>/`，`current` 指向在用的。存下的路径随更新没了时，改用 `current` 里的（`codexapp.Current`）。
 
-`codex exec` 的只读入口（`internal/executor/codex`）没有上面的开工前核对，仍只认原来两个版本。
+`codex exec` 的只读入口后来也放开了，见 [cli-versions.md](cli-versions.md)。
 
 ## 新版本怎么验
 

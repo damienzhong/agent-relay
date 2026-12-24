@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +63,9 @@ type run struct {
 	lastText  string
 	limited   bool
 	bash      map[string]string // tool_use_id → command
+	calls     map[string]string // tool_use_id → tool, not asked about yet
+	asked     map[string]bool   // tool_use_ids asked about
+	unasked   bool              // an action was done without asking
 	test      *executor.TestResult
 }
 
@@ -86,7 +90,7 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		e.logf("claude: Claude Code %s is not in the accepted range (%s and later %s.x)", version, MinVersion, MinVersion[:strings.LastIndex(MinVersion, ".")])
 		return owner(executor.VersionUnverified, CodeVersion), nil
 	}
-	if in, known := loggedIn(ctx, bin, env, l.home); known && !in {
+	if in, known := LoggedIn(ctx, bin, env, l.home); known && !in {
 		return owner(executor.LoginExpired, CodeNotLoggedIn), nil
 	}
 	if ctx.Err() != nil {
@@ -103,7 +107,7 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	defer stop()
 	r := &run{e: e, req: req, cb: cb, l: l, q: newQueue(), judgeCtx: jctx, stopJudg: stop,
 		initOK: make(chan struct{}), result: make(chan struct{}), read: make(chan struct{}),
-		fatal: make(chan string, 4), bash: map[string]string{}}
+		fatal: make(chan string, 4), bash: map[string]string{}, calls: map[string]string{}, asked: map[string]bool{}}
 	if err := r.start(bin, env); err != nil {
 		e.logf("claude: start: %v", err)
 		return owner(executor.ConfigCheckFailed, CodeStart), nil
@@ -138,9 +142,9 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	}
 }
 
-// loggedIn runs `claude auth status` (JSON by default). known is false when
+// LoggedIn runs `claude auth status` (JSON by default). known is false when
 // it could not be read; the run then finds out from the turn.
-func loggedIn(ctx context.Context, bin string, env []string, dir string) (in, known bool) {
+func LoggedIn(ctx context.Context, bin string, env []string, dir string) (in, known bool) {
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "auth", "status", "--json")
@@ -320,6 +324,9 @@ func (r *run) onLine(l line, raw []byte) {
 				"subtype": "error", "request_id": l.RequestID, "error": "AgentRelay does not handle " + cr.Subtype}})
 			return
 		}
+		r.mu.Lock()
+		r.asked[cr.ToolUseID] = true
+		r.mu.Unlock()
 		if cr.ToolName == networkTool {
 			r.allow(l.RequestID, cr.Input)
 			return
@@ -401,6 +408,9 @@ func (r *run) onAssistant(raw json.RawMessage) {
 			}
 		case "tool_use":
 			r.cb.OnStep(executor.Step{Text: stepText(c.Name, c.Input)})
+			r.mu.Lock()
+			r.calls[c.ID] = c.Name
+			r.mu.Unlock()
 			if c.Name == "Bash" {
 				var in struct {
 					Command string `json:"command"`
@@ -449,8 +459,17 @@ func (r *run) onToolResults(raw json.RawMessage) {
 			continue
 		}
 		r.mu.Lock()
+		tool := r.calls[c.ToolUseID]
+		unasked := !c.IsError && !r.asked[c.ToolUseID] && slices.Contains(Tools, tool)
+		r.unasked = r.unasked || unasked
 		cmd, ok := r.bash[c.ToolUseID]
 		r.mu.Unlock()
+		if unasked {
+			// The settings make every call ask. One that did not means this
+			// version no longer does what they say: nothing more is done.
+			r.e.logf("claude: %s was done without asking", tool)
+			r.fail(CodeConfig)
+		}
 		if !ok {
 			continue
 		}
@@ -541,6 +560,9 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unasked {
+		cause = CodeConfig // even when the turn's result came first
+	}
 	res := executor.Result{SessionID: r.sessionID, Reply: r.res.Result, Test: r.test}
 	if res.Reply == "" {
 		res.Reply = r.lastText

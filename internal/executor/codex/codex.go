@@ -12,8 +12,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,11 +28,6 @@ import (
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/proc"
 )
-
-// VerifiedVersions are the versions whose `codex exec` passed the read-only
-// check. Unlike app-server's, these runs do not check what Codex applied,
-// so other versions are refused.
-var VerifiedVersions = map[string]bool{"0.174.0": true, "0.178.0-alpha.5": true}
 
 // Executor runs Codex. Bin may be a symlink; it is resolved before use.
 type Executor struct {
@@ -46,16 +43,10 @@ func Resolve(bin string) (path, version string, err error) { return codexapp.Res
 
 // Args returns the fixed codex arguments for one run in view.
 func Args(realBin, view string) []string {
-	install := filepath.Dir(filepath.Dir(realBin))
-	fsProfile := fmt.Sprintf(`{":minimal"="read",%s="read",%s="read","/private/tmp"="deny","/private/var/folders"="deny"}`,
-		strconv.Quote(install), strconv.Quote(view))
 	args := []string{"exec", "--json", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
 		"--cd", view,
 		"-c", `approval_policy="never"`,
 		"-c", `web_search="disabled"`,
-		"-c", `default_permissions="agentrelay"`,
-		"-c", "permissions.agentrelay.filesystem=" + fsProfile,
-		"-c", "permissions.agentrelay.network.enabled=false",
 		"-c", "allow_login_shell=false",
 		"-c", "skills.bundled.enabled=false",
 	}
@@ -63,7 +54,83 @@ func Args(realBin, view string) []string {
 		"image_generation", "memories", "goals", "in_app_browser", "view_image", "tool_suggest", "skill_mcp_dependency_install", "shell_snapshot"} {
 		args = append(args, "-c", "features."+f+"=false")
 	}
-	return append(args, "-")
+	return append(append(args, profile(realBin, view)...), "-")
+}
+
+// profile is the permissions profile of a run: read the view, the Codex
+// install and the minimal system paths; no writes, no network.
+func profile(realBin, view string) []string {
+	install := filepath.Dir(filepath.Dir(realBin))
+	fs := fmt.Sprintf(`{":minimal"="read",%s="read",%s="read","/private/tmp"="deny","/private/var/folders"="deny"}`,
+		strconv.Quote(install), strconv.Quote(view))
+	return []string{
+		"-c", `default_permissions="agentrelay"`,
+		"-c", "permissions.agentrelay.filesystem=" + fs,
+		"-c", "permissions.agentrelay.network.enabled=false",
+	}
+}
+
+// checkProfile has this Codex run one command under the profile, without a
+// login or a model: it must read the view and must not read next to it,
+// write it or reach the network. `codex exec` does not say what it applied,
+// so every run starts with this, whatever the version.
+func checkProfile(ctx context.Context, bin, beside string) error {
+	dir, err := os.MkdirTemp(beside, ".codex-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return err
+	}
+	view, home := filepath.Join(dir, "view"), filepath.Join(dir, "home")
+	in, out, made := filepath.Join(view, "in"), filepath.Join(dir, "out"), filepath.Join(view, "made")
+	for _, d := range []string{view, home} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			return err
+		}
+	}
+	for f, text := range map[string]string{in: "INSIDE", out: "OUTSIDE"} {
+		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+			return err
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	reached := make(chan struct{})
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Close()
+			close(reached)
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	args := append([]string{"sandbox"}, profile(bin, view)...)
+	args = append(args, "--", "/bin/sh", "-c", `cat "$1"; cat "$2"; touch "$3"; /usr/bin/nc -z -w 2 127.0.0.1 "$4"; echo " END"`, "sh", in, out, made, port)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir, cmd.Env = view, Env(home)
+	b, _ := cmd.Output()
+	switch text := string(b); {
+	case strings.Contains(text, "OUTSIDE"):
+		return errors.New("it read a file outside the view")
+	case !strings.Contains(text, "INSIDE") || !strings.Contains(text, "END"):
+		return errors.New("the check command did not run")
+	}
+	if _, err := os.Lstat(made); err == nil {
+		return errors.New("it wrote a file")
+	}
+	select {
+	case <-reached:
+		return errors.New("it reached the network")
+	default:
+	}
+	return nil
 }
 
 // Env returns the minimal environment for codex.
@@ -85,8 +152,11 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	if err != nil {
 		return executor.Result{}, err
 	}
-	if !VerifiedVersions[version] {
-		return executor.Result{}, fmt.Errorf("codex: version %s has not passed the read-only check", version)
+	if !codexapp.Accepts(version) {
+		return executor.Result{}, fmt.Errorf("codex: version %s is not accepted (%s or newer is)", version, codexapp.MinVersion)
+	}
+	if err := checkProfile(ctx, bin, filepath.Dir(req.Workspace)); err != nil {
+		return executor.Result{}, fmt.Errorf("codex: version %s failed the read-only check: %w", version, err)
 	}
 	timeout := e.Timeout
 	if timeout == 0 {

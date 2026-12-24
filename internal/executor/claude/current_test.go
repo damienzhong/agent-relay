@@ -69,3 +69,14 @@ func TestCurrentKeepsOtherPaths(t *testing.T) {
 		}
 	}
 }
+
+// Homebrew 升级后旧版本的文件夹没了，用它的链接。
+func TestCurrentAfterBrewUpgrade(t *testing.T) {
+	prefix := t.TempDir()
+	link := filepath.Join(prefix, "bin", "claude")
+	os.MkdirAll(filepath.Dir(link), 0o700)
+	os.WriteFile(link, nil, 0o700)
+	if got := Current(filepath.Join(prefix, "Caskroom", "claude-code", "2.1.348", "claude")); got != link {
+		t.Errorf("Current = %q, want %q", got, link)
+	}
+}

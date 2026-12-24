@@ -22,7 +22,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -63,33 +62,13 @@ const SkillTool = "Skill"
 const pluginName = "agentrelay"
 
 // MinVersion is the first version whose protocol passed the probes and the
-// real runs. Claude Code updates itself, so the versions of the same minor
-// release from MinVersion on are accepted (Accepts); a new minor release
-// stops the executor until it is verified.
+// real runs. Claude Code updates itself, so every newer version is accepted
+// (Accepts): each run checks the tools, sandbox and permission mode the
+// session really has, and stops when an action was done without asking.
 const MinVersion = "2.1.346"
 
-// Accepts reports whether version is in the accepted range.
-func Accepts(version string) bool {
-	v, ok := parse(version)
-	m, _ := parse(MinVersion)
-	return ok && v[0] == m[0] && v[1] == m[1] && v[2] >= m[2]
-}
-
-func parse(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
+// Accepts reports whether AgentRelay runs Claude Code version v.
+func Accepts(v string) bool { return executor.AtLeast(v, MinVersion) }
 
 const versionTimeout = 30 * time.Second
 
@@ -100,21 +79,23 @@ const versionsDir = ".local/share/claude/versions"
 // Current returns the path to use for a saved CLI path. Claude Code updates
 // itself and deletes old versions, so a saved versions/<version> may be
 // gone: then it is the installer's link of the same home directory, which
-// points at the current version. Any other path is returned as it is, and
-// so is a missing one when the link leads nowhere.
+// points at the current version; for Homebrew's version folders it is
+// Homebrew's link. Any other path is returned as it is, and so is a missing
+// one when the link leads nowhere.
 func Current(bin string) string {
-	home, ok := strings.CutSuffix(filepath.Dir(bin), "/"+versionsDir)
-	if !ok {
-		return bin
-	}
 	if _, err := os.Stat(bin); !os.IsNotExist(err) {
 		return bin
 	}
-	link := filepath.Join(home, ".local", "bin", "claude")
-	if _, err := os.Stat(link); err != nil {
-		return bin
+	if home, ok := strings.CutSuffix(filepath.Dir(bin), "/"+versionsDir); ok {
+		link := filepath.Join(home, ".local", "bin", "claude")
+		if _, err := os.Stat(link); err == nil {
+			return link
+		}
 	}
-	return link
+	if link := executor.BrewCurrent(bin, "claude"); link != "" {
+		return link
+	}
+	return bin
 }
 
 // Resolve returns the real path of bin (Current, then symbolic links

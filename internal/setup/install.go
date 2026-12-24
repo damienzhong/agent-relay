@@ -89,7 +89,7 @@ func officialInstallPage(exec string) string {
 	if exec == Claude {
 		return "https://code.claude.com/docs/en/setup"
 	}
-	return "https://github.com/openai/codex/releases/tag/rust-v" + verifiedVersion(Codex)
+	return "https://github.com/openai/codex/releases/latest"
 }
 
 func (s *Service) installSource(exec string) (InstallSource, bool) {

@@ -71,11 +71,11 @@ func displayName(exec string) string {
 	return "OpenAI Codex"
 }
 
-// verifiedVersion is the first verified version, the one one-click install
-// installs.
+// verifiedVersion is the first version that works, the one one-click
+// install installs; every newer one is accepted too (isVerified).
 func verifiedVersion(exec string) string {
 	if exec == Kiro {
-		return kiro.VerifiedVersions[0]
+		return kiro.MinVersion
 	}
 	if exec == Claude {
 		return claude.MinVersion
