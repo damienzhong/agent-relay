@@ -555,6 +555,37 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	}
 	credits, tookIDE := res.Credits, res.TookFromIDE
 	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
+		// The owner said something to the member while it worked (插一句话):
+		// the same session reads it in one more turn before the report is
+		// read, so the team does not move on before the member read it.
+		as, err := team.TakeAsides(bg, db, env, run)
+		if err != nil {
+			r.cfg.Logf("teamrun: asides %s: %v", job.Work.Code, err)
+		}
+		if len(as) > 0 {
+			again := req
+			again.Prompt = team.AsideFollowUp(as, job.Report, nil)
+			if res.SessionID != "" {
+				again.SessionID = res.SessionID
+			}
+			cb2 := cb
+			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
+			first := res
+			res, runErr = ex.Run(rctx, again, cb2)
+			credits += res.Credits
+			tookIDE = tookIDE || res.TookFromIDE
+			_, stopNow, _ = team.Flags(bg, db, run)
+			if runErr == nil && res.Outcome != executor.Succeeded && !stopNow && rctx.Err() == nil {
+				// The turn with the asides did not finish: the step's own
+				// turn stands.
+				res = first
+			}
+			if res.SessionID != "" && res.SessionID != job.Session {
+				_ = team.SetSession(bg, db, run, res.SessionID, job.Own)
+			}
+		}
+	}
+	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
 		// Only the report's header is wrong: ask the same session once to
 		// fix it, as part of this dispatch (same run, same judge, credits
 		// added up).

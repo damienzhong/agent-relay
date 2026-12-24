@@ -1672,7 +1672,7 @@
     const turns = v.turns.map(t => t.role === "owner"
       ? `<div class="tm-wt"><small>交给它的话</small><div class="tm-wtme">${esc(t.text)}</div></div>`
       : `<div class="tm-wt"><div class="tm-wtai">${esc(t.text)}</div>${t.detail ? `<details><summary>证据</summary><pre>${esc(t.detail)}</pre></details>` : ""}</div>`).join("");
-    const asides = (v.asides || []).map(a => `<div class="tm-wt"><small>你 · ${esc(ago(a.at))}插了一句 · ${a.run ? "已带给它（" + esc(a.task) + " 的那次开工）" : "等它下次开工时读到"}</small><div class="tm-wtme ${a.run ? "" : "wait"}">${esc(a.text)}</div></div>`).join("");
+    const asides = (v.asides || []).map(a => `<div class="tm-wt"><small>你 · ${esc(ago(a.at))}插了一句 · ${a.run ? "已带给它（" + esc(a.task) + "）" : v.running ? "等它做完这一步读到" : "等它下次开工时读到"}</small><div class="tm-wtme ${a.run ? "" : "wait"}">${esc(a.text)}</div></div>`).join("");
     const body = (turns || (asides ? "" : `<p class="tm-muted">${esc(v.unread || (v.session ? "这个会话还没有内容。" : "它还没有开始过，派活后这里会出现它的会话。"))}</p>`)) + asides;
     const state = r ? `<span class="pill ${v.running ? "blue" : r.state === "ended" ? "ok" : "wa"}">${esc(RUNSTATE[r.state] || r.state)}</span>` : "";
     const hand = r ? box("它手上的活", `<div><b>${esc(r.code)}</b>　${esc(r.title)}</div>` +
@@ -1683,7 +1683,7 @@
     const tag = `<span class="tm-wtag">${esc(tools[m.tool] || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
     return head(m.team + "　/　" + m.module + "　/　成员", m.name + " 的会话", btn("watchRefresh", "↻ 刷新") + btn("watchBack", "返回成员列表")) +
       `<div class="tm-row">${tag}${state}</div>` +
-      tip("你在旁观。插一句话不会打断它当前这一步，它做完这一步、下次开工时就会读到。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
+      tip("你在旁观。插一句话不会打断它当前这一步：它做完这一步就会读到，读完团队才往下走；它没在做时，下次开工读到。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
       (note ? `<div role="status" class="good">${esc(note)}</div>` : "") +
       (watch.error ? tip(watch.error, "warn") : "") +
       `<div class="tm-watch"><div class="tm-wmain"><section class="tm-wthread">${body}</section>
@@ -1843,7 +1843,7 @@
         const text = (watch.text || "").trim();
         if (!text) { watch.error = "先写一句要对它说的话。"; break; }
         return perform("aside", async () => {
-          try { watch.v = await request(api + "/session", { member: watch.id, text, key: watch.key }); watch.text = ""; watch.key = rid(); watch.error = ""; note = "记下了。它做完手上这一步、下次开工时会读到这句话。";
+          try { watch.v = await request(api + "/session", { member: watch.id, text, key: watch.key }); watch.text = ""; watch.key = rid(); watch.error = ""; note = watch.v && watch.v.running ? "记下了。它做完手上这一步就会读到，读完团队才往下走。" : "记下了。它下次开工时会读到这句话。";
             const box = document.getElementById("tm-aside"); if (box) box.value = ""; }
           catch (e) { watch.error = e.message; }
         });

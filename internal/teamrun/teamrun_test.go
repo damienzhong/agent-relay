@@ -733,3 +733,47 @@ func TestAsideCarriedByNextDispatch(t *testing.T) {
 		t.Fatalf("unknown member: %v", err)
 	}
 }
+
+// 插一句话 while the member works: once its step is done, the same session
+// reads the aside in one more turn (same dispatch, credits added up)
+// before the report is read; the task moves on only after that.
+func TestAsideReadBeforeTheTeamMovesOn(t *testing.T) {
+	f := newFx(t, team.Member{})
+	const sid = "sess_aaaaaaaa-0000-4000-8000-000000000003"
+	review := f.reviewer(sid, 0.5)
+	f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+		if n == 1 {
+			// The owner speaks while the step goes on.
+			if err := team.AddAside(ctx, f.db, f.qa.ID, "先别交给测试，等我看一眼", "w1", time.Now()); err != nil {
+				return executor.Result{}, err
+			}
+		}
+		return review(ctx, n, req, cb)
+	}
+	if err := f.r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := f.create(1)
+	f.r.Wake()
+	w := f.wait(id, "pending")
+	if f.kiro.calls() != 2 {
+		t.Fatalf("%d calls", f.kiro.calls())
+	}
+	second := f.kiro.req(1)
+	if !strings.Contains(second.Prompt, "[AgentRelay · 主人插的话]") || !strings.Contains(second.Prompt, "「先别交给测试，等我看一眼」") ||
+		!strings.Contains(second.Prompt, w.Report) || second.SessionID != sid || second.Run != f.kiro.req(0).Run {
+		t.Fatalf("follow-up %+v", second)
+	}
+	if w.Run.Credits != 1.0 {
+		t.Fatalf("credits %v", w.Run.Credits)
+	}
+	as, _ := team.Asides(f.ctx, f.db, f.qa.ID, 10)
+	if len(as) != 1 || as[0].Run != w.Run.ID {
+		t.Fatalf("asides %+v", as)
+	}
+	var n int
+	f.db.QueryRow("SELECT COUNT(*) FROM team_event WHERE task_id=? AND kind='aside'", id).Scan(&n)
+	if n != 1 {
+		t.Fatalf("aside events %d", n)
+	}
+}
