@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -775,5 +776,58 @@ func TestAsideReadBeforeTheTeamMovesOn(t *testing.T) {
 	f.db.QueryRow("SELECT COUNT(*) FROM team_event WHERE task_id=? AND kind='aside'", id).Scan(&n)
 	if n != 1 {
 		t.Fatalf("aside events %d", n)
+	}
+}
+
+// 资源协调 end to end: a dispatch gets its band of ports in its prompt and
+// its environment; while it holds the iOS simulator another member's
+// command for it is declined with who holds it; at most MaxRunning tasks
+// run at once.
+func TestResourcesInDispatch(t *testing.T) {
+	f := newFx(t, team.Member{})
+	f.r.cfg.MaxRunning = 1
+	f.r.res.free = func(int) bool { return true }
+	review := f.reviewer("sess_aaaaaaaa-0000-4000-8000-000000000004", 0.5)
+	release := make(chan struct{})
+	var refusal string
+	f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+		if n == 1 {
+			// Holds the simulator, then waits so a second task could start.
+			cb.OnJudge(ctx, executor.ActionRequest{Action: policy.Action{Kind: policy.KindCommand, Command: "xcrun simctl boot X", Cwd: f.project}})
+			// The other band's member, as the judge of another run sees it.
+			kind, who := f.r.res.device(999, "T-9", "flutter run -d iPhone")
+			refusal = kind + "|" + who
+			<-release
+		}
+		return review(ctx, n, req, cb)
+	}
+	if err := f.r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	a := f.create(1)
+	b := f.create(2)
+	f.r.Wake()
+	for i := 0; i < 200 && f.kiro.calls() == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if f.kiro.calls() != 1 {
+		t.Fatalf("%d running at once with a cap of 1", f.kiro.calls())
+	}
+	first := f.kiro.req(0)
+	if !strings.Contains(first.Prompt, "## 本机端口") || !strings.Contains(first.Prompt, "18100–18109") || first.Env.Ports != "18100-18109" {
+		t.Fatalf("ports prompt %q env %q", first.Prompt, first.Env.Ports)
+	}
+	if !slices.Contains(first.KiroEnv("/k", "/s"), "AGENTRELAY_PORTS=18100-18109") {
+		t.Fatal("no AGENTRELAY_PORTS")
+	}
+	if refusal != DeviceIOS+"|"+team.Code(a) {
+		t.Fatalf("device refusal %q", refusal)
+	}
+	close(release)
+	f.wait(a, "pending")
+	f.wait(b, "pending")
+	if _, who := f.r.res.device(999, "T-9", "xcrun simctl boot X"); who != "" {
+		t.Fatal("the simulator was not released at the dispatch's end")
 	}
 }

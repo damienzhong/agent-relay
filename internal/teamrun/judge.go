@@ -2,6 +2,7 @@ package teamrun
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -45,6 +46,12 @@ type judge struct {
 	readable []string
 	home     string // the owner's home, for "~/" paths
 
+	// res holds the devices for run (task code): a command for a kind of
+	// device another member holds is declined. Nil: no coordination.
+	res  *resources
+	run  int64
+	code string
+
 	mu      sync.Mutex
 	refused int
 }
@@ -85,6 +92,11 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 	j.mu.Unlock()
 	d := pol.Decide(a)
 	if d.Level == policy.Allow {
+		if a.Kind == policy.KindCommand && j.res != nil {
+			if kind, who := j.res.device(j.run, j.code, a.Command); who != "" {
+				return j.no(fmt.Sprintf(msgDeviceBusy, kind, who))
+			}
+		}
 		return executor.Judgement{Verdict: executor.Accept}
 	}
 	return j.no(strings.Replace(msgNotAllowed, "%s", policy.RuleTitle(d.Rule), 1))
