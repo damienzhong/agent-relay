@@ -1025,7 +1025,7 @@
       const del = w.delivery, e = w.evidence, appr = approvedOf(w);
       const changed = del ? (del.changed.length ? `<ul class="tm-points">${del.changed.map(c => `<li><code>${esc(c)}</code></li>`).join("")}${del.more ? `<li>还有 ${del.more} 个文件</li>` : ""}</ul>` : "<small>独立副本里没有改动。</small>") : "";
       const unfinished = /未完成/.test(w.reason || "");
-      return headHTML + `<section class="tm-banner ${unfinished ? "wa" : "ok"} tm-wide">${icon(unfinished ? "warn" : "check")}<div><h2>${unfinished ? "研发没有做完" : `第 ${appr?.version} 版的研发已交付，等你体验`}</h2><p>${esc(w.reason || "")}${e?.summary ? "　自测：" + esc(e.summary) : ""}</p><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明", "pri")}${btn("wact:close", "结束需求", "link")}</div>${near()}</div></section>` +
+      return headHTML + `<section class="tm-banner ${unfinished ? "wa" : "ok"} tm-wide">${icon(unfinished ? "warn" : "check")}<div><h2>${unfinished ? "研发没有做完" : `第 ${appr?.version} 版的研发已交付，等你体验`}</h2><p>${esc(w.reason || "")}${e?.summary ? "　自测：" + esc(e.summary) : ""}</p><div class="tm-row">${unfinished ? btn("wact:continue", `让研发继续做（第 ${w.step.round + 1} 轮）`, "pri") : ""}${btn("report", showReport ? "收起交付说明" : "查看交付说明", unfinished ? "" : "pri")}${btn("wact:close", "结束需求", "link")}</div>${near()}</div></section>` +
         `<div class="tm-split"><div>${box("改动的文件", (del ? `<small title="${esc(del.copy)}">独立副本：${esc(tilde(del.copy))}（从 ${esc(shortV(del.base))} 导出；项目工作区没有被改动）</small>` : "") + changed)}${evidenceBox(w)}${showReport && e?.text ? box("交付说明", `<pre class="tm-pre">${esc(e.text)}</pre>`) : ""}</div>
         <aside>${memberBox(w, "研发成员")}${materialBox(w)}${timelineBox(w, "协作记录")}</aside></div>` + histHTML +
         `<div class="tm-tip">${icon("info")}不会自动送测，也没有推送、合并或发布。体验和交给测试在下一阶段提供。</div>`;
@@ -1897,6 +1897,7 @@
       case "wact": {
         if (val === "cancel" && !confirm("确认取消协作任务 " + work.code + "「" + work.title + "」？取消后不能恢复，之后送回的报告只记入历史；交接目录里的文件保留。")) break;
         if (val === "retry" && !confirm("换一次尝试？原尝试的任务包和交接指令作废，它之后送回的报告不再计入；" + (team.ide_visible || work.mode === "manual" ? "会生成新的任务包和交接指令，由你在 IDE 里开始。" : "AgentRelay 会用新的任务包自动开始。"))) break;
+        if (val === "continue" && !confirm(`让研发继续做第 ${work.step.round + 1} 轮？研发会从已批准的设计重新做，在新副本里实现，会耗用研发成员的额度。第 ${work.step.round} 轮没做完的副本和交付说明都保留。` + (team.ide_visible || work.mode === "manual" ? "会生成新的交接指令，由你在 IDE 里开始。" : "AgentRelay 会自动开始。"))) break;
         if (val === "stop" && !confirm("立即停止 " + work.code + " 的这次执行？已做的改动留在原处，任务转为已暂停；之后可以在 IDE 里接着做，或点「恢复」再派发一次。")) break;
         return workAct(id, val);
       }
