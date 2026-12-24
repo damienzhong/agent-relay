@@ -183,10 +183,13 @@ func decideChange(ctx context.Context, db *sql.DB, env Env, w *Work, word, req s
 		if err != nil {
 			return "", err
 		}
-		if err := mark("later", "你说「做完再加」：存成了新需求的草稿 "+Code(next)+"，"+Code(w.ID)+" 按原计划接着做。"); err != nil {
+		if _, err := db.ExecContext(ctx, "UPDATE team_change SET follow_task=? WHERE id=?", next, id); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("好，%s 按原计划接着做。这句话存成了新需求的草稿 %s，%s 做完后在电脑上的团队页点开工。", Code(w.ID), Code(next), Code(w.ID)), nil
+		if err := mark("later", "你说「做完再加」：存成了新需求的草稿 "+Code(next)+"，"+Code(w.ID)+" 按原计划接着做，结束后自动交给产品成员。"); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("好，%s 按原计划接着做。这句话存成了新需求 %s，%s 结束后它会自动交给产品成员开工。", Code(w.ID), Code(next), Code(w.ID)), nil
 	case WordReplan:
 		return replan(ctx, db, env, w, id, text, req, mark)
 	}
@@ -254,4 +257,57 @@ func replan(ctx context.Context, db *sql.DB, env Env, w *Work, id int64, text, r
 		return "", err
 	}
 	return fmt.Sprintf("好，按新计划做：%s 已取消（代码留在分支上），带上你改的需求重新交给团队，是 %s，从方案开始，出完方案再请你看。", Code(w.ID), Code(next)), nil
+}
+
+// StartFollowUps starts the needs saved with 做完再加 on task, once task
+// ended (结束 or 取消): each draft is confirmed and goes to its product
+// member as if the owner clicked 确认草稿. A draft the owner already
+// started or removed is left as it is. It answers the codes started.
+func StartFollowUps(ctx context.Context, db *sql.DB, env Env, task int64) ([]string, error) {
+	var state string
+	if err := db.QueryRowContext(ctx, "SELECT state FROM team_task WHERE id=?", task).Scan(&state); err != nil {
+		return nil, err
+	}
+	if state != "closed" && state != "cancelled" {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, "SELECT id,follow_task FROM team_change WHERE task_id=? AND state='later' AND follow_task<>0 AND follow_started=0 ORDER BY id", task)
+	if err != nil {
+		return nil, err
+	}
+	type follow struct{ change, task int64 }
+	var fs []follow
+	for rows.Next() {
+		var f follow
+		if err := rows.Scan(&f.change, &f.task); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		fs = append(fs, f)
+	}
+	rows.Close()
+	var started []string
+	for _, f := range fs {
+		r, err := db.ExecContext(ctx, "UPDATE team_change SET follow_started=1 WHERE id=? AND follow_started=0", f.change)
+		if err != nil {
+			return started, err
+		}
+		if n, _ := r.RowsAffected(); n != 1 {
+			continue // another caller took it
+		}
+		d, err := load(ctx, db, f.task)
+		if err != nil || d.State != "draft" {
+			continue
+		}
+		err = Act(ctx, db, env, d.TeamID, Action{Task: d.ID, Revision: d.Revision, Kind: "confirm", Request: fmt.Sprintf("follow-%d-%d", f.change, f.task)})
+		var bad Invalid
+		if errors.As(err, &bad) {
+			continue
+		}
+		if err != nil {
+			return started, err
+		}
+		started = append(started, Code(d.ID))
+	}
+	return started, nil
 }

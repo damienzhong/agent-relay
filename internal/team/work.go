@@ -1500,6 +1500,12 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 	}
+	if (a.Kind == "close" || a.Kind == "cancel") && w.SourceKind == "need" {
+		// 做完再加: what was saved for after this need starts now.
+		if _, err := StartFollowUps(ctx, db, env, w.ID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

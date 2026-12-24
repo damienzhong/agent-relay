@@ -58,7 +58,7 @@ func TestChangeOfNeed(t *testing.T) {
 	// 做完再加: a draft of a new need; 先不加: nothing changes.
 	c := n.need("设置页加一个导出入口。")
 	DoWord(n.ctx, n.db, n.env, c, WordChange, "ev-6", "导出也支持 PDF")
-	if _, text, err = DoWord(n.ctx, n.db, n.env, c, WordLater, "ev-7", ""); err != nil || !strings.Contains(text, "草稿") {
+	if _, text, err = DoWord(n.ctx, n.db, n.env, c, WordLater, "ev-7", ""); err != nil || !strings.Contains(text, "自动交给产品成员") {
 		t.Fatalf("later %q %v", text, err)
 	}
 	DoWord(n.ctx, n.db, n.env, c, WordChange, "ev-8", "算了")
@@ -69,5 +69,45 @@ func TestChangeOfNeed(t *testing.T) {
 	n.db.QueryRow("SELECT group_concat(state, ',') FROM (SELECT state FROM team_change WHERE task_id=? ORDER BY id)", c).Scan(&states)
 	if states != "later,dropped" {
 		t.Fatalf("states %q", states)
+	}
+
+	// The saved need waits as a draft until c ends, then goes to the product
+	// member by itself, once.
+	var follow int64
+	n.db.QueryRow("SELECT follow_task FROM team_change WHERE task_id=? AND state='later'", c).Scan(&follow)
+	if follow == 0 || n.get(follow).State != "draft" || !strings.Contains(n.get(follow).Goal, "导出也支持 PDF") {
+		t.Fatalf("follow-up %d", follow)
+	}
+	if got, _ := StartFollowUps(n.ctx, n.db, n.env, c); len(got) != 0 {
+		t.Fatalf("started before c ended: %v", got)
+	}
+	if err := n.act(c, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if st := n.get(follow).State; st == "draft" || st == "cancelled" {
+		t.Fatalf("follow-up after c ended: %s", st)
+	}
+	if got, _ := StartFollowUps(n.ctx, n.db, n.env, c); len(got) != 0 {
+		t.Fatalf("started twice: %v", got)
+	}
+}
+
+// 按新计划做 while the product member is writing: the change goes to it as
+// an aside, read before it hands the design in.
+func TestChangeWhileProductWrites(t *testing.T) {
+	n := newNeedFx(t, false)
+	id := n.need("账单页加一个按月筛选。")
+	n.state(id, "ready")
+	DoWord(n.ctx, n.db, n.env, id, WordChange, "ev-1", "再加按周筛选")
+	_, text, err := DoWord(n.ctx, n.db, n.env, id, WordReplan, "ev-2", "")
+	if err != nil || !strings.Contains(text, "交稿前会先读到") {
+		t.Fatalf("replan %q %v", text, err)
+	}
+	as, err := Asides(n.ctx, n.db, n.product.ID, 10)
+	if err != nil || len(as) != 1 || as[0].Text != "再加按周筛选" || as[0].Run != 0 {
+		t.Fatalf("asides %+v %v", as, err)
+	}
+	if n.get(id).State != "ready" {
+		t.Fatalf("state %s", n.get(id).State)
 	}
 }
