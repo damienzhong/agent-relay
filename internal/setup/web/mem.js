@@ -245,8 +245,70 @@
     }
     return false;
   }
+
+  // ---- 变聪明了吗 (需求 32, 13e-smarter) ----
+  let S = null, serr = "", sloading = false, steam = "0", sweeks = "8";
+  async function sload() {
+    if (sloading) return;
+    sloading = true;
+    try { S = await request(null, `/api/console/smarter?team=${encodeURIComponent(steam)}&weeks=${encodeURIComponent(sweeks)}`); serr = ""; } catch (e) { serr = e.message; }
+    sloading = false;
+    host.render();
+  }
+  const fmt = (v, d = 1) => v === undefined || v === null ? "—" : (Math.round(v * 10 ** d) / 10 ** d).toString();
+  const wk = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${String(d.getDate()).padStart(2, "0")}`; };
+  function sTrend(first, title, key, unit, color, digits = 1) {
+    const vals = S.weeks.map((w) => w[key]);
+    const max = Math.max(0.0001, ...vals.filter((v) => v !== undefined && v !== null));
+    const r = S.recent, b = S.before;
+    let pill = "";
+    if (r && b) {
+      const d = r[key] - b[key];
+      const pct = key === "credits" && b[key] > 0 ? Math.round(Math.abs(d) / b[key] * 100) + "%" : fmt(Math.abs(d), digits) + " " + unit;
+      pill = Math.abs(d) < 0.05 ? `<span class="pill">差不多</span>` : d < 0 ? `<span class="pill ok">降了 ${esc(pct)}</span>` : `<span class="pill wa">多了 ${esc(pct)}</span>`;
+    }
+    const last = vals.length - 1;
+    const bars = vals.map((v, i) => `<div class="ar-sbc" title="${esc(wk(S.weeks[i].start) + " 那周 · " + S.weeks[i].n + " 个需求")}"><span class="ar-sbv">${v === undefined || v === null ? "" : esc(fmt(v, digits))}</span>
+      ${v === undefined || v === null ? "" : `<i class="ar-sbb ${color}${i === last ? " on" : ""} h${Math.max(1, Math.round(v / max * 10))}"></i>`}<span class="ar-sbl">${esc(wk(S.weeks[i].start))}</span></div>`).join("");
+    return `<div class="card ar-box ar-strend"><div class="ar-row"><b>${esc(title)}</b><span class="ar-push">${pill}</span></div>
+      <div class="ar-row ar-sbig"><span>${esc(r ? fmt(r[key], digits) : "—")}</span><small class="ar-note">${esc(unit)} · 这 ${S.half} 周${b ? " · 之前 " + S.half + " 周平均 " + fmt(b[key], digits) : ""}</small></div>
+      <div class="ar-sbars">${bars}</div></div>`;
+  }
+  function spage(tabs) {
+    const opts = [["0", "全部团队"], ...((S && S.teams) || []).map((t) => [String(t.id), t.name])];
+    const filter = `<label class="ar-note ar-mscope">看：<select data-ks="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === steam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <select data-ks="weeks" aria-label="看几周">${[["4", "最近 4 周"], ["8", "最近 8 周"], ["12", "最近 12 周"]].map(([v, t]) => `<option value="${v}" ${v === sweeks ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+    const head = `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    if (!S) { if (!serr) sload(); return head + (serr ? `<div class="tm-tip warn" role="alert">${esc(serr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
+    const m = S.memory;
+    const mem = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("book")}<h2>这 ${S.half} 周记住了什么</h2></div>
+      ${[["新记住的规矩、偏好、坑、项目知识", m.new + " 条"], ["你采纳的提议（复盘、读项目）", m.accepted + " 条"], ["你不要的提议", m.rejected + " 条"], ["你删掉的", m.forgotten + " 条"], ["替你定了 · 你改选了", m.decided + " 次 · " + m.rechosen + " 次"], ["派活、检查和对话带上记忆", m.carried + " 次"]].map(([a, b]) => `<div class="ar-skv"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join("")}</div>`;
+    const rules = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("bolt")}<h2>带上次数最多的规矩</h2></div>
+      ${S.rules.length ? S.rules.map((r) => `<div class="ar-mr"><div class="ar-mrt"><b>${esc(r.text)}</b><div class="ar-note">${esc([r.team_name, ORIGIN[r.origin], r.source !== ORIGIN[r.origin] ? r.source : ""].filter(Boolean).join(" · "))}</div></div>
+        <span class="ar-note ar-nowrap">带上 ${r.uses} 次${r.rework_before !== undefined ? ` · 返工 ${esc(fmt(r.rework_before))}→${esc(fmt(r.rework_after))} 轮` : ""}</span></div>`).join("") : `<div class="ar-note ar-gap8">还没有带上过的规矩。</div>`}
+      <div class="ar-note ar-gap8">返工前后只比带上这条之前和之后同一个团队的需求，不说是这条规矩的功劳；两边各不到 ${S.min} 个需求时不比。</div></div>`;
+    const how = `<div class="ar-note ar-gap8">怎么算：每个需求做完时复盘记下的数，按做完那天所在的周排；返工是设计稿多出的版本加修复次数，找你是你在关口和问题上做的决定。都在本机算，不调用 AI。做完的需求不到 ${S.min} 个的周不画柱子。</div>`;
+    if (!S.recent && !S.before && m.needs_all < S.min) {
+      return head + `<div class="card ar-box"><h2>还在攒数据</h2><div class="ar-note">做完的需求有 ${m.needs_all} 个，至少 ${S.min} 个才画趋势。下面是已经有的。</div>
+        <ol class="ar-sol"><li>每个需求做完（结束或上线）会自动复盘，记下返工、找你几次、用时、额度。</li><li>攒够 ${S.min} 个，这里就画出按周的柱子，和之前比是升是降。</li></ol></div>` +
+        `<div class="ar-mgrid">${mem}${rules}</div>` + how;
+    }
+    let sum = "";
+    if (S.recent && S.before) {
+      const d = (k) => S.recent[k] - S.before[k];
+      const word = (k, unit, digits = 1) => { const v = d(k); return Math.abs(v) < 0.05 ? "" : (v < 0 ? "少了 " : "多了 ") + fmt(Math.abs(v), digits) + " " + unit; };
+      const parts = [["返工", word("rework", "轮")], ["找你", word("asked", "次")], ["用时", word("hours", "小时")], ["额度", S.before.credits > 0 && Math.abs(d("credits")) >= 0.01 ? (d("credits") < 0 ? "少用了 " : "多用了 ") + Math.round(Math.abs(d("credits")) / S.before.credits * 100) + "%" : ""]].filter((p) => p[1]).map((p) => p[0] + p[1]);
+      const good = d("rework") <= 0 && d("asked") <= 0;
+      sum = `<div class="ar-ssum ${good ? "ok" : "wa"}">${ic("spark")}<div><b>这 ${S.half} 周比之前 ${S.half} 周：${esc(parts.join("，") || "差不多")}</b><div class="ar-note">按 ${S.recent.n + S.before.n} 个做完的需求算（之前 ${S.half} 周 ${S.before.n} 个，这 ${S.half} 周 ${S.recent.n} 个）。</div></div></div>`;
+    } else {
+      sum = `<div class="ar-ssum">${ic("spark")}<div><b>还不能比</b><div class="ar-note">前后两段各要有 ${S.min} 个做完的需求才比（之前 ${S.half} 周 ${S.before ? S.before.n : "不到 " + S.min} 个，这 ${S.half} 周 ${S.recent ? S.recent.n : "不到 " + S.min} 个）。</div></div></div>`;
+    }
+    return head + sum + `<div class="ar-sgrid">${sTrend(true, "每个需求返工几轮", "rework", "轮", "b")}${sTrend(false, "每个需求找你几次", "asked", "次", "a")}${sTrend(false, "每个需求用时", "hours", "小时", "p")}${sTrend(false, "每个需求额度", "credits", "额度", "g", 2)}</div>` +
+      `<div class="ar-mgrid">${mem}${rules}</div>` + how;
+  }
   function page() {
-    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    if (tab === "smt") return spage(tabs);
     if (tab === "dlg") return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
     if (tab === "conf") {
       const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
@@ -279,7 +341,7 @@
   }
   function click(k, val) {
     if (k.startsWith("kc")) return cclick(k, val);
-    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } host.render(); return true; }
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } host.render(); return true; }
     if (k.startsWith("kd")) return dclick(k, val);
     if (!k.startsWith("km")) return false;
     const id = Number(val), m = M && M.memories.find((x) => x.id === id);
@@ -301,6 +363,10 @@
     const el = e.target;
     if (el.dataset && el.dataset.km === "scope") { scope = el.value; adding = null; edit = 0; host.render(); }
   });
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.ks) { if (el.dataset.ks === "team") steam = el.value; else sweeks = el.value; S = null; sload(); host.render(); }
+  });
   document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); if (tab === "smt") { S = null; sload(); } }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();
