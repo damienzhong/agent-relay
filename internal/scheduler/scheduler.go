@@ -135,8 +135,10 @@ type Config struct {
 	TeamCard func(ctx context.Context, platformID string) int64
 	// Menu answers the bot menu's 总览 (overview), 等你拍板 (pending) and
 	// 额度 (quota) locally; nil: 现在查不到.
-	Menu     func(ctx context.Context, key string) string
-	TeamWord func(ctx context.Context, id int64, word, request string) (title, text string)
+	Menu func(ctx context.Context, key string) string
+	// TeamWord's text is the reply's words (the change of a need when the
+	// word is 「change」: a reply that is no fixed word).
+	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

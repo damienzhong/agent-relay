@@ -17,36 +17,36 @@ func TestFixedWords(t *testing.T) {
 	if len(ids) != 2 || ids[0] != a {
 		t.Fatalf("ready %v", ids)
 	}
-	if _, text, err := DoWord(n.ctx, n.db, n.env, b, WordFirst, "ev-1"); err != nil || !strings.Contains(text, "插队") {
+	if _, text, err := DoWord(n.ctx, n.db, n.env, b, WordFirst, "ev-1", ""); err != nil || !strings.Contains(text, "插队") {
 		t.Fatalf("first %q %v", text, err)
 	}
 	if ids, _ = Ready(n.ctx, n.db); ids[0] != b {
 		t.Fatalf("after first %v", ids)
 	}
-	if _, text, _ := DoWord(n.ctx, n.db, n.env, b, WordFirst, "ev-2"); !strings.Contains(text, "已经排在前面") {
+	if _, text, _ := DoWord(n.ctx, n.db, n.env, b, WordFirst, "ev-2", ""); !strings.Contains(text, "已经排在前面") {
 		t.Fatalf("first again %q", text)
 	}
-	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordPause, "ev-3"); err != nil || !strings.Contains(text, "已暂停") {
+	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordPause, "ev-3", ""); err != nil || !strings.Contains(text, "已暂停") {
 		t.Fatalf("pause %q %v", text, err)
 	}
 	n.state(a, "paused")
-	if _, text, _ := DoWord(n.ctx, n.db, n.env, a, WordPause, "ev-3"); !strings.Contains(text, "已经暂停") {
+	if _, text, _ := DoWord(n.ctx, n.db, n.env, a, WordPause, "ev-3", ""); !strings.Contains(text, "已经暂停") {
 		t.Fatalf("pause again %q", text)
 	}
-	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordProgress, "ev-4"); err != nil || !strings.Contains(text, T(a)) || !strings.Contains(text, "没有调用 AI") {
+	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordProgress, "ev-4", ""); err != nil || !strings.Contains(text, T(a)) || !strings.Contains(text, "没有调用 AI") {
 		t.Fatalf("progress %q %v", text, err)
 	}
-	if _, _, err := DoWord(n.ctx, n.db, n.env, a, WordResume, "ev-5"); err != nil {
+	if _, _, err := DoWord(n.ctx, n.db, n.env, a, WordResume, "ev-5", ""); err != nil {
 		t.Fatal(err)
 	}
 	if w := n.get(a); w.State == "paused" {
 		t.Fatalf("resume %s", w.State)
 	}
-	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordCancel, "ev-6"); err != nil || !strings.Contains(text, "已取消") {
+	if _, text, err := DoWord(n.ctx, n.db, n.env, a, WordCancel, "ev-6", ""); err != nil || !strings.Contains(text, "已取消") {
 		t.Fatalf("cancel %q %v", text, err)
 	}
 	n.state(a, "cancelled")
-	if _, text, _ := DoWord(n.ctx, n.db, n.env, a, WordResume, "ev-7"); !strings.Contains(text, "已经取消") {
+	if _, text, _ := DoWord(n.ctx, n.db, n.env, a, WordResume, "ev-7", ""); !strings.Contains(text, "已经取消") {
 		t.Fatalf("after cancel %q", text)
 	}
 	if err := RecordCard(n.ctx, n.db, "om_1", b, 1); err != nil {
