@@ -665,6 +665,11 @@ func (s *Service) merge(ctx context.Context, id int64) {
 	if _, err := s.git(ctx, c.Project, false, "", nil, "update-ref", "-d", "refs/heads/"+c.Branch, c.Commit); err != nil {
 		s.logf("%s: delete local branch: %v", c.Code, err)
 	}
+	// The PR keeps the record; the branch on GitHub goes too, only when it
+	// is still the commit pushed (a branch someone moved stays).
+	if _, err := s.git(ctx, c.Project, true, "", nil, "push", "--porcelain", "--no-verify", "--force-with-lease=refs/heads/"+c.Branch+":"+c.Commit, "origin", ":refs/heads/"+c.Branch); err != nil {
+		s.logf("%s: delete branch on origin: %v", c.Code, err)
+	}
 }
 
 func (s *Service) set(ctx context.Context, id int64, state, col string, v any) {
