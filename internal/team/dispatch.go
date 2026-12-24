@@ -315,6 +315,11 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	}
 	j.Report = filepath.Join(env.Handoff, reportOf(w))
 	j.Prompt = Prompt(w, env.Handoff, j.Project, *cur)
+	rules, err := RulesOf(ctx, db, w.TeamID)
+	if err != nil {
+		return nil, "", err
+	}
+	j.Prompt += rulesPrompt(rules)
 	as, err := pendingAsides(ctx, db, cur.ID)
 	if err != nil {
 		return nil, "", err

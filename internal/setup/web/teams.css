@@ -275,3 +275,11 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm .tm-kr{display:grid;grid-template-columns:minmax(0,2fr) 96px minmax(0,1fr) 80px auto;gap:8px;align-items:center;margin-top:8px}
 .tm .tm-when{justify-content:flex-start;gap:8px;margin:-2px 0 6px}
 .tm .tm-when input,.tm .tm-when select{width:auto}
+
+/* 新建团队 · 读项目（08-create） */
+.tm .tm-trow{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line2,var(--line))}
+.tm .tm-trow>div{min-width:0}.tm .tm-trow b{display:block;font-size:14px;font-weight:600}.tm .tm-trow small{display:block}
+.tm .tm-tick{width:20px;height:20px;flex:none;border-radius:6px;border:1.5px solid var(--line3,var(--line));background:var(--card);color:#fff;font-size:12px;font-weight:800;line-height:1;cursor:pointer;padding:0;margin-top:1px}
+.tm .tm-tick.on{background:var(--ok);border-color:var(--ok)}
+.tm tr.tm-off td{opacity:.5}
+.tm .tm-ok{color:var(--ok);font-weight:700}

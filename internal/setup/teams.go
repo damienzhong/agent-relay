@@ -271,11 +271,55 @@ func (s *Service) changeTeam(ctx context.Context, c team.Change) (int64, error) 
 			c.Handoff = h
 		}
 	}
+	if len(c.Needs) > 5 {
+		return 0, team.Invalid("进行中的工作一次最多接 5 件。")
+	}
 	id, err := team.Apply(ctx, s.db, c, s.checkBinding)
 	if err == nil && c.Long != nil {
 		s.WakeTeam() // the next check of a long-term team moved
 	}
+	if err == nil && c.Action == "create" && len(c.Needs) > 0 {
+		s.carryNeeds(ctx, id, c.Needs)
+	}
 	return id, err
+}
+
+// carryNeeds makes the work in progress the owner ticked into need
+// drafts of the new team (接着做勾选的): drafts, so no model is called
+// until the owner sends one. One that cannot be made is logged and left.
+func (s *Service) carryNeeds(ctx context.Context, teamID int64, goals []string) {
+	ts, err := team.List(ctx, s.db)
+	if err != nil {
+		s.logf("carry needs: %v", err)
+		return
+	}
+	var mod, pm int64
+	for _, t := range ts {
+		if t.ID != teamID {
+			continue
+		}
+		for _, m := range t.Modules {
+			for _, a := range m.Members {
+				if a.Role == "product" && pm == 0 {
+					mod, pm = m.ID, a.ID
+				}
+			}
+		}
+	}
+	if pm == 0 {
+		return // no product member: nothing to take a need
+	}
+	env, err := s.TeamEnv(ctx, teamID)
+	if err != nil {
+		s.logf("carry needs: env: %v", err)
+		return
+	}
+	for i, g := range goals {
+		key := fmt.Sprintf("carry-%d-%d-%d", teamID, i, s.now().UnixNano())
+		if _, _, err := team.CreateNeed(ctx, s.db, env, team.NeedIntake{TeamID: teamID, ModuleID: mod, MemberID: pm, Goal: g, Draft: true, Request: key}); err != nil {
+			s.logf("carry needs: %v", err)
+		}
+	}
 }
 
 // sessionFolders are the folders a session bound for project may be

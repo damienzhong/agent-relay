@@ -606,12 +606,32 @@
   const home = () => view.configured.home || "";
   const tilde = p => { const h = home(); return h && p && (p === h || p.startsWith(h + "/")) ? "~" + p.slice(h.length) : p; };
   const suffix = { code: "研发组", design: "设计组", content: "内容组", empty: "团队" };
-  const autoName = d => (projectName(projectOf(d)) || "新") + suffix[d.preset];
+  const autoName = d => (projectName(projectOf(d)) || "新") + (suffix[d.preset] || "研发组");
   const icon = name => `<span class="tm-ico tm-ico-${name}" aria-hidden="true"></span>`;
   const memberModel = a => a.tool === "codex" ? "工具默认模型" : a.model ? (models().find(m => m.id === a.model)?.name || a.model) : "工具默认模型";
+  // readProj reads the new team's project (08-create): local, no model.
+  // Its members replace the template's until the owner changes them.
+  async function readProj() {
+    const d = draft, p = projectOf(d);
+    d.read = null;
+    if (!p || !p.startsWith("/") || p === "/") return;
+    d.read = { state: "reading", path: p };
+    draw();
+    try {
+      const r = await request(api + "/read?project=" + encodeURIComponent(p));
+      if (draft !== d || projectOf(d) !== p) return;
+      d.read = { state: "done", path: p, v: r, rules: r.rules.map(x => x.on), work: r.work.map(x => x.on) };
+      if (!d.membersTouched) {
+        d.members = r.members.map(m => ({ ...baseMember(m.role, m.name, m.deliverable), tool: m.tool, why: m.why, on: m.on }));
+        d.preset = "";
+      }
+    } catch (e) { if (draft === d) d.read = { state: "error", path: p, error: e.message }; }
+    draw();
+  }
   async function plan() {
     const p = projectOf(draft);
     draft.planned = null;
+    readProj();
     if (!p || !p.startsWith("/")) return;
     try { draft.planned = await request(api + "?handoff_for=" + encodeURIComponent(p)); }
     catch (e) { draft.planned = { error: e.message }; }
@@ -624,14 +644,15 @@
         ${d.project === SUB ? `<option value="${SUB}" selected>其他项目</option>` : ""}</select></label>` : `<label>项目<input value="还没有添加项目" disabled></label>`;
     const other = d.project === SUB || !list.length;
     const top = `<section class="tm-form3"><div class="tm-grid3">${projects}${input("name", "团队名称", d.name)}
-        ${select("preset", "团队模板", d.preset, Object.entries(presets).map(([k, v]) => [k, v[0]]))}</div>
+        ${select("preset", "按模板配成员 · 可选", d.preset || "", [["", d.read?.state === "done" ? "按读到的项目配" : "不用模板"], ...Object.entries(presets).map(([k, v]) => [k, v[0]])])}</div>
       <div class="tm-line tm-sub"><span>项目目录　<b title="${esc(p)}">${esc(p && p !== "/" ? tilde(p) : "未选择")}</b></span>${list.length ? btn(other ? "pickAdded" : "pickOther", other ? "选已添加的项目" : "选择其他项目", "link") : ""}</div>
       ${other ? input("sub", "其他项目 · 完整路径", d.sub || "", 2048, "例如 " + (list[0] || "/Users/you/workspace") + "/demo-app") +
         `<small>填已添加文件夹里面的一个子文件夹，创建时会把它添加为项目（和「连接」里添加文件夹一样检查）。别的位置请先在「连接」里添加。</small>` +
         (!list.length ? `<div class="tm-tip warn">还没有添加任何项目。 <button class="b link" data-a="ktab:conn">去连接中添加项目目录</button></div>` : "") : ""}</section>`;
     const rows = d.members.map((a, i) => {
       const ok = ready(a.tool, p);
-      const row = `<tr><td>${person(a, roles[a.role][5])}</td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
+      const tick = a.on === undefined ? "" : `<button type="button" class="tm-tick ${a.on ? "on" : ""}" role="checkbox" aria-checked="${!!a.on}" aria-label="要不要${esc(a.name)}" data-team="mtick:${i}" ${busy ? "disabled" : ""}>${a.on ? "✓" : ""}</button>`;
+      const row = `<tr class="${a.on === false ? "tm-off" : ""}"><td><div class="tm-row" style="justify-content:flex-start;gap:10px;flex-wrap:nowrap">${tick}${person(a, a.why || roles[a.role][5])}</div></td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
         <td>${ok ? pill("已配置", "ok") : pill("待连接", "wa")}</td>
         <td>${btn("madjust:" + i, d.edit === i ? "收起" : "调整", "link")}${ok ? "" : ` <button class="b link" data-a="ktab:conn">去连接</button>`}</td></tr>`;
       if (d.edit !== i) return row;
@@ -648,7 +669,7 @@
       qaWaiting ? `<div class="tm-tip warn" role="status">独立验收成员的工具还没有连接。可以先创建团队，开始验收前到「连接」里完成。 <button class="b link" data-a="ktab:conn">去连接</button></div>` :
       waiting.length ? `<div class="tm-tip warn" role="status">${esc([...new Set(waiting.map(a => a.name || roles[a.role][0]))].join("、"))}成员尚未连接。你可以先创建团队，直接使用独立验收。</div>` :
       tip("系统会在项目外准备专用目录，首次派发时才创建会话。");
-    const members = `<section class="tm-flush"><div class="tm-line tm-pad"><div class="tm-row"><h2>推荐成员</h2><small>每位成员使用独立会话，工具和模型可分别调整。</small></div>${btn("madd", "添加成员", "link")}</div>
+    const members = `<section class="tm-flush"><div class="tm-line tm-pad"><div class="tm-row"><h2>${d.read?.state === "done" && !d.membersTouched ? "提议的成员" : "推荐成员"}</h2><small>${d.read?.state === "done" ? "按读到的项目配的，取消勾选就不要。之后每次接活还会按活重新配，由你确认。" : "每位成员使用独立会话，工具和模型可分别调整。"}</small></div>${btn("madd", "添加成员", "link")}</div>
       <div class="tm-table tm-bare"><table><thead><tr>${["成员与职责", "AI 工具", "模型", "状态", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
       ${d.members.length ? "" : `<p class="tm-pad">这个模板没有预设成员。${btn("madd", "添加第一位成员", "link")}</p>`}</div></section>`;
     const planned = d.planned?.error ? `<small class="warn">${esc(d.planned.error)}</small>` : d.planned?.path ? `<small>${d.planned.reused ? "沿用已有的交接目录" : "创建时新建"}：${esc(tilde(d.planned.path))}</small>` : `<small>选好项目后显示位置。</small>`;
@@ -658,8 +679,27 @@
         ${d.handoffMode === "auto" ? planned : input("handoff", "交接目录 · 完整路径", d.handoff, 2048, "例如 ~/workspace/.kiro-out/demo-handoff") + "<small>只记录目录位置，不读取里面的历史资料，也不授予成员目录权限。</small>"}</div>
       <div><b class="tm-label">权限与预算</b>${choice("visible", "要求在 IDE 里实时看到过程", d.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发。")}
         <small>协作任务按团队配置的权限执行，不跟随「完全权限」。每位成员的单任务和每日预算，创建后在「调整成员」里设置。</small></div></div></details>`;
-    return head("我的团队", "创建 AI 团队", "") + top + members + info + advanced +
-      foot("创建团队只保存配置和准备目录，不调用 AI。", btn("cancel", "取消") + btn("submit", "创建团队", "pri", !p || p === "/" || !d.name.trim()));
+    const picked = (d.read?.state === "done" ? d.read.work.filter(Boolean).length : 0);
+    return head("我的团队", "新建团队", "") + `<small class="tm-muted">不用选类型：它在本机把项目读一遍，提议成员、项目规矩和要接着做的工作，你勾选后就建好。读项目不调用 AI，不花 token。</small>` + top + readBox(d) + members + info + advanced +
+      foot("创建团队只保存配置和准备目录，不调用 AI。" + (picked ? `勾选的 ${picked} 件工作建成需求草稿，你发出去才开始。` : ""), btn("cancel", "取消") + btn("submit", picked ? "建好团队，接着做勾选的" : "创建团队", "pri", !p || p === "/" || !d.name.trim() || !d.members.some(a => a.on !== false) && d.members.length > 0));
+  }
+  // readBox is what reading the project found (08-create): the facts, the
+  // work in progress to carry on and the rules, each to tick.
+  function readBox(d) {
+    const r = d.read;
+    if (!r) return "";
+    if (r.state === "reading") return `<section><h2>正在读项目…</h2><small>在本机读 README、构建文件、AGENTS.md 和 .kiro/steering、git 分支，不调用 AI。</small></section>`;
+    if (r.state === "error") return tip("没读成：" + r.error + " 可以照常按模板建团队。", "warn");
+    const v = r.v;
+    const facts = [["是什么", v.what], ["技术", v.stack.join(" · ")], ["目录", v.dirs.join(" · ")], ["常用命令", v.cmds.join("、")]].filter(x => x[1]);
+    const head2 = `<div class="tm-line"><span>${esc(tilde(v.project))}　<small>${v.git ? "git 仓库 · " + esc(v.branch || "（游离）") + " 分支 · " : "普通文件夹 · "}${v.files >= 20000 ? "2 万多" : v.files} 个文件 · ${v.teams.length ? "已有团队 " + esc(v.teams.join("、")) : "还没有团队"}</small></span><small class="tm-ok">✓ 读完了，${v.took < 1000 ? "不到 1 秒" : "用时 " + Math.round(v.took / 100) / 10 + " 秒"}</small></div>`;
+    const tickRow = (key, on, title, sub) => `<div class="tm-trow"><button type="button" class="tm-tick ${on ? "on" : ""}" role="checkbox" aria-checked="${on}" aria-label="${esc(title)}" data-team="${key}" ${busy ? "disabled" : ""}>${on ? "✓" : ""}</button><div><b>${esc(title)}</b><small>${esc(sub)}</small></div></div>`;
+    const know = box("它读到的项目知识", `<small>会记在团队上，每次派活都带给成员。</small>` + (facts.length ? facts.map(([k, x]) => pair(k, x)).join("") : `<p class="tm-muted">没读到 README 和构建文件。</p>`));
+    const work = box("进行中的工作，要接着做吗？", `<small>从没合进 ${esc(v.main || "main")} 的分支和最近的计划文档里找到的。勾上的建成需求草稿，你发出去才开始。</small>` +
+      (v.work.length ? v.work.map((w, i) => tickRow("rwork:" + i, r.work[i], w.title, w.detail)).join("") : `<p class="tm-muted">没有找到进行中的分支或计划文档。</p>`));
+    const rules = box("提议的项目规矩", `<small>从 AGENTS.md、CLAUDE.md、.kiro/steering 这类文件里找到的，勾上的每次派活都带给成员。</small>` +
+      (v.rules.length ? v.rules.map((x, i) => tickRow("rrule:" + i, r.rules[i], x.text, "来自 " + x.source)).join("") : `<p class="tm-muted">没在说明文件里找到规矩。建好后成员照样会读项目里的 AGENTS.md 和 steering。</p>`));
+    return `<section>${head2}</section><div class="tm-split"><div>${know}${work}</div><aside>${rules}</aside></div>`;
   }
   function createdBox() {
     if (!created || !team || created !== team.id) return "";
@@ -1771,7 +1811,15 @@
       if (d.project===SUB && !insideAdded(projectOf(d)) && !folders().includes(projectOf(d))) { error="其他项目要在已添加的文件夹里面，填完整路径。别的位置请先在「连接」里添加。"; return draw(); }
       if (d.handoffMode==="custom" && !d.handoff.trim()) { error="请填写交接目录，或改回「自动准备」。"; d.adv=true; return draw(); }
       const payload={action:"create",name:d.name,module_name:d.module_name,project:projectOf(d),add_project:addsProject(d),
-        handoff:d.handoffMode==="custom"?d.handoff:"",auto_handoff:d.handoffMode==="auto",ide_visible:!!d.visible,members:d.members};
+        handoff:d.handoffMode==="custom"?d.handoff:"",auto_handoff:d.handoffMode==="auto",ide_visible:!!d.visible,
+        members:d.members.filter(a=>a.on!==false).map(({why,on,...a})=>a)};
+      const rd=d.read?.state==="done"&&d.read.path===projectOf(d)?d.read:null;
+      if (rd) {
+        const v=rd.v;
+        payload.rules=[...[["是什么",v.what],["技术",v.stack.join(" · ")],["目录",v.dirs.join(" · ")],["常用命令",v.cmds.join("、")]].filter(x=>x[1]).map(([k,x])=>({kind:"fact",text:k+"："+x,source:""})),
+          ...v.rules.filter((x,i)=>rd.rules[i]).map(x=>({kind:"rule",text:x.text,source:x.source}))];
+        payload.needs=v.work.filter((x,i)=>rd.work[i]).map(x=>x.goal);
+      }
       return save("submit",payload,"").then(()=>{ if(!error){ created=team?.id||false; draw(); } });
     }
     if (mode==="edit") {
@@ -1793,14 +1841,17 @@
       case "verifyNew": reset(); created=false; mode="verify"; supp=null; startVerify(); return perform("reload", async () => { await loadWorks(); await loadCommits(); });
       case "members": reset(); section="members"; break;
       case "pickOther": draft.project=SUB; if(!draft.sub) draft.sub=(folders()[0]||"")+"/"; break;
-      case "pickAdded": draft.project=folders()[0]||""; template(draft.preset); if(!draft.nameTouched) draft.name=autoName(draft); plan(); break;
+      case "pickAdded": draft.project=folders()[0]||""; if(draft.preset) template(draft.preset); if(!draft.nameTouched) draft.name=autoName(draft); plan(); break;
       case "madjust": draft.edit=draft.edit===Number(val)?-1:Number(val); break;
+      case "mtick": { const a=draft.members[Number(val)]; if(a) a.on=!a.on; break; }
+      case "rwork": draft.read.work[Number(val)]=!draft.read.work[Number(val)]; break;
+      case "rrule": draft.read.rules[Number(val)]=!draft.read.rules[Number(val)]; break;
       case "madd": {
         const a=baseMember("custom","新成员","交付物");
         a.tool=Object.keys(tools).find(t=>ready(t,projectOf(draft)))||"kiro";
-        draft.members.push(a); draft.edit=draft.members.length-1; break;
+        draft.members.push(a); draft.membersTouched=true; draft.edit=draft.members.length-1; break;
       }
-      case "mremove": draft.members.splice(Number(val),1); draft.edit=-1; break;
+      case "mremove": draft.members.splice(Number(val),1); draft.membersTouched=true; draft.edit=-1; break;
       case "handoff": draft.handoffMode=val; break;
       case "visible": draft.visible=!draft.visible; break;
       case "lkadd": draft.long.krs.push({id:0,name:"",op:"<",target:"",unit:""}); break;
@@ -1989,7 +2040,7 @@
       case "cancel": reset(); break;
       case "create":
         reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
-        template(val);draft.name=autoName(draft);plan();break;
+        template(val);draft.membersTouched=val!=="code";draft.name=autoName(draft);plan();break;
       case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false,release:team.gates?.release!==false},long:longDraft(team.long)}; rc=null; return perform("rcload", loadRc);
       case "rcadd": rc.envs.push({ name: "", production: false }); break;
       case "rcdel": rc.envs.splice(Number(val), 1); break;
@@ -2130,13 +2181,13 @@
     if(k==="vbranch"){ verify.branch=v; verify.sel=null; verify.shows={}; return perform("vrefresh", loadCommits); }
     if(k==="vmember"){ verify.member=Number(v); draw(); return; }
     if(k==="rlenv"){ rlOf().env=v; draw(); return; }
-    if(k==="preset"&&mode==="create"){ template(v); if(!draft.nameTouched) draft.name=autoName(draft); draft.edit=-1; draw(); return; }
+    if(k==="preset"&&mode==="create"){ if(v){ template(v); draft.membersTouched=true; } else if(draft.read?.state==="done"){ draft.membersTouched=false; draft.members=draft.read.v.members.map(m=>({...baseMember(m.role,m.name,m.deliverable),tool:m.tool,why:m.why,on:m.on})); draft.preset=""; } if(!draft.nameTouched) draft.name=autoName(draft); draft.edit=-1; draw(); return; }
     if(/^mmodel-\d+$/.test(k)&&draft?.members){ draft.members[Number(k.slice(7))].model=v; draw(); return; }
     if(k==="wmodule"){ intake.module=Number(v); intake.preview=null; intake.fields=null; draw(); return; }
     if(k==="wmember"){ intake.fields.member=Number(v); draw(); return; }
     if(k==="team") { pick(Number(v)); works=null; if(section==="work") return perform("reload", loadWorks); }
     else if(k==="module") pick(team.id,Number(v));
-    else if(k.startsWith("preset-")) { const a=draft.members[Number(k.slice(7))]; if(a.tool!==v){ a.tool=v; a.model=""; a.effort=""; } }
+    else if(k.startsWith("preset-")) { const a=draft.members[Number(k.slice(7))]; if(a.tool!==v){ a.tool=v; a.model=""; a.effort=""; draft.membersTouched=true; } }
     else if(k==="role"){
       const old=roles[member.role],fresh=baseMember(v);
       for(const [i,key] of ["name","deliverable","prompt"].entries()) if(!member[key]||member[key]===old[i]) member[key]=fresh[key];
@@ -2148,7 +2199,7 @@
     } else {
       (member||draft)[k]=v;
       if(k==="model") member.effort="";
-      if(k==="project") { template(draft.preset); if(mode==="create"){ if(!draft.nameTouched) draft.name=autoName(draft); plan(); } }
+      if(k==="project") { if(draft.preset) template(draft.preset); if(mode==="create"){ if(!draft.nameTouched) draft.name=autoName(draft); plan(); } }
       if(k==="project" && v===SUB && !draft.sub) draft.sub=(folders()[0]||"")+"/";
     }
     draw();
