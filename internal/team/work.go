@@ -1490,6 +1490,12 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		prepare(ctx, db, env, w.ID)
 	}
 	if a.Kind == "report" && w.SourceKind == "need" && w.Step.Kind == StepDesign {
+		if done, err := redoRechoice(ctx, db, env, w.ID); err != nil || done {
+			return err
+		}
+		if err := AutoAnswer(ctx, db, env, w.ID); err != nil {
+			return err
+		}
 		if err := AutoApprove(ctx, db, env, w.ID); err != nil {
 			return err
 		}

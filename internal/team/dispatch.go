@@ -752,6 +752,18 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}
+	if w.SourceKind == "need" && w.Step.Kind == StepDesign && res.State == "pending" {
+		// 交给它定的事: a 改选 waiting for this version redoes it; questions
+		// that all have a recommended option are answered by the habit.
+		if done, err := redoRechoice(ctx, db, env, task); err != nil || done {
+			return res, err
+		}
+		if res.Verdict == "需要你决定" {
+			if err := AutoAnswer(ctx, db, env, task); err != nil {
+				return res, err
+			}
+		}
+	}
 	if w.SourceKind == "need" && w.Step.Kind == StepDesign && res.Verdict == "设计完成" && res.State == "pending" {
 		// 设计稿要我看 关着: approved by itself, on to the dev member.
 		if err := AutoApprove(ctx, db, env, task); err != nil {

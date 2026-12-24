@@ -76,6 +76,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
 	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
+	scheduler.NoticeDelegate:          {"交给它定的事", replyOK},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -193,6 +194,30 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("撤回", "cfg-undo", false)}
 			default:
 				c.Status = replyOK
+			}
+		case scheduler.NoticeDelegate:
+			// 交给它定的事 (㉗㉘): 改选 or 收回 a decision made; a proposal.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch r.Count % 10 {
+			case scheduler.DelegateProposal:
+				c.Status = replyWarn
+				c.Buttons = []im.Button{b("交给它定", "dlg-ok", true), b("还是问我", "dlg-no", false)}
+			case scheduler.DelegateUse:
+				n, chosen := r.Count/10%10, r.Count/100
+				for i := 0; i < n && i < 4; i++ {
+					if i != chosen {
+						c.Buttons = append(c.Buttons, b("改选 "+string(rune('A'+i)), "dlg-re-0-"+strconv.Itoa(i), false))
+					}
+				}
+				c.Buttons = append(c.Buttons, b("收回", "dlg-back", false))
+			case scheduler.DelegateMulti:
+				c.Buttons = []im.Button{b("收回", "dlg-back", false)}
 			}
 		case scheduler.NoticeTeamRetro:
 			// 复盘 (⑮): the proposals, all at once; one by one on the computer.

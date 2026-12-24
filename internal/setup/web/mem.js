@@ -173,8 +173,81 @@
     }
     return false;
   }
+
+  // ---- 交给它定的事 (需求 34, 13d-delegate) ----
+  const dapi = "/api/console/delegate";
+  let D = null, derr = "", dloading = false, picks = {};
+  async function dload() {
+    if (dloading) return;
+    dloading = true;
+    try { D = await request(null, dapi); derr = ""; } catch (e) { derr = e.message; }
+    dloading = false;
+    host.render();
+  }
+  async function dchange(key, payload) {
+    if (busy) return;
+    busy = key; derr = note = ""; host.render();
+    try { D = await request(payload, dapi); note = D.note || "好了。"; picks = {}; }
+    catch (e) { derr = e.message; }
+    finally { busy = ""; host.render(); }
+  }
+  const letter = (i) => String.fromCharCode(65 + i);
+  const optName = (q, label) => { const i = q.options.findIndex((o) => o.label === label); return i < 0 ? label : `${letter(i)} · ${label}${q.options[i].recommended ? "（推荐）" : ""}`; };
+  function useRow(u) {
+    const when = new Date(u.at); const t = `${when.getMonth() + 1} 月 ${when.getDate()} 日 ${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
+    const qs = u.questions.map((q, qi) => {
+      const chose = (u.answers.find((a) => a.q === q.q) || {}).a;
+      const re = (u.rechoice || []).find((a) => a.q === q.q);
+      const line = re && re.a !== chose ? `<div class="ar-note ar-dwarn">按习惯选了 ${esc(optName(q, chose))}，你改成了 ${esc(optName(q, re.a))}</div>` : `<div class="ar-dok">按你的习惯选了 <b>${esc(optName(q, chose))}</b></div>`;
+      const alt = u.rechoice_state ? "" : q.options.map((o, oi) => o.label === chose ? "" : btn(`kdpick:${u.id}:${qi}:${oi}`, "改选 " + letter(oi), (picks[u.id] || {})[q.q] === o.label ? "pri" : "")).join("");
+      return `<div><b>${esc(q.q)}</b></div>${line}${alt ? `<div class="tm-row ar-left ar-gap6">${alt}</div>` : ""}`;
+    }).join("");
+    const state = u.rechoice_state === "pending" ? `<div class="ar-note">等这一版交上来，产品成员按新的回答重出</div>` : u.rechoice_state === "done" ? `<div class="ar-note">产品成员已按新的回答重出</div>` : "";
+    return `<div class="ar-mr"><span class="ar-note ar-dwhen">${esc(t)}</span><div class="ar-mrt"><div class="ar-note">${esc(u.team_name + " · " + u.code + (u.title ? " " + u.title : ""))}</div>${qs}${state}</div></div>`;
+  }
+  function dpage() {
+    if (!D) { if (!busy && !derr) dload(); return derr ? `<div class="tm-tip warn" role="alert">${esc(derr)}</div>` : `<div class="ar-sub">正在读取…</div>`; }
+    const props = D.proposals.map((p) => `<div class="ar-cbar">${ic("hand")}<div><b>${esc(p.why)}</b><div class="ar-note">${esc(p.team_name)} · 要不要以后有推荐时就按推荐选，选完告诉你、你可以改？</div></div>
+      <span class="ar-push tm-row ar-left ar-nowrap">${btn("kdaccept:" + p.id, "交给它定", "pri")}${btn("kddecline:" + p.id, "还是问我")}</span></div>`).join("");
+    const gateWords = { design: ["设计稿不用我看，研发直接做", "就是团队设置里「设计稿要我看」关着。设计稿交来后自动批准，交接记录里写明。", "自动批准过"], release: ["建议上线的自动合进 main", "就是「发布前要我看」关着。只合进 main、打 tag，不打包、不部署。", "自动合过"] };
+    const items = D.active.map((d) => `<div class="ar-mr"><div class="ar-mrt"><div class="ar-row"><b>产品成员的问题，有推荐就按推荐选</b><span class="ar-cftag p">${esc(d.team_name)}</span></div>
+        <div class="ar-note">每个问题都有一个标了推荐的选项才自动选；有一个没推荐就照样问你。选完告诉你，可以改选。</div>
+        <div class="ar-note">${esc(day(d.decided_at || d.at))}你交的 · 替你定过 ${d.uses} 次${d.changed ? `，你改过 ${d.changed} 次` : ""}</div></div>
+        <div class="ar-mra">${btn("kdrevoke:" + d.id, "收回")}</div></div>`).join("") +
+      D.gates.map((g) => `<div class="ar-mr"><div class="ar-mrt"><div class="ar-row"><b>${esc(gateWords[g.gate][0])}</b><span class="ar-cftag p">${esc(g.team_name)}</span><span class="pill">团队开关</span></div>
+        <div class="ar-note">${esc(gateWords[g.gate][1])}</div><div class="ar-note">团队设置里关着 · ${esc(gateWords[g.gate][2])} ${g.uses} 次</div></div>
+        <div class="ar-mra">${btn(`kdgate:${g.team}:${g.gate}`, "收回")}</div></div>`).join("");
+    const n = D.active.length + D.gates.length;
+    const left = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("check")}<h2>交给它定的事</h2><span class="ar-note ar-push">${n} 条 · 随时能收回</span></div>
+      ${n ? items : `<div class="ar-note ar-gap8">还没有交给它定的事。你连着 ${D.habit_run} 次回答产品成员的问题都选了推荐的那个，它会来问你要不要交给它定。</div>`}
+      ${n ? `<div class="ar-note ar-gap8">收回后，下一次就照样问你；已经替你定了的不变，要改在右边改。团队开关收回就是把开关打开。</div>` : ""}</div>
+      <div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("lock")}<h2>这些永远问你，交不出去</h2></div>
+      <div class="ar-dnever">${["发布到生产", "打包、部署", "删除文件、分支、数据", "写生产数据、建生产账号", "给别人发消息、发邮件", "超出单任务或每日额度", "放宽权限"].map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>`;
+    const right = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("bolt")}<h2>最近替你定的</h2><span class="ar-note ar-push">最近一周 · ${D.uses.length} 次</span></div>
+      ${D.uses.length ? D.uses.map(useRow).join("") : `<div class="ar-note ar-gap8">最近一周没有替你定过。</div>`}
+      <div class="ar-note ar-gap8">改选会作为你的新回答交给产品成员：还没出稿，交上来就按新回答重出；已经出了，马上按新回答重出这一版。</div></div>`;
+    return (derr ? `<div class="tm-tip warn" role="alert">${esc(derr)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") + props +
+      `<div class="ar-mgrid"><div class="ar-dcol">${left}</div><div class="ar-dcol">${right}</div></div>`;
+  }
+  function dclick(k, val) {
+    const [a, b, c] = String(val).split(":");
+    switch (k) {
+      case "kdaccept": dchange(k + ":" + val, { action: "accept", id: Number(val) }); return true;
+      case "kddecline": dchange(k + ":" + val, { action: "decline", id: Number(val) }); return true;
+      case "kdrevoke": if (confirm("收回：以后产品成员问问题都照样问你。已经替你定了的不变。")) dchange(k + ":" + val, { action: "revoke", id: Number(val) }); return true;
+      case "kdgate": if (confirm(b === "design" ? "收回：把这个团队的「设计稿要我看」打开，以后设计稿都等你批。" : "收回：把这个团队的「发布前要我看」打开，以后发布都等你批。")) dchange(k + ":" + val, { action: "gate", team: Number(a), gate: b }); return true;
+      case "kdpick": {
+        const u = D.uses.find((x) => x.id === Number(a)); if (!u) return true;
+        const q = u.questions[Number(b)], o = q.options[Number(c)];
+        if (confirm(`改选「${q.q}」为 ${letter(Number(c))} · ${o.label}？产品成员会按新的回答重出这一版。`)) dchange(k + ":" + val, { action: "rechoose", id: u.id, answers: { [q.q]: o.label } });
+        return true;
+      }
+    }
+    return false;
+  }
   function page() {
-    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    if (tab === "dlg") return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
     if (tab === "conf") {
       const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
       if (!M && !loading && !error) load();
@@ -206,7 +279,8 @@
   }
   function click(k, val) {
     if (k.startsWith("kc")) return cclick(k, val);
-    if (k === "kmtab") { tab = val; open = null; note = error = cerr = ""; if (val === "conf") { C = null; cload(); } host.render(); return true; }
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } host.render(); return true; }
+    if (k.startsWith("kd")) return dclick(k, val);
     if (!k.startsWith("km")) return false;
     const id = Number(val), m = M && M.memories.find((x) => x.id === id);
     const target = scope === "all" || scope === "global" ? 0 : Number(scope);
@@ -228,5 +302,5 @@
     if (el.dataset && el.dataset.km === "scope") { scope = el.value; adding = null; edit = 0; host.render(); }
   });
   document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; open = null; error = cerr = note = ""; load(); if (tab === "conf") cload(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();
