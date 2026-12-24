@@ -252,3 +252,16 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-check.on{border-color:var(--blue-line);background:var(--blue-bg)}.tm-check.on i{background:var(--blue);border-color:var(--blue)}
 .tm-check span{display:grid;gap:2px}.tm-check small{color:var(--ink2)}
 .tm-check:disabled{opacity:.6;cursor:default}
+/* 进入成员会话 (v7 10-session) */
+.tm-watch{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.tm section.tm-wthread{gap:14px}
+.tm-wside{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tm-wt{display:flex;flex-direction:column;gap:6px;min-width:0}
+.tm-wtme{align-self:flex-start;max-width:88%;background:var(--ink);color:var(--card);border-radius:12px;padding:9px 13px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.tm-wtai{font-size:14px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.tm-wt details summary{cursor:pointer;font-size:12.5px;color:var(--ok-ink);font-weight:700}
+.tm-wt pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.6 var(--mono);background:var(--fill2);border-radius:8px;padding:8px 10px;margin:6px 0 0}
+.tm-wtag{display:inline-flex;align-items:center;font:600 12px var(--mono);color:#8B5CF6;background:rgba(139,92,246,.12);border-radius:6px;padding:3px 8px}
+.tm-muted{color:var(--ink3)}
+@media (max-width:1100px){.tm-watch{grid-template-columns:1fr}}
+
