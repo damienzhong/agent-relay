@@ -231,6 +231,17 @@ func (r *Runner) postCheck(ctx context.Context, c *team.LongCheck, rep team.Repo
 	if rep.State == "done" && !over && rep.Kind == "daily" && c.Long.Quiet {
 		return
 	}
+	if r.cfg.Check != nil {
+		card, err := team.CardOf(ctx, r.cfg.DB, rep.ID, r.cfg.Now().Location())
+		if err == nil {
+			r.cfg.Check(ctx, card)
+			if err := team.CheckSent(ctx, r.cfg.DB, rep.ID); err != nil {
+				r.cfg.Logf("teamrun: check %d sent: %v", rep.ID, err)
+			}
+			return
+		}
+		r.cfg.Logf("teamrun: card of check %d: %v", rep.ID, err)
+	}
 	text := team.CheckText(c.Team.Name, rep, r.cfg.Now().Location())
 	if over && c.Long.Night {
 		r.notice(ctx, text)

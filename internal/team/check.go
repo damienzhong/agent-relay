@@ -253,6 +253,10 @@ type Report struct {
 	Over     int       `json:"over"`
 	Error    string    `json:"error"`
 	Credits  float64   `json:"credits"`
+	// Decision: dev (交给研发, NeedTask is the need), skip (先不管) or "".
+	Decision string `json:"decision"`
+	NeedTask int64  `json:"need_task,omitempty"`
+	NeedTeam int64  `json:"need_team,omitempty"`
 }
 
 // Ended is how a check's turn ended.
@@ -331,7 +335,8 @@ func RecoverChecks(ctx context.Context, db *sql.DB, now time.Time) error {
 
 // reportsOf are team's checks since (newest first, at most n).
 func reportsOf(ctx context.Context, q querier, team, since int64, n int) ([]Report, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,kind,due_at,state,readings,summary,advice,over,error,credits FROM team_check
+	rows, err := q.QueryContext(ctx, `SELECT id,kind,due_at,state,readings,summary,advice,over,error,credits,decision,need_task,
+ COALESCE((SELECT t.team_id FROM team_task t WHERE t.id=need_task),0) FROM team_check
  WHERE team_id=? AND due_at>=? AND state<>'running' ORDER BY due_at DESC,id DESC LIMIT ?`, team, since, n)
 	if err != nil {
 		return nil, err
@@ -341,7 +346,7 @@ func reportsOf(ctx context.Context, q querier, team, since int64, n int) ([]Repo
 	for rows.Next() {
 		var r Report
 		var js string
-		if err := rows.Scan(&r.ID, &r.Kind, &r.At, &r.State, &js, &r.Summary, &r.Advice, &r.Over, &r.Error, &r.Credits); err != nil {
+		if err := rows.Scan(&r.ID, &r.Kind, &r.At, &r.State, &js, &r.Summary, &r.Advice, &r.Over, &r.Error, &r.Credits, &r.Decision, &r.NeedTask, &r.NeedTeam); err != nil {
 			return nil, err
 		}
 		if json.Unmarshal([]byte(js), &r.Readings) != nil || r.Readings == nil {

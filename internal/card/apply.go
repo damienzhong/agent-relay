@@ -458,6 +458,9 @@ func teamOf(r scheduler.Reply) int64 {
 	if r.Kind != scheduler.ReplyNotice || !strings.HasPrefix(r.Word, "team") || r.Word == scheduler.NoticeTeamRelease {
 		return 0
 	}
+	if r.Word == scheduler.NoticeTeamCheck {
+		return -r.Number // a long-term team's report: the check, negative
+	}
 	if r.Number > 0 {
 		return r.Number
 	}

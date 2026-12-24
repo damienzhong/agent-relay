@@ -188,3 +188,35 @@ func TestDispatchWaitsForCheck(t *testing.T) {
 	f.r.Wake()
 	f.wait(id, "pending")
 }
+
+// With a Check poster the report goes out as a card: the title, the
+// report without its title line, over the line marked.
+func TestLongCheckCard(t *testing.T) {
+	f := newFx(t, team.Member{})
+	f.long(false)
+	var got []team.CheckCard
+	f.r.cfg.Check = func(_ context.Context, c team.CheckCard) {
+		f.mu.Lock()
+		got = append(got, c)
+		f.mu.Unlock()
+	}
+	f.codex.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+		return executor.Result{Outcome: executor.Succeeded, Reply: "## 读数\n- 闪退率：0.31\n- 接口错误率：0.05\n## 结论\n闪退率越线。\n## 建议\n交给研发。"}, nil
+	}
+	if err := f.r.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.checkState("done")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(got) != 1 || !got[0].Over || !got[0].Advice || got[0].Decided || got[0].Title != "demo-app 研发 · 每日检查" || !strings.Contains(got[0].Text, "闪退率 0.31%，越线") || len(f.notices) != 0 {
+		t.Fatalf("cards %+v notices %v", got, f.notices)
+	}
+	// The card names the check: a reply quoting it is recorded negative.
+	if err := team.RecordCard(f.ctx, f.db, "om_check", -got[0].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := team.CardTask(f.ctx, f.db, "om_check"); id != -got[0].ID {
+		t.Fatalf("card task %d", id)
+	}
+}

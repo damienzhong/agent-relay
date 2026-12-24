@@ -21,7 +21,7 @@ const (
 // RecordCard notes that the platform message id is a card of task (for a
 // later reply quoting it).
 func RecordCard(ctx context.Context, db *sql.DB, platformID string, task, at int64) error {
-	if platformID == "" || task <= 0 {
+	if platformID == "" || task == 0 { // negative: a long-term team's report (the check)
 		return nil
 	}
 	_, err := db.ExecContext(ctx, "INSERT OR IGNORE INTO team_card_msg(platform_id,task_id,at) VALUES(?,?,?)", platformID, task, at)

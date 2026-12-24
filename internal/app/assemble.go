@@ -355,6 +355,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if option == team.CheckToDev || option == team.CheckSkip {
+				// 长期团队的汇报: 交给研发 makes a need for the project's
+				// dev team (its product member starts), 先不管 notes it.
+				title, text, err := team.CheckDecide(ctx, d.DB, id, option, request, s.TeamEnv)
+				if err != nil {
+					logf("team check %d %s: %v", id, option, err)
+					return "", "没能处理，请回到电脑在团队页里看。", false
+				}
+				s.WakeTeam()
+				return title, text, false
+			}
 			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, post, logf)
 		},
 		Menu: func(ctx context.Context, key string) string {
@@ -391,6 +402,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			s := svcRef.Load()
 			if s == nil {
 				return "", "AgentRelay 还在启动，请稍后再说。"
+			}
+			if id < 0 {
+				// A reply quoting a long-term team's report: a key result
+				// to add, or 撤回.
+				title, out, err := team.CheckWord(ctx, d.DB, -id, text)
+				if err != nil {
+					logf("team check %d word: %v", -id, err)
+					return "", ""
+				}
+				s.WakeTeam()
+				return title, out
 			}
 			var tid int64
 			if err := d.DB.QueryRowContext(ctx, "SELECT team_id FROM team_task WHERE id=?", id).Scan(&tid); err != nil {
@@ -569,6 +591,27 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
+		// 长期团队的汇报: a card at once when it is over the line (at night
+		// too when the team says so); at night the others wait for the
+		// morning as progress text.
+		Check: func(ctx context.Context, c team.CheckCard) {
+			if sys.Ops.Quiet() && !(c.Over && c.Night) {
+				sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, c.Title+"\n"+c.Text)
+				return
+			}
+			n := 0
+			if c.Over {
+				n |= scheduler.TeamCheckOver
+			}
+			if c.Advice {
+				n |= scheduler.TeamCheckAdvice
+			}
+			if c.Decided {
+				n |= scheduler.TeamCheckDecided
+			}
+			body := c.Text + "\n长按这张卡片回复，可以让它多盯一个数，比如「支付失败率超过 1% 就告诉我」。"
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamCheck, c.Title, body, body, c.ID, n)
+		},
 		Result: func(ctx context.Context, c team.Card) {
 			if c.Kind == "design" {
 				n := c.Version * scheduler.TeamDesignStep

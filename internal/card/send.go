@@ -361,7 +361,7 @@ func (n *Notifier) handleText(r result, now time.Time) {
 		if j.channel == Lark {
 			n.chatWindow(j.chatID).add(now)
 		}
-		if j.team > 0 && r.ref.ID != "" && n.db != nil {
+		if j.team != 0 && r.ref.ID != "" && n.db != nil {
 			if _, err := n.db.Exec("INSERT OR IGNORE INTO team_card_msg(platform_id,task_id,at) VALUES(?,?,?)", r.ref.ID, j.team, now.UnixMilli()); err != nil {
 				n.logf("card: team card: %v", err)
 			}

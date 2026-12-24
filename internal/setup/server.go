@@ -236,6 +236,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == chatAPI:
 		s.chats(w, r)
 		return
+	case r.URL.Path == teamCheckAPI:
+		s.teamCheck(w, r)
+		return
 	case r.URL.Path == teamSessionAPI:
 		s.teamSession(w, r)
 		return

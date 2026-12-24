@@ -1809,6 +1809,10 @@
       case "lquiet": draft.long.quiet=!draft.long.quiet; break;
       case "lweek": draft.long.week_day=draft.long.week_day<0?1:-1; break;
       case "lnight": draft.long.night=!draft.long.night; break;
+      case "chk": return perform("chk:" + val + ":" + extra, async () => {
+        const r = await request(api + "/check", { check: Number(val), option: "chk-" + extra, key: rid().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) });
+        teams = null; await load(team.id, mod?.id); note = r.text;
+      });
       case "lpause": return save("lpause",{action:"long",long:{...longOut(longDraft(team.long)),paused:!team.long.paused}},team.long.paused?"已继续，按时检查。":"已暂停，到点也不叫醒它。");
       case "gplan": draft.gates.plan=!draft.gates.plan; break;
       case "gdesign": draft.gates.design=!draft.gates.design; break;
@@ -2204,7 +2208,10 @@
       ${l.krs.length ? `<div class="ar-krs">${l.krs.map(kr).join("")}</div>` : `<div class="ar-note">还没有关键结果。${btn("edit", "去团队设置加", "link")}</div>`}</div>`;
     const rep = r => { const [tag, tone] = r.state !== "done" ? ["没查成", "gray"] : r.over ? ["越线 " + r.over + " 项", "warn"] : r.kind === "weekly" ? ["小结", "blue"] : ["正常", "ok"];
       const body = r.state !== "done" ? r.error : [r.summary, r.advice && r.advice !== r.summary ? "建议：" + r.advice : ""].filter(Boolean).join("　");
-      return `<div class="ar-rp"><span class="ar-note">${esc(longWhen(r.at))}</span><div><div class="ar-row"><b>${r.kind === "weekly" ? "每周小结" : "每日检查"}</b><span class="pill ${tone}">${esc(tag)}</span></div><div class="ar-evt">${esc(body || "（没有写结论）")}</div></div></div>`; };
+      const asks = r.state === "done" && !r.decision && (r.over || (r.kind === "weekly" && r.advice));
+      const done = r.decision === "dev" ? `<div class="ar-note ar-gap8">已交给研发 · ${esc("T-" + r.need_task)} <button type="button" class="b link" data-a="kwork:${r.need_team}:${r.need_task}">打开</button></div>` : r.decision === "skip" ? `<div class="ar-note ar-gap8">你选了先不管</div>` : "";
+      const acts = asks ? `<div class="tm-row ar-gap8" style="justify-content:flex-start;gap:8px">${btn("chk:" + r.id + ":dev", r.over ? "交给研发" : "交给研发排", r.over ? "pri" : "")}${btn("chk:" + r.id + ":skip", r.over ? "先不管" : "知道了")}</div>` : "";
+      return `<div class="ar-rp"><span class="ar-note">${esc(longWhen(r.at))}</span><div><div class="ar-row"><b>${r.kind === "weekly" ? "每周小结" : "每日检查"}</b><span class="pill ${tone}">${esc(tag)}</span></div><div class="ar-evt">${esc(body || "（没有写结论）")}</div>${done}${acts}</div></div>`; };
     const rs = l.reports || [];
     const reports = `<div class="card ar-box"><div class="ar-boxh">${svg("doc")}<h2>最近的汇报</h2></div>${rs.length ? rs.map(rep).join("") : `<div class="ar-note">还没有汇报。${l.next ? "第一次检查：" + esc(longWhen(l.next)) + "。" : ""}</div>`}</div>`;
     const row = (k, v) => `<div class="ar-kv"><span>${k}</span><b>${esc(v)}</b></div>`;
