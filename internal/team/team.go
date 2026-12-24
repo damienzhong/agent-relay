@@ -26,6 +26,9 @@ type Team struct {
 	// Gates: which checkpoints wait for the owner.
 	Gates   Gates    `json:"gates"`
 	Modules []Module `json:"modules"`
+	// Long: the long-term goal of a long-term team (长期团队); nil for a
+	// team with none.
+	Long *Long `json:"long,omitempty"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
@@ -106,6 +109,9 @@ type Change struct {
 	AutoHandoff bool `json:"auto_handoff,omitempty"`
 	// Gates (edit): the new checkpoints; nil leaves them as they are.
 	Gates *Gates `json:"gates,omitempty"`
+	// Long (edit, long): the long-term goal and its checks; nil leaves
+	// them as they are, an empty goal removes them.
+	Long *Long `json:"long,omitempty"`
 }
 
 // busyErr refuses removing what an active collaboration task still holds.
@@ -162,7 +168,17 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 			last.Modules[i].Members = append(last.Modules[i].Members, a)
 		}
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ls, err := longs(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for i := range result {
+		result[i].Long = ls[result[i].ID]
+	}
+	return result, nil
 }
 
 func label(s string) bool {
@@ -228,7 +244,18 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		}
 	}
 	switch c.Action {
+	case "long":
+		// 暂停、继续 and the goal alone, from the team's page.
+		if c.Long == nil {
+			return Invalid("请填写长期目标。")
+		}
+		return setLong(ctx, tx, c.TeamID, *c.Long, time.Now().UnixMilli())
 	case "edit":
+		if c.Long != nil {
+			if err := setLong(ctx, tx, c.TeamID, *c.Long, time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
 		if c.Gates != nil {
 			if err := exec("UPDATE ai_team SET gate_plan=?,gate_design=?,gate_release=? WHERE id=?", c.Gates.Plan, c.Gates.Design, c.Gates.Release, c.TeamID); err != nil {
 				return err

@@ -73,6 +73,46 @@
     gateRow("grelease", "发布前要我看", draft.gates.release ? "测试、体验都过了再交给你，打包和部署由你勾选" : "关着时：上线评估是「建议上线」就自动合进 main、打 tag，不打包也不部署，然后通知你", draft.gates.release) +
     gateRow("", "合进 main 前问我", draft.gates.release ? "跟着「发布前要我看」：开着时合进 main 也由你批" : "跟着「发布前要我看」：已关，建议上线后自动合进 main", draft.gates.release, "跟着上一项走") +
     gateRow("", "评审来回、改了几轮告诉我", "关着时：只在最后告诉你结果", false, "随通知一起做"));
+  // 长期团队 (v7 第 7 步): the long-term goal, its key results and the
+  // regular checks, in 团队设置. Times are minutes of the day.
+  const hhmm = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  const minutes = v => { const m = /^(\d{1,2}):(\d{2})$/.exec(v || ""); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+  const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const OPS = [["<", "低于"], ["<=", "不高于"], [">", "高于"], [">=", "不低于"]];
+  const opText = op => (OPS.find(o => o[0] === op) || OPS[0])[1];
+  const num = v => String(Math.round(v * 1e6) / 1e6);
+  const longDraft = l => l ? { goal: l.goal, krs: l.krs.map(k => ({ id: k.id, name: k.name, op: k.op, target: num(k.target), unit: k.unit })), daily: l.daily, quiet: !!l.quiet, week_day: l.week_day, week_at: l.week_at, night: !!l.night, paused: !!l.paused }
+    : { goal: "", krs: [], daily: 540, quiet: false, week_day: 1, week_at: 545, night: true, paused: false };
+  // longOut is what is saved; a problem is thrown in the owner's words.
+  function longOut(d) {
+    if (!d.goal.trim()) return { goal: "", krs: [], daily: -1, quiet: false, week_day: -1, week_at: 0, night: false, paused: false };
+    const krs = d.krs.map(k => {
+      const t = Number(String(k.target).trim());
+      if (!k.name.trim()) throw new Error("请给每个关键结果填一个名称，或删掉空的那一行。");
+      if (String(k.target).trim() === "" || !isFinite(t)) throw new Error("关键结果「" + k.name.trim() + "」的目标值请填一个数。");
+      return { id: k.id || 0, name: k.name, op: k.op, target: t, unit: k.unit };
+    });
+    return { goal: d.goal, krs, daily: d.daily, quiet: d.quiet, week_day: d.week_day, week_at: d.week_at, night: d.night, paused: d.paused };
+  }
+  function longBox() {
+    const l = draft.long, on = !!l.goal.trim();
+    const krs = l.krs.map((k, i) => `<div class="tm-kr"><input data-lf="kname-${i}" value="${esc(k.name)}" maxlength="32" placeholder="比如 闪退率" aria-label="关键结果名称" autocomplete="off">
+      <select data-lf="kop-${i}" aria-label="比较方式" ${busy ? "disabled" : ""}>${OPS.map(([v, t]) => `<option value="${esc(v)}" ${v === k.op ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <input data-lf="ktarget-${i}" value="${esc(k.target)}" inputmode="decimal" maxlength="16" placeholder="目标值" aria-label="目标值" autocomplete="off">
+      <input data-lf="kunit-${i}" value="${esc(k.unit)}" maxlength="8" placeholder="单位" aria-label="单位" autocomplete="off">${btn("lkdel:" + i, "删除", "link")}</div>`).join("");
+    const time = (key, m, label, off) => `<input type="time" data-lf="${key}" value="${hhmm(m)}" aria-label="${label}" ${busy || off ? "disabled" : ""}>`;
+    const sched = on ? `<h3 class="tm-sub">关键结果</h3><small>每次检查时它读一遍，越线就告诉你。最多 8 项。</small>${krs}
+      <div class="tm-row">${btn("lkadd", "添加一项", "link", l.krs.length >= 8)}</div>
+      <h3 class="tm-sub">定期检查</h3>
+      ${gateRow("ldaily", "每天检查", l.daily < 0 ? "关着：不做每日检查" : "每天这个时间检查一次", l.daily >= 0)}
+      ${l.daily >= 0 ? `<div class="tm-row tm-when">${time("daily", l.daily, "每天检查的时间")}</div>` + gateRow("lquiet", "正常也发一条", l.quiet ? "关着：读数都在目标内时不发，越线才发" : "读数都在目标内也发一条每日汇报", !l.quiet) : ""}
+      ${gateRow("lweek", "每周小结", l.week_day < 0 ? "关着：不发每周小结" : "这一周的读数、交出去的活和建议", l.week_day >= 0)}
+      ${l.week_day >= 0 ? `<div class="tm-row tm-when"><select data-lf="week_day" aria-label="每周哪天" ${busy ? "disabled" : ""}>${WEEK.map((w, i) => `<option value="${i}" ${i === l.week_day ? "selected" : ""}>${w}</option>`).join("")}</select>${time("week_at", l.week_at, "每周小结的时间")}</div>` : ""}
+      ${gateRow("lnight", "越线时夜里也发", l.night ? "越线马上告诉你，夜里也发" : "关着：夜里越线留到早上再发", l.night)}
+      <small>时间到了由 AgentRelay 在本地叫醒成员，不到点不花 token。到点叫醒成员检查的部分下一版接上，现在先保存目标和时间。</small>` : "";
+    return box("长期目标", `<small>写下长期目标，这个团队就是长期团队（比如运维）：它不会「做完」，一直盯着，按时检查、给你汇报。不写就是按需求干活的团队，删掉目标就变回来。</small>
+      <label>长期目标<input data-lf="goal" value="${esc(l.goal)}" maxlength="200" placeholder="比如 线上稳定：出问题当天发现、当天给出处理建议" autocomplete="off"></label>${sched}`);
+  }
   const choice = (key, label, selected, desc = "", off = false) => `<button class="tm-choice ${selected ? "selected" : ""}" data-team="${esc(key)}" aria-pressed="${selected}" ${busy || off ? "disabled" : ""}><i></i><span>${esc(label)}${desc ? `<small>${esc(desc)}</small>` : ""}</span></button>`;
   const chips = html => `<div class="tm-options">${html}</div>`;
 
@@ -191,7 +231,7 @@
         "<small>填已添加文件夹里面的一个子文件夹。它还没添加时，创建团队时会把它添加为项目（和「连接」里添加文件夹一样检查），不用先去「连接」。</small>" : ""}
       ${input("handoff","交接目录 · 可选",draft.handoff,2048,"已有文件夹的完整路径")}
       <small>只记录目录位置，不读取历史任务，也不授予成员目录权限。</small>`);
-    if (!create) return head(team.name,"团队设置","") + info + gatesBox() + releaseCfgBox() + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
+    if (!create) return head(team.name,"团队设置","") + info + longBox() + gatesBox() + releaseCfgBox() + box("权限与执行方式", choice("visible", "要求在 IDE 里实时看到过程", !!draft.visible, "开启后只生成交接指令，由你在 IDE 里发出；AgentRelay 不在后台派发，已排着的任务会停下等你改为手动。")) + foot("删除仅移除团队配置，保留原会话和文件。",btn("delete","删除团队","k-danger")+btn("cancel","取消")+btn("submit","保存设置","pri"));
     const preset = box("选择团队模板",Object.entries(presets).map(([key,p]) => choice("template:"+key,p[0],key === draft.preset,p[1])).join(""));
     const preview = box("成员与会话", draft.members.map((a,i)=>`<div class="tm-line">${person(a,a.deliverable)}${select("preset-"+i,"AI 工具",a.tool,Object.entries(tools))}</div>`).join("") || "创建后可自由添加成员。");
     return head("我的团队　/　创建团队","新建 AI 团队","") + steps(["基本信息","成员与会话","确认创建"]) +
@@ -1734,7 +1774,11 @@
         handoff:d.handoffMode==="custom"?d.handoff:"",auto_handoff:d.handoffMode==="auto",ide_visible:!!d.visible,members:d.members};
       return save("submit",payload,"").then(()=>{ if(!error){ created=team?.id||false; draw(); } });
     }
-    if (mode==="edit") return save("submit",{action:"edit",name:draft.name,handoff:draft.handoff,ide_visible:!!draft.visible,gates:draft.gates},"已保存配置。");
+    if (mode==="edit") {
+      let long;
+      try { long=longOut(draft.long); } catch (e) { error=e.message; return draw(); }
+      return save("submit",{action:"edit",name:draft.name,handoff:draft.handoff,ide_visible:!!draft.visible,gates:draft.gates,long},"已保存配置。");
+    }
     const {preset,sub,...values}=draft;
     const action=mode==="copyModule"?"addModule":mode;
     return save("submit",{action,...values},"已保存配置。");
@@ -1759,6 +1803,13 @@
       case "mremove": draft.members.splice(Number(val),1); draft.edit=-1; break;
       case "handoff": draft.handoffMode=val; break;
       case "visible": draft.visible=!draft.visible; break;
+      case "lkadd": draft.long.krs.push({id:0,name:"",op:"<",target:"",unit:""}); break;
+      case "lkdel": draft.long.krs.splice(Number(val),1); break;
+      case "ldaily": draft.long.daily=draft.long.daily<0?540:-1; break;
+      case "lquiet": draft.long.quiet=!draft.long.quiet; break;
+      case "lweek": draft.long.week_day=draft.long.week_day<0?1:-1; break;
+      case "lnight": draft.long.night=!draft.long.night; break;
+      case "lpause": return save("lpause",{action:"long",long:{...longOut(longDraft(team.long)),paused:!team.long.paused}},team.long.paused?"已继续，按时检查。":"已暂停，到点也不叫醒它。");
       case "gplan": draft.gates.plan=!draft.gates.plan; break;
       case "gdesign": draft.gates.design=!draft.gates.design; break;
       case "grelease": draft.gates.release=!draft.gates.release; break;
@@ -1935,7 +1986,7 @@
       case "create":
         reset();mode="create";draft={name:"",module_name:"通用",project:folders()[0]||(folders().length?"":SUB),sub:"",handoff:"",handoffMode:"auto",visible:false,edit:-1,adv:false,nameTouched:false};
         template(val);draft.name=autoName(draft);plan();break;
-      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false,release:team.gates?.release!==false}}; rc=null; return perform("rcload", loadRc);
+      case "edit": mode=key; draft={name:team.name,handoff:team.handoff,visible:!!team.ide_visible,gates:{plan:team.gates?.plan!==false,design:team.gates?.design!==false,release:team.gates?.release!==false},long:longDraft(team.long)}; rc=null; return perform("rcload", loadRc);
       case "rcadd": rc.envs.push({ name: "", production: false }); break;
       case "rcdel": rc.envs.splice(Number(val), 1); break;
       case "rcprod": rc.envs[Number(val)].production = !rc.envs[Number(val)].production; break;
@@ -1994,6 +2045,12 @@
   },true);
   document.addEventListener("input",e=>{
     const el=e.target;
+    if(el.closest?.(".tm")&&el.dataset.lf&&draft?.long&&el.tagName==="INPUT"&&el.type!=="time"){
+      const k=el.dataset.lf, l=draft.long, m=/^k(name|target|unit)-(\d+)$/.exec(k);
+      if(m&&l.krs[Number(m[2])]){ l.krs[Number(m[2])][m[1]]=el.value; return; }
+      if(k==="goal"){ const was=!!l.goal.trim(); l.goal=el.value; if(was!==!!el.value.trim()){ const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-lf="goal"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } } }
+      return;
+    }
     if(el.id==="tm-aside"&&watch){ watch.text=el.value; return; }
     if(el.closest(".tm")&&el.dataset.wf&&intake){
       if(el.dataset.wf==="file") intake.file=el.value; else if(intake.fields) intake.fields[el.dataset.wf]=el.value;
@@ -2040,6 +2097,13 @@
   });
   document.addEventListener("change",e=>{
     const el=e.target,k=el.dataset.tf,v=el.value;
+    if(el.closest?.(".tm")&&el.dataset.lf&&draft?.long&&(el.tagName==="SELECT"||el.type==="time")){
+      const f=el.dataset.lf, l=draft.long, m=/^kop-(\d+)$/.exec(f);
+      if(m&&l.krs[Number(m[1])]) l.krs[Number(m[1])].op=v;
+      else if(f==="week_day") l.week_day=Number(v);
+      else if(f==="daily"||f==="week_at"){ const n=minutes(v); if(n!==null) l[f]=n; }
+      return;
+    }
     if(el.closest?.(".tm")&&el.dataset.up&&!busy){
       const [what,i]=el.dataset.up.split(":");
       error=note="";
@@ -2126,6 +2190,30 @@
       <div class="ar-memst"><span class="dot ${dot}"></span>${esc(st)}</div><div class="ar-memd">${esc(desc)}</div>
       <button type="button" class="b sm" data-team="member:${a.id}">${svg("set")} 配置</button></div>`;
   }
+  // 长期团队 on the team's page (09b-team-long): the goal and its key
+  // results, the reports, the regular checks.
+  const longWhen = ms => { if (!ms) return ""; const d = new Date(ms), t = new Date(); const day = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 864e5);
+    return (day === 0 ? "今天" : day === 1 ? "明天" : day === -1 ? "昨天" : md(ms) + " " + WEEK[d.getDay()]) + " " + hm(ms); };
+  function longCards(l) {
+    const kr = k => { const read = k.value !== null && k.value !== undefined;
+      return `<div class="ar-kr"><div class="ar-row"><b>${esc(k.name)}</b><span class="ar-note">目标 ${esc(opText(k.op))} ${esc(num(k.target))}${esc(k.unit)}</span></div>
+        <div class="ar-krv ${!read ? "" : k.value !== null && overOf(k) ? "bad" : "ok"}">${read ? esc(num(k.value)) + `<small>${esc(k.unit)}</small>` : "—"}</div>
+        <div class="ar-note">${esc(read ? (k.note || "读于 " + longWhen(k.read_at)) : "还没读数")}</div></div>`; };
+    const goal = `<div class="card ar-box ar-long"><div class="ar-boxh">${svg("spark")}<h2>长期目标</h2><span class="ar-note">不会「做完」，一直盯着；读数由它每次检查时记下</span></div>
+      <div class="ar-lgoal">${esc(l.goal)}</div>
+      ${l.krs.length ? `<div class="ar-krs">${l.krs.map(kr).join("")}</div>` : `<div class="ar-note">还没有关键结果。${btn("edit", "去团队设置加", "link")}</div>`}</div>`;
+    const reports = `<div class="card ar-box"><div class="ar-boxh">${svg("doc")}<h2>最近的汇报</h2></div><div class="ar-note">还没有汇报。${l.next ? "第一次检查：" + esc(longWhen(l.next)) + "。" : ""}</div></div>`;
+    const row = (k, v) => `<div class="ar-kv"><span>${k}</span><b>${esc(v)}</b></div>`;
+    const sched = `<div class="card ar-box"><div class="ar-boxh">${svg("bolt")}<h2>定期检查</h2>${l.paused ? `<span class="pill warn">已暂停</span>` : ""}</div>
+      ${row("每天", l.daily < 0 ? "不做每日检查" : hhmm(l.daily) + (l.quiet ? " 检查，越线才发" : " 检查，正常也发一条"))}
+      ${row("每周", l.week_day < 0 ? "不发小结" : WEEK[l.week_day] + " " + hhmm(l.week_at) + " 发小结")}
+      ${row("越线时", l.night ? "马上告诉你，夜里也发" : "马上告诉你，夜里留到早上")}
+      ${row("下一次", l.paused ? "暂停中" : l.next ? longWhen(l.next) : "没有设检查时间")}
+      <div class="ar-note ar-gap8">时间到了由 AgentRelay 在本地叫醒成员，不到点不花 token。</div>
+      <div class="tm-row ar-gap8">${btn("lpause", l.paused ? "继续" : "暂停")}${btn("edit", "改时间")}</div></div>`;
+    return { left: goal + reports, right: sched };
+  }
+  const overOf = k => ({ "<": !(k.value < k.target), "<=": !(k.value <= k.target), ">": !(k.value > k.target), ">=": !(k.value >= k.target) })[k.op];
   function teamOverview(tabs) {
     const K = window.ARK, d = (K.K.teams || []).find(x => x.id === team.id) || { works: [], events: [], chats: [], handoffs: 0 };
     const same = (K.K.teams || []).filter(x => x.project === team.project);
@@ -2134,7 +2222,7 @@
     const path = home && team.project.startsWith(home) ? "~" + team.project.slice(home.length) : team.project;
     const live = d.works.filter(w => !["closed", "cancelled"].includes(w.state));
     const tt = same.map(x => { const n = x.works.filter(w => !["closed", "cancelled"].includes(w.state)).length, wait = x.works.filter(w => digestRow(w).owner).length;
-      return `<button type="button" class="ar-ttab ${x.id === team.id ? "on" : ""}" data-a="kteam:${x.id}">${esc(x.name)} · ${wait ? `${wait} 件等你` : `${n} 个目标`}</button>`; }).join("");
+      return `<button type="button" class="ar-ttab ${x.id === team.id ? "on" : ""}" data-a="kteam:${x.id}">${esc(x.name)} · ${wait ? `${wait} 件等你` : (teams || []).find(t => t.id === x.id)?.long ? "长期团队" : `${n} 个目标`}</button>`; }).join("");
     const head2 = `<div class="ar-thd"><div><div class="ar-note">项目 · ${esc(path)}</div><h1>${esc(pname)}</h1></div><div class="tm-row">${btn("edit", "团队设置")}${btn("verifyNew", "验证已有成果")}${btn("needNew", "交给 AI 团队", "pri")}</div></div>
       <div class="ar-ttabs">${tt}<button type="button" class="ar-ttab add" data-a="knewteam:${esc(team.project)}">${svg("plus")} 建个团队</button></div>`;
     const goals = live.length ? live.map(goalCard).join("") : `<div class="card ar-empty"><div><b>现在没有在做的目标</b><p>在「对话」里说一句，大活它会提议交给这个团队；也可以直接点「交给 AI 团队」。</p></div>${btn("needNew", "交给 AI 团队")}</div>`;
@@ -2142,7 +2230,8 @@
     const mem = `<div class="ar-sec"><h2>成员</h2><span class="ar-note">按活配的，你确认过</span></div><div class="ar-mems">${members.map(a => memberCard(a, d.works)).join("") || `<div class="ar-note">还没有成员。${btn("member:0", "添加成员", "link")}</div>`}</div>`;
     const ev = `<div class="card ar-box"><div class="ar-boxh">${svg("link")}<h2>交接记录</h2><span class="ar-note">今天 ${d.handoffs} 次</span></div>${d.events.length ? d.events.map(e => `<div class="ar-ev"><span class="ar-note">${esc(hm(e.at))}</span><div><b>${esc(e.code)} ${esc(e.title)}</b><div class="ar-evt">${esc(e.text)}</div></div></div>`).join("") : `<div class="ar-note">还没有交接。</div>`}</div>`;
     const ch = `<div class="card ar-box"><div class="ar-boxh">${svg("bolt")}<h2>这个项目里的对话</h2></div><div class="ar-note">对话里顺手做完的小活，不算进目标</div>${d.chats.length ? d.chats.map(c => `<button class="ar-pc" data-a="kconv:${c.task_id}"><b>${esc(c.title || "（没有标题）")}</b><span class="ar-note">${esc(md(c.last))}${c.handed ? " · 交给了团队 " + esc(c.handed) : ""}</span></button>`).join("") : `<div class="ar-note ar-gap8">还没有对话。</div>`}</div>`;
-    return `${createdBox()}${head2}${tabs}<div class="ar-tcols"><div class="ar-tl">${goals}${mem}</div><div class="ar-tr2">${ev}${ch}</div></div>`;
+    const lc = team.long ? longCards(team.long) : null;
+    return `${createdBox()}${head2}${tabs}<div class="ar-tcols"><div class="ar-tl">${lc ? lc.left : ""}${lc && !live.length ? "" : goals}${mem}</div><div class="ar-tr2">${lc ? lc.right : ""}${ev}${ch}</div></div>`;
   }
 
   // ---- 总览 and 等你拍板 (console.js): a task in one line, in this page's words.
