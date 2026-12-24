@@ -284,6 +284,9 @@ const (
 	// is the title, Number the check, Count the TeamCheck* bits. Its
 	// buttons are 交给研发 and 先不管; a reply quoting it adds a key result.
 	NoticeTeamCheck = "team_check"
+	// NoticeTeamRetro: a need's retro (复盘); Reason is the title, Number
+	// the retro, Count the proposals waiting (全部采纳, 都不要).
+	NoticeTeamRetro = "team_retro"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.

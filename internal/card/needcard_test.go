@@ -251,3 +251,24 @@ func TestTeamCheckCard(t *testing.T) {
 		}
 	}
 }
+
+// 复盘卡片：有等确认的提议时带「全部采纳」「都不要」，没有就不带；长按不认成协作任务。
+func TestTeamRetroCard(t *testing.T) {
+	for _, c := range []struct {
+		count int
+		want  string
+	}{{2, "全部采纳=9/retro-ok|都不要=9/retro-no"}, {0, ""}} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamRetro, Reason: "复盘 · 鸿蒙语音记账", Text: "用时 3 小时", Number: 9, Count: c.count}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var opts []string
+		for _, b := range card.Buttons {
+			opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Errorf("option %q not accepted", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != "复盘 · 鸿蒙语音记账" || strings.Join(opts, "|") != c.want || teamOf(r) != 0 {
+			t.Errorf("%d: %v %q %v", c.count, ok, card.Title, opts)
+		}
+	}
+}

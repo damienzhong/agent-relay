@@ -41,15 +41,15 @@
     const meta = [m.team ? teamName(m.team) : "", ORIGIN[m.origin], m.source, day(m.at), m.uses ? `带上过 ${m.uses} 次` : "还没带上过"].filter(Boolean).join(" · ");
     if (edit === m.id) {
       return `<div class="ar-mr on"><div class="ar-mrt"><textarea id="km-text" rows="2" maxlength="300" aria-label="改这一条">${esc(text)}</textarea>
-        <div class="tm-row" style="justify-content:flex-start;gap:8px;margin-top:6px">${btn("kmsave:" + m.id, "保存", "pri")}${link("kmcancel", "取消")}</div></div></div>`;
+        <div class="tm-row ar-left ar-gap6">${btn("kmsave:" + m.id, "保存", "pri")}${link("kmcancel", "取消")}</div></div></div>`;
     }
     return `<div class="ar-mr"><div class="ar-mrt"><div>${esc(m.text)}</div><div class="ar-note">${esc(meta)}</div>${m.quote && m.quote !== m.text ? `<div class="ar-note">原话：「${esc(m.quote)}」</div>` : ""}</div>
       <div class="ar-mra">${link("kmedit:" + m.id, "改")}${link("kmforget:" + m.id, "删")}</div></div>`;
   }
   function card(kind, label, list, sub) {
     const add = adding === kind ? `<div class="ar-mr on"><div class="ar-mrt"><textarea id="km-text" rows="2" maxlength="300" placeholder="${esc(placeholder(kind))}" aria-label="新的一条">${esc(text)}</textarea>
-      <div class="tm-row" style="justify-content:flex-start;gap:8px;margin-top:6px">${btn("kmadd:" + kind, "记下", "pri")}${link("kmcancel", "取消")}</div></div></div>` : "";
-    return `<div class="card ar-box ar-mcard"><div class="ar-boxh"><h2>${esc(label)}</h2><span class="ar-note">${list.length} 条${sub ? " · " + esc(sub) : ""}</span><span style="margin-left:auto">${adding === kind ? "" : link("kmnew:" + kind, "＋ 加一条")}</span></div>
+      <div class="tm-row ar-left ar-gap6">${btn("kmadd:" + kind, "记下", "pri")}${link("kmcancel", "取消")}</div></div></div>` : "";
+    return `<div class="card ar-box ar-mcard"><div class="ar-boxh"><h2>${esc(label)}</h2><span class="ar-note">${list.length} 条${sub ? " · " + esc(sub) : ""}</span><span class="ar-push">${adding === kind ? "" : link("kmnew:" + kind, "＋ 加一条")}</span></div>
       ${add}${list.length ? list.map(row).join("") : adding === kind ? "" : `<div class="ar-note ar-gap8">${esc(empty(kind))}</div>`}</div>`;
   }
   const placeholder = (k) => ({ rule: "比如：不在生产上建账号、写数据；查生产只读", pref: "比如：汇报只写四件事，先写结论", pit: "比如：新 worktree 打鸿蒙包报「请配置签名」→ 先拷 .sign 配置", fact: "比如：服务端 user 8091、asset 8092" })[k];

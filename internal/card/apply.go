@@ -455,7 +455,7 @@ var teamTaskRE = regexp.MustCompile(`^AI 团队 · T-(\d+)\b`)
 // teamOf is the collaboration task of a team notice (0: none), so that a
 // reply quoting it can name the task (固定词).
 func teamOf(r scheduler.Reply) int64 {
-	if r.Kind != scheduler.ReplyNotice || !strings.HasPrefix(r.Word, "team") || r.Word == scheduler.NoticeTeamRelease {
+	if r.Kind != scheduler.ReplyNotice || !strings.HasPrefix(r.Word, "team") || r.Word == scheduler.NoticeTeamRelease || r.Word == scheduler.NoticeTeamRetro {
 		return 0
 	}
 	if r.Word == scheduler.NoticeTeamCheck {

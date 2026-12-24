@@ -71,6 +71,8 @@ type Config struct {
 	// reply quoting it adds a key result); nil posts the text by Notice
 	// (over the line, night set) or Progress.
 	Check func(ctx context.Context, c team.CheckCard)
+	// Retro posts a retro (全部采纳, 都不要); nil posts its text as progress.
+	Retro func(ctx context.Context, r team.Retro)
 	Logf  func(format string, args ...any)
 	Now   func() time.Time
 	// Limit replaces the Limit; RetryAfter is the wait before an
@@ -141,6 +143,9 @@ func (r *Runner) Start(ctx context.Context) error {
 	if err := team.RecoverChecks(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
 		r.cfg.Logf("teamrun: recover checks: %v", err)
 	}
+	if err := team.RecoverRetros(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+		r.cfg.Logf("teamrun: recover retros: %v", err)
+	}
 	r.wg.Add(1)
 	go r.loop()
 	r.Wake()
@@ -205,6 +210,7 @@ func (r *Runner) loop() {
 			timer = nil
 		}
 		r.pass()
+		r.passRetros()
 		// The next long-term team check: a timer, not a poll. A saved
 		// goal wakes the loop, which sets it again.
 		if next := r.passChecks(); !next.IsZero() {
