@@ -117,3 +117,55 @@ func asidePrompt(as []Aside, loc *time.Location) string {
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
+
+// TakeAsides are the asides the owner said to the member of run while that
+// run went on, recorded as carried by it: the runner asks the same session
+// once more with them (AsideFollowUp) before the step's report is read, so
+// the team does not move on before the member read them. None: nil.
+func TakeAsides(ctx context.Context, db *sql.DB, env Env, run int64) ([]Aside, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var task, attempt, member, step int64
+	if err := tx.QueryRowContext(ctx, `SELECT r.task_id, r.attempt_id, r.member_id, a.step_id FROM team_run r JOIN team_attempt a ON a.id=r.attempt_id WHERE r.id=?`, run).
+		Scan(&task, &attempt, &member, &step); err != nil {
+		return nil, err
+	}
+	as, err := pendingAsides(ctx, tx, member)
+	if err != nil || len(as) == 0 {
+		return nil, err
+	}
+	now := env.now()
+	for _, a := range as {
+		if _, err := tx.ExecContext(ctx, "UPDATE team_aside SET run_id=?,delivered_at=? WHERE id=? AND run_id=0", run, now, a.ID); err != nil {
+			return nil, err
+		}
+	}
+	text := fmt.Sprintf("你插的 %d 句话在它做完这一步后带给了它：它在同一个会话里再做一轮，读完再交报告，团队等它读完才往下走。", len(as))
+	if err := event(ctx, tx, task, step, attempt, "aside", "", text, now); err != nil {
+		return nil, err
+	}
+	return as, tx.Commit()
+}
+
+// AsideFollowUp is the turn that brings the asides to a member that just
+// finished its step: read them, change the step's work where they ask to,
+// and hand the report in again as the package says (report: its path).
+func AsideFollowUp(as []Aside, report string, loc *time.Location) string {
+	if loc == nil {
+		loc = time.Local
+	}
+	var b strings.Builder
+	b.WriteString("[AgentRelay · 主人插的话]\n你刚做完这一步。你做的时候，主人在旁观你的会话，插了下面这些话（原文）：\n")
+	for _, a := range as {
+		fmt.Fprintf(&b, "- %s「%s」\n", time.UnixMilli(a.At).In(loc).Format("01-02 15:04"), a.Text)
+	}
+	b.WriteString("\n请读完再收尾：要改的，照着改这一步的产出；和任务包冲突时，以主人这些话为准。")
+	if report != "" {
+		fmt.Fprintf(&b, "然后更新报告 %s（格式和要求同任务包），在报告里写明你怎么处理了这些话。", report)
+	}
+	b.WriteString("不需要改的，也在报告里写一句你的理解。权限和写入范围不变，最后的回复照任务包的要求写。")
+	return b.String()
+}
