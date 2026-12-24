@@ -19,7 +19,7 @@ import (
 // took, the dispatches and the rework, how many times it waited for the
 // owner, the credits, the failures. Then the team's product member writes
 // a few lines in its own session, read-only: where it got stuck, what went
-// well, and proposals — which only ever wait in 记忆与规矩 for the owner.
+// well, and proposals — which only ever wait in 技能与记忆 for the owner.
 
 // RetroBase offsets retros in executor requests, above the checks.
 const RetroBase int64 = CheckBase + 1<<34
@@ -470,7 +470,7 @@ func ParseRetro(reply string) RetroParsed {
 }
 
 // EndRetro records how retro j's turn ended: the lines it wrote, its
-// proposals (waiting in 记忆与规矩), and the document in the handoff folder.
+// proposals (waiting in 技能与记忆), and the document in the handoff folder.
 func EndRetro(ctx context.Context, db *sql.DB, j *RetroJob, e Ended, handoff string, now time.Time) error {
 	state, why := "done", ""
 	var p RetroParsed
@@ -609,9 +609,9 @@ func RetroDecide(ctx context.Context, db *sql.DB, id int64, accept bool, now tim
 	}
 	switch {
 	case n == 0:
-		return title, "这次复盘的提议都处理过了。要改，回电脑「记忆与规矩」里改。", nil
+		return title, "这次复盘的提议都处理过了。要改，回电脑「技能与记忆」里改。", nil
 	case accept:
-		return title, fmt.Sprintf("采纳了 %d 条，下一次派活起就带上。不想要的随时在电脑「记忆与规矩」里删。", n), nil
+		return title, fmt.Sprintf("采纳了 %d 条，下一次派活起就带上。不想要的随时在电脑「技能与记忆」里删。", n), nil
 	}
 	return title, fmt.Sprintf("这 %d 条都不要了。", n), nil
 }

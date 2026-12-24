@@ -58,6 +58,8 @@ type scope struct {
 	// hookCommand is the hook command, HookCommand of the app's agentrelay
 	// at its actual location.
 	hookCommand string
+	// skills are the project's skills told in the prompt (projectSkills).
+	skills []executor.Skill
 }
 
 type rule struct {
@@ -164,7 +166,7 @@ func (s scope) rules() ([]rule, error) {
 // working directory; design「工作区」多个文件夹).
 func (s scope) prompt() string {
 	if len(s.more) == 0 {
-		return executor.FileReturnInstructions
+		return executor.FileReturnInstructions + skillsPrompt(s.skills)
 	}
 	var b strings.Builder
 	b.WriteString(executor.FileReturnInstructions)
@@ -173,6 +175,7 @@ func (s scope) prompt() string {
 	for _, f := range s.more {
 		b.WriteString("\n- " + f)
 	}
+	b.WriteString(skillsPrompt(s.skills))
 	return b.String()
 }
 

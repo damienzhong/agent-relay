@@ -53,6 +53,15 @@ const (
 // Tools are the built-in tools a run gets; init must list exactly these.
 var Tools = []string{"Bash", "Edit", "Read", "Write"}
 
+// SkillTool is the tool a run with skills has besides Tools. It loads one
+// skill's text into the conversation; what the skill has the AI do goes
+// through the other tools and is judged as ever.
+const SkillTool = "Skill"
+
+// pluginName is the plugin the run's skills come in: the AI sees them as
+// agentrelay:<name>.
+const pluginName = "agentrelay"
+
 // MinVersion is the first version whose protocol passed the probes and the
 // real runs. Claude Code updates itself, so the versions of the same minor
 // release from MinVersion on are accepted (Accepts); a new minor release

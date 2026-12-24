@@ -250,7 +250,7 @@ func (e *Executor) realScope(req executor.Request, hookExec string) (scope, erro
 		}
 		return r, err
 	}
-	s := scope{task: req.Task, hookCommand: HookCommand(hookExec)}
+	s := scope{task: req.Task, hookCommand: HookCommand(hookExec), skills: projectSkills(req.Skills)}
 	if e.testHookCommand != nil {
 		s.hookCommand = e.testHookCommand(hookExec)
 	}

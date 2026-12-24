@@ -404,3 +404,21 @@ func checkSandbox(ts threadStarted, l layout) []string {
 	}
 	return bad
 }
+
+// skillArgs turn off the skills Codex finds in its own folders and the
+// owner turned off in 「技能」. With none off nothing is passed, and the
+// owner's own skills.config applies.
+func skillArgs(set *executor.SkillSet) []string {
+	off := set.Off()
+	if len(off) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	for i, k := range off {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString("{path=" + tomlString(filepath.Join(k.Path, "SKILL.md")) + ",enabled=false}")
+	}
+	return []string{"--config", "skills.config=[" + b.String() + "]"}
+}

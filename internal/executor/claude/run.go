@@ -93,6 +93,12 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		return executor.Result{Outcome: executor.Cancelled}, nil
 	}
 
+	done, err := l.addSkills(req.Skills)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	defer done()
+
 	jctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	r := &run{e: e, req: req, cb: cb, l: l, q: newQueue(), judgeCtx: jctx, stopJudg: stop,
@@ -297,7 +303,7 @@ func (r *run) onLine(l line, raw []byte) {
 				r.fail(CodeProtocol)
 				return
 			}
-			if bad := checkInit(in, r.l.full); len(bad) > 0 {
+			if bad := checkInit(in, r.l.full, r.l.tools()); len(bad) > 0 {
 				r.e.logf("claude: init differs from the settings: %s", strings.Join(bad, ", "))
 				r.fail(CodeConfig)
 				return
@@ -316,6 +322,16 @@ func (r *run) onLine(l line, raw []byte) {
 		}
 		if cr.ToolName == networkTool {
 			r.allow(l.RequestID, cr.Input)
+			return
+		}
+		if cr.ToolName == SkillTool {
+			// Asked for a skill whose front matter names tools: the owner
+			// turned it on. Those tools still ask on their own.
+			if r.l.hasSkill(cr.Input) {
+				r.allow(l.RequestID, cr.Input)
+			} else {
+				r.deny(l.RequestID, denyMessage, false)
+			}
 			return
 		}
 		ar := actionRequest(cr.ToolName, cr.Input, r.l.workspace, l.RequestID, cr.ToolUseID)
@@ -350,11 +366,11 @@ func (r *run) onLine(l line, raw []byte) {
 // checkInit compares the session's init with what the settings ask for.
 // Under 完全权限 (full) the sandbox is off on purpose, so its state is
 // not checked.
-func checkInit(in initLine, full bool) []string {
+func checkInit(in initLine, full bool, want []string) []string {
 	var bad []string
 	tools := append([]string(nil), in.Tools...)
 	sort.Strings(tools)
-	if strings.Join(tools, ",") != strings.Join(Tools, ",") {
+	if strings.Join(tools, ",") != strings.Join(want, ",") {
 		bad = append(bad, "tools")
 	}
 	if !full && !in.SandboxEnabled {
@@ -411,6 +427,8 @@ func stepText(tool string, input json.RawMessage) string {
 		return "在看文件"
 	case "Write", "Edit":
 		return "在改文件"
+	case SkillTool:
+		return "在用 skill：" + skillName(input)
 	}
 	return "在用 " + tool
 }

@@ -9,7 +9,7 @@ import (
 // 复盘 (v7 第 8 步): a need done (closed or released) gets its retro: the
 // numbers from the records at once, then one read-only turn of the team's
 // product member for where it got stuck, what went well and proposals
-// (which wait in 记忆与规矩 for the owner). Like a check it holds one of the
+// (which wait in 技能与记忆 for the owner). Like a check it holds one of the
 // MaxRunning places and never runs beside the member's own dispatch.
 
 func retroKey(id int64) int64 { return -(1 << 40) - id }

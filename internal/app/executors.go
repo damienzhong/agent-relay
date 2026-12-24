@@ -21,6 +21,7 @@ import (
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
+	"agentrelay/internal/skills"
 	"agentrelay/internal/team"
 )
 
@@ -77,7 +78,25 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 	if err != nil {
 		return executor.Result{}, err
 	}
+	req.Skills = runSkills(ctx, p.db, kiro.ID, req, p.logf)
 	return e.Run(ctx, req, cb)
+}
+
+// runSkills is what 「技能」 gives a run of exec. When it cannot be read the
+// run goes on as without the page.
+func runSkills(ctx context.Context, db *sql.DB, exec executor.ID, req executor.Request, logf func(string, ...any)) *executor.SkillSet {
+	project := req.Project
+	if project == "" {
+		project = req.Workspace
+	}
+	set, err := skills.ForRun(ctx, db, req.Env.Home, project, req.Workspace, string(exec))
+	if err != nil {
+		if logf != nil {
+			logf("app: skills of a %s run: %v", exec, err)
+		}
+		return nil
+	}
+	return set
 }
 
 var _ scheduler.Asker = (*profileKiro)(nil)
@@ -141,6 +160,7 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 	}
 	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome,
 		Unjudged: p.unjudged, Effort: p.effort, Logf: p.logf}
+	req.Skills = runSkills(ctx, p.db, codexapp.ID, req, p.logf)
 	return e.Run(ctx, req, cb)
 }
 
@@ -159,6 +179,7 @@ func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb execut
 	if err != nil {
 		return executor.Result{}, err
 	}
+	req.Skills = runSkills(ctx, p.db, claude.ID, req, p.logf)
 	return (&claude.Executor{Bin: bin, Logf: p.logf}).Run(ctx, req, cb)
 }
 

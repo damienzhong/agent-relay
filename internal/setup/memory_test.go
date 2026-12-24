@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// 记忆与规矩页：加、改、删、采纳、不要都走一个接口，返回整页数据；格式不对的不处理。
+// 技能与记忆页：加、改、删、采纳、不要都走一个接口，返回整页数据；格式不对的不处理。
 func TestMemoryAPI(t *testing.T) {
 	f := newFixture(t)
 	if _, err := f.db.Exec(`INSERT INTO ai_team (id, name, project) VALUES (1, '骑牛记研发', '/p/huiying')`); err != nil {

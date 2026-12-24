@@ -1,5 +1,5 @@
 "use strict";
-// 记忆与规矩 (v7 第 8 步, 12-memory): what the teams remember, global or a
+// 技能与记忆 (v7 第 8 步, 12-memory): what the teams remember, global or a
 // team's own — rules, preferences, pitfalls, project facts — to see, edit
 // and forget; the proposals waiting for the owner. Clicks are data-a="km…".
 (function () {
@@ -9,7 +9,7 @@
   const ORIGIN = { owner: "你定的", confirmed: "你确认过的", inferred: "AI 提议" };
   let host, M = null, error = "", note = "", busy = "", scope = "all", edit = 0, text = "", adding = null;
   // 配置 (13-config): tab, the list, the file open, and which cards show all.
-  let tab = "mem", C = null, cerr = "", open = null, otext = "", more = {}, shown = {};
+  let tab = "skills", C = null, cerr = "", open = null, otext = "", more = {}, shown = {};
   const ic = (n) => `<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const day = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
   async function request(payload, url = api) {
@@ -57,9 +57,9 @@
   const placeholder = (k) => ({ rule: "比如：不在生产上建账号、写数据；查生产只读", pref: "比如：汇报只写四件事，先写结论", pit: "比如：新 worktree 打鸿蒙包报「请配置签名」→ 先拷 .sign 配置", fact: "比如：服务端 user 8091、asset 8092" })[k];
   const empty = (k) => ({ rule: "还没有规矩。在对话里说「记住：……」，或者在这里加。", pref: "还没有记下你的偏好。", pit: "还没有踩过的坑。", fact: "还没有项目知识。建团队时读项目勾选的会出现在这里。" })[k];
 
-  // ---- 配置 · steering / hooks / MCP / skills (需求 78、84, 13-config) ----
+  // ---- 配置 · steering / hooks / MCP (需求 78、84, 13-config) ----
   const capi = "/api/console/config";
-  const CK = [["steering", "steering · 规矩", "book", "个文件"], ["hooks", "hooks · 自动触发", "bolt", "个"], ["mcp", "MCP · 外接工具", "plug", "个"], ["skills", "skills · 技能", "spark", "个"]];
+  const CK = [["steering", "steering · 规矩", "book", "个文件"], ["hooks", "hooks · 自动触发", "bolt", "个"], ["mcp", "MCP · 外接工具", "plug", "个"]];
   const SHOW = 5;
   let cloading = false;
   async function cload() {
@@ -278,7 +278,7 @@
     const opts = [["0", "全部团队"], ...((S && S.teams) || []).map((t) => [String(t.id), t.name])];
     const filter = `<label class="ar-note ar-mscope">看：<select data-ks="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === steam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       <select data-ks="weeks" aria-label="看几周">${[["4", "最近 4 周"], ["8", "最近 8 周"], ["12", "最近 12 周"]].map(([v, t]) => `<option value="${v}" ${v === sweeks ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-    const head = `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    const head = `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
     if (!S) { if (!serr) sload(); return head + (serr ? `<div class="tm-tip warn" role="alert">${esc(serr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
     const m = S.memory;
     const mem = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("book")}<h2>这 ${S.half} 周记住了什么</h2></div>
@@ -324,7 +324,7 @@
     const opts = [["0", "全部团队"], ...((P && P.teams) || []).map((t) => [String(t.id), t.name])];
     const filter = `<label class="ar-note ar-mscope">看：<select data-kp="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === pteam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       <select data-kp="days" aria-label="看多久">${[["7", "近 7 天"], ["30", "近 30 天"], ["90", "近 90 天"]].map(([v, t]) => `<option value="${v}" ${v === pdays ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-    const head = `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    const head = `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
     if (!P) { if (!perr) mload(); return head + (perr ? `<div class="tm-tip warn" role="alert">${esc(perr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
     const props = P.proposals.map((p) => {
       const unit = unitOf(p.kind), where = p.to_team === p.team_name ? "同一团队" : p.to_team;
@@ -362,20 +362,21 @@
     return true;
   }
   function page() {
-    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"], ["mbr", "成员表现"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["skills", "技能 · skills"], ["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"], ["mbr", "成员表现"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
     if (tab === "smt") return spage(tabs);
     if (tab === "mbr") return mpage(tabs);
-    if (tab === "dlg") return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
+    if (tab === "dlg") return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
+    if (tab === "skills") return `<div><h1>技能与记忆</h1><div class="ar-sub">每个 AI 助手能用哪些 skill，在这里开关。</div></div>` + tabs + window.ARSkills.page();
     if (tab === "conf") {
       const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
       if (!M && !loading && !error) load();
       const filter = `<label class="ar-note ar-mscope">看：<select data-km="scope" aria-label="看哪个范围">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === scope ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
-      return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs + cpage();
+      return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs + cpage();
     }
     return memPage(tabs);
   }
   function memPage(tabs) {
-    if (!M) { if (!busy && !error) load(); return `<h1>记忆与规矩</h1>${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`}`; }
+    if (!M) { if (!busy && !error) load(); return `<h1>技能与记忆</h1>${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`}`; }
     const live = M.memories.filter((m) => m.state === "active");
     const props = M.memories.filter((m) => m.state === "proposed");
     const inScope = (m) => scope === "all" || (scope === "global" ? m.team === 0 : m.team === Number(scope) || m.team === 0);
@@ -391,13 +392,14 @@
     const cards = card("rule", target ? "规矩 · 全局和 " + teamName(target) : scope === "global" ? "全局规矩" : "规矩", rules, "全局的所有团队、对话都遵守") +
       card("pref", "你的偏好", by("pref")) + card("pit", "踩过的坑", by("pit")) + card("fact", "项目知识", by("fact"), target ? teamName(target) : "");
     const add = `<div class="ar-note">新加的记到：<b>${esc(target ? teamName(target) : "全局")}</b>${target ? "" : "（要只给某个团队，先在右上角选那个团队）"}</div>`;
-    return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
+    return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
       (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
       banner + add + `<div class="ar-mgrid">${cards}</div>`;
   }
   function click(k, val) {
+    if (window.ARSkills.click(k, val)) return true;
     if (k.startsWith("kc")) return cclick(k, val);
-    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } if (val === "mbr") { P = null; mload(); } host.render(); return true; }
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } if (val === "mbr") { P = null; mload(); } if (val === "skills") window.ARSkills.load(); host.render(); return true; }
     if (k.startsWith("kp")) return pclick(k, val);
     if (k.startsWith("kd")) return dclick(k, val);
     if (!k.startsWith("km")) return false;
@@ -426,5 +428,5 @@
     if (el.dataset && el.dataset.ks) { if (el.dataset.ks === "team") steam = el.value; else sweeks = el.value; S = null; sload(); host.render(); }
   });
   document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); if (tab === "smt") { S = null; sload(); } if (tab === "mbr") { P = null; mload(); } }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  window.ARMem = { init: (h) => { host = h; window.ARSkills.init({ request, render: () => host.render() }); }, page, click, load: () => { tab = window.ARMem.proposed() ? "mem" : "skills"; if (tab === "skills") window.ARSkills.load(); M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();
