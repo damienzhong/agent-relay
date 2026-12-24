@@ -51,7 +51,7 @@ func TestSessionHandoff(t *testing.T) {
 		"new session request %+v", n.req)
 	// AgentRelay's own record follows the notes: the owner's words of the
 	// earlier round and how it ended, not this round's message.
-	facts := n.req.Prompt[strings.Index(n.req.Prompt, "登录页改到一半"):strings.Index(n.req.Prompt, "主人这一轮的消息")]
+	facts := n.req.Prompt[strings.Index(n.req.Prompt, "登录页改到一半"):strings.Index(n.req.Prompt, "用户这一轮的消息")]
 	checkf(t, strings.Contains(facts, "AgentRelay 记下的事实") && strings.Contains(facts, "「改一下登录页」") && strings.Contains(facts, "做完了") &&
 		!strings.Contains(facts, "接着改按钮颜色"), "facts %q", facts)
 	checkf(t, f.taskOf(r2).SessionID == "kiro-session-new", "session %q", f.taskOf(r2).SessionID)
@@ -134,6 +134,6 @@ func TestRoundFact(t *testing.T) {
 	want := "做完了 · 分支 fix/a · 改了 10 个文件：a.go、b.go 等 · 测试 go test ./... "
 	checkf(t, strings.HasPrefix(got, want) && !strings.Contains(got, "ghp_") && strings.Contains(got, "没通过（退出码 1）") &&
 		strings.Contains(got, "开 PR fix/a 成功 https://github.com/x/y/pull/3") && strings.HasSuffix(got, "推送 fix/a 结果不明"), "fact %q", got)
-	checkf(t, roundFact(task.ConvMessage{State: task.RoundNotDone, Reason: task.ReasonCancelled}) == "主人中止了", "cancelled")
+	checkf(t, roundFact(task.ConvMessage{State: task.RoundNotDone, Reason: task.ReasonCancelled}) == "用户中止了", "cancelled")
 	checkf(t, roundFact(task.ConvMessage{State: task.RoundDone, Evidence: "not json"}) == "做完了", "bad evidence")
 }

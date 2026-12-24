@@ -315,7 +315,7 @@ func TestOwnerDeclineSteersBeforeDecline(t *testing.T) {
 	json.Unmarshal(steer.Params, &sp)
 	if sp.ThreadID != "00000000-0000-0000-0000-000000000001" || sp.ExpectedTurnID != "00000000-0000-0000-0000-000000000002" ||
 		len(sp.Input) != 1 || sp.Input[0].Type != "text" || sp.Input[0].Text != msg ||
-		!strings.HasPrefix(msg, "主人没有同意：") || !strings.HasSuffix(msg, "并在结果里说明哪一步没做。") {
+		!strings.HasPrefix(msg, "用户没有同意：") || !strings.HasSuffix(msg, "并在结果里说明哪一步没做。") {
 		t.Errorf("turn/steer %s", steer.Params)
 	}
 	p.quiet(300 * time.Millisecond) // the decline waits for the steer

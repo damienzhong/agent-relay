@@ -606,9 +606,9 @@ func reloginReply(site Site, shot string, err error) Reply {
 	default:
 		why = failure(err).Text
 	}
-	how := "。请主人在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"
+	how := "。请用户在 AgentRelay 控制台「工作站点」里点这个站点的「在电脑上登录一次」。"
 	if stuck.Passkey {
-		how = "。请主人照这个做。"
+		how = "。请用户照这个做。"
 	}
 	r := Reply{Code: ExitLogin, File: shot, Text: "站点 " + site.ID + " 的登录失效了，自动重新登录没成功：" + why + how}
 	if shot != "" {

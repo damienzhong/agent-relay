@@ -712,7 +712,7 @@ func TestAsideCarriedByNextDispatch(t *testing.T) {
 	f.r.Wake()
 	w := f.wait(id, "pending")
 	req := f.kiro.req(0)
-	if !strings.Contains(req.Prompt, "## 主人插的话（原文）") || !strings.Contains(req.Prompt, "「先别等我，识别那块留个接口」") || strings.Contains(req.Prompt, "again") {
+	if !strings.Contains(req.Prompt, "## 用户插的话（原文）") || !strings.Contains(req.Prompt, "「先别等我，识别那块留个接口」") || strings.Contains(req.Prompt, "again") {
 		t.Fatalf("prompt %q", req.Prompt)
 	}
 	as, err := team.Asides(f.ctx, f.db, f.qa.ID, 10)
@@ -723,7 +723,7 @@ func TestAsideCarriedByNextDispatch(t *testing.T) {
 	id2 := f.create(2)
 	f.r.Wake()
 	f.wait(id2, "pending")
-	if strings.Contains(f.kiro.req(1).Prompt, "主人插的话") {
+	if strings.Contains(f.kiro.req(1).Prompt, "用户插的话") {
 		t.Fatal("an aside carried twice")
 	}
 	var bad team.Invalid
@@ -761,7 +761,7 @@ func TestAsideReadBeforeTheTeamMovesOn(t *testing.T) {
 		t.Fatalf("%d calls", f.kiro.calls())
 	}
 	second := f.kiro.req(1)
-	if !strings.Contains(second.Prompt, "[AgentRelay · 主人插的话]") || !strings.Contains(second.Prompt, "「先别交给测试，等我看一眼」") ||
+	if !strings.Contains(second.Prompt, "[AgentRelay · 用户插的话]") || !strings.Contains(second.Prompt, "「先别交给测试，等我看一眼」") ||
 		!strings.Contains(second.Prompt, w.Report) || second.SessionID != sid || second.Run != f.kiro.req(0).Run {
 		t.Fatalf("follow-up %+v", second)
 	}

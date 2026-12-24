@@ -68,7 +68,7 @@ func TestPlanGate(t *testing.T) {
 		t.Fatalf("design after plan %+v", w.Step)
 	}
 	src, err := os.ReadFile(filepath.Join(n.env.Handoff, sourceOf(w)))
-	if err != nil || !strings.Contains(string(src), "主人批准的方案（第 2 版）") || !strings.Contains(string(src), "这次不做朋友圈") {
+	if err != nil || !strings.Contains(string(src), "用户批准的方案（第 2 版）") || !strings.Contains(string(src), "这次不做朋友圈") {
 		t.Fatalf("design source %v %s", err, src)
 	}
 	var devs int

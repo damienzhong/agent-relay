@@ -97,9 +97,9 @@ func (k *wtAsk) confirm(ctx context.Context, c wt.Caller, w wt.Write) wt.Verdict
 	case r.Approved:
 		return wt.Verdict{OK: true}
 	case r.TimedOut:
-		return wt.Verdict{TimedOut: true, Why: "主人在 " + strconv.Itoa(int(wt.IDEWait.Minutes())) + " 分钟内没有点，按不允许处理"}
+		return wt.Verdict{TimedOut: true, Why: "用户在 " + strconv.Itoa(int(wt.IDEWait.Minutes())) + " 分钟内没有点，按不允许处理"}
 	}
-	return wt.Verdict{Why: "主人点了不允许"}
+	return wt.Verdict{Why: "用户点了不允许"}
 }
 
 // askPhone puts a write from this Mac in the notification chat too, with

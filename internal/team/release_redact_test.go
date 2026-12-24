@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 约定 2：stderr 显示给主人前不含本机路径（任何根目录、~、含空格的家目录）和令牌；
+// 约定 2：stderr 显示给用户前不含本机路径（任何根目录、~、含空格的家目录）和令牌；
 // 普通文字、网址、日期不被误伤。
 func TestRedactLogPaths(t *testing.T) {
 	leaks := []struct{ in, secret string }{

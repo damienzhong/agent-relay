@@ -69,7 +69,7 @@ func TestCheckCardWords(t *testing.T) {
 	}
 }
 
-// 「记住：……」：主人自己的规矩，在本机记下；带文件、回复卡片、没有内容的照常处理。
+// 「记住：……」：用户自己的规矩，在本机记下；带文件、回复卡片、没有内容的照常处理。
 func TestRememberWords(t *testing.T) {
 	for in, want := range map[string]string{"记住：gh 命令走本机代理": "gh 命令走本机代理", "记住: 先写结论": "先写结论", "定个规矩：不碰生产": "不碰生产"} {
 		if a := Parse(im.Event{Kind: im.EventMessage, Text: in}, nil); a.Kind != Remember || a.Text != want {

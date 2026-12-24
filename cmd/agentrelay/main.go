@@ -127,7 +127,7 @@ func usage() {
                               后台主程序，由 launchd 启动；--foreground 用于开发，
                               --dev 再用本机模拟渠道代替 Lark 和钉钉
                               以上命令都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）
-  agentrelay wt …             用主人的登录态访问「工作站点」里登记的站点（写操作先问主人），见 agentrelay wt --help
+  agentrelay wt …             用用户的登录态访问「工作站点」里登记的站点（写操作先问用户），见 agentrelay wt --help
   agentrelay cleanup          卸载前清理：删掉写进各文件夹的 IDE 钩子文件和工作站点的 skill（要先 stop）；
                               完整卸载用安装包里的 uninstall.sh
   agentrelay install-survey [--json] [--exclude <应用>]

@@ -369,7 +369,7 @@ func TestLoopDecision(t *testing.T) {
 	src, _ := os.ReadFile(filepath.Join(n.env.Handoff, sourceOf(w)))
 	var choice string
 	n.db.QueryRow("SELECT choice FROM team_issue WHERE id=?", q2.ID).Scan(&choice)
-	if !strings.Contains(string(src), "主人的决定（已写进验收要求）") || !strings.Contains(string(src), choice) || !strings.Contains(string(src), "不改任何系统权限") {
+	if !strings.Contains(string(src), "用户的决定（已写进验收要求）") || !strings.Contains(string(src), choice) || !strings.Contains(string(src), "不改任何系统权限") {
 		t.Fatalf("develop source:\n%s", src)
 	}
 	if snapshot() != before {
@@ -411,7 +411,7 @@ func TestLoopDecisionPhone(t *testing.T) {
 }
 
 // 场景 5 缺账号：缺条件只暂停受影响的检查项，其他照常；补验只针对同一版本的缺
-// 项；主人提交的实测证据标为手动来源，不自动判为通过。
+// 项；用户提交的实测证据标为手动来源，不自动判为通过。
 func TestLoopMissingAccount(t *testing.T) {
 	n := newNeedFx(t, false)
 	id, _ := n.tested("加一个邀请家人的入口")

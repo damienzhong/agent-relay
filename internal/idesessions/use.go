@@ -440,7 +440,7 @@ func summaryText(turns []Turn) string {
 	for _, t := range turns {
 		var b strings.Builder
 		if t.User != "" {
-			b.WriteString("【主人】" + clip(t.User))
+			b.WriteString("【用户】" + clip(t.User))
 		}
 		if t.Assistant != "" {
 			if b.Len() > 0 {

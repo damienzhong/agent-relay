@@ -1214,7 +1214,7 @@ func ApproveRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, a Ap
 		return Decided{Done: by == r.ID, Text: r.Code + " 已经按这次批准开始了，这次没有再执行。"}, nil
 	}
 	if !a.Owner {
-		return Decided{Text: "只有项目主人能批准发布，这次没有生效。请在已验证的私聊或这台 Mac 的控制台上操作。"}, nil
+		return Decided{Text: "只有绑定的本人能批准发布，这次没有生效。请在已验证的私聊或这台 Mac 的控制台上操作。"}, nil
 	}
 	if a.Digest != r.Digest {
 		return Decided{Text: "这个按钮对应的计划已经变了，旧按钮不再生效。请看 " + r.Code + " 的最新计划。"}, nil
@@ -1651,7 +1651,7 @@ func ActRelease(ctx context.Context, db *sql.DB, env Env, teamID int64, a Releas
 		return Decided{Done: true, Text: "这次操作之前已经做过了，没有再做。"}, nil
 	}
 	if !a.Owner && a.Kind != "status" {
-		return Decided{Text: "只有项目主人能做这一步，这次没有生效。"}, nil
+		return Decided{Text: "只有绑定的本人能做这一步，这次没有生效。"}, nil
 	}
 	switch a.Kind {
 	case "pause":
@@ -1930,7 +1930,7 @@ func SetReleaseItems(ctx context.Context, db *sql.DB, env Env, teamID int64, in 
 		return Decided{}, Invalid("请求无效，请刷新页面后重试。")
 	}
 	if !in.Owner {
-		return Decided{Text: "只有项目主人能改发布计划。"}, nil
+		return Decided{Text: "只有绑定的本人能改发布计划。"}, nil
 	}
 	r, err := releaseOfTeam(ctx, db, teamID, in.Release)
 	if err != nil {

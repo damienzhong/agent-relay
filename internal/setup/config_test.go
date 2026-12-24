@@ -65,7 +65,7 @@ func TestConfigAPI(t *testing.T) {
 	if err != nil || !strings.Contains(string(rules), "- 不在生产上建账号") || strings.Contains(string(rules), "只是提议") || strings.Contains(string(rules), "团队的") {
 		t.Fatalf("rules file %s %v", rules, err)
 	}
-	if find("主人在 AgentRelay 里定的全局规矩").Edit {
+	if find("用户在 AgentRelay 里定的全局规矩").Edit {
 		t.Fatal("our rules file is editable")
 	}
 

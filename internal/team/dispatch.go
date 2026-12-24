@@ -832,7 +832,7 @@ func FixRequest(ctx context.Context, db *sql.DB, env Env, run int64, reply strin
 		return "", err
 	}
 	path := filepath.Join(env.Handoff, reportOf(w))
-	return "这是 AgentRelay 的自动提醒（协作任务 " + Code(w.ID) + "），不是主人发的消息。\n" +
+	return "这是 AgentRelay 的自动提醒（协作任务 " + Code(w.ID) + "），不是用户发的消息。\n" +
 		"你写的验收报告开头格式不对：" + strings.Join(c.bad, "；") + "。\n" +
 		"请只改报告 " + path + " 开头的这几行，正文和结论的意思都不要改，不要重做验收，改完就结束这一轮。" +
 		"写不进这个文件时，把改好的报告全文作为这一轮的最后回复。\n\n" + headerFormat(w), nil

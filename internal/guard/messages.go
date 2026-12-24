@@ -14,12 +14,12 @@ func DenyMessage(reason string) string {
 // AskMessage is for a "先问你" action that just got an approval request.
 // action is the redacted description shown on the approval card.
 func AskMessage(action string) string {
-	return "这一步要主人确认：" + action + "。用一两句话说明要做什么、为什么，然后结束这一轮。"
+	return "这一步要用户确认：" + action + "。用一两句话说明要做什么、为什么，然后结束这一轮。"
 }
 
 // PendingMessage is for a "先问你" action while another approval of the
 // round is still pending.
-const PendingMessage = "已经有一件事在等主人确认。现在结束这一轮，不要再尝试其他需要确认的操作。"
+const PendingMessage = "已经有一件事在等用户确认。现在结束这一轮，不要再尝试其他需要确认的操作。"
 
 // ProxyMessage is for a push or PR AgentRelay performed itself because the
 // round is approved. result is PushProxy's redacted result.
@@ -29,8 +29,8 @@ func ProxyMessage(result string) string {
 
 const (
 	defaultDecline = "这一步不能做。不要换写法绕过，继续其余工作，并在结果里说明。"
-	defaultPaused  = "这一步要主人确认。用一两句话说明要做什么、为什么，然后结束这一轮。"
-	defaultCancel  = "主人停止了这个任务。不要再做任何操作，现在结束这一轮。"
+	defaultPaused  = "这一步要用户确认。用一两句话说明要做什么、为什么，然后结束这一轮。"
+	defaultCancel  = "用户停止了这个任务。不要再做任何操作，现在结束这一轮。"
 
 	// Blocks the hook or the service decides on its own.
 	msgNoInput     = "这一步没有执行：AgentRelay 读不到这次调用的内容，按拦截处理。不要换写法绕过，继续其余工作，并在结果里说明。"

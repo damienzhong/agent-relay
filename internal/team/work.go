@@ -721,7 +721,7 @@ func packageText(w *Work, handoff, project string) string {
 	if commit {
 		p("## 验收目标")
 		p("")
-		p("主人写的，原样照录：")
+		p("用户写的，原样照录：")
 		p("")
 		for _, l := range strings.Split(w.Goal, "\n") {
 			p("> %s", strings.TrimRight(l, " \t"))
@@ -814,7 +814,7 @@ func Prompt(w *Work, handoff, project string, m Member) string {
 		return needPrompt(w, handoff, project, m)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是主人在 IDE 里发的消息。\n", Code(w.ID))
+	fmt.Fprintf(&b, "这是 AgentRelay 自动派发的协作任务 %s（AI 团队「独立验收」步骤），不是用户在 IDE 里发的消息。\n", Code(w.ID))
 	switch {
 	case w.SourceKind == "commit" && w.Snapshot != "":
 		fmt.Fprintf(&b, "版本副本：%s（这次要验收的提交，AgentRelay 已经导出好）。先 cd 到版本副本里，在那里读代码、跑命令。项目 %s 的工作区可能有没提交的改动，不在这次范围：不要在那里跑命令、改文件或切换分支。\n", w.Snapshot, project)
@@ -825,7 +825,7 @@ func Prompt(w *Work, handoff, project string, m Member) string {
 		fmt.Fprintf(&b, "\n你的角色（%s）：\n%s\n\n", m.Name, r)
 	}
 	b.WriteString(instruction(w, handoff))
-	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等主人回复。")
+	b.WriteString("\n写不进报告文件时，把报告全文作为这一轮的最后回复。做完就结束这一轮，不要等用户回复。")
 	return b.String()
 }
 

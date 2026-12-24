@@ -159,7 +159,7 @@ func (f *relFx) model() int {
 	return n
 }
 
-// 成功路径：计划列出全部内容；只有项目主人批准一次；合并 → 部署 → 验证各调用一
+// 成功路径：计划列出全部内容；只有本人批准一次；合并 → 部署 → 验证各调用一
 // 次，每步核对；三档都满足才「已上线」；授权用完后再点同一批准按钮不触发任何写动
 // 作；请求带编号、环境和期望的前置状态；没有调用模型。
 func TestReleaseSucceeds(t *testing.T) {
@@ -331,12 +331,12 @@ func TestReleaseVoid(t *testing.T) {
 	}
 }
 
-// 越权：非项目主人点批准不生效；设计批准、体验通过、测试通过都不产生发布授权。
+// 越权：非本人点批准不生效；设计批准、体验通过、测试通过都不产生发布授权。
 func TestReleaseNotOwner(t *testing.T) {
 	f := newRelFx(t)
 	r := f.plan()
 	d, err := ApproveRelease(f.ctx, f.db, f.env, f.team.ID, Approve{Release: r.ID, Digest: r.Digest, Request: f.request(), Owner: false, Channel: "lark"})
-	if err != nil || d.Done || !strings.Contains(d.Text, "只有项目主人") {
+	if err != nil || d.Done || !strings.Contains(d.Text, "只有绑定的本人") {
 		t.Fatalf("not owner %+v %v", d, err)
 	}
 	// The phone without a verified owner chat (env.Phone nil): not an approval.
@@ -525,7 +525,7 @@ func TestReleaseReceiptLost(t *testing.T) {
 
 // 重启恢复：写动作记为「发送中」时进程退出，重启后转待核对；status 说没执行，主
 // 人重新确认后才用新编号执行一次；status 查不清时只给人工接管，人工接管后不再发
-// 出任何动作，主人的记录标为人工来源。
+// 出任何动作，用户的记录标为人工来源。
 func TestReleaseRestart(t *testing.T) {
 	f := newRelFx(t)
 	r := f.plan()

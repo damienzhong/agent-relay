@@ -28,10 +28,10 @@ func TestReleasePhone(t *testing.T) {
 	// Not the owner (no verified private chat): nothing, not even the
 	// confirm card.
 	f.env.Phone = nil
-	if text := f.tap(ReleaseOption("view", r.ID, ""), "lark:v0"); !strings.Contains(text, "核对不了你是项目主人") || len(posted) != 0 {
+	if text := f.tap(ReleaseOption("view", r.ID, ""), "lark:v0"); !strings.Contains(text, "核对不了是你本人") || len(posted) != 0 {
 		t.Fatalf("view without owner %q %d", text, len(posted))
 	}
-	if text := f.tap(ReleaseOption("ok", r.ID, r.Digest), "lark:ok0"); !strings.Contains(text, "核对不了你是项目主人") || f.rel(r.ID).State != "plan" {
+	if text := f.tap(ReleaseOption("ok", r.ID, r.Digest), "lark:ok0"); !strings.Contains(text, "核对不了是你本人") || f.rel(r.ID).State != "plan" {
 		t.Fatalf("ok without owner %q", text)
 	}
 

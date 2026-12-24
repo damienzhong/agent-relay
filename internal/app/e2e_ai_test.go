@@ -25,7 +25,7 @@ import (
 //	发 <path>             name a file of the copy to send back (【文件】)
 //
 // Kiro-style (ID kiro): an ask-first judgement pauses the run; the
-// continuation run (主人已同意 / 主人没有同意) goes on from the asked line.
+// continuation run (用户已同意 / 用户没有同意) goes on from the asked line.
 // Codex-style (ID codex): the judgement blocks until the owner decides.
 // A replay (the restart note) skips 等.
 type scriptedAI struct {
@@ -80,13 +80,13 @@ func (ai *scriptedAI) run(ctx context.Context, req executor.Request, cb executor
 	res := executor.Result{Outcome: executor.Succeeded, SessionID: session}
 	lines := strings.Split(req.Prompt, "\n")
 	replay := strings.HasPrefix(req.Prompt, task.ReplayNote)
-	cont := strings.HasPrefix(req.Prompt, "主人已同意：") || strings.HasPrefix(req.Prompt, "主人没有同意：")
+	cont := strings.HasPrefix(req.Prompt, "用户已同意：") || strings.HasPrefix(req.Prompt, "用户没有同意：")
 	if cont {
 		ai.mu.Lock()
 		lines = ai.resume[req.Task]
 		delete(ai.resume, req.Task)
 		ai.mu.Unlock()
-		if len(lines) > 0 && (strings.HasPrefix(req.Prompt, "主人没有同意：") || strings.Contains(req.Prompt, "已代为执行")) {
+		if len(lines) > 0 && (strings.HasPrefix(req.Prompt, "用户没有同意：") || strings.Contains(req.Prompt, "已代为执行")) {
 			lines = lines[1:] // declined, or AgentRelay pushed for the AI: the asked line is done
 		}
 	}
@@ -134,7 +134,7 @@ func (ai *scriptedAI) run(ctx context.Context, req executor.Request, cb executor
 			case j.Verdict == executor.Cancel || ctx.Err() != nil:
 				return executor.Result{Outcome: executor.Cancelled, SessionID: session}, nil
 			case j.Paused:
-				return executor.Result{Outcome: executor.PausedForApproval, SessionID: session, Reply: "要先问主人"}, nil
+				return executor.Result{Outcome: executor.PausedForApproval, SessionID: session, Reply: "要先问用户"}, nil
 			case j.Verdict == executor.Accept:
 				reply = append(reply, "做了："+arg)
 			default:

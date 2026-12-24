@@ -1624,7 +1624,7 @@ func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, fro
 	var report string
 	_ = q.QueryRowContext(ctx, "SELECT path FROM team_artifact WHERE step_id=? AND kind='report' AND late=0 ORDER BY id DESC LIMIT 1", step).Scan(&report)
 	p("")
-	p("## 主人对成品第 %d 版的反馈", from)
+	p("## 用户对成品第 %d 版的反馈", from)
 	p("")
 	p("- 上一版（成品第 %d 版，摘要 %s）的交付说明：%s", from, short(digest), filepath.Join(handoff, report))
 	p("- 这次的独立副本是从成品第 %d 版的副本复制的，接着它改，不用从头做。", from)
@@ -1649,7 +1649,7 @@ func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, fro
 	}
 	if dec != nil && dec.Text != "" {
 		p("")
-		p("主人的整体意见：")
+		p("用户的整体意见：")
 		p("")
 		for _, l := range strings.Split(dec.Text, "\n") {
 			p("> %s", strings.TrimRight(l, " \t"))
@@ -1693,10 +1693,10 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	_ = q.QueryRowContext(ctx, "SELECT channel,at FROM team_decision WHERE step_id=? AND kind='approve'", pr.Step).Scan(&channel, &at)
 	p("# 测试交接 · %s · 成品第 %d 版", w.Title, n)
 	p("")
-	p("> AgentRelay 根据主人通过体验的成品生成。先按验收依据列检查清单，再看研发自测；需求讨论和其他会话记录不在这里。")
+	p("> AgentRelay 根据用户通过体验的成品生成。先按验收依据列检查清单，再看研发自测；需求讨论和其他会话记录不在这里。")
 	p("")
-	p("- 送测版本：成品第 %d 版（内容摘要 %s）：主人实际体验过的研发副本，不是项目当前的 HEAD", n, sum)
-	p("- 主人在%s通过体验：%s", channelNames[channel], time.UnixMilli(at).Format("2006-01-02 15:04"))
+	p("- 送测版本：成品第 %d 版（内容摘要 %s）：用户实际体验过的研发副本，不是项目当前的 HEAD", n, sum)
+	p("- 用户在%s通过体验：%s", channelNames[channel], time.UnixMilli(at).Format("2006-01-02 15:04"))
 	p("- 批准的设计：第 %d 版（%s，SHA-256 %s）", approved.Version, approved.Path, short(approved.SHA))
 	p("")
 	p("## 一、验收依据（先读，据此写检查清单）")
@@ -1736,7 +1736,7 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	p("## 范围")
 	p("")
 	p("- 只测成品第 %d 版：在测试副本里读代码、跑命令，不改研发副本和项目工作区。", n)
-	p("- 体验通过不等于质量通过；你的结论只供主人核对，不授权合并、发布、上线或放宽权限。")
+	p("- 体验通过不等于质量通过；你的结论只供用户核对，不授权合并、发布、上线或放宽权限。")
 	return nil
 }
 

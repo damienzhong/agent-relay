@@ -103,7 +103,7 @@ func TestCheckTry(t *testing.T) {
 	for _, c := range []struct{ key, value, missing string }{
 		{"版本", "成品第 1 版", "版本"},
 		{"设备", "未知", "设备"},
-		{"身份", "主人的账号", "身份"},
+		{"身份", "用户的账号", "身份"},
 		{"环境", "生产测试", "环境"},
 		{"演示数据", "线上真实数据", "演示数据"},
 		{"打开方式", "https://demo.example.com/", "打开方式"},
@@ -181,12 +181,12 @@ func TestProductFeedbackRound(t *testing.T) {
 		t.Fatalf("v2 step %+v", w.Step)
 	}
 	src, _ := os.ReadFile(filepath.Join(n.env.Handoff, sourceOf(w)))
-	for _, want := range []string{"主人对成品第 1 版的反馈", v1.Media[1].SHA, "(0.1800, 0.2200) → (0.6200, 0.4000)", "箭头：(0.9000, 0.9000) → (0.6500, 0.4500)", "权限说明要放在按钮上方", "整体再紧凑一点", "受邀人默认只能查看账本"} {
+	for _, want := range []string{"用户对成品第 1 版的反馈", v1.Media[1].SHA, "(0.1800, 0.2200) → (0.6200, 0.4000)", "箭头：(0.9000, 0.9000) → (0.6500, 0.4500)", "权限说明要放在按钮上方", "整体再紧凑一点", "受邀人默认只能查看账本"} {
 		if !strings.Contains(string(src), want) {
 			t.Fatalf("v2 source misses %q:\n%s", want, src)
 		}
 	}
-	if strings.Contains(string(src), "PRODUCT_CHAT_DO_NOT_COPY") || strings.Contains(string(src), "这里多余") || strings.Contains(string(src), "主人的需求") {
+	if strings.Contains(string(src), "PRODUCT_CHAT_DO_NOT_COPY") || strings.Contains(string(src), "这里多余") || strings.Contains(string(src), "用户的需求") {
 		t.Fatalf("v2 source carries other talk:\n%s", src)
 	}
 	// The new copy goes on from version 1.

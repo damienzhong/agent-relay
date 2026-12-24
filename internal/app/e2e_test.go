@@ -222,7 +222,7 @@ func flows(t *testing.T, b *backend) {
 		for _, p := range b.ai.allPrompts() {
 			if strings.Contains(p, "写 out.txt 结果") {
 				for _, l := range strings.Split(p, "\n") {
-					if strings.HasPrefix(l, "主人发来了文件：") {
+					if strings.HasPrefix(l, "用户发来了文件：") {
 						got = append(got, l)
 					}
 				}

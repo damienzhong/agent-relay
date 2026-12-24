@@ -127,21 +127,21 @@ func handoffPrompt(pct float64, next string) string {
 	return fmt.Sprintf(`[AgentRelay · 会话交接]
 这个会话的上下文已经用了 %.0f%%，接下来要换到新会话继续，新会话只能靠你这份交接说明接手。
 这一轮不要执行任何新任务，不要改文件、不要跑会改动东西的命令；需要核对现状（分支、PR、文件是否存在）可以只读地查。
-主人接下来要做的是：「%s」
+用户接下来要做的是：「%s」
 交接说明用 markdown，包含：
 1. 总目标和背景（一两句）
 2. 已经完成的事、关键结论和关键数据
 3. 当前进行到哪一步、还没做完的事
 4. 涉及的仓库、分支、PR、文件路径、命令、服务和端口
-5. 主人定下的决定、偏好和不能做的事
-6. 和主人接下来这条消息直接相关的上下文
+5. 用户定下的决定、偏好和不能做的事
+6. 和用户接下来这条消息直接相关的上下文
 只输出交接说明本身。`, pct, oneLine(next, 300))
 }
 
 // handedOffPrompt is the new session's prompt: the notes, then the round.
 func handedOffPrompt(notes, path, prompt string) string {
 	return "这是接着上一个会话做的新会话。上一个会话的上下文快满了，它留下了下面这份交接说明（全文也存在 " + path + "）：\n\n<<<\n" +
-		strings.TrimSpace(notes) + "\n>>>\n\n主人这一轮的消息：\n" + prompt
+		strings.TrimSpace(notes) + "\n>>>\n\n用户这一轮的消息：\n" + prompt
 }
 
 func oneLine(s string, n int) string {
@@ -269,7 +269,7 @@ func (s *Scheduler) handoffFacts(ctx context.Context, taskID, current int64) str
 	var b strings.Builder
 	b.WriteString("## AgentRelay 记下的事实\n以下由 AgentRelay 从记录里整理，不是 AI 写的；和上面的说明对不上时，以这里为准。\n")
 	if len(said) > 0 {
-		b.WriteString("\n主人说过的话（原文，最近的在后）：\n")
+		b.WriteString("\n用户说过的话（原文，最近的在后）：\n")
 		b.WriteString(strings.Join(tail(said, factOwnerLines), "\n"))
 		b.WriteString("\n")
 	}
@@ -336,10 +336,10 @@ func roundStateWords(state, reason string) string {
 	case task.RoundDone:
 		return "做完了"
 	case task.RoundNeedsOwner:
-		return "要主人回到电脑前"
+		return "要用户回到电脑前"
 	case task.RoundNotDone:
 		if reason == task.ReasonCancelled {
-			return "主人中止了"
+			return "用户中止了"
 		}
 		return "没做完"
 	}

@@ -198,7 +198,7 @@ func rulesPrompt(rs []Rule) string {
 	}
 	var b strings.Builder
 	for _, k := range []struct{ kind, title string }{
-		{"rule", "规矩（主人定的，照着做）"}, {"pref", "主人的偏好"}, {"pit", "踩过的坑（遇到同样的情况照这样解决）"}, {"fact", "项目情况"},
+		{"rule", "规矩（用户定的，照着做）"}, {"pref", "用户的偏好"}, {"pit", "踩过的坑（遇到同样的情况照这样解决）"}, {"fact", "项目情况"},
 	} {
 		if len(groups[k.kind]) > 0 {
 			b.WriteString("\n\n## " + k.title + "\n" + strings.Join(groups[k.kind], "\n"))

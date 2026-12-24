@@ -111,7 +111,7 @@ func asidePrompt(as []Aside, loc *time.Location) string {
 		loc = time.Local
 	}
 	var b strings.Builder
-	b.WriteString("\n\n## 主人插的话（原文）\n主人在旁观你的会话时说了下面这些话。先按这些话调整，再接着做这一步；和任务包冲突时，以主人这些话为准，并在报告里写明你怎么处理的。\n")
+	b.WriteString("\n\n## 用户插的话（原文）\n用户在旁观你的会话时说了下面这些话。先按这些话调整，再接着做这一步；和任务包冲突时，以用户这些话为准，并在报告里写明你怎么处理的。\n")
 	for _, a := range as {
 		fmt.Fprintf(&b, "- %s「%s」\n", time.UnixMilli(a.At).In(loc).Format("01-02 15:04"), a.Text)
 	}
@@ -158,11 +158,11 @@ func AsideFollowUp(as []Aside, report string, loc *time.Location) string {
 		loc = time.Local
 	}
 	var b strings.Builder
-	b.WriteString("[AgentRelay · 主人插的话]\n你刚做完这一步。你做的时候，主人在旁观你的会话，插了下面这些话（原文）：\n")
+	b.WriteString("[AgentRelay · 用户插的话]\n你刚做完这一步。你做的时候，用户在旁观你的会话，插了下面这些话（原文）：\n")
 	for _, a := range as {
 		fmt.Fprintf(&b, "- %s「%s」\n", time.UnixMilli(a.At).In(loc).Format("01-02 15:04"), a.Text)
 	}
-	b.WriteString("\n请读完再收尾：要改的，照着改这一步的产出；和任务包冲突时，以主人这些话为准。")
+	b.WriteString("\n请读完再收尾：要改的，照着改这一步的产出；和任务包冲突时，以用户这些话为准。")
 	if report != "" {
 		fmt.Fprintf(&b, "然后更新报告 %s（格式和要求同任务包），在报告里写明你怎么处理了这些话。", report)
 	}

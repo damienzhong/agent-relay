@@ -194,7 +194,7 @@ func TestNeedDesignApproveOnce(t *testing.T) {
 		t.Fatal("the work tree changed")
 	}
 	src, _ = os.ReadFile(filepath.Join(n.env.Handoff, sourceOf(w)))
-	if !strings.Contains(string(src), "受邀人默认只能查看账本") || strings.Contains(string(src), "请把权限说明放到生成链接按钮上方") || strings.Contains(string(src), "主人的需求") {
+	if !strings.Contains(string(src), "受邀人默认只能查看账本") || strings.Contains(string(src), "请把权限说明放到生成链接按钮上方") || strings.Contains(string(src), "用户的需求") {
 		t.Fatalf("develop source carries the discussion:\n%s", src)
 	}
 	j, problem, err := Prepare(n.ctx, n.db, n.env, id, 0)

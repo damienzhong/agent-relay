@@ -38,7 +38,7 @@ func (s *Scheduler) ConfirmWorkSite(ctx context.Context, pid int, summary string
 		s.logf("scheduler: work site approval for run %d: %v", rs.id, err)
 		return false, "没能发出确认卡片"
 	case r.Busy:
-		return false, "这一轮还有一项在等主人确认，等它处理完再发"
+		return false, "这一轮还有一项在等用户确认，等它处理完再发"
 	case r.Granted || r.OwnerRule:
 		// Neither happens with IgnoreGrant and no owner rule; refuse to be safe.
 		return false, "没能发出确认卡片"
@@ -58,13 +58,13 @@ func (s *Scheduler) ConfirmWorkSite(ctx context.Context, pid int, summary string
 	a, err := s.store.Approval(db, r.ApprovalID)
 	switch {
 	case err != nil:
-		return false, "读不到主人的回复"
+		return false, "读不到用户的回复"
 	case a.State == task.Approved:
 		return true, ""
 	case a.Source == task.SourceTimeout:
-		return false, "主人在 " + minutes(wait) + "内没有回复，按不同意处理"
+		return false, "用户在 " + minutes(wait) + "内没有回复，按不同意处理"
 	case a.State == task.Declined:
-		return false, "主人不同意"
+		return false, "用户不同意"
 	}
 	return false, "确认已失效（任务停下了或后台重启了）"
 }

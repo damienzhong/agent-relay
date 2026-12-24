@@ -127,7 +127,7 @@ func (s *Service) askEverywhere(ctx context.Context, c Caller, w Write) Verdict 
 			case v.OK:
 				tell("电脑上点了「允许」，请求已发出：" + writeLine(w) + "。手机上那张确认不用再点了。")
 			case v.TimedOut:
-				v.Why = "主人在 " + minutes(IDEWait) + "内没有点（电脑上和手机上都没有），按不允许处理"
+				v.Why = "用户在 " + minutes(IDEWait) + "内没有点（电脑上和手机上都没有），按不允许处理"
 				tell(minutes(IDEWait) + "内没人点，按不允许处理，请求没有发：" + writeLine(w) + "。")
 			default:
 				tell("电脑上点了「不允许」，请求没有发：" + writeLine(w) + "。手机上那张确认不用再点了。")
@@ -148,7 +148,7 @@ func (s *Service) askEverywhere(ctx context.Context, c Caller, w Write) Verdict 
 				return Verdict{Why: "AI 已经不等了"}
 			}
 			tell(minutes(IDEWait) + "内没人点，按不允许处理，请求没有发：" + writeLine(w) + "。")
-			return Verdict{TimedOut: true, Why: "主人在 " + minutes(IDEWait) + "内没有点（电脑上和手机上都没有），按不允许处理"}
+			return Verdict{TimedOut: true, Why: "用户在 " + minutes(IDEWait) + "内没有点（电脑上和手机上都没有），按不允许处理"}
 		}
 	}
 }
@@ -158,5 +158,5 @@ func answered(a answer) Verdict {
 	if a.ok {
 		return Verdict{OK: true}
 	}
-	return Verdict{Why: "主人" + where + "点了不允许"}
+	return Verdict{Why: "用户" + where + "点了不允许"}
 }

@@ -16,13 +16,13 @@ func TestMemoryInNewSession(t *testing.T) {
 	var rounds []int64
 	f.s.cfg.Memory = func(_ context.Context, workspace string, round int64) string {
 		rounds = append(rounds, round)
-		return "以下是主人定的：\n\n## 规矩（主人定的，照着做）\n- 汇报先写结论"
+		return "以下是用户定的：\n\n## 规矩（用户定的，照着做）\n- 汇报先写结论"
 	}
 	seen := make(chan executor.Request, 2)
 	f.exec[task.Codex].then(observe(seen, func(l *live) executor.Result { return done("好")(l) }))
 	f.send(f.text(chatA, "整理一下周报"))
 	req := <-seen
-	if !strings.HasPrefix(req.Prompt, "以下是主人定的：") || !strings.HasSuffix(req.Prompt, "---\n\n整理一下周报") {
+	if !strings.HasPrefix(req.Prompt, "以下是用户定的：") || !strings.HasSuffix(req.Prompt, "---\n\n整理一下周报") {
 		t.Fatalf("first prompt %q", req.Prompt)
 	}
 	r := f.lastRound(chatA)

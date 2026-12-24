@@ -457,7 +457,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
 				logf("memory receipt: %v", err)
 			}
-			return "以下是主人在 AgentRelay「记忆与规矩」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+			return "以下是用户在 AgentRelay「记忆与规矩」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
 		},
 		Remember: func(ctx context.Context, text, quote string) string {
 			out, err := team.Remember(ctx, d.DB, text, quote, time.Now())

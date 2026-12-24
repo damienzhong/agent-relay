@@ -105,7 +105,7 @@ func ReleaseCard(ctx context.Context, db *sql.DB, env Env, id int64, confirm boo
 			line("**验证**：%s。异常时暂停并通知你。", r.Plan.Verify)
 		}
 		line("**回滚需另行授权**：%s。", r.Plan.Recover)
-		line("项目主人 · 限本次 · %s 前有效。版本、环境或执行条件变化时停止。", until)
+		line("你本人 · 限本次 · %s 前有效。版本、环境或执行条件变化时停止。", until)
 	case r.Kind == "rollback" && (r.State == "plan" || r.State == "blocked"):
 		c.Variant = RelRollback
 		line("**恢复上一个应用版本？** · %s", r.Code)
@@ -117,7 +117,7 @@ func ReleaseCard(ctx context.Context, db *sql.DB, env Env, id int64, confirm boo
 			c.NoPass = true
 			line("**不能自动回滚**：%s", r.Reason)
 		} else {
-			line("项目主人 · 限本次 · %s 前有效。", until)
+			line("你本人 · 限本次 · %s 前有效。", until)
 		}
 	case r.State == "live" && r.Plan.mergeOnly():
 		c.Variant = RelLive
@@ -193,7 +193,7 @@ func releasePhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, opti
 	title = strings.SplitN(title, " / ", 2)[0] + " / " + Code(w.ID) + " / " + r.Code
 	owner := env.Phone != nil
 	req := "phone-" + digest([]byte(request))[:40]
-	notOwner := "核对不了你是项目主人（只认已验证的绑定本人私聊），这次没有生效。" + where + "处理。"
+	notOwner := "核对不了是你本人（只认已验证的绑定本人私聊），这次没有生效。" + where + "处理。"
 	switch kind {
 	case "view":
 		if (r.State == "plan" || r.State == "blocked") && owner && env.Post != nil {

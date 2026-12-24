@@ -74,7 +74,7 @@ func TestWriteFromThisMacIsAskedEverywhere(t *testing.T) {
 	}
 
 	// Answered on this Mac first.
-	dialog <- Verdict{Why: "主人点了不允许"}
+	dialog <- Verdict{Why: "用户点了不允许"}
 	if r := <-write(); r.Code != ExitRefused || !strings.Contains(r.Text, "不允许") {
 		t.Fatalf("declined on this Mac: %+v", r)
 	}

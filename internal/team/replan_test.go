@@ -6,7 +6,7 @@ import (
 )
 
 // 中途改需求：长按需求卡片说要改什么，AgentRelay 不调用模型，列出要返工的部分和
-// 前面几步花的时间，等主人回固定词；同一条消息重复送达只记一次。
+// 前面几步花的时间，等用户回固定词；同一条消息重复送达只记一次。
 func TestChangeOfNeed(t *testing.T) {
 	n := newNeedFx(t, false)
 

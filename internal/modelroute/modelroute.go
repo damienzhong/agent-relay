@@ -85,14 +85,14 @@ func Prompt(task string, followUp bool, files bool, title string) string {
 		task = string(r[:3000])
 	}
 	return fmt.Sprintf(`你是任务分诊器，只输出一行 JSON，不要解释，不要调用任何工具。
-根据主人发来的任务，选择执行它的模型档位和思考强度：
+根据用户发来的任务，选择执行它的模型档位和思考强度：
 - haiku（便宜、快）：简单查询、看状态、列清单、读数字、翻译、回答常识或概念问题；不改代码、不涉及生产写操作。强度一般 low，需要一点推理用 medium。
 - sonnet（中等）：一般的改代码、修小 bug、写脚本、解释或分析一段代码、整理文档、普通数据分析。强度一般 medium，稍复杂用 high。
 - opus（最强、最贵）：方案或架构设计、跨模块或大范围改动、疑难问题排查、发布或部署、涉及生产数据或服务器、需要长时间自主推进的任务、要求很高准确度的判断。强度一般 high，特别难或要求极严谨用 xhigh。
 拿不准时往高一档选。消息很短但是接着之前的对话（例如「继续」「那就这样做」），按之前会话的性质判断。
 输出格式（只这一行）：
 {"tier":"haiku|sonnet|opus","effort":"low|medium|high|xhigh","reason":"不超过 12 个字的原因"}
-%s主人的任务：
+%s用户的任务：
 <<<
 %s
 >>>`, extra, task)
