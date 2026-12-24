@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"agentrelay/internal/executor"
@@ -41,6 +43,64 @@ type layout struct {
 	// terminal. Every tool call still asks, so each one is judged (and
 	// accepted) and audited.
 	full bool
+	// skills are the skills of the run (Request.Skills), linked in plugin, a
+	// temporary plugin folder made for it. hide are the project's own
+	// .claude/skills by name: Claude Code reads them itself without
+	// --restricted, on or off, and the ones that are on come in plugin.
+	skills []executor.Skill
+	plugin string
+	hide   []string
+}
+
+// tools are the built-in tools of the run; init must list exactly these.
+func (l layout) tools() []string {
+	if l.plugin == "" {
+		return Tools
+	}
+	out := append(append([]string(nil), Tools...), SkillTool)
+	sort.Strings(out)
+	return out
+}
+
+// addSkills links the run's skills into a plugin folder below $TMPDIR; done
+// removes it. Without skills there is none, and skills stay off.
+func (l *layout) addSkills(set *executor.SkillSet) (done func(), err error) {
+	if set == nil || len(set.On) == 0 {
+		return func() {}, nil
+	}
+	dir, err := executor.LinkSkills(l.tmp, "skills", set.On)
+	if err != nil {
+		return nil, err
+	}
+	done = func() { os.RemoveAll(dir) }
+	manifest := filepath.Join(dir, ".claude-plugin")
+	if err = os.Mkdir(manifest, 0o700); err == nil {
+		err = os.WriteFile(filepath.Join(manifest, "plugin.json"),
+			[]byte(`{"name":"`+pluginName+`","version":"1.0.0","description":"AgentRelay 里开着的 skill"}`), 0o600)
+	}
+	if err != nil {
+		done()
+		return nil, fmt.Errorf("claude: skills: %w", err)
+	}
+	l.plugin, l.skills = dir, set.On
+	for _, k := range set.Own {
+		if !k.Global {
+			l.hide = append(l.hide, k.Name)
+		}
+	}
+	return done, nil
+}
+
+// skillDirs are the folders of the skills outside the workspace: the file
+// tools need them as working directories to read what a skill refers to.
+func (l layout) skillDirs() []string {
+	var out []string
+	for _, k := range l.skills {
+		if rel, err := filepath.Rel(l.workspace, k.Dir); err != nil || !filepath.IsLocal(rel) {
+			out = append(out, k.Dir)
+		}
+	}
+	return out
 }
 
 func newLayout(req executor.Request) (layout, error) {
@@ -94,6 +154,10 @@ func (l layout) settings() string {
 		allowRead = append(allowRead, l.inbox)
 		denyWrite = append(denyWrite, l.inbox)
 	}
+	if l.plugin != "" {
+		// Read like the workspace, never written: the owner's skills.
+		denyWrite = append(append(denyWrite, l.plugin), l.skillDirs()...)
+	}
 	sandbox := map[string]any{"enabled": false}
 	if !l.full {
 		sandbox = map[string]any{
@@ -109,6 +173,18 @@ func (l layout) settings() string {
 		"permissions":     map[string]any{"ask": Tools, "defaultMode": "default"},
 		"disableAllHooks": true,
 		"sandbox":         sandbox,
+	}
+	if l.plugin != "" {
+		// Only the run's skills: not Claude Code's bundled ones, not the
+		// project's own. A skill's !`command` lines would run at once,
+		// without asking, so they are off.
+		s["disableBundledSkills"] = true
+		s["disableSkillShellExecution"] = true
+		off := map[string]string{}
+		for _, n := range l.hide {
+			off[n] = "off"
+		}
+		s["skillOverrides"] = off
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -129,7 +205,18 @@ func (l layout) args(req executor.Request) []string {
 		// them reach the whole Mac, as the owner's own Claude Code does.
 		a = append(a, "--restricted")
 	}
-	a = append(a, "--tools", strings.Join(Tools, ","), "--strict-mcp-config", "--disable-slash-commands",
+	a = append(a, "--tools", strings.Join(l.tools(), ","), "--strict-mcp-config")
+	if l.plugin == "" {
+		a = append(a, "--disable-slash-commands")
+	} else {
+		// The CLI names a skill's files by the link in the plugin and checks
+		// both that path and the real one, so both are added.
+		a = append(a, "--plugin-dir", l.plugin, "--add-dir", l.plugin)
+		for _, d := range l.skillDirs() {
+			a = append(a, "--add-dir", d)
+		}
+	}
+	a = append(a,
 		// Only the project's settings and CLAUDE.md: the owner's ~/.claude
 		// settings (plugins, env, apiKeyHelper) stay out. --settings wins
 		// over the project's: its ask rules, the permission mode and the
@@ -151,4 +238,24 @@ func (l layout) args(req executor.Request) []string {
 		a = append(a, "--resume", req.SessionID)
 	}
 	return a
+}
+
+// skillName is the skill a Skill call names, without the plugin.
+func skillName(input json.RawMessage) string {
+	var in struct {
+		Skill string `json:"skill"`
+	}
+	_ = json.Unmarshal(input, &in)
+	return strings.TrimPrefix(strings.TrimPrefix(in.Skill, "/"), pluginName+":")
+}
+
+// hasSkill reports whether a Skill call names one of the run's skills.
+func (l layout) hasSkill(input json.RawMessage) bool {
+	name := skillName(input)
+	for _, k := range l.skills {
+		if k.Name == name {
+			return true
+		}
+	}
+	return false
 }

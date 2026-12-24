@@ -211,7 +211,8 @@ func (r *Runner) readOnly(ctx context.Context, t readTurn) team.Ended {
 		Inbox: inbox, SessionID: t.session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
-		Model: m.Model, Effort: m.Effort,
+		Project: t.project,
+		Model:   m.Model, Effort: m.Effort,
 		FullAccess: false, Loose: m.Tool == "kiro", ModelCheck: m.Tool == "kiro",
 	}
 	rctx, cancel := context.WithTimeout(ctx, r.cfg.Limit)

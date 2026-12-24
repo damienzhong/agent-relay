@@ -495,7 +495,7 @@ func TestRunFullAccessWithoutSandbox(t *testing.T) {
 		t.Error("--restricted under 完全权限")
 	}
 
-	if bad := checkInit(initLine{Tools: []string{"Bash", "Read", "Edit", "Write"}, PermissionMode: "bypassPermissions"}, true); strings.Join(bad, ",") != "permissionMode" {
+	if bad := checkInit(initLine{Tools: []string{"Bash", "Read", "Edit", "Write"}, PermissionMode: "bypassPermissions"}, true, Tools); strings.Join(bad, ",") != "permissionMode" {
 		t.Errorf("checkInit %v", bad)
 	}
 }

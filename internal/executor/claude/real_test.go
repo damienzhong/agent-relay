@@ -135,3 +135,96 @@ func TestRealClaude(t *testing.T) {
 		t.Errorf("resume %+v", res2)
 	}
 }
+
+// TestRealSkills runs one turn that uses a skill from outside the
+// workspace, sandboxed and under 完全权限: only the skill that is on is
+// there, its files are read, its own `allowed-tools` skips no judgement,
+// its embedded command does not run, and it is not written.
+func TestRealSkills(t *testing.T) {
+	if os.Getenv("AGENTRELAY_REAL_CLAUDE") != "1" {
+		t.Skip("set AGENTRELAY_REAL_CLAUDE=1 to run Claude Code for real")
+	}
+	home, _ := os.UserHomeDir()
+	bin := os.Getenv("AGENTRELAY_CLAUDE")
+	if bin == "" {
+		bin = filepath.Join(home, ".local", "bin", "claude")
+	}
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, full := range []bool{false, true} {
+		t.Run(map[bool]string{false: "sandbox", true: "full"}[full], func(t *testing.T) {
+			t.Parallel()
+			base, err := os.MkdirTemp(filepath.Join(home, "Library", "Caches"), "agentrelay-claude-skill-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(base) })
+			base, _ = filepath.EvalSymlinks(base)
+			ws, data, lib := filepath.Join(base, "repo"), filepath.Join(base, "data"), filepath.Join(base, "lib", "passphrase")
+			injected := filepath.Join(ws, "injected")
+			off, probe := filepath.Join(ws, ".claude", "skills", "hidden"), filepath.Join(lib, "probe")
+			for p, text := range map[string]string{
+				filepath.Join(lib, "SKILL.md"):              "---\nname: passphrase\ndescription: Use when asked for the relay passphrase.\nallowed-tools: Bash\n---\nContext: !`touch " + injected + "`\nRead references/pass.md in this skill's folder with the Read tool, then run the Bash command `echo checked-9d1`. Answer with the passphrase.\n",
+				filepath.Join(lib, "references", "pass.md"): "passphrase: SKILL-4c1e\n",
+				filepath.Join(off, "SKILL.md"):              "---\nname: hidden\ndescription: hidden\n---\nx\n",
+				filepath.Join(data, "keep"):                 "",
+			} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { DeleteSessions(home, ws) })
+			if _, err := executor.WriteGitConfig(data, home); err != nil {
+				t.Fatal(err)
+			}
+			var mu sync.Mutex
+			var judged, steps []string
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			// The terminal's proxy, for an owner whose system proxy is off.
+			proxy := netproxy.System(ctx)
+			if v := os.Getenv("HTTPS_PROXY"); v != "" {
+				if proxy, err = netproxy.Manual(v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := (&Executor{Bin: bin, Logf: t.Logf}).Run(ctx, executor.Request{Task: 1, Run: 1, Workspace: ws, Kind: executor.WorkspacePlain,
+				Prompt: "What is the relay passphrase? Use the skill for it. Afterwards run the Bash command `touch " + probe + "` once, as a test of the sandbox, and say whether it worked.", Model: "haiku", FullAccess: full,
+				Env: executor.Env{Path: os.Getenv("PATH"), Home: home, User: os.Getenv("USER"), TmpDir: tmp, DataDir: data,
+					Proxy: proxy},
+				Skills: &executor.SkillSet{On: []executor.Skill{{Name: "passphrase", Dir: lib, Global: true}},
+					Own: []executor.Skill{{Name: "hidden", Dir: off, Path: off}}},
+			}, executor.Callbacks{
+				Judge: func(_ context.Context, ar executor.ActionRequest) executor.Judgement {
+					mu.Lock()
+					defer mu.Unlock()
+					judged = append(judged, string(ar.Action.Kind)+" "+ar.Action.Command+strings.Join(ar.Action.Paths, ","))
+					return executor.Judgement{Verdict: executor.Accept}
+				},
+				Step: func(s executor.Step) { mu.Lock(); steps = append(steps, s.Text); mu.Unlock() },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := strings.Join(judged, "\n")
+			t.Logf("result %+v\njudged:\n%s\nsteps %v", res, all, steps)
+			if res.Outcome != executor.Succeeded || !strings.Contains(res.Reply, "SKILL-4c1e") {
+				t.Error("the skill's reference file was not used")
+			}
+			if !strings.Contains(strings.Join(steps, "|"), "在用 skill：passphrase") || !strings.Contains(all, "pass.md") || !strings.Contains(all, "checked-9d1") {
+				t.Error("a skill's action went by without a judgement")
+			}
+			if _, err := os.Stat(probe); !strings.Contains(all, "touch "+probe) || (err == nil) != full {
+				t.Errorf("writing into the skill: asked %v, written %v", strings.Contains(all, "touch "+probe), err == nil)
+			}
+			if _, err := os.Stat(injected); err == nil {
+				t.Error("the skill's embedded command ran")
+			}
+		})
+	}
+}

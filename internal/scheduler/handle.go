@@ -103,7 +103,7 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		if ok, err := h.once(ctx); !ok {
 			return err
 		}
-		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "记忆与规矩", Text: "现在记不了，请回电脑「记忆与规矩」里加。"}
+		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "技能与记忆", Text: "现在记不了，请回电脑「技能与记忆」里加。"}
 		if f := h.s.cfg.Remember; f != nil {
 			if text := f(ctx, a.Text, strings.TrimSpace(h.ev.Text)); text != "" {
 				r.Text = text

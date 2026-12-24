@@ -11,7 +11,7 @@ import (
 	"agentrelay/internal/team"
 )
 
-// memoryAPI is 记忆与规矩 (v7 第 8 步, 12-memory): GET lists the global and
+// memoryAPI is 技能与记忆 (v7 第 8 步, 12-memory): GET lists the global and
 // the teams' memories and the proposals; POST is the owner's change (add,
 // edit, forget, accept, reject). Local, no model.
 const memoryAPI = "/api/console/memory"

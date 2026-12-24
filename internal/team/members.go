@@ -466,7 +466,7 @@ func DecideMember(ctx context.Context, db *sql.DB, id int64, action, channel str
 }
 
 func appliedWords(p MemberProposal) string {
-	return "换好了：「" + p.Member + "」现在用 " + ToolNames[p.To] + "，下一次派活起在新会话里做。原来 " + ToolNames[p.From] + " 的会话留着没删，要改回来在「记忆与规矩 → 成员表现」里点「换回去」。"
+	return "换好了：「" + p.Member + "」现在用 " + ToolNames[p.To] + "，下一次派活起在新会话里做。原来 " + ToolNames[p.From] + " 的会话留着没删，要改回来在「技能与记忆 → 成员表现」里点「换回去」。"
 }
 
 func memberStateWords(p MemberProposal) string {

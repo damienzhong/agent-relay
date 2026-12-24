@@ -235,7 +235,7 @@ func message(ev im.Event, q *Quote) Action {
 			return a
 		}
 	}
-	// 记住：… (记忆与规矩): the owner's own rule, recorded locally, no model.
+	// 记住：… (技能与记忆): the owner's own rule, recorded locally, no model.
 	if !files && q == nil {
 		for _, p := range rememberWords {
 			if rest := strings.TrimSpace(strings.TrimPrefix(text, p)); strings.HasPrefix(text, p) && rest != "" {

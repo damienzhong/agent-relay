@@ -16,7 +16,7 @@ import (
 	"agentrelay/internal/team"
 )
 
-// configAPI is 配置 on 记忆与规矩 (需求 78、84, 13-config): GET lists the
+// configAPI is 配置 on 技能与记忆 (需求 78、84, 13-config): GET lists the
 // steering, hooks, MCP servers and skills, global and in the teams'
 // projects; GET ?id= opens one; POST saves or toggles a global one. Local,
 // no model.
@@ -165,6 +165,21 @@ func (s *Service) writable(items []kiroconf.Item) {
 	}
 }
 
+// projectContent is project file it on main, to edit and write back; ok is
+// false for a file that cannot be written back.
+func (s *Service) projectContent(ctx context.Context, it kiroconf.Item) (ProjectContent, bool) {
+	if it.Global || s.cfg.Conf == nil || !confchange.Allowed(it.Rel) {
+		return ProjectContent{}, false
+	}
+	name, _, err := s.cfg.Conf.Main(ctx, it.Dir, false)
+	text, exists, err2 := s.cfg.Conf.MainText(ctx, it.Dir, it.Rel)
+	if err != nil || err2 != nil {
+		return ProjectContent{}, false
+	}
+	it.Edit = true
+	return ProjectContent{Content: kiroconf.Content{Item: it, Text: text, Hash: confchange.Hash(text, exists)}, Main: name, Exists: exists}, true
+}
+
 func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	home := s.svc.cfg.Home
@@ -181,14 +196,9 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "这个文件不在了，刷新一下再看。"})
 				return
 			}
-			if !it.Global && s.svc.cfg.Conf != nil && confchange.Allowed(it.Rel) {
-				name, _, err := s.svc.cfg.Conf.Main(ctx, it.Dir, false)
-				text, exists, err2 := s.svc.cfg.Conf.MainText(ctx, it.Dir, it.Rel)
-				if err == nil && err2 == nil {
-					it.Edit = true
-					writeJSON(w, http.StatusOK, ProjectContent{Content: kiroconf.Content{Item: it, Text: text, Hash: confchange.Hash(text, exists)}, Main: name, Exists: exists})
-					return
-				}
+			if c, ok := s.svc.projectContent(ctx, it); ok {
+				writeJSON(w, http.StatusOK, c)
+				return
 			}
 			c, err := kiroconf.Read(it)
 			if err != nil {

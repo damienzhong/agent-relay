@@ -60,6 +60,37 @@ func TestProberExecutors(t *testing.T) {
 	}
 }
 
+// Claude Code updates itself and deletes old versions: a profile's deleted
+// version is checked through the installer's link, so the line goes on; an
+// update out of the accepted range is still reported.
+func TestProberClaudeUpdate(t *testing.T) {
+	home := t.TempDir()
+	versions := filepath.Join(home, ".local", "share", "claude", "versions")
+	link := filepath.Join(home, ".local", "bin", "claude")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	update := func(version string) {
+		script(t, filepath.Join(versions, version), `echo "`+version+` (Claude Code)"`)
+		os.Remove(link)
+		if err := os.Symlink(filepath.Join(versions, version), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := filepath.Join(versions, "2.1.348") // already deleted
+	for _, c := range []struct{ version, want string }{
+		{"2.1.357", ""},
+		{"2.2.0", "版本 2.2.0 不在已验证的版本里"},
+	} {
+		update(c.version)
+		if got := (Prober{Home: home}).Executor(context.Background(), task.Claude, saved, ""); got != c.want {
+			t.Errorf("updated to %s: %q, want %q", c.version, got, c.want)
+		}
+	}
+	os.Remove(link)
+	if got := (Prober{Home: home}).Executor(context.Background(), task.Claude, saved, ""); got != ProblemMissing {
+		t.Errorf("no link: %q", got)
+	}
+}
+
 // The KIRO_HOME of the profile reaches the version check.
 func TestProberKiroHome(t *testing.T) {
 	dir := t.TempDir()

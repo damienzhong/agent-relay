@@ -14,6 +14,7 @@ import (
 
 	"agentrelay/internal/appmode"
 	"agentrelay/internal/control"
+	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/kiroconfig"
@@ -224,6 +225,14 @@ func checkExecutors(ctx context.Context, db *sql.DB, home string) ([]string, []F
 	var fs []Finding
 	for _, p := range ps {
 		execs = append(execs, p.exec)
+		if p.exec == "claude" {
+			// The version a run uses, when an update deleted the saved one.
+			if cur := claude.Current(p.cli); cur != p.cli {
+				if real, version, err := claude.Resolve(cur, []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}); err == nil {
+					p.cli, p.version = real, version
+				}
+			}
+		}
 		if p.exec == "codex" {
 			// The version a run uses: an update may have replaced the saved one.
 			if real, version, err := codexapp.Resolve(p.cli); err == nil {

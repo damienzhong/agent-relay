@@ -466,7 +466,7 @@ func DecideDelegation(ctx context.Context, db *sql.DB, id int64, action, channel
 		if ok, err := set("proposed", "active"); err != nil || !ok {
 			return stateWords(d), err
 		}
-		return "交给它定了：" + d.Team + " 的产品成员问问题时，每个问题都有推荐就按推荐选，选完告诉你，可以改选。有一个没推荐就照样问你。随时能在「记忆与规矩 → 交给它定的事」里收回。", nil
+		return "交给它定了：" + d.Team + " 的产品成员问问题时，每个问题都有推荐就按推荐选，选完告诉你，可以改选。有一个没推荐就照样问你。随时能在「技能与记忆 → 交给它定的事」里收回。", nil
 	case "decline":
 		if ok, err := set("proposed", "declined"); err != nil || !ok {
 			return stateWords(d), err

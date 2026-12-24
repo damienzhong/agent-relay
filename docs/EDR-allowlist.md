@@ -114,6 +114,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | --- | --- |
 | 使用者选的工作文件夹 | 建立任务副本；普通文件夹在放回前比较文件 |
 | `~/.kiro/steering`、`~/.kiro/skills` | Kiro 每轮开工前只读复制到 AgentRelay 专用的 Kiro 配置里 |
+| `~/.agents/skills`、`~/.claude/skills`、`~/.kiro/skills`、`~/.codex/skills`，以及工作文件夹里的 `.claude/skills`、`.kiro/skills`、`.agents/skills` | 控制台「技能与记忆 → 技能」列出 skill；开着的在运行时交给对应的 AI 助手读 |
 | `~/.kiro/sessions` | `/list`、`/use`：列出和复制 Kiro IDE 的会话（原会话不改） |
 | `~/.codex` 的会话记录 | `/list`、`/use`：列出和复制 Codex 的会话；Codex 本身也用 `~/.codex` 的登录和配置 |
 | `~/.gitconfig` 和 XDG 位置的 git 配置 | 自动提交时取作者姓名和邮箱 |
@@ -130,6 +131,8 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「电脑上 Kiro IDE 做完时推到手机」时，写入前在控制台「通知」里列出并确认；关闭时删除 |
 | `~/Library/Application Support/kiro-cli/data.sqlite3` | 只在开启「复用 Kiro IDE 登录」时，写入前先备份 |
 | `~/.kiro/sessions`、`~/.kiro/session-leases`、`~/.kiro/session-index`、`~/.kiro/session-relationships` | 只在 Kiro 的「和 IDE 一样」和完全权限下：手机任务的会话记录写在这里，和 Kiro IDE 共用（应用数据目录的 `kiro-home-ide/` 里这四个目录是指向它们的符号链接，`settings/mcp.json` 指向 `~/.kiro/settings/mcp.json`）。接着一个 IDE 开着的会话时，按 Kiro 的锁文件约定删掉 IDE 的租约文件 `<会话>.lease`，做完把 `session.json` 里的模型改回原来的 |
+| `$TMPDIR/agentrelay-skills-<随机>/` | Claude Code、Codex 每次运行一个：里面是指向开着的 skill 的符号链接，运行结束就删，不碰 skill 本身 |
+| `~/.agents/skills`、`~/.claude/skills`、`~/.kiro/skills`、`~/.codex/skills` 里的 `SKILL.md` | 只在使用者于「技能与记忆 → 技能」里打开、修改并点「保存」时，写之前备份到 `config-backup/` |
 | `~/Library/LaunchAgents/com.agentrelay.agent.plist` | 后台服务的定义文件（第 3 节），只由 GUI 进程写；卸载时删除 |
 | 登录钥匙串 | 只删除：以前版本存的应用密钥搬进 `secrets.json` 之后删掉原条目 |
 | AgentRelay.app 自身的扩展属性 | 移动应用后去掉 `com.apple.quarantine`（第 4 节） |

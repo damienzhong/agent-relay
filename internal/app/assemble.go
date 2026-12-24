@@ -383,13 +383,13 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if option == "mem-ok" || option == "mem-no" {
 				// 分工提议: only the owner, from the verified private chat.
 				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
-					return "分工提议", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 成员表现」里处理。", false
+					return "分工提议", "没有处理：" + why + "。请回到电脑「技能与记忆 → 成员表现」里处理。", false
 				}
 				action := map[string]string{"mem-ok": "accept", "mem-no": "decline"}[option]
 				text, err := team.DecideMember(ctx, d.DB, id, action, "phone", time.Now())
 				if err != nil {
 					logf("member proposal %d %s: %v", id, option, err)
-					return "分工提议", "没能处理，请回到电脑「记忆与规矩 → 成员表现」里看。", false
+					return "分工提议", "没能处理，请回到电脑「技能与记忆 → 成员表现」里看。", false
 				}
 				s.WakeTeam()
 				return map[string]string{"accept": "换好了", "decline": "不换"}[action], text, false
@@ -397,12 +397,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if strings.HasPrefix(option, "dlg-") {
 				// 交给它定的事: only the owner, from the verified private chat.
 				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
-					return "交给它定的事", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 交给它定的事」里处理。", false
+					return "交给它定的事", "没有处理：" + why + "。请回到电脑「技能与记忆 → 交给它定的事」里处理。", false
 				}
 				text, err := delegateTap(ctx, d.DB, s, id, option)
 				if err != nil {
 					logf("delegate %d %s: %v", id, option, err)
-					return "交给它定的事", "没能处理，请回到电脑「记忆与规矩 → 交给它定的事」里看。", false
+					return "交给它定的事", "没能处理，请回到电脑「技能与记忆 → 交给它定的事」里看。", false
 				}
 				s.WakeTeam()
 				return "交给它定的事", text, false
@@ -411,7 +411,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				// 写回项目文件: merging into main acts only for the owner,
 				// from the verified private chat.
 				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
-					return "配置改动", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 配置」里处理。", false
+					return "配置改动", "没有处理：" + why + "。请回到电脑「技能与记忆 → 配置」里处理。", false
 				}
 				var c confchange.Change
 				var text string
@@ -426,7 +426,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				}
 				if err != nil {
 					logf("config change %d %s: %v", id, option, err)
-					return "配置改动", "没能处理，请回到电脑「记忆与规矩 → 配置」里看。", false
+					return "配置改动", "没能处理，请回到电脑「技能与记忆 → 配置」里看。", false
 				}
 				return "配置改动 · " + c.Code, text, false
 			}
@@ -435,7 +435,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				title, text, err := team.RetroDecide(ctx, d.DB, id, option == "retro-ok", time.Now())
 				if err != nil {
 					logf("team retro %d %s: %v", id, option, err)
-					return "", "没能处理，请回到电脑「记忆与规矩」里看。", false
+					return "", "没能处理，请回到电脑「技能与记忆」里看。", false
 				}
 				return title, text, false
 			}
@@ -516,7 +516,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return title, out
 		},
-		// 记忆与规矩: a new conversation session carries the global rules,
+		// 技能与记忆: a new conversation session carries the global rules,
 		// and those of the team whose project holds the workspace.
 		Memory: func(ctx context.Context, workspace string, round int64) string {
 			var tid int64
@@ -531,7 +531,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
 				logf("memory receipt: %v", err)
 			}
-			return "以下是用户在 AgentRelay「记忆与规矩」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+			return "以下是用户在 AgentRelay「技能与记忆」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
 		},
 		Remember: func(ctx context.Context, text, quote string) string {
 			out, err := team.Remember(ctx, d.DB, text, quote, time.Now())
@@ -796,7 +796,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			body := team.RetroText(r)
 			if waiting > 0 {
-				body += "\n「全部采纳」只认这次复盘的提议；要一条条挑，回电脑「记忆与规矩」。"
+				body += "\n「全部采纳」只认这次复盘的提议；要一条条挑，回电脑「技能与记忆」。"
 			}
 			sys.Ops.Titled(ctx, scheduler.NoticeTeamRetro, "复盘 · "+r.Title, body, body, r.ID, waiting)
 		},
@@ -1131,7 +1131,7 @@ func delegateCard(c team.DelegateCard) (string, string, int64, int) {
 	}
 	lines = append(lines, "按你的习惯选了打 ✓ 的，产品成员接着做。你交给它定的：有推荐就按推荐选。")
 	if len(u.Questions) != 1 || len(u.Questions[0].Options) > 4 {
-		lines = append(lines, "要改选，回电脑「记忆与规矩 → 交给它定的事」。")
+		lines = append(lines, "要改选，回电脑「技能与记忆 → 交给它定的事」。")
 		return "替你定了 · 按你的习惯", strings.Join(lines, "\n"), u.ID, scheduler.DelegateMulti
 	}
 	chosen := 0

@@ -170,6 +170,22 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		return owner(executor.LoginExpired, CodeNotLoggedIn), nil
 	}
 
+	if extra := r.req.Skills.Extra(); len(extra) > 0 {
+		// Skills from outside Codex's own folders: a folder of links for
+		// this process. Codex goes on without them when it cannot take it.
+		dir, err := executor.LinkSkills(r.l.tmp, "", extra)
+		if err == nil {
+			defer os.RemoveAll(dir)
+			_, err = r.c.call(ctx, "skills/extraRoots/set", map[string]any{"extraRoots": []string{dir}}, setupTimeout)
+		}
+		if ctx.Err() != nil {
+			return r.cancelledBeforeStart(), nil
+		}
+		if err != nil {
+			r.e.logf("codexapp: %d skills not added: %v", len(extra), err)
+		}
+	}
+
 	if err := r.cb.OnStarted(r.g.Pid(), r.g.StartedAt()); err != nil {
 		r.closeProcess()
 		return executor.Result{}, err

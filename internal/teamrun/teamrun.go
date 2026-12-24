@@ -554,7 +554,8 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		Inbox: inbox, SessionID: job.Session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
-		Model: m.Model, Effort: m.Effort,
+		Project: job.Project,
+		Model:   m.Model, Effort: m.Effort,
 		// The team's own rules: never the owner's 完全权限. Kiro continues
 		// the member's session in the shared ~/.kiro, which only 「和 IDE
 		// 一样」 runs do; the judge below keeps it to the package's rules.
