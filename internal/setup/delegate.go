@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"agentrelay/internal/team"
 )
@@ -79,5 +80,24 @@ func (s *Server) delegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.DelegateView = v
+	writeJSON(w, http.StatusOK, out)
+}
+
+// smarterAPI is 变聪明了吗 (需求 32, 13e-smarter): GET ?team=&weeks=.
+// Local, no model.
+const smarterAPI = "/api/console/smarter"
+
+func (s *Server) smarter(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
+		return
+	}
+	teamID, _ := strconv.ParseInt(r.URL.Query().Get("team"), 10, 64)
+	weeks, _ := strconv.Atoi(r.URL.Query().Get("weeks"))
+	out, err := team.SmarterOf(r.Context(), s.svc.db, teamID, weeks, s.svc.now())
+	if err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }

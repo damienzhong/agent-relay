@@ -248,6 +248,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == delegateAPI:
 		s.delegate(w, r)
 		return
+	case r.URL.Path == smarterAPI:
+		s.smarter(w, r)
+		return
 	case r.URL.Path == teamReadAPI:
 		s.teamRead(w, r)
 		return
