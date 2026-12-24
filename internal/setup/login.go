@@ -8,6 +8,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"agentrelay/internal/executor/codexapp"
 )
 
 // loginTimeout ends a login process the owner never finishes in the
@@ -75,8 +77,11 @@ func (s *Service) StartLogin(ex, real string) error {
 		return err
 	}
 	args := []string{"login"}
-	if ex == Claude {
+	switch ex {
+	case Claude:
 		args = []string{"auth", "login"}
+	case Codex:
+		real = codexapp.Current(real)
 	}
 	cmd := newLoginCmd(real, args, s.cfg.Home, s.envFor(ex), term)
 	if err := cmd.Start(); err != nil {

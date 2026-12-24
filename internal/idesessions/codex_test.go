@@ -137,16 +137,16 @@ func TestAppServerRequests(t *testing.T) {
 		"clientInfo": map[string]any{"name": "agentrelay", "title": "AgentRelay", "version": "1"}})
 }
 
-// A codex whose version is not verified is never started as app-server.
-func TestAppServerRefusesUnverifiedVersion(t *testing.T) {
+// A codex that is too old is never started as app-server.
+func TestAppServerRefusesOldVersion(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 9.9.9' && exit 0\ntouch \""+dir+"/started\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.173.0' && exit 0\ntouch \""+dir+"/started\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a := &AppServer{Bin: bin, CodexHome: dir, Dir: dir}
-	if _, err := a.List(context.Background(), []string{"/w"}); err == nil || !strings.Contains(err.Error(), "9.9.9") {
-		t.Fatalf("List with codex-cli 9.9.9: %v", err)
+	if _, err := a.List(context.Background(), []string{"/w"}); err == nil || !strings.Contains(err.Error(), "0.173.0") {
+		t.Fatalf("List with codex-cli 0.173.0: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
 		t.Fatal("app-server was started")

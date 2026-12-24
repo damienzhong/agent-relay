@@ -27,9 +27,10 @@ import (
 	"agentrelay/internal/proc"
 )
 
-// VerifiedVersions is codexapp.VerifiedVersions; the version gate moved
-// there with Resolve.
-var VerifiedVersions = codexapp.VerifiedVersions
+// VerifiedVersions are the versions whose `codex exec` passed the read-only
+// check. Unlike app-server's, these runs do not check what Codex applied,
+// so other versions are refused.
+var VerifiedVersions = map[string]bool{"0.174.0": true, "0.178.0-alpha.5": true}
 
 // Executor runs Codex. Bin may be a symlink; it is resolved before use.
 type Executor struct {

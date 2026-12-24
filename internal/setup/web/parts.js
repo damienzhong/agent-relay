@@ -30,7 +30,7 @@
       const tags = [];
       if (e.ready) tags.push("本机已装好并登录");
       else if (e.found && e.found.verified) tags.push("已装好，还没登录");
-      else if (e.found) tags.push("装的版本没经过验证");
+      else if (e.found) tags.push("装的版本不能用");
       else tags.push(s.running ? "正在检测…" : "本机没装");
       return opt(e.executor, d.chosen === e.executor, meta[e.executor][0], e.executor, e.name, meta[e.executor][1], tags, e.ready ? "已检测到" : "");
     }).join("")}</div>`;
@@ -39,7 +39,7 @@
   function install(s) {
     const d = s.data || {};
     const found = (d.found || []).map((f) => `<li><code>${esc(f.real_path)}</code> ${f.version ? esc(f.version) : "读不出版本"}${f.verified ? " ✓" : ""}</li>`).join("");
-    return `<div class="small muted">AgentRelay 只用经过验证的版本：${esc(d.name)} ${esc(d.version)}。${d.offered ? "一键安装装在 AgentRelay 自己的目录，不改 PATH，不改 shell 配置。" : ""}</div>${found ? `<details class="adv"><summary>找到的程序</summary><ul>${found}</ul></details>` : ""}${d.installing ? `<div class="pend"><span class="spin"></span>&nbsp; 正在下载并安装…</div>` : ""}`;
+    return `<div class="small muted">需要 ${esc(d.name)} ${esc(d.version)} 或更新的版本。${d.offered ? "一键安装装在 AgentRelay 自己的目录，不改 PATH，不改 shell 配置。" : ""}</div>${found ? `<details class="adv"><summary>找到的程序</summary><ul>${found}</ul></details>` : ""}${d.installing ? `<div class="pend"><span class="spin"></span>&nbsp; 正在下载并安装…</div>` : ""}`;
   }
 
   function login(s) {

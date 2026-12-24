@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
+	"agentrelay/internal/netproxy"
 	"agentrelay/internal/policy"
 )
 
@@ -107,11 +108,21 @@ func newRealEnv(t *testing.T, kind executor.WorkspaceKind, task int64, repoName 
 	return e
 }
 
+// terminalProxy is the proxy of the terminal the test runs in (AgentRelay
+// itself follows the system proxy).
+func terminalProxy() netproxy.Settings {
+	hp := strings.TrimPrefix(os.Getenv("HTTPS_PROXY"), "http://")
+	if hp == "" {
+		return netproxy.Settings{}
+	}
+	return netproxy.Settings{HTTP: hp, HTTPS: hp}
+}
+
 func (e *realEnv) request(prompt, session string) executor.Request {
 	return executor.Request{
 		Task: e.task, Run: 1, Workspace: e.workspace, Kind: e.kind, Inbox: e.inbox, SessionID: session, Prompt: prompt,
 		Env: executor.Env{Path: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", Home: e.home,
-			User: os.Getenv("USER"), TmpDir: e.tmp, DataDir: e.data},
+			User: os.Getenv("USER"), TmpDir: e.tmp, DataDir: e.data, Proxy: terminalProxy()},
 	}
 }
 
