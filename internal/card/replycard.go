@@ -73,6 +73,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeQuota:             {"额度快用完了", replyWarn},
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
+	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -151,6 +152,23 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
 				}
 				c.Buttons = []im.Button{w("看进度", "progress", true), w("暂停", "pause", false), w("先做这个", "first", false)}
+			}
+		case scheduler.NoticeTeamCheck:
+			// 长期团队的汇报 (⑯⑱): 交给研发 and 先不管, local, no AI.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch {
+			case r.Count&scheduler.TeamCheckDecided != 0:
+			case r.Count&scheduler.TeamCheckOver != 0:
+				c.Status = replyWarn
+				c.Buttons = []im.Button{b("交给研发", "chk-dev", true), b("先不管", "chk-skip", false)}
+			case r.Count&scheduler.TeamCheckAdvice != 0:
+				c.Buttons = []im.Button{b("交给研发排", "chk-dev", false), b("知道了", "chk-skip", false)}
 			}
 		case scheduler.NoticeTeamResult, scheduler.NoticeTeamReply, scheduler.NoticeTeamSupplement:
 			if r.Reason != "" {

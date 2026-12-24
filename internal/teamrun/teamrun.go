@@ -67,8 +67,12 @@ type Config struct {
 	// Result posts the card of a task whose report was accepted (the
 	// checks, the gaps and 安排补验); nil posts the plain notice instead.
 	Result func(ctx context.Context, c team.Card)
-	Logf   func(format string, args ...any)
-	Now    func() time.Time
+	// Check posts a long-term team's report as a card (交给研发, 先不管; a
+	// reply quoting it adds a key result); nil posts the text by Notice
+	// (over the line, night set) or Progress.
+	Check func(ctx context.Context, c team.CheckCard)
+	Logf  func(format string, args ...any)
+	Now   func() time.Time
 	// Limit replaces the Limit; RetryAfter is the wait before an
 	// automatic retry of a dispatch not sent (tests make them short).
 	Limit, RetryAfter time.Duration

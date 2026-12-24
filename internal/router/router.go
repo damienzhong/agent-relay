@@ -207,6 +207,11 @@ func message(ev im.Event, q *Quote) Action {
 	// other words change the task's need (中途改需求, 需求 41), also
 	// without a model. A reply with files is an ordinary message.
 	if q != nil && q.Kind == QuoteTeam {
+		if !files && q.TeamTask < 0 {
+			// A long-term team's report (负的检查编号): its words add a key
+			// result or take one back (撤回), locally.
+			return Action{Kind: TeamWord, Number: q.TeamTask, Word: "check", Source: SourceReply, Text: text}
+		}
 		if !files {
 			if w, ok := teamWords[strings.Trim(text, "。.！!？?，, ")]; ok {
 				return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}

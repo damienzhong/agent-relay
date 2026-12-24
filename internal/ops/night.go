@@ -42,6 +42,10 @@ func ParseQuiet(s string) (from, to int, on, ok bool) {
 var heldKinds = map[string]bool{scheduler.NoticeTeamProgress: true, scheduler.NoticeStarted: true,
 	scheduler.NoticeProxyBack: true, scheduler.NoticeRestored: true}
 
+// Quiet says whether it is the night hours now (progress waits for the
+// morning).
+func (o *Ops) Quiet() bool { return o.quiet(o.now()) }
+
 // quiet says whether now is in the night hours.
 func (o *Ops) quiet(now time.Time) bool {
 	if o.cfg.Settings == nil {

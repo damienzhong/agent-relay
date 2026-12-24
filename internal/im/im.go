@@ -97,7 +97,7 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return wordOptions[o] || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
+	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive

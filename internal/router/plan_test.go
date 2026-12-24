@@ -48,3 +48,23 @@ func TestTeamWords(t *testing.T) {
 		t.Fatalf("button %+v", a)
 	}
 }
+
+// 长按长期团队的汇报回复（卡片记的是负的检查编号）：什么话都交给本机认
+// （加关键结果、撤回），固定词也不当成协作任务的操作；带文件的照常交给 AI。
+func TestCheckCardWords(t *testing.T) {
+	q := &Quote{Kind: QuoteTeam, TeamTask: -7}
+	for _, text := range []string{"支付失败率超过 1% 就告诉我", "撤回", "暂停"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != -7 || a.Word != "check" || a.Text != text {
+			t.Errorf("%q: %+v", text, a)
+		}
+	}
+	if a := Parse(im.Event{Kind: im.EventMessage, Text: "看看", Attachments: []im.Attachment{{Name: "a.png"}}}, q); a.Kind != Message {
+		t.Fatalf("with a file %+v", a)
+	}
+	for _, o := range []string{"chk-dev", "chk-skip"} {
+		a := Parse(im.Event{Kind: im.EventCallback, Callback: &im.Callback{Object: im.CallbackTeam, ID: "7", Option: o}}, nil)
+		if a.Kind != TeamTask || a.Number != 7 || a.Word != o {
+			t.Errorf("button %s %+v", o, a)
+		}
+	}
+}

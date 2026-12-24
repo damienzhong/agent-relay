@@ -147,7 +147,7 @@ func (s *Scheduler) quote(ctx context.Context, chat Chat, ev im.Event) *router.Q
 	}
 	c, err := s.store.CardByPlatformID(ctx, ev.QuotedID)
 	if errors.Is(err, task.ErrNotFound) && s.cfg.TeamCard != nil {
-		if id := s.cfg.TeamCard(ctx, ev.QuotedID); id > 0 {
+		if id := s.cfg.TeamCard(ctx, ev.QuotedID); id != 0 { // negative: a long-term team's report
 			return &router.Quote{Kind: router.QuoteTeam, TeamTask: id}
 		}
 	}

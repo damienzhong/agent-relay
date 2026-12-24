@@ -225,3 +225,29 @@ func TestTeamProgressButtons(t *testing.T) {
 		t.Fatal("not a team notice")
 	}
 }
+
+// 长期团队的汇报：越线时有「交给研发」「先不管」，每周小结有建议时是「交给研发排」
+// 「知道了」，处理过的没有按钮；卡片记成负的检查编号，长按回复能找到它。
+func TestTeamCheckCard(t *testing.T) {
+	for _, c := range []struct {
+		count int
+		want  string
+	}{{scheduler.TeamCheckOver, "交给研发=7/chk-dev|先不管=7/chk-skip"}, {scheduler.TeamCheckAdvice, "交给研发排=7/chk-dev|知道了=7/chk-skip"},
+		{scheduler.TeamCheckOver | scheduler.TeamCheckDecided, ""}, {0, ""}} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamCheck, Reason: "骑牛记运维 · 每日检查", Text: "闪退率 0.31%，越线", Number: 7, Count: c.count}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var opts []string
+		for _, b := range card.Buttons {
+			opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Errorf("option %q not accepted", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != "骑牛记运维 · 每日检查" || strings.Join(opts, "|") != c.want || teamOf(r) != -7 {
+			t.Errorf("%d: %v %q %v %d", c.count, ok, card.Title, opts, teamOf(r))
+		}
+		if c.count&scheduler.TeamCheckOver != 0 && c.count&scheduler.TeamCheckDecided == 0 && card.Status != replyWarn {
+			t.Errorf("status %q", card.Status)
+		}
+	}
+}

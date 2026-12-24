@@ -280,6 +280,10 @@ const (
 	// NoticeTeamProgress: a team step started or ended as it should
 	// (progress only; held for the morning at night).
 	NoticeTeamProgress = "team_progress"
+	// NoticeTeamCheck: a long-term team's check reported (长期团队); Reason
+	// is the title, Number the check, Count the TeamCheck* bits. Its
+	// buttons are 交给研发 and 先不管; a reply quoting it adds a key result.
+	NoticeTeamCheck = "team_check"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.
@@ -335,6 +339,12 @@ const (
 	TeamDesignStep = 16
 	// A NoticeTeamAssess's Count.
 	TeamAssessStep = 64
+	// A NoticeTeamCheck's Count: a key result is over the line (交给研发,
+	// 先不管), it advises something (a weekly summary: 交给研发排, 知道了),
+	// it was decided already (no buttons).
+	TeamCheckOver    = 1
+	TeamCheckAdvice  = 2
+	TeamCheckDecided = 4
 )
 
 // Reply is a text reply in the chat.
