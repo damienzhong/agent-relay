@@ -39,6 +39,10 @@ type Env struct {
 	// then live under SandboxDir(TmpDir) instead (the owner, 12-24: 接受
 	// AI 能改这份 git 配置).
 	Sandboxed bool
+	// Ports are the local ports the run may listen on (an AI team
+	// dispatch's band, "18100-18109"); set, the process gets
+	// AGENTRELAY_PORTS. "" adds nothing.
+	Ports string
 }
 
 // SandboxDir is where a sandboxed run keeps its caches and git config.
@@ -129,6 +133,9 @@ func (e Env) shared() map[string]string {
 	for _, kv := range e.Proxy.Vars() {
 		name, value, _ := strings.Cut(kv, "=")
 		set(vars, name, value)
+	}
+	if e.Ports != "" {
+		set(vars, "AGENTRELAY_PORTS", e.Ports)
 	}
 	if e.DataDir != "" {
 		set(vars, "GIT_CONFIG_GLOBAL", GitConfigOf(e))

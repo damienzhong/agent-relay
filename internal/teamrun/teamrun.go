@@ -72,6 +72,8 @@ type Config struct {
 	// Limit replaces the Limit; RetryAfter is the wait before an
 	// automatic retry of a dispatch not sent (tests make them short).
 	Limit, RetryAfter time.Duration
+	// MaxRunning is how many team tasks run at once; 0 is MaxRunning.
+	MaxRunning int
 }
 
 // Runner dispatches the tasks. It is safe for concurrent use.
@@ -81,6 +83,7 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[int64]*live // by task
+	res     *resources      // ports and devices the dispatches share
 	// releases are the releases moving on here (P3), by release.
 	releases map[int64]bool
 	closed   bool
@@ -104,11 +107,14 @@ func New(cfg Config) *Runner {
 	if cfg.Limit == 0 {
 		cfg.Limit = Limit
 	}
+	if cfg.MaxRunning == 0 {
+		cfg.MaxRunning = MaxRunning
+	}
 	if cfg.RetryAfter == 0 {
 		cfg.RetryAfter = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, ctx: ctx, cancel: cancel}
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, res: newResources(), ctx: ctx, cancel: cancel}
 }
 
 // Start recovers what a previous process left (a dispatch not yet sent
@@ -187,6 +193,11 @@ func (r *Runner) pass() {
 	}
 	for _, id := range ids {
 		r.mu.Lock()
+		if r.running[id] == nil && len(r.running) >= r.cfg.MaxRunning {
+			// 资源协调: the rest wait, in Ready's order, for one to end.
+			r.mu.Unlock()
+			break
+		}
 		busy := r.running[id] != nil || r.closed
 		if !busy {
 			ctx, cancel := context.WithCancel(r.ctx)
@@ -440,7 +451,14 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(ctx, env, job, run, "start_failed", "AgentRelay 没能准备这个项目的权限规则。", true)
 		return outcome{claimed: true}
 	}
-	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp}}
+	j := &judge{pol: pol, report: job.Report, project: job.Project, writable: []string{r.cfg.TmpDir, executor.CacheDir(r.cfg.AppData), sharedTmp},
+		res: r.res, run: run, code: job.Work.Code}
+	defer r.res.release(run)
+	ports := ""
+	if first, ok := r.res.ports(run); ok {
+		ports = fmt.Sprintf("%d-%d", first, first+PortsPerRun-1)
+		prompt += portsPrompt(first)
+	}
 	if job.Snapshot != "" {
 		j.kept = []string{job.Snapshot}
 	}
@@ -464,7 +482,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		Task: team.RunBase + job.Work.ID, Run: team.RunBase + run, Workspace: ws.folder, Kind: executor.WorkspaceKind(kind),
 		Inbox: inbox, SessionID: job.Session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
-			DataDir: r.cfg.AppData, Proxy: proxy},
+			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
 		Model: m.Model, Effort: m.Effort,
 		// The team's own rules: never the owner's 完全权限. Kiro continues
 		// the member's session in the shared ~/.kiro, which only 「和 IDE
