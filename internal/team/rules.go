@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -250,6 +251,33 @@ var ErrSame = Invalid("这一条已经记着了。")
 // ChangeMemory carries out c. Only the owner reaches here (the console, or
 // the owner's own words on the phone), so what is added is the owner's.
 func ChangeMemory(ctx context.Context, db *sql.DB, c MemoryChange, now time.Time) (int64, error) {
+	id, err := changeMemory(ctx, db, c, now)
+	if err == nil {
+		if fn, _ := memoryHook.Load().(func(context.Context)); fn != nil {
+			fn(ctx)
+		}
+	}
+	return id, err
+}
+
+// memoryHook is called after each memory change (the app writes the global
+// rules out to ~/.kiro/steering). Unset in tests.
+var memoryHook atomic.Value
+
+// OnMemoryChange sets the function called after each memory change.
+func OnMemoryChange(fn func(context.Context)) { memoryHook.Store(fn) }
+
+// GlobalRules are the active global rules the owner made or confirmed,
+// oldest first: what goes to ~/.kiro/steering.
+func GlobalRules(ctx context.Context, q querier) ([]Rule, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+memoryCols+" FROM memory WHERE team_id=0 AND kind='rule' AND state='active' AND origin IN ('owner','confirmed') ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	return scanMemory(rows)
+}
+
+func changeMemory(ctx context.Context, db *sql.DB, c MemoryChange, now time.Time) (int64, error) {
 	at := now.UnixMilli()
 	one := func(r sql.Result, err error) error {
 		if err != nil {

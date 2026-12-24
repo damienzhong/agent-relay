@@ -23,6 +23,7 @@ import (
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/devchat"
 	"agentrelay/internal/kiroauth"
+	"agentrelay/internal/kiroconf"
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/machine"
@@ -546,6 +547,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 	svcRef.Store(sys.Setup)
 	sys.closers = append(sys.closers, func() { sys.Setup.Close() })
+	// 需求 84: the global rules go to ~/.kiro/steering too, after each change.
+	syncRules := func(ctx context.Context) {
+		if st, err := setup.SyncGlobalRules(ctx, d.DB, home); err != nil {
+			logf("app: write global rules: %v", err)
+		} else if st == kiroconf.SyncTaken {
+			logf("app: global rules: ~/.kiro/steering/%s is the owner's own file; left alone", kiroconf.RulesFile)
+		}
+	}
+	team.OnMemoryChange(syncRules)
+	sys.closers = append(sys.closers, func() { team.OnMemoryChange(nil) })
+	syncRules(context.Background())
 	if sys.Page, err = setup.Listen(sys.Setup, setup.ServerOptions{}); err != nil {
 		return nil, err
 	}

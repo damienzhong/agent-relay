@@ -1,6 +1,7 @@
 package team
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -142,5 +143,31 @@ func TestRemember(t *testing.T) {
 	ms, _ := Memories(n.ctx, n.db)
 	if len(ms) != 1 || ms[0].TeamID != 0 || ms[0].Origin != "owner" || ms[0].Source != "你在对话里说的" || !strings.HasPrefix(ms[0].Quote, "记住：") {
 		t.Fatalf("memories %+v", ms)
+	}
+}
+
+// 每次改记忆后叫一次回调（App 用它把全局规矩写到 ~/.kiro/steering）；没改成的不叫。GlobalRules 只要全局、生效、你定或确认过的规矩。
+func TestMemoryHookAndGlobalRules(t *testing.T) {
+	n := newNeedFx(t, false)
+	calls := 0
+	OnMemoryChange(func(context.Context) { calls++ })
+	defer OnMemoryChange(nil)
+	now := time.Now()
+	if _, err := Remember(n.ctx, n.db, "不在生产上建账号", "", now); err != nil {
+		t.Fatal(err)
+	}
+	Remember(n.ctx, n.db, "不在生产上建账号", "", now)
+	if _, err := Propose(n.ctx, n.db, 0, "rule", "AI 提议的", "", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ChangeMemory(n.ctx, n.db, MemoryChange{Action: "add", Kind: "pref", Text: "先写结论"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls %d", calls)
+	}
+	rs, err := GlobalRules(n.ctx, n.db)
+	if err != nil || len(rs) != 1 || rs[0].Text != "不在生产上建账号" {
+		t.Fatalf("global rules %+v %v", rs, err)
 	}
 }
