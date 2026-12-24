@@ -8,12 +8,14 @@
   const KINDS = [["rule", "规矩"], ["pref", "你的偏好"], ["pit", "踩过的坑"], ["fact", "项目知识"]];
   const ORIGIN = { owner: "你定的", confirmed: "你确认过的", inferred: "AI 提议" };
   let host, M = null, error = "", note = "", busy = "", scope = "all", edit = 0, text = "", adding = null;
+  // 配置 (13-config): tab, the list, the file open, and which cards show all.
+  let tab = "mem", C = null, cerr = "", open = null, otext = "", more = {};
   const ic = (n) => `<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const day = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
-  async function request(payload) {
+  async function request(payload, url = api) {
     const opts = payload ? { method: "POST", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": host.csrf() }, body: JSON.stringify(payload) } : {};
     let r;
-    try { r = await fetch(api, opts); } catch (e) { throw new Error("连不上 AgentRelay 后台，请确认它在运行后重试。"); }
+    try { r = await fetch(url, opts); } catch (e) { throw new Error("连不上 AgentRelay 后台，请确认它在运行后重试。"); }
     if (r.status === 401) { host.expired(); throw new Error("页面已过期，请重新打开控制台。"); }
     const out = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(out.error || "出错了，请重试。");
@@ -54,7 +56,92 @@
   }
   const placeholder = (k) => ({ rule: "比如：不在生产上建账号、写数据；查生产只读", pref: "比如：汇报只写四件事，先写结论", pit: "比如：新 worktree 打鸿蒙包报「请配置签名」→ 先拷 .sign 配置", fact: "比如：服务端 user 8091、asset 8092" })[k];
   const empty = (k) => ({ rule: "还没有规矩。在对话里说「记住：……」，或者在这里加。", pref: "还没有记下你的偏好。", pit: "还没有踩过的坑。", fact: "还没有项目知识。建团队时读项目勾选的会出现在这里。" })[k];
+
+  // ---- 配置 · steering / hooks / MCP / skills (需求 78、84, 13-config) ----
+  const capi = "/api/console/config";
+  const CK = [["steering", "steering · 规矩", "book", "个文件"], ["hooks", "hooks · 自动触发", "bolt", "个"], ["mcp", "MCP · 外接工具", "plug", "个"], ["skills", "skills · 技能", "spark", "个"]];
+  const SHOW = 5;
+  let cloading = false;
+  async function cload() {
+    if (cloading) return;
+    cloading = true;
+    try { C = await request(null, capi); cerr = ""; } catch (e) { cerr = e.message; }
+    cloading = false;
+    host.render();
+  }
+  async function cchange(key, payload, done) {
+    if (busy) return;
+    busy = key; cerr = note = ""; host.render();
+    try { C = await request(payload, capi); note = done; open = null; }
+    catch (e) { cerr = e.message; }
+    finally { busy = ""; host.render(); }
+  }
+  async function copen(id) {
+    if (busy) return;
+    busy = "kcopen:" + id; cerr = note = ""; host.render();
+    try { open = await request(null, capi + "?id=" + encodeURIComponent(id)); otext = open.text; }
+    catch (e) { cerr = e.message; }
+    finally { busy = ""; host.render(); setTimeout(() => document.getElementById("kc-text")?.focus(), 0); }
+  }
+  const tagOf = (it) => `<span class="ar-cftag ${it.global ? "g" : "p"}">${esc(it.tag || "项目")}</span>`;
+  function crow(it) {
+    const sw = it.on === undefined ? "" : it.edit
+      ? `<button type="button" class="tm-sw ${it.on ? "on" : ""}" role="switch" aria-checked="${it.on}" aria-label="${esc((it.on ? "停用 " : "启用 ") + it.name)}" data-a="kctog:${esc(it.id)}" ${busy ? "disabled" : ""}><i></i></button>`
+      : `<span class="pill ${it.on ? "ok" : ""}">${it.on ? "启用中" : "已停用"}</span>`;
+    const off = it.on === false && it.edit ? `<span class="pill">已停用</span>` : "";
+    return `<div class="ar-cfr"><span class="ar-cic">${ic(CK.find((k) => k[0] === it.kind)[2])}</span>
+      <div class="ar-cfrt"><div class="ar-row"><b>${esc(it.name)}</b>${tagOf(it)}${off}</div><div class="ar-note">${esc(it.note || "")}</div></div>
+      <button type="button" class="ar-cpath" data-a="kcopen:${esc(it.id)}" title="${esc(it.path)}" ${busy ? "disabled" : ""}>${esc(busy === "kcopen:" + it.id ? "打开中…" : it.path)}</button>${sw}</div>`;
+  }
+  function ccard([kind, label, icon, unit], items) {
+    const all = more[kind] ? items : items.slice(0, SHOW);
+    const rest = items.length - all.length;
+    const add = kind === "steering" ? link("kcaddrule", "＋ 加一条全局规矩") : "";
+    const foot = add || rest > 0 || (more[kind] && items.length > SHOW) ? `<div class="ar-row ar-cfoot">${add}${rest > 0 ? link("kcmore:" + kind, `还有 ${rest} 个 ›`) : more[kind] && items.length > SHOW ? link("kcless:" + kind, "收起") : ""}</div>` : "";
+    return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic(icon)}<h2>${esc(label)}</h2><span class="ar-note ar-push">${items.length} ${unit}</span></div>
+      ${items.length ? all.map(crow).join("") : `<div class="ar-note ar-gap8">没有找到。</div>`}${foot}</div>`;
+  }
+  function cviewer() {
+    const o = open;
+    const why = o.edit ? "" : o.ours ? "这份是 AgentRelay 按记忆页里的全局规矩写的，到「规矩与记忆」里改。" : o.big ? "文件太大，这里只显示前 256 KB，不能改。" : o.global ? "这个文件在这里只能看。" : "项目里的文件现在只能看；写回项目要按团队的「合进 main」开关走，下一步做。";
+    return `<div class="card ar-box ar-cview"><div class="ar-boxh">${ic(CK.find((k) => k[0] === o.kind)[2])}<h2>${esc(o.name)}</h2>${tagOf(o)}<span class="ar-push ar-note ar-cfmono">${esc(o.path)}</span></div>
+      ${why ? `<div class="ar-note ar-gap8">${esc(why)}</div>` : `<div class="ar-note ar-gap8">保存后直接写回这个文件，Kiro、Codex 下次读到的就是新的；改之前的内容会在 AgentRelay 的数据目录 config-backup 里留一份。</div>`}
+      <textarea id="kc-text" class="ar-ctext" rows="18" spellcheck="false" aria-label="文件内容" ${o.edit ? "" : "readonly"}>${esc(otext)}</textarea>
+      <div class="tm-row ar-left ar-gap6">${o.edit ? btn("kcsave", "保存", "pri") : ""}${link("kcclose", o.edit ? "取消" : "关上")}</div></div>`;
+  }
+  function cpage() {
+    if (!C) { if (!busy && !cerr) cload(); return cerr ? `<div class="tm-tip warn" role="alert">${esc(cerr)}</div>` : `<div class="ar-sub">正在读取…</div>`; }
+    const inScope = (it) => scope === "all" || it.global || (scope !== "global" && (it.teams || []).includes(teamName(Number(scope))));
+    // A team picked: its project's files first.
+    const items = C.items.filter(inScope).sort((a, b) => scope === "all" || scope === "global" ? 0 : Number(a.global) - Number(b.global));
+    const banner = `<div class="ar-cwb">${ic("swap")}<div>在这里改的配置会<b>写回原来的文件</b>，Kiro、Codex 直接读到，备用的 Kiro IDE 也照样生效。记忆页里的全局规矩会写到 <span class="ar-cfmono">${esc(C.rules)}</span>。项目里的文件现在先只能看。</div><span class="ar-note">偏好、踩过的坑、项目知识只留在 AgentRelay</span></div>`;
+    const taken = C.rules_taken ? `<div class="tm-tip warn" role="alert">${esc(C.rules)} 是你自己写的文件，AgentRelay 没有覆盖它，全局规矩这次没写进去。把它改个名字，AgentRelay 就会写。</div>` : "";
+    return banner + taken + (cerr ? `<div class="tm-tip warn" role="alert">${esc(cerr)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
+      (open ? cviewer() : "") + `<div class="ar-mgrid">${CK.map((k) => ccard(k, items.filter((it) => it.kind === k[0]))).join("")}</div>`;
+  }
+  function cclick(k, val) {
+    switch (k) {
+      case "kcopen": copen(val); return true;
+      case "kcclose": open = null; host.render(); return true;
+      case "kcsave": cchange("kcsave", { action: "save", id: open.id, text: (document.getElementById("kc-text") || {}).value ?? otext, hash: open.hash }, "写回了 " + open.path + "。"); return true;
+      case "kctog": { const it = C.items.find((x) => x.id === val); if (it) cchange(k + ":" + val, { action: "toggle", id: val, on: !it.on }, (it.on ? "停用了 " : "启用了 ") + it.name + "，写回了 " + it.path + "。"); return true; }
+      case "kcmore": more[val] = true; host.render(); return true;
+      case "kcless": more[val] = false; host.render(); return true;
+      case "kcaddrule": tab = "mem"; scope = "global"; adding = "rule"; edit = 0; text = ""; note = cerr = ""; host.render(); setTimeout(() => document.getElementById("km-text")?.focus(), 0); return true;
+    }
+    return false;
+  }
   function page() {
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    if (tab === "conf") {
+      const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
+      if (!M && !loading && !error) load();
+      const filter = `<label class="ar-note ar-mscope">看：<select data-km="scope" aria-label="看哪个范围">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === scope ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+      return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs + cpage();
+    }
+    return memPage(tabs);
+  }
+  function memPage(tabs) {
     if (!M) { if (!busy && !error) load(); return `<h1>记忆与规矩</h1>${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`}`; }
     const live = M.memories.filter((m) => m.state === "active");
     const props = M.memories.filter((m) => m.state === "proposed");
@@ -71,11 +158,13 @@
     const cards = card("rule", target ? "规矩 · 全局和 " + teamName(target) : scope === "global" ? "全局规矩" : "规矩", rules, "全局的所有团队、对话都遵守") +
       card("pref", "你的偏好", by("pref")) + card("pit", "踩过的坑", by("pit")) + card("fact", "项目知识", by("fact"), target ? teamName(target) : "");
     const add = `<div class="ar-note">新加的记到：<b>${esc(target ? teamName(target) : "全局")}</b>${target ? "" : "（要只给某个团队，先在右上角选那个团队）"}</div>`;
-    return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。</div></div>${filter}</div>` +
+    return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
       (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
       banner + add + `<div class="ar-mgrid">${cards}</div>`;
   }
   function click(k, val) {
+    if (k.startsWith("kc")) return cclick(k, val);
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = ""; if (val === "conf") { C = null; cload(); } host.render(); return true; }
     if (!k.startsWith("km")) return false;
     const id = Number(val), m = M && M.memories.find((x) => x.id === id);
     const target = scope === "all" || scope === "global" ? 0 : Number(scope);
@@ -96,6 +185,6 @@
     const el = e.target;
     if (el.dataset && el.dataset.km === "scope") { scope = el.value; adding = null; edit = 0; host.render(); }
   });
-  document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; error = note = ""; load(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
+  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; open = null; error = cerr = note = ""; load(); if (tab === "conf") cload(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();
