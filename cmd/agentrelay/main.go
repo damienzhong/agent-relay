@@ -19,6 +19,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/executor/codex"
+	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/im/dingtalk"
 	"agentrelay/internal/relay"
@@ -340,8 +341,8 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !codex.VerifiedVersions[ver] {
-		return fmt.Errorf("Codex %s 未通过只读验证，当前只支持 0.174.0 和 ChatGPT 自带的 0.178.0-alpha.5", ver)
+	if !codexapp.Accepts(ver) {
+		return fmt.Errorf("Codex %s 太旧，需要 %s 或更新的版本", ver, codexapp.MinVersion)
 	}
 	if err := codexStatus(real, codexHome(c)); err != nil {
 		return err

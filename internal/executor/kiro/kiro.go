@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,60 +24,14 @@ import (
 // ID is the executor ID.
 const ID executor.ID = "kiro"
 
-// VerifiedVersions are the kiro-cli versions whose hooks, sandbox and
-// stream-json passed the contract tests.
-var VerifiedVersions = []string{"3.8.2"}
+// MinVersion is the first kiro-cli version whose hooks, sandbox and
+// stream-json passed the contract tests. Every newer version is accepted
+// (Accepts): each run has its self-check (hooks, sandbox, engine) before
+// any task starts.
+const MinVersion = "3.8.2"
 
-// Accepts reports whether AgentRelay runs kiro-cli version v: the verified
-// versions and every newer one (dotted numbers, compared part by part). A
-// newer version is not blocked up front: each run still has its self-check
-// (hooks, sandbox, engine) before any task starts.
-func Accepts(v string) bool {
-	for _, ok := range VerifiedVersions {
-		if atLeast(v, ok) {
-			return true
-		}
-	}
-	return false
-}
-
-// atLeast compares dotted versions; anything that is not numbers is not at
-// least any version.
-func atLeast(v, min string) bool {
-	a, okA := versionParts(v)
-	b, okB := versionParts(min)
-	if !okA || !okB {
-		return false
-	}
-	for i := 0; i < len(a) || i < len(b); i++ {
-		var x, y int
-		if i < len(a) {
-			x = a[i]
-		}
-		if i < len(b) {
-			y = b[i]
-		}
-		if x != y {
-			return x > y
-		}
-	}
-	return true
-}
-
-func versionParts(v string) ([]int, bool) {
-	if v == "" {
-		return nil, false
-	}
-	var out []int
-	for _, p := range strings.Split(v, ".") {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return nil, false
-		}
-		out = append(out, n)
-	}
-	return out, true
-}
+// Accepts reports whether AgentRelay runs kiro-cli version v.
+func Accepts(v string) bool { return executor.AtLeast(v, MinVersion) }
 
 // Executor runs kiro-cli. One Executor serves every task; it must not be
 // copied after first use.
@@ -103,7 +56,7 @@ type Executor struct {
 	// before the login check every round. Its error only goes to the
 	// report: the login check decides.
 	AuthSync func(ctx context.Context) error
-	// Versions are the accepted versions; nil means VerifiedVersions.
+	// Versions are the accepted versions; nil means Accepts.
 	Versions []string
 
 	syncMu sync.Mutex

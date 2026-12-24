@@ -170,7 +170,7 @@ func pauseText(reason string, exec task.Executor) string {
 	case task.PauseLoginExpired:
 		return of + "登录过期了"
 	case task.PauseVersionUnverified:
-		return of + "版本还没经过验证"
+		return of + "版本太旧，需要更新"
 	case task.PauseGuardSelfcheckFailed:
 		return "安全检查（钩子自检）没通过"
 	case task.PauseConfigCheckFailed:

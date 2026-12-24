@@ -283,7 +283,7 @@ var (
 	lineStates    = map[string]string{"active": "可以接单", "paused": "已暂停", "draft": "配置中",
 		"waiting_for_owner": "等你确认绑定", "verifying": "验通中"}
 	pauseReasons = map[string]string{
-		task.PauseLoginExpired: "执行器登录过期", task.PauseVersionUnverified: "执行器版本未经验证",
+		task.PauseLoginExpired: "执行器登录过期", task.PauseVersionUnverified: "执行器版本太旧",
 		task.PauseGuardSelfcheckFailed: "钩子自检没通过", task.PauseConfigCheckFailed: "配置检查没通过",
 		task.PauseDependencyMissing: "依赖缺失",
 	}

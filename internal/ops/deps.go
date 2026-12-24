@@ -108,7 +108,7 @@ func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir
 	case err != nil || version == "":
 		return ProblemNoVersion
 	case !verified:
-		return "版本 " + version + " 不在已验证的版本里"
+		return "版本 " + version + " 太旧"
 	}
 	return ""
 }

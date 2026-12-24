@@ -14,13 +14,14 @@ import (
 )
 
 // fakeCodex writes a script that prints `codex-cli <version>` for --version
-// and otherwise runs body. It is reached through a symlink, like Homebrew's.
+// and otherwise runs body; its sandbox lets the check read its view and
+// nothing else. It is reached through a symlink, like Homebrew's.
 func fakeCodex(t *testing.T, version, body string) string {
 	t.Helper()
 	dir := t.TempDir()
 	real := filepath.Join(dir, "Caskroom", "codex", version, "bin", "codex")
 	os.MkdirAll(filepath.Dir(real), 0o700)
-	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli " + version + "; exit 0; fi\n" + body
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli " + version + "; exit 0; fi\n" + fakeSandbox + body
 	if err := os.WriteFile(real, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +30,40 @@ func fakeCodex(t *testing.T, version, body string) string {
 		t.Fatal(err)
 	}
 	return link
+}
+
+// fakeSandbox answers `codex sandbox … -- /bin/sh -c <script> sh <in> …`.
+const fakeSandbox = `if [ "$1" = sandbox ]; then
+  while [ "$1" != -- ]; do shift; done
+  cat "$6"; echo END; exit 1
+fi
+`
+
+// 沙箱没拦住（读到外面、写了文件、连上网）或者没跑起来，都不开工。
+func TestRunRefusesAProfileThatDoesNotHold(t *testing.T) {
+	for name, c := range map[string]struct{ sandbox, want string }{
+		"reads outside": {`cat "$6" "$7"; echo END`, "outside the view"},
+		"writes":        {`cat "$6"; : > "$8"; echo END`, "wrote a file"},
+		"network":       {`cat "$6"; /usr/bin/nc -z -w 2 127.0.0.1 "$9"; sleep 0.2; echo END`, "reached the network"},
+		"no sandbox":    {`shift; "$@"`, "outside the view"},
+		"fails":         {`exit 2`, "did not run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ran := filepath.Join(t.TempDir(), "ran")
+			bin := fakeCodex(t, "9.0.0", ": > "+ran+"\n")
+			real, _ := filepath.EvalSymlinks(bin)
+			b, _ := os.ReadFile(real)
+			os.WriteFile(real, []byte(strings.Replace(string(b), `cat "$6"; echo END; exit 1`, c.sandbox+"; exit 1", 1)), 0o700)
+			_, err := (&Executor{Bin: bin, CodexHome: t.TempDir()}).Run(context.Background(),
+				executor.Request{Workspace: t.TempDir()}, executor.Callbacks{})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v", err)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("codex exec was started")
+			}
+		})
+	}
 }
 
 func run(t *testing.T, e *Executor, ctx context.Context) executor.Result {

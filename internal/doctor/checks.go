@@ -16,6 +16,7 @@ import (
 	"agentrelay/internal/control"
 	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
+	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/kiroconfig"
 	"agentrelay/internal/launchd"
@@ -32,7 +33,7 @@ var (
 		"active": "可以接单", "paused": "已暂停", "draft": "配置中", "waiting_for_owner": "等你确认绑定", "verifying": "验通中",
 	}
 	PauseReasons = map[string]string{
-		"login_expired": "执行器登录过期", "version_unverified": "执行器版本未经验证",
+		"login_expired": "执行器登录过期", "version_unverified": "执行器版本太旧",
 		"guard_selfcheck_failed": "钩子自检没通过", "config_check_failed": "配置检查没通过", "dependency_missing": "依赖缺失",
 	}
 )
@@ -65,7 +66,7 @@ func LineStateText(state, intake string) string {
 // 「线路暂停」 and 「需要你回到电脑前」); lineHints the same on the console.
 var lineFixes = map[string]string{
 	"login_expired":          appmode.Open() + "，在引导页「连接 AI 助手」重新登录，点「我已登录，检查一下」",
-	"version_unverified":     "更新到可用的版本（kiro-cli 3.8.2 或更新；codex-cli 0.174.0 或更新，ChatGPT 自带的也行），再在引导页重新做一次真实运行验证",
+	"version_unverified":     "更新到可用的版本（kiro-cli " + kiro.MinVersion + "、codex-cli " + codexapp.MinVersion + "、Claude Code " + claude.MinVersion + "，或更新的），再在引导页重新做一次真实运行验证",
 	"guard_selfcheck_failed": appmode.Open() + "，在引导页重新做一次真实运行验证；应用移动过的话先确认它在「应用程序」里",
 	"config_check_failed":    appmode.Open() + "，在引导页重新做一次真实运行验证",
 	"dependency_missing":     "程序可能被安全软件隔离了，请先联系安全团队，不要自己重装绕过；依赖恢复后会自动恢复接单",
@@ -73,7 +74,7 @@ var lineFixes = map[string]string{
 
 var lineHints = map[string]string{
 	"login_expired":          "AI 助手的登录过期了，重新登录一次",
-	"version_unverified":     "AI 助手的版本换过了，在「连接」里重新试跑验证",
+	"version_unverified":     "AI 助手的版本太旧，更新后在「连接」里重新试跑验证",
 	"guard_selfcheck_failed": "安全检查没通过，在「连接」里重新试跑验证；应用移动过的话先确认它在「应用程序」里",
 	"config_check_failed":    "在「连接」里重新试跑验证",
 	"dependency_missing":     lineFixes["dependency_missing"],
@@ -260,7 +261,7 @@ func checkExecutors(ctx context.Context, db *sql.DB, home string) ([]string, []F
 }
 
 // loggedIn runs the executor's own login check (kiro-cli whoami, codex
-// login status); its output is not shown (it names the account).
+// login status, claude auth status); its output is not shown (it names the account).
 func loggedIn(ctx context.Context, executor, cli, profileHome, home string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -277,6 +278,12 @@ func loggedIn(ctx context.Context, executor, cli, profileHome, home string) (boo
 		if profileHome != "" {
 			env = append(env, "CODEX_HOME="+profileHome)
 		}
+	case "claude":
+		in, known := claude.LoggedIn(ctx, cli, append(env, "USER="+os.Getenv("USER")), home)
+		if !known {
+			return false, errors.New("claude auth status 没有给出结果")
+		}
+		return in, nil
 	default:
 		return false, fmt.Errorf("不认识的执行器 %s", executor)
 	}

@@ -69,7 +69,7 @@ func ownerReason(reason, code, exec string) string {
 	case task.PauseLoginExpired:
 		return "Mac 上 " + name + " 的登录过期了"
 	case task.PauseVersionUnverified:
-		return "Mac 上 " + name + " 的版本变了，还没经过验证"
+		return "Mac 上 " + name + " 的版本太旧，需要更新"
 	case task.PauseGuardSelfcheckFailed:
 		return name + " 的安全检查（钩子自检）没通过"
 	case task.PauseConfigCheckFailed:

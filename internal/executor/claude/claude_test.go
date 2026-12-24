@@ -143,7 +143,7 @@ func canUse(id, tool string, input map[string]any) map[string]any {
 }
 
 func TestAccepts(t *testing.T) {
-	for v, want := range map[string]bool{"2.1.346": true, "2.1.400": true, "2.1.345": false, "2.2.0": false, "3.1.346": false, "x": false, "2.1": false} {
+	for v, want := range map[string]bool{"2.1.346": true, "2.1.400": true, "2.2.0": true, "3.0.0": true, "2.2.0-beta.1": true, "2.1.345": false, "2.1.346-beta": false, "x": false, "2.1": false, "": false} {
 		if Accepts(v) != want {
 			t.Errorf("Accepts(%q) = %v", v, !want)
 		}
@@ -361,7 +361,7 @@ func TestRunStopsOnInitMismatch(t *testing.T) {
 }
 
 func TestRunChecksVersionAndLogin(t *testing.T) {
-	f := newFake(t, nil, "2.2.0", "true")
+	f := newFake(t, nil, "2.1.345", "true")
 	res, _ := (&Executor{Bin: f.bin}).Run(context.Background(), request(t), executor.Callbacks{})
 	if res.NeedsOwner != executor.VersionUnverified || res.ErrorCode != CodeVersion {
 		t.Errorf("version: %+v", res)
@@ -497,5 +497,45 @@ func TestRunFullAccessWithoutSandbox(t *testing.T) {
 
 	if bad := checkInit(initLine{Tools: []string{"Bash", "Read", "Edit", "Write"}, PermissionMode: "bypassPermissions"}, true, Tools); strings.Join(bad, ",") != "permissionMode" {
 		t.Errorf("checkInit %v", bad)
+	}
+}
+
+// 没来问就做成了的动作：这个版本不照设置来，停下，不管这一轮后来报什么。
+// 被拒绝或失败的没有做成，不算。
+func TestRunStopsOnAnActionDoneWithoutAsking(t *testing.T) {
+	for name, c := range map[string]struct {
+		tool        string
+		asked, fail bool
+		want        string
+	}{
+		"command": {"Bash", false, false, CodeConfig},
+		"write":   {"Write", false, false, CodeConfig},
+		"read":    {"Read", false, false, CodeConfig},
+		"asked":   {"Bash", true, false, ""},
+		"failed":  {"Bash", false, true, ""},
+		"skill":   {"Skill", false, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := map[string]any{"command": "touch x", "file_path": "x"}
+			steps := []step{{Out: initOK}, {Out: map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_use", "id": "tu-r1", "name": c.tool, "input": in}}}}}}
+			if c.asked {
+				steps = append(steps, step{Out: canUse("r1", c.tool, in)}, step{Expect: "control_response"})
+			}
+			steps = append(steps, step{Out: map[string]any{"type": "user", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "tu-r1", "is_error": c.fail, "content": "x"}}}}},
+				step{Out: map[string]any{"type": "result", "subtype": "success", "result": "做完了"}})
+			f := newFake(t, steps, "9.0.0", "true")
+			res, err := (&Executor{Bin: f.bin, Logf: t.Logf}).Run(context.Background(), request(t),
+				executor.Callbacks{Judge: func(context.Context, executor.ActionRequest) executor.Judgement {
+					return executor.Judgement{Verdict: executor.Accept}
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.ErrorCode != c.want || (res.NeedsOwner == executor.ConfigCheckFailed) != (c.want != "") {
+				t.Errorf("result %+v", res)
+			}
+		})
 	}
 }
