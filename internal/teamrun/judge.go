@@ -52,6 +52,9 @@ type judge struct {
 	run  int64
 	code string
 
+	// only replaces the refusal of a write (a long-term team's check).
+	only string
+
 	mu      sync.Mutex
 	refused int
 }
@@ -60,6 +63,7 @@ const (
 	msgOnlyReport  = "这一步没有执行：AI 团队的独立验收只能写验收报告 %s，不改业务代码和其他文件。不要绕过，需要改的写进报告。"
 	msgNotAllowed  = "这一步没有执行：AI 团队的任务不做「%s」这类操作，也不会等主人确认。不要再尝试，把需要做的写进报告。"
 	msgOnlyFolder  = "这一步没有执行：AI 团队这一步只能写 %s 里的文件，不改项目工作区和其他文件，也不删除这个文件夹本身。不要绕过，需要的写进报告。"
+	msgOnlyRead    = "这一步没有执行：长期团队的定期检查只读不改，不写项目里的文件。临时文件写到 $TMPDIR；要改的写进汇报的建议里。"
 	msgOnlyProject = "这一步没有执行：AI 团队的任务只在项目 %s 里工作，不读项目以外的文件（交接目录里的任务包和送验材料除外）。"
 )
 
@@ -70,6 +74,9 @@ func (j *judge) decide(_ context.Context, ar executor.ActionRequest) executor.Ju
 		refuse := strings.Replace(msgOnlyReport, "%s", j.report, 1)
 		if len(j.roots) > 0 {
 			refuse = strings.Replace(msgOnlyFolder, "%s", strings.Join(j.roots, "、"), 1)
+		}
+		if j.only != "" {
+			refuse = j.only
 		}
 		if len(a.Paths) == 0 {
 			return j.no(refuse)

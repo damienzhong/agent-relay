@@ -86,10 +86,15 @@ type Runner struct {
 	res     *resources      // ports and devices the dispatches share
 	// releases are the releases moving on here (P3), by release.
 	releases map[int64]bool
-	closed   bool
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	// checking are the members doing a long-term team's check now, and
+	// dispatching the members a dispatch is starting or running for: a
+	// member does one or the other.
+	checking    map[int64]bool
+	dispatching map[int64]int
+	closed      bool
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 type live struct {
@@ -114,7 +119,7 @@ func New(cfg Config) *Runner {
 		cfg.RetryAfter = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, res: newResources(), ctx: ctx, cancel: cancel}
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, checking: map[int64]bool{}, dispatching: map[int64]int{}, res: newResources(), ctx: ctx, cancel: cancel}
 }
 
 // Start recovers what a previous process left (a dispatch not yet sent
@@ -129,6 +134,9 @@ func (r *Runner) Start(ctx context.Context) error {
 	}
 	r.recoverLoop(ctx)
 	r.recoverReleases(ctx)
+	if err := team.RecoverChecks(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+		r.cfg.Logf("teamrun: recover checks: %v", err)
+	}
 	r.wg.Add(1)
 	go r.loop()
 	r.Wake()
@@ -173,13 +181,35 @@ func (r *Runner) Close() {
 
 func (r *Runner) loop() {
 	defer r.wg.Done()
+	var timer *time.Timer
 	for {
+		var fire <-chan time.Time
+		if timer != nil {
+			fire = timer.C
+		}
 		select {
 		case <-r.ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			return
 		case <-r.wake:
+		case <-fire:
+		}
+		if timer != nil {
+			timer.Stop()
+			timer = nil
 		}
 		r.pass()
+		// The next long-term team check: a timer, not a poll. A saved
+		// goal wakes the loop, which sets it again.
+		if next := r.passChecks(); !next.IsZero() {
+			d := next.Sub(r.cfg.Now()) + time.Second
+			if d > 12*time.Hour {
+				d = 12 * time.Hour // the clock may move (sleep, time zone)
+			}
+			timer = time.NewTimer(d)
+		}
 	}
 }
 
@@ -319,7 +349,23 @@ func (r *Runner) start(ctx context.Context, id int64) bool {
 			r.block(ctx, env, job, problem, true)
 			return held
 		}
+		r.mu.Lock()
+		checking := r.checking[job.Member.ID]
+		if !checking {
+			r.dispatching[job.Member.ID]++
+		}
+		r.mu.Unlock()
+		if checking {
+			// Its check wakes the loop when it ends.
+			r.block(ctx, env, job, "「"+job.Member.Name+"」正在做长期团队的定期检查，查完后自动开始。", false)
+			return held
+		}
 		out := r.dispatch(ctx, env, job, ws, auto)
+		r.mu.Lock()
+		if r.dispatching[job.Member.ID]--; r.dispatching[job.Member.ID] <= 0 {
+			delete(r.dispatching, job.Member.ID)
+		}
+		r.mu.Unlock()
 		held = held || out.claimed
 		if out.retry && try >= team.MaxAutoRetries {
 			r.block(ctx, env, job, fmt.Sprintf("已自动重试 %d 次，仍然没有发出去：%s。", team.MaxAutoRetries, out.reason), true)
