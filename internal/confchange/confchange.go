@@ -382,7 +382,7 @@ func (s *Service) commit(ctx context.Context, project, base string, in Input, id
 	} else if in.Kind == "rules" {
 		what = "团队规矩写进 " + in.Path
 	}
-	msg := fmt.Sprintf("配置：%s\n\n主人在 AgentRelay 配置页定的（%s）。AgentRelay 在本机提交，只动这一个文件。\n", what, Code(id))
+	msg := fmt.Sprintf("配置：%s\n\n用户在 AgentRelay 配置页定的（%s）。AgentRelay 在本机提交，只动这一个文件。\n", what, Code(id))
 	c, err := s.git(ctx, project, false, "", []byte(msg), "commit-tree", tree, "-p", base)
 	if err != nil {
 		if strings.Contains(err.Error(), "identity") || strings.Contains(err.Error(), "user.email") {
@@ -632,11 +632,11 @@ func (s *Service) merge(ctx context.Context, id int64) {
 		if c.Kind == "rules" {
 			title = "配置：团队规矩写进 " + c.Path
 		}
-		how := "主人批准的"
+		how := "用户批准的"
 		if c.Auto {
 			how = "团队的「合进 main 前问我」关着，AgentRelay 自动合并"
 		}
-		body := fmt.Sprintf("AgentRelay %s · 团队「%s」\n\n主人在 AgentRelay 配置页改的，AgentRelay 在本机提交，只动 `%s` 这一个文件，内容已核对一字不差。%s。", c.Code, c.Team, c.Path, how)
+		body := fmt.Sprintf("AgentRelay %s · 团队「%s」\n\n用户在 AgentRelay 配置页改的，AgentRelay 在本机提交，只动 `%s` 这一个文件，内容已核对一字不差。%s。", c.Code, c.Team, c.Path, how)
 		out, err := s.runGH(ctx, c.Project, "pr", "create", "--repo", repo, "--base", c.BaseName, "--head", c.Branch, "--title", title, "--body", body)
 		if err != nil {
 			fail("开 PR 没成功", err)

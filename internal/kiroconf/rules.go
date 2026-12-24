@@ -108,7 +108,7 @@ func ProjectRulesText(teams []TeamRules) string {
 			continue
 		}
 		if n == 0 {
-			b.WriteString("# 主人在 AgentRelay 里给这个项目定的规矩\n\n")
+			b.WriteString("# 用户在 AgentRelay 里给这个项目定的规矩\n\n")
 			b.WriteString(RulesMark + "\n")
 			b.WriteString("这份文件由 AgentRelay 按「记忆与规矩」里这个项目团队的规矩写出，在这个项目里干活都照着做。手改会被下次写回覆盖；要改请到 AgentRelay 的记忆页。\n")
 		}
