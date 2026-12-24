@@ -109,7 +109,7 @@ func TestProposeWaitApprove(t *testing.T) {
 	if c.State != Merged || c.PRNumber != 31 || c.MergedAt != "abc123" || c.Channel != "phone" {
 		t.Fatalf("merged %+v", c)
 	}
-	if got := run(t, f.bare, "log", "-1", "--format=%s", "agentrelay/config-1"); !strings.HasPrefix(got, "配置：改 .kiro/steering/ohos.md") {
+	if got := run(t, f.bare, "log", "-1", "--format=%s", c.Commit); !strings.HasPrefix(got, "配置：改 .kiro/steering/ohos.md") {
 		t.Fatalf("pushed %q", got)
 	}
 	log, _ := os.ReadFile(f.ghLog)
@@ -118,6 +118,9 @@ func TestProposeWaitApprove(t *testing.T) {
 	}
 	if out, _ := exec.Command("git", "-C", f.project, "rev-parse", "--verify", "--quiet", "refs/heads/agentrelay/config-1").Output(); len(out) > 0 {
 		t.Fatal("local branch left")
+	}
+	if out, _ := exec.Command("git", "-C", f.bare, "rev-parse", "--verify", "--quiet", "refs/heads/agentrelay/config-1").Output(); len(out) > 0 {
+		t.Fatal("branch left on origin")
 	}
 	if len(f.told) != 2 || f.told[1].State != Merged {
 		t.Fatalf("told %+v", f.told)
