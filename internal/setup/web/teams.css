@@ -269,3 +269,9 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm-wcomp{display:flex;gap:10px;align-items:flex-end;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px 14px}
 .tm-wcomp textarea{flex:1;min-width:0;border:0;background:none;resize:vertical;font:inherit;font-size:14px;line-height:1.5;color:var(--ink);outline:none;min-height:44px}
 
+
+/* 团队设置 · 长期目标 */
+.tm .tm-sub{font-size:14px;margin:16px 0 4px}
+.tm .tm-kr{display:grid;grid-template-columns:minmax(0,2fr) 96px minmax(0,1fr) 80px auto;gap:8px;align-items:center;margin-top:8px}
+.tm .tm-when{justify-content:flex-start;gap:8px;margin:-2px 0 6px}
+.tm .tm-when input,.tm .tm-when select{width:auto}

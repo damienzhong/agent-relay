@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/team"
@@ -53,6 +54,11 @@ func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
 					// A folder configured before the stricter rule stays
 					// saved; reads and writes pause until it is chosen again.
 					ts[i].HandoffProblem = team.HandoffProblem(ts[i].Handoff, s.svc.places(ts[i].Project))
+				}
+				if l := ts[i].Long; l != nil {
+					if at, kind := l.NextCheck(time.Now()); kind != "" {
+						l.Next, l.NextKind = at.UnixMilli(), kind
+					}
 				}
 			}
 			out = ts
