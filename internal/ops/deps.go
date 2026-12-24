@@ -62,6 +62,9 @@ func (p Prober) env(extra ...string) []string {
 
 // Executor implements Probe.
 func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir string) string {
+	if ex == task.Codex {
+		cliPath = codexapp.Current(cliPath) // an update may have replaced the saved version
+	}
 	real, err := filepath.EvalSymlinks(cliPath)
 	if err != nil {
 		return ProblemMissing
@@ -91,7 +94,7 @@ func (p Prober) Executor(ctx context.Context, ex task.Executor, cliPath, homeDir
 		verified = kiro.Accepts(version)
 	case task.Codex:
 		_, version, err = codexapp.Resolve(real)
-		verified = codexapp.Verified(version)
+		verified = codexapp.Accepts(version)
 	case task.Claude:
 		_, version, err = claude.Resolve(real, p.env())
 		verified = claude.Accepts(version)

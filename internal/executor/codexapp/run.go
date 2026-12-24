@@ -88,8 +88,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		e.logf("codexapp: %v", err)
 		return owner(executor.DependencyMissing, CodeCodexMissing), nil
 	}
-	if !Verified(version) {
-		e.logf("codexapp: codex-cli %s is not verified", version)
+	if !Accepts(version) {
+		e.logf("codexapp: codex-cli %s is not accepted (%s or newer is)", version, MinVersion)
 		return owner(executor.VersionUnverified, CodeVersion), nil
 	}
 

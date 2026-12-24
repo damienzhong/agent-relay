@@ -48,7 +48,8 @@ func TestProberExecutors(t *testing.T) {
 		{"kiro no version", func() { script(t, kiroCLI, `exit 3`) }, task.Kiro, link, ProblemNoVersion},
 		{"kiro not executable", func() { os.Chmod(kiroCLI, 0o644) }, task.Kiro, link, ProblemNotExecutable},
 		{"kiro removed (quarantined)", func() { os.Remove(kiroCLI) }, task.Kiro, link, ProblemMissing},
-		{"codex other version", func() { script(t, codexCLI, `echo "codex-cli 0.175.0"`) }, task.Codex, codexCLI, "版本 0.175.0 不在已验证的版本里"},
+		{"codex newer version", func() { script(t, codexCLI, `echo "codex-cli 0.180.0-alpha.5"`) }, task.Codex, codexCLI, ""},
+		{"codex older version", func() { script(t, codexCLI, `echo "codex-cli 0.173.0"`) }, task.Codex, codexCLI, "版本 0.173.0 不在已验证的版本里"},
 		{"codex is a directory", func() { os.Remove(codexCLI); os.Mkdir(codexCLI, 0o755) }, task.Codex, codexCLI, ProblemMissing},
 	}
 	for _, c := range cases {

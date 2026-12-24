@@ -60,7 +60,7 @@ const listLimit = 50
 // nothing runs in a sandbox and no model is called.
 type AppServer struct {
 	// Bin is the configured codex CLI; every call resolves its real path
-	// and refuses a version that is not in codexapp.VerifiedVersions.
+	// and refuses a version codexapp.Accepts does not take.
 	Bin string
 	// CodexHome is the shared ~/.codex.
 	CodexHome string
@@ -206,8 +206,8 @@ func (a *AppServer) session(ctx context.Context, fn func(ctx context.Context, c 
 	if err != nil {
 		return err
 	}
-	if !codexapp.Verified(version) {
-		return fmt.Errorf("idesessions: codex-cli %s is not verified", version)
+	if !codexapp.Accepts(version) {
+		return fmt.Errorf("idesessions: codex-cli %s is not accepted", version)
 	}
 	if a.Dir != "" {
 		if err := os.MkdirAll(a.Dir, 0o700); err != nil {

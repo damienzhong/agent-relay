@@ -80,7 +80,7 @@ func verifiedVersion(exec string) string {
 	if exec == Claude {
 		return claude.MinVersion
 	}
-	return codexapp.InstallVersion
+	return codexapp.MinVersion
 }
 
 func isVerified(exec, version string) bool {
@@ -90,7 +90,7 @@ func isVerified(exec, version string) bool {
 	case Claude:
 		return claude.Accepts(version)
 	}
-	return codexapp.Verified(version)
+	return codexapp.Accepts(version)
 }
 
 // DefaultLocations are the official install locations: kiro-cli's
@@ -227,6 +227,7 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 	}
 	args := []string{"whoami"}
 	if exec == Codex {
+		real = codexapp.Current(real)
 		args = []string{"login", "status"}
 	}
 	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, args, s.envFor(exec))

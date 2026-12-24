@@ -15,7 +15,7 @@ import (
 
 func TestVersionGate(t *testing.T) {
 	env := newTestEnv(t, executor.WorkspaceGit)
-	f := newFake(t, "0.175.0")
+	f := newFake(t, "0.173.0")
 	res, err := env.executor(f.bin).Run(context.Background(), env.request(""), executor.Callbacks{})
 	if err != nil || res.Outcome != executor.Failed || res.NeedsOwner != executor.VersionUnverified || res.ErrorCode != CodeVersion {
 		t.Fatalf("result %+v %v", res, err)
@@ -37,8 +37,60 @@ func TestResolveFollowsLinks(t *testing.T) {
 	}
 	real, version, err := Resolve(link)
 	want, _ := filepath.EvalSymlinks(f.bin)
-	if err != nil || real != want || version != "0.174.0" || !Verified(version) || Verified("0.173.0") {
+	if err != nil || real != want || version != "0.174.0" || !Accepts(version) {
 		t.Fatalf("Resolve = %q %q %v", real, version, err)
+	}
+}
+
+// 0.174.0 及更新的都认，预发布版也算；更旧的、看不懂的不认。
+func TestAccepts(t *testing.T) {
+	for v, want := range map[string]bool{
+		"0.174.0": true, "0.174.1": true, "0.177.4": true, "0.178.0-alpha.5": true, "0.180.0-alpha.5": true, "1.0.0": true,
+		"0.173.9": false, "0.174.0-alpha.2": false, "0.99.0": false, "": false, "0.175": false, "0.175.x": false, "0.175.0-": false, "-1.0.0": false, "0.175.0.1": false,
+	} {
+		if Accepts(v) != want {
+			t.Errorf("Accepts(%q) = %v", v, !want)
+		}
+	}
+}
+
+// Codex 更新后旧版本的文件夹没了：接着用 current 指向的那份；旧的还在、别处装的、current 也没有时，路径不变。
+func TestCurrentAfterUpdate(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := filepath.Join(root, ".codex/packages/standalone")
+	bin := func(v string) string { return filepath.Join(st, "releases", v+"-aarch64-apple-darwin", "bin", "codex") }
+	put := func(v string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(bin(v)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin(v), []byte("#!/bin/sh\necho codex-cli "+v+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := bin("0.177.4")
+	if got := Current(old); got != old {
+		t.Fatalf("nothing installed: %s", got)
+	}
+	put("0.177.4")
+	put("0.180.0")
+	if err := os.Symlink(filepath.Join(st, "releases", "0.180.0-aarch64-apple-darwin"), filepath.Join(st, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if got := Current(old); got != old {
+		t.Fatalf("still there: %s", got)
+	}
+	if err := os.RemoveAll(filepath.Join(st, "releases", "0.177.4-aarch64-apple-darwin")); err != nil {
+		t.Fatal(err)
+	}
+	if real, v, err := Resolve(old); err != nil || real != bin("0.180.0") || v != "0.180.0" {
+		t.Fatalf("after the update: %s %s %v", real, v, err)
+	}
+	if other := filepath.Join(root, "gone", "codex"); Current(other) != other {
+		t.Fatal("another path changed")
 	}
 }
 
