@@ -134,6 +134,11 @@ func (r *Runner) postRetro(ctx context.Context, id int64) {
 	} else {
 		r.progress(ctx, "复盘 · "+rt.Title+"\n"+team.RetroText(rt))
 	}
+	// A need done: the members' numbers changed; a better tool for one may
+	// be proposed (分工提议), and accepted changes waiting for it go on.
+	if err := team.ProposeMembers(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+		r.cfg.Logf("teamrun: member proposals: %v", err)
+	}
 	if _, err := r.cfg.DB.ExecContext(ctx, "UPDATE team_retro SET sent=1 WHERE id=?", id); err != nil {
 		r.cfg.Logf("teamrun: retro %d sent: %v", id, err)
 	}

@@ -306,9 +306,65 @@
     return head + sum + `<div class="ar-sgrid">${sTrend(true, "每个需求返工几轮", "rework", "轮", "b")}${sTrend(false, "每个需求找你几次", "asked", "次", "a")}${sTrend(false, "每个需求用时", "hours", "小时", "p")}${sTrend(false, "每个需求额度", "credits", "额度", "g", 2)}</div>` +
       `<div class="ar-mgrid">${mem}${rules}</div>` + how;
   }
+
+  // ---- 成员表现 (需求 27、29、33, 13g-members) ----
+  let P = null, perr = "", ploading = false, pteam = "0", pdays = "30";
+  const TOOLS = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  const KIND = { design: "方案和设计稿", develop: "开发", fix: "修复", acceptance: "测试", recheck: "复验" };
+  const ROLE = { product: "产品", dev: "研发", qa: "质量", custom: "自定义" };
+  async function mload(payload) {
+    if (ploading) return;
+    ploading = true;
+    try { P = await request(payload, `/api/console/members?team=${encodeURIComponent(pteam)}&days=${encodeURIComponent(pdays)}`); perr = ""; if (payload) note = P.note || "好了。"; } catch (e) { perr = e.message; }
+    ploading = false; busy = "";
+    host.render();
+  }
+  const unitOf = (k) => k === "design" ? "版" : "轮";
+  function mpage(tabs) {
+    const opts = [["0", "全部团队"], ...((P && P.teams) || []).map((t) => [String(t.id), t.name])];
+    const filter = `<label class="ar-note ar-mscope">看：<select data-kp="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === pteam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <select data-kp="days" aria-label="看多久">${[["7", "近 7 天"], ["30", "近 30 天"], ["90", "近 90 天"]].map(([v, t]) => `<option value="${v}" ${v === pdays ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+    const head = `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    if (!P) { if (!perr) mload(); return head + (perr ? `<div class="tm-tip warn" role="alert">${esc(perr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
+    const props = P.proposals.map((p) => {
+      const unit = unitOf(p.kind), where = p.to_team === p.team_name ? "同一团队" : p.to_team;
+      const body = `近 30 天「${p.member_name}」用 ${TOOLS[p.from_tool]} 做了 ${p.from_n} 个需求的${KIND[p.kind]}，平均 ${p.from_v} ${unit}；${where}用 ${TOOLS[p.to_tool]} 做了 ${p.to_n} 个，平均 ${p.to_v} ${unit}。`;
+      if (p.state === "proposed") return `<div class="ar-cbar">${ic("hand")}<div><b>分工提议：${esc(p.team_name)}的「${esc(p.member_name)}」做${esc(KIND[p.kind])}，换成 ${esc(TOOLS[p.to_tool])}？</b><div class="ar-note">${esc(body)}换了以后在 ${esc(TOOLS[p.to_tool])} 里开新会话，交接包照旧带上记忆和规矩；原来的会话留着不删。</div></div>
+        <span class="ar-push tm-row ar-left ar-nowrap">${btn("kpok:" + p.id, "换成 " + TOOLS[p.to_tool], "pri")}${btn("kpno:" + p.id, "不换")}</span></div>`;
+      if (p.state === "accepted") return `<div class="ar-cbar">${ic("swap")}<div><b>「${esc(p.member_name)}」手上的活做完就换成 ${esc(TOOLS[p.to_tool])}</b><div class="ar-note">${esc(p.team_name)} · 你点了换，不打断它手上的。</div></div></div>`;
+      if (p.state === "applied") return `<div class="ar-ssum">${ic("check")}<div><b>「${esc(p.member_name)}」已换成 ${esc(TOOLS[p.to_tool])}</b><div class="ar-note">${esc(p.team_name)} · ${esc(day(p.decided_at))}你点的。原来 ${esc(TOOLS[p.from_tool])} 的会话留着。</div></div><span class="ar-push">${btn("kprev:" + p.id, "换回去")}</span></div>`;
+      return "";
+    }).join("");
+    const rows = P.members.map((m) => `<tr class="${m.worse ? "ar-pw" : ""}"><td><b>${esc(m.name)}</b><div class="ar-note">${esc(m.team_name + " · " + (ROLE[m.role] || m.role))}</div></td>
+      <td class="ar-pnw"><span class="pill">${esc(TOOLS[m.tool] || m.tool)}</span> <span class="ar-note">${esc(m.model || "默认")}</span></td>
+      <td class="ar-pm">${m.steps}</td><td class="ar-pm">${m.rework === null || m.rework === undefined ? "—" : esc(m.rework + " " + unitOf(m.kind))}${m.kind ? `<div class="ar-note">${esc(KIND[m.kind] || m.kind)}</div>` : ""}</td><td class="ar-pm">${m.failures}</td>
+      <td class="ar-pm">${m.steps ? esc(m.minutes + " 分") : "—"}</td><td class="ar-pm">${m.credits === null || m.credits === undefined ? "—" : esc(m.credits)}</td></tr>`).join("");
+    const table = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("users")}<h2>每个成员 · 近 ${P.days} 天</h2></div>
+      ${P.members.length ? `<div class="ar-ptw"><table class="ar-pt"><tr><th>成员</th><th>工具 · 模型</th><th>步数</th><th>返工</th><th>出问题</th><th>每步</th><th>额度</th></tr>${rows}</table></div>` : `<div class="ar-note ar-gap8">还没有成员。</div>`}
+      <div class="ar-note ar-gap8">返工：设计稿是每个需求交了几版才通过；开发是交出去后回头修了几轮；修复是每个需求修了几轮。出问题：没正常结束、没能开始、结果不明的次数（你停下的不算）。Codex、Claude Code 的额度 AgentRelay 统计不到，写「—」。</div></div>`;
+    const kinds = ["design", "develop", "fix"].map((k) => {
+      const list = P.kinds.filter((x) => x.kind === k);
+      if (!list.length) return "";
+      return `<div class="ar-pk"><b>${esc(KIND[k])}</b><div class="ar-pkc">${list.map((x) => `<div class="ar-pcd ${x.best ? "best" : ""}"><div class="ar-row"><span class="pill">${esc(TOOLS[x.tool] || x.tool)}</span><span class="ar-note">${esc(x.team_name)}</span></div>
+        <div class="ar-sbig"><span>${esc(x.rework)}</span> <small class="ar-note">${esc(unitOf(k))}</small></div><div class="ar-note">${x.steps} 步 · ${x.needs} 个需求${x.needs < P.min ? " · 太少不比" : ""}</div></div>`).join("")}</div></div>`;
+    }).join("");
+    const cmp = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("swap")}<h2>同一类活，不同工具</h2></div>
+      ${kinds || `<div class="ar-note ar-gap8">近 ${P.days} 天还没有做完的方案、开发或修复。</div>`}
+      <div class="ar-note ar-gap8">一类活两边各有 ${P.min} 个需求以上才比。差距不到 1 轮或不到一半时不提议。只提议，你点了才换；换了也能换回去。</div></div>`;
+    return head + (perr ? `<div class="tm-tip warn" role="alert">${esc(perr)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") + props + `<div class="ar-pgrid">${table}${cmp}</div>`;
+  }
+  function pclick(k, val) {
+    const act = { kpok: "accept", kpno: "decline", kprev: "revert" }[k];
+    if (!act || busy) return !!act;
+    if (act === "revert" && !confirm("换回去：这个成员又用原来的工具和会话。")) return true;
+    busy = k + ":" + val; note = perr = ""; host.render();
+    mload({ action: act, id: Number(val) });
+    return true;
+  }
   function page() {
-    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"], ["mbr", "成员表现"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
     if (tab === "smt") return spage(tabs);
+    if (tab === "mbr") return mpage(tabs);
     if (tab === "dlg") return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
     if (tab === "conf") {
       const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
@@ -341,7 +397,8 @@
   }
   function click(k, val) {
     if (k.startsWith("kc")) return cclick(k, val);
-    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } host.render(); return true; }
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } if (val === "mbr") { P = null; mload(); } host.render(); return true; }
+    if (k.startsWith("kp")) return pclick(k, val);
     if (k.startsWith("kd")) return dclick(k, val);
     if (!k.startsWith("km")) return false;
     const id = Number(val), m = M && M.memories.find((x) => x.id === id);
@@ -365,8 +422,9 @@
   });
   document.addEventListener("change", (e) => {
     const el = e.target;
+    if (el.dataset && el.dataset.kp) { if (el.dataset.kp === "team") pteam = el.value; else pdays = el.value; P = null; mload(); host.render(); }
     if (el.dataset && el.dataset.ks) { if (el.dataset.ks === "team") steam = el.value; else sweeks = el.value; S = null; sload(); host.render(); }
   });
   document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); if (tab === "smt") { S = null; sload(); } }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); if (tab === "smt") { S = null; sload(); } if (tab === "mbr") { P = null; mload(); } }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();

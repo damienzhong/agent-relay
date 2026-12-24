@@ -295,6 +295,10 @@ const (
 	// decision made (Count DelegateUse + 10×options + 100×chosen, the one
 	// question's) or the proposal (Count DelegateProposal).
 	NoticeDelegate = "delegate"
+	// NoticeMember: 分工提议; Reason is the title, Number the proposal.
+	// Its buttons are 换成 <tool> (Count 1 Kiro, 2 Codex, 3 Claude Code)
+	// and 不换.
+	NoticeMember = "member_proposal"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.

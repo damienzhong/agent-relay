@@ -77,6 +77,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
 	scheduler.NoticeDelegate:          {"交给它定的事", replyOK},
+	scheduler.NoticeMember:            {"分工提议", replyWarn},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -194,6 +195,18 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("撤回", "cfg-undo", false)}
 			default:
 				c.Status = replyOK
+			}
+		case scheduler.NoticeMember:
+			// 分工提议 (㉛): 换 or 不换.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			if to := map[int]string{1: "Kiro", 2: "Codex", 3: "Claude Code"}[r.Count]; to != "" {
+				id := strconv.FormatInt(r.Number, 10)
+				c.Buttons = []im.Button{
+					{Text: "换成 " + to, Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "mem-ok"}},
+					{Text: "不换", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "mem-no"}},
+				}
 			}
 		case scheduler.NoticeDelegate:
 			// 交给它定的事 (㉗㉘): 改选 or 收回 a decision made; a proposal.
