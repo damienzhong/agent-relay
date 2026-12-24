@@ -12,6 +12,7 @@
 package setup
 
 import (
+	"agentrelay/internal/confchange"
 	"context"
 	"database/sql"
 	"errors"
@@ -86,6 +87,9 @@ type Config struct {
 	Hooks HookFiles
 	// WT is 工作站点 (internal/wt): the console's page; nil hides it.
 	WT WorkSites
+	// Conf writes a project's configuration back into the project
+	// (写回项目文件); nil leaves project files read-only on the page.
+	Conf *confchange.Service
 
 	// Locations are the official install locations per executor; nil uses
 	// DefaultLocations(Home).

@@ -16,6 +16,7 @@ import (
 
 	"agentrelay/internal/attachments"
 	"agentrelay/internal/card"
+	"agentrelay/internal/confchange"
 	"agentrelay/internal/control"
 	"agentrelay/internal/doctor"
 	"agentrelay/internal/executor"
@@ -84,7 +85,8 @@ type Assembly struct {
 
 // System is everything Build made, for tests and the components.
 type System struct {
-	DataDir   string // the real path of the application data directory
+	Conf      *confchange.Service // 写回项目文件
+	DataDir   string              // the real path of the application data directory
 	Home      string
 	DB        *sql.DB
 	Store     *task.Store
@@ -356,6 +358,29 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					sys.TeamRun.Post(ctx, c)
 				}
 			}
+			if strings.HasPrefix(option, "cfg-") {
+				// 写回项目文件: merging into main acts only for the owner,
+				// from the verified private chat.
+				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
+					return "配置改动", "没有处理：" + why + "。请回到电脑「记忆与规矩 → 配置」里处理。", false
+				}
+				var c confchange.Change
+				var text string
+				var err error
+				switch option {
+				case "cfg-ok", "cfg-no":
+					c, text, err = sys.Conf.Decide(ctx, id, option == "cfg-ok", "phone")
+				case "cfg-redo":
+					c, text, err = sys.Conf.Redo(ctx, id, "phone")
+				default:
+					c, text, err = sys.Conf.Undo(ctx, id, "phone")
+				}
+				if err != nil {
+					logf("config change %d %s: %v", id, option, err)
+					return "配置改动", "没能处理，请回到电脑「记忆与规矩 → 配置」里看。", false
+				}
+				return "配置改动 · " + c.Code, text, false
+			}
 			if option == "retro-ok" || option == "retro-no" {
 				// 复盘: the proposals still waiting, all at once.
 				title, text, err := team.RetroDecide(ctx, d.DB, id, option == "retro-ok", time.Now())
@@ -532,7 +557,20 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			providers = append(providers, ch.Setup)
 		}
 	}
+	// 写回项目文件: AgentRelay commits a project's configuration itself and
+	// merges it through a pull request (gh), by the team's gate.
+	sys.Conf = &confchange.Service{DB: d.DB, Git: sys.Git, LoginPath: func() string { return settings().LoginPath },
+		Proxy: func() []string { return proxy(context.Background()).Vars() }, Logf: logf,
+		Notify: func(ctx context.Context, c confchange.Change) {
+			if sys.Ops == nil {
+				return
+			}
+			title, body, n := configCard(c)
+			sys.Ops.Titled(ctx, scheduler.NoticeConfig, title, body, body, c.ID, n)
+		}}
+	sys.Conf.Recover(context.Background())
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
+		Conf:    sys.Conf,
 		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
@@ -884,4 +922,37 @@ func ownerAndComputer() (string, string) {
 		owner = strings.TrimSpace(u.Name)
 	}
 	return owner, machine.ComputerName()
+}
+
+// configCard is a write-back's phone card (手机 ㉓～㉖): its title, text and
+// buttons (scheduler.Config*).
+func configCard(c confchange.Change) (string, string, int) {
+	lines := []string{c.Team + " · " + c.Code, "**" + c.Shown + "**"}
+	what := fmt.Sprintf("加了 %d 行、删了 %d 行", c.Added, c.Removed)
+	if c.Remove {
+		what = "删掉这个文件"
+	}
+	var diff []string
+	for _, l := range c.Diff {
+		if (l.Op == "+" || l.Op == "-") && len(diff) < 6 {
+			diff = append(diff, l.Op+" "+l.Text)
+		}
+	}
+	switch c.State {
+	case confchange.Waiting:
+		lines = append(lines, "**改动**："+what+" · 只动这个文件", "**核对**：和你写的一字不差", "```\n"+strings.Join(diff, "\n")+"\n```",
+			"只合进 "+c.BaseName+"，不打包、不部署。批准只用这一次。")
+		return "配置改动等你批准", strings.Join(lines, "\n"), scheduler.ConfigWaiting
+	case confchange.Merged:
+		lines = append(lines, "**改动**："+what, "**PR**："+c.PR)
+		if c.Auto {
+			lines = append(lines, "团队的「合进 main 前问我」关着，AgentRelay 自动合进 "+c.BaseName+"。", "```\n"+strings.Join(diff, "\n")+"\n```",
+				"「撤回」会再提交一次，把它改回去，同样按开关走。")
+			return "配置改动自动合进 " + c.BaseName + " 了", strings.Join(lines, "\n"), scheduler.ConfigUndo
+		}
+		lines = append(lines, "之后在这个项目里干活的 Kiro、Codex 会话都读到新的。")
+		return "已合进 " + c.BaseName, strings.Join(lines, "\n"), 0
+	}
+	lines = append(lines, "**卡在**："+c.Problem, "没有合进 "+c.BaseName+"。可以按最新的 "+c.BaseName+" 再提交一次，或者先不管。")
+	return "配置改动没合进去，停下了", strings.Join(lines, "\n"), scheduler.ConfigFailed
 }

@@ -467,6 +467,12 @@ svg.i.l{width:22px;height:22px}
 .ar-cfoot{margin-top:8px}
 .ar-cview{margin-bottom:14px}.ar-cview .ar-boxh .ar-cfmono{max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ar-cfmono{font-family:var(--mono);font-size:12px}
+.ar-chow{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--blue-bg);color:var(--blue);font-size:13px;line-height:1.7}.ar-chow ol{margin:4px 0 0;padding-left:18px}
+.ar-cbar{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px;padding:12px 18px;border-radius:14px;background:var(--accent-bg);box-shadow:0 0 0 1px var(--accent-line);font-size:13.5px;line-height:1.6}
+.ar-cbar>svg{color:var(--accent);flex:none;margin-top:3px}.ar-cbar>div{flex:1;min-width:0}
+.ar-cdiff{font-family:var(--mono);font-size:12px;line-height:1.6;background:var(--paper);border-radius:8px;box-shadow:0 0 0 1px var(--line);padding:8px 12px;margin-top:8px;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto}
+.ar-cda{background:var(--ok-bg);color:var(--ok-ink);margin:0 -12px;padding:0 12px}.ar-cdd{background:var(--bad-bg);color:var(--bad-ink);margin:0 -12px;padding:0 12px}.ar-cdk{color:var(--ink3)}
+.ar-cbad{color:var(--bad-ink)}
 .ar .ar-ctext,.ar-ctext{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:12.5px;line-height:1.55;margin:10px 0;resize:vertical}
 
 /* 复盘（11-retro） */

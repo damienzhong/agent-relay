@@ -40,6 +40,7 @@ const MaxFile = 256 << 10
 type Project struct {
 	Dir   string
 	Teams []string // the teams working in it
+	IDs   []int64  // their ids, in the same order
 }
 
 // Item is one entry on the page.
@@ -61,6 +62,10 @@ type Item struct {
 	// memory page, not here.
 	Ours bool  `json:"ours,omitempty"`
 	At   int64 `json:"at"` // modified, ms
+	// Rel is a project file's path in its project (slash-separated); Dir
+	// the project.
+	Rel string `json:"rel,omitempty"`
+	Dir string `json:"-"`
 
 	file  string // absolute
 	key   string // MCP server name, or a hook's index
@@ -85,6 +90,10 @@ func Scan(home string, projects []Project) []Item {
 		}
 		for i := range items {
 			items[i].Teams = p.Teams
+			items[i].Dir = dir
+			if rel, err := filepath.Rel(dir, items[i].file); err == nil {
+				items[i].Rel = filepath.ToSlash(rel)
+			}
 		}
 		out = append(out, items...)
 	}
@@ -156,7 +165,7 @@ func steeringItem(f, project, home string, global bool, tag string, st os.FileIn
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(f), ".md")
 	}
-	ours := global && filepath.Base(f) == RulesFile && bytes.Contains(b, []byte(rulesMark))
+	ours := global && filepath.Base(f) == RulesFile && bytes.Contains(b, []byte(RulesMark))
 	if ours {
 		note = "AgentRelay 按记忆页里的全局规矩写的"
 	}
