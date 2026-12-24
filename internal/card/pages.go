@@ -28,6 +28,41 @@ const maxPages = 20
 
 var fileLine = regexp.MustCompile(`^\s*【(图片|文件)】\s*(\S.*?)\s*$`)
 
+// optionsLine is a reply's 【选项】 line (executor.OptionsMarker): the ways
+// the owner may pick, split by 「｜」 (or |).
+var optionsLine = regexp.MustCompile(`^\s*【选项】\s*(\S.*?)\s*$`)
+
+// phoneOptions writes a reply's 【选项】 lines as what to reply with: the
+// phone card has no buttons for them, the owner long-presses the card and
+// sends one (对话 shows them as buttons). Lines in code blocks stay.
+func phoneOptions(reply string) string {
+	lines := strings.Split(reply, "\n")
+	fence := ""
+	for i, l := range lines {
+		switch {
+		case fence != "":
+			if lark.ClosesFence(l, fence) {
+				fence = ""
+			}
+		case lark.OpensFence(l) != "":
+			fence = lark.OpensFence(l)
+		default:
+			if m := optionsLine.FindStringSubmatch(l); m != nil {
+				var opts []string
+				for _, o := range strings.FieldsFunc(m[1], func(r rune) bool { return r == '｜' || r == '|' }) {
+					if o = strings.TrimSpace(o); o != "" {
+						opts = append(opts, o)
+					}
+				}
+				if len(opts) > 0 {
+					lines[i] = "可以长按这张卡片回复：" + strings.Join(opts, " / ")
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // extractFiles takes the 【图片】 and 【文件】 lines, alone on a line and
 // outside code blocks, out of a reply.
 func extractFiles(reply string) (string, []OutFile) {

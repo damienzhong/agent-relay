@@ -276,7 +276,7 @@ func (n *Notifier) pageReply(ctx context.Context, s *slot, v *taskView, in sched
 	if len(files) > 0 {
 		n.sendFiles(s, v, in)
 	}
-	body = strings.TrimSpace(n.screen(body))
+	body = strings.TrimSpace(n.screen(phoneOptions(body)))
 	if body == "" {
 		return
 	}

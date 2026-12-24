@@ -377,3 +377,36 @@ svg.i.l{width:22px;height:22px}
 .ar .tm .ar-sec{margin:10px 0 0}
 @media (max-width:1200px){.ar-tcols{flex-direction:column}.ar-tr2{width:100%}}
 @media (max-width:1500px){.ar-gsteps.many .ar-gs:not(.now) .ar-gt{display:none}}
+
+/* v8 对话页（借鉴 Kiro Crew，需求第 96 条）：步骤折叠、回复脚注、选项按钮、输入框上方的审批卡、输入框下的状态 */
+.ar-aiw{align-self:flex-start;max-width:78%;display:flex;flex-direction:column;gap:6px;min-width:0}
+.ar-aiw>.m-ai{max-width:100%;align-self:stretch}
+.ar-stp{align-self:flex-start;display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:0;font:inherit;font-size:12.5px;font-weight:600;color:var(--ink3);cursor:pointer}
+.ar-stp svg{transform:rotate(-90deg);transition:transform .15s}.ar-stp.on svg{transform:none}
+.ar-stp:disabled{cursor:default}
+.ar-stpl{margin:0 0 2px;padding:0 0 0 18px;font-size:12.5px;color:var(--ink2);line-height:1.6}
+.ar-ft{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--ink3);padding-left:4px;font-family:var(--mono)}
+.ar-ft .ar-evb{margin:0 0 0 6px;font-family:inherit}
+.ar-fsep{color:var(--line3)}
+.ar-ffiles{display:inline-flex;align-items:center;gap:3px;border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--ink2);cursor:pointer}
+.ar-opts{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ar-opt{font:inherit;font-size:13.5px;font-weight:600;padding:7px 14px;border-radius:9px;border:0;background:var(--card);box-shadow:0 0 0 1px var(--line);color:var(--ink);cursor:pointer}
+.ar-opt:hover:not(:disabled){box-shadow:0 0 0 1.5px var(--blue);color:var(--blue)}
+.ar-opt:disabled{opacity:.5;cursor:default}
+.ar-waitl{align-self:flex-start;display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:12.5px;font-weight:700;color:var(--accent);background:var(--accent-bg);border-radius:99px;padding:5px 12px}
+.ar-waitl .ar-note{font-weight:500}
+.ar-rl{padding:14px 16px;margin-bottom:8px;border-radius:12px;background:var(--accent-bg);box-shadow:0 0 0 1px var(--accent-line)}
+.ar-rlh{font-size:14px;font-weight:800;color:var(--accent);display:inline-flex;align-items:center;gap:6px;flex:1;min-width:0}
+.ar-rlb{display:inline-flex;gap:8px;margin-left:auto}
+.ar .b.ar-allow{background:var(--accent);color:#fff;box-shadow:none}
+.ar-rl .ar-req{margin-bottom:0}
+.ar-waits{color:var(--accent);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ar-sbar{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:-14px 32px 16px;padding:0 4px;font-size:12px;color:var(--ink3);flex:none}
+.ar-sbar>span{display:inline-flex;align-items:center;gap:5px}
+.ar-sbar b{font-weight:600;color:var(--ink2)}
+.ar-mono{font-family:var(--mono)}
+.ar-ctx{width:46px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;display:inline-block}
+.ar-ctx i{display:block;height:100%;background:var(--blue)}
+.ar-ctx i.w0{width:2%}.ar-ctx i.w1{width:10%}.ar-ctx i.w2{width:20%}.ar-ctx i.w3{width:30%}.ar-ctx i.w4{width:40%}.ar-ctx i.w5{width:50%}
+.ar-ctx i.w6{width:60%;background:var(--accent)}.ar-ctx i.w7{width:70%;background:var(--accent)}.ar-ctx i.w8{width:80%;background:var(--accent)}.ar-ctx i.w9{width:90%;background:var(--accent)}.ar-ctx i.w10{width:100%;background:var(--accent)}
+@media (max-width:1100px){.ar-aiw{max-width:92%}}

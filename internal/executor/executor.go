@@ -28,9 +28,17 @@ type ID string
 // lines out of the final reply, checks the paths and sends the files.
 // It also asks for the conclusion first and the details under a 「## 证据」
 // heading at the end (EvidenceHeading), which the console's 对话 folds
-// until the owner opens 证据 (v7, 需求第 59 条).
+// until the owner opens 证据 (v7, 需求第 59 条). When the owner is to pick
+// one of a few ways, the model ends the conclusion with an OptionsMarker
+// line: 对话 shows its options as buttons that send the pick, the phone
+// card as words to reply with (v8, 需求第 96 条).
 const FileReturnInstructions = "要发回图片或文件时，在回复里单独一行写【图片】/绝对路径 或【文件】/绝对路径，只能是工作区或收件目录里的文件。" +
-	"回复先用几句话写结论；复现步骤、关键代码、命令和测试输出这类细节，放在最后单独一节，标题写「## 证据」"
+	"回复先用几句话写结论；复现步骤、关键代码、命令和测试输出这类细节，放在最后单独一节，标题写「## 证据」。" +
+	"要我在几个做法里选一个时，在结论最后单独一行写【选项】做法一｜做法二，最多 4 个，每个不超过 12 个字"
+
+// OptionsMarker starts the line of a reply that lists the owner's options,
+// split by 「｜」.
+const OptionsMarker = "【选项】"
 
 // EvidenceHeading starts the part of a reply the console folds under 证据.
 const EvidenceHeading = "## 证据"
