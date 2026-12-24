@@ -299,6 +299,15 @@ const (
 	// Its buttons are 换成 <tool> (Count 1 Kiro, 2 Codex, 3 Claude Code)
 	// and 不换.
 	NoticeMember = "member_proposal"
+	// NoticeEvoPlan: a week's improvement plan (进化); Number the plan,
+	// Count 1 when items wait (都交给研发 · 回电脑挑).
+	NoticeEvoPlan = "evo_plan"
+	// NoticeEvoUpgrade: a handed improvement is done, the next generation
+	// can be had (升级 · 先不升); Number the item.
+	NoticeEvoUpgrade = "evo_upgrade"
+	// NoticeEvoEvent: an upgrade or going back ended; Count 1 done, 2
+	// failed, 3 gone back by itself.
+	NoticeEvoEvent = "evo_event"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.

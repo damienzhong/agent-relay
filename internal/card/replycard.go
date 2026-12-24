@@ -78,6 +78,9 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
 	scheduler.NoticeDelegate:          {"交给它定的事", replyOK},
 	scheduler.NoticeMember:            {"分工提议", replyWarn},
+	scheduler.NoticeEvoPlan:           {"下一代要改的", replyInfo},
+	scheduler.NoticeEvoUpgrade:        {"下一代可以升级了", replyWarn},
+	scheduler.NoticeEvoEvent:          {"进化", replyOK},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -195,6 +198,25 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("撤回", "cfg-undo", false)}
 			default:
 				c.Status = replyOK
+			}
+		case scheduler.NoticeEvoPlan, scheduler.NoticeEvoUpgrade, scheduler.NoticeEvoEvent:
+			// 进化 (㉞～㊱).
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch {
+			case r.Word == scheduler.NoticeEvoPlan && r.Count == 1:
+				c.Buttons = []im.Button{b("都交给研发", "evo-all", true), b("回电脑挑", "evo-pick", false)}
+			case r.Word == scheduler.NoticeEvoUpgrade:
+				c.Buttons = []im.Button{b("升级", "evo-up", true), b("先不升", "evo-later", false)}
+			case r.Word == scheduler.NoticeEvoEvent && r.Count == 2:
+				c.Status = replyError
+			case r.Word == scheduler.NoticeEvoEvent && r.Count == 3:
+				c.Status = replyWarn
 			}
 		case scheduler.NoticeMember:
 			// 分工提议 (㉛): 换 or 不换.

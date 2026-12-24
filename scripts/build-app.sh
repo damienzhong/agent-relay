@@ -25,7 +25,9 @@
 # the new copy. That copy keeps the LaunchAgent
 # ~/Library/LaunchAgents/com.agentrelay.agent.plist pointing at
 # /Applications and starts the background; the script waits until the
-# installed agentrelay reports that program and this build's version.
+# installed agentrelay reports that program and this build's version. The
+# copy it replaces is kept in the data directory's generations/ (the
+# newest two) for 进化 「回到上一代」.
 set -euo pipefail
 install=
 case "${1:-}" in
@@ -98,6 +100,17 @@ for _ in $(seq 20); do
 	sleep 0.5
 done
 if [ -e "$dest" ]; then
+	# 自我进化: the copy being replaced is kept as its generation (the
+	# newest two), so 「回到上一代」 can put it back.
+	data=${AGENTRELAY_DATA_DIR:-"$HOME/Library/Application Support/AgentRelay"}
+	old=$(/usr/libexec/PlistBuddy -c 'Print :AgentRelayVersion' "$dest/Contents/Info.plist" 2>/dev/null || true)
+	if [ -n "$old" ] && [ "$old" != "$version" ] && [ -d "$data" ]; then
+		keep="$data/generations/$(printf '%s' "$old" | tr -c 'A-Za-z0-9._-' '_')"
+		rm -rf "$keep"
+		mkdir -p "$keep"
+		ditto "$dest" "$keep/AgentRelay.app" || echo "could not keep $old" >&2
+		ls -1t "$data/generations" | tail -n +3 | while IFS= read -r gone; do rm -rf "$data/generations/$gone"; done
+	fi
 	rm -r "$dest"
 fi
 ditto "$app" "$dest"

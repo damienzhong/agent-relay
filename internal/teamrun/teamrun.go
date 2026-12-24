@@ -73,6 +73,10 @@ type Config struct {
 	Check func(ctx context.Context, c team.CheckCard)
 	// Retro posts a retro (全部采纳, 都不要); nil posts its text as progress.
 	Retro func(ctx context.Context, r team.Retro)
+	// Evo posts a week's improvement plan; nil posts its text as progress.
+	// Quota is the month's Kiro credits (used, limit; 0: unknown).
+	Evo   func(ctx context.Context, p team.EvoPlan)
+	Quota func() (used, limit float64)
 	Logf  func(format string, args ...any)
 	Now   func() time.Time
 	// Limit replaces the Limit; RetryAfter is the wait before an
@@ -146,6 +150,9 @@ func (r *Runner) Start(ctx context.Context) error {
 	if err := team.RecoverRetros(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
 		r.cfg.Logf("teamrun: recover retros: %v", err)
 	}
+	if err := team.RecoverEvoPlans(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+		r.cfg.Logf("teamrun: recover plans: %v", err)
+	}
 	r.wg.Add(1)
 	go r.loop()
 	r.Wake()
@@ -211,9 +218,14 @@ func (r *Runner) loop() {
 		}
 		r.pass()
 		r.passRetros()
+		r.passEvo(false)
 		// The next long-term team check: a timer, not a poll. A saved
 		// goal wakes the loop, which sets it again.
-		if next := r.passChecks(); !next.IsZero() {
+		next := r.passChecks()
+		if e := r.nextEvo(); next.IsZero() || e.Before(next) {
+			next = e
+		}
+		if !next.IsZero() {
 			d := next.Sub(r.cfg.Now()) + time.Second
 			if d > 12*time.Hour {
 				d = 12 * time.Hour // the clock may move (sleep, time zone)

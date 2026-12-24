@@ -12,7 +12,7 @@
   // tabs are 通用, 权限, 连接, 通知 and 帮助 (the earlier pages, kept whole).
   const SETTINGS = [["general", "通用"], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["help", "帮助"]];
   const inSettings = (t) => SETTINGS.some(([k]) => k === t);
-  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "记忆与规矩", wt: "工作站点", log: "记录" };
+  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "记忆与规矩", evo: "进化", wt: "工作站点", log: "记录" };
   const ic = (n, cls) => `<svg class="i ${cls || ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
   // ---- formatting
@@ -156,7 +156,7 @@
     }
     h += `<button class="ar-add" data-a="kteam:new">${ic("plus")}<span>新建团队</span></button><div class="ar-grp"></div>`;
     const mp = window.ARMem.proposed();
-    h += b("mem", "book", "记忆与规矩", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
+    h += b("mem", "book", "记忆与规矩", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("evo", "spark", "进化") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
     return `<nav class="ar-nav">${h}</nav>`;
   }
   function who(v) {
@@ -729,7 +729,7 @@
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     if (K.tab === "tasks") K.tab = "chat";
-    const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, mem: window.ARMem.page, wt: wtPage, log }[K.tab] || home;
+    const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, mem: window.ARMem.page, evo: window.AREvo.page, wt: wtPage, log }[K.tab] || home;
     const body = fn(v);
     const chat = K.tab === "chat";
     const notes = chat ? "" : `${K.tab === "inbox" ? "" : gateBar(v)}${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
@@ -952,6 +952,7 @@
   function click(k, val, act, render) {
     if (window.ARChat.click(k, val)) return true;
     if (window.ARMem.click(k, val)) return true;
+    if (window.AREvo.click(k, val)) return true;
     switch (k) {
       case "ktheme": window.ARTheme.set(val); act({ action: "console_setting", args: { key: "appearance", value: val } }); return true;
       case "knewteam": K.toast = ""; K.tab = "teams"; window.ARTeams.create(K.view, val); render(); return true;
@@ -959,7 +960,7 @@
       case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
       case "knew": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "new" }); render(); return true;
       case "kconv": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "task", id: Number(val) }); render(); return true;
-      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); if (val === "evo") window.AREvo.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kallow": {
