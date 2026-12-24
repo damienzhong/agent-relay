@@ -19,6 +19,7 @@ import (
 	"agentrelay/internal/confchange"
 	"agentrelay/internal/control"
 	"agentrelay/internal/doctor"
+	"agentrelay/internal/evolve"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/im"
@@ -86,6 +87,7 @@ type Assembly struct {
 // System is everything Build made, for tests and the components.
 type System struct {
 	Conf      *confchange.Service // 写回项目文件
+	Evolve    *evolve.Service     // 进化
 	DataDir   string              // the real path of the application data directory
 	Home      string
 	DB        *sql.DB
@@ -309,6 +311,13 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 		}}
 	quota := func() string { u, _ := usage.Get(); return u.Text() }
+	// 进化: the month's credits (used, limit; 0 when unknown).
+	credits := func() (float64, float64) {
+		if u, err := usage.Get(); err == nil && u != nil {
+			return u.Used, u.Limit
+		}
+		return 0, 0
+	}
 
 	threads := &codexThreads{db: d.DB, home: home, user: userName, tmp: tmp, dir: filepath.Join(appData, "ide-import"), settings: settings,
 		proxy: proxy}
@@ -357,6 +366,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				if sys.TeamRun != nil {
 					sys.TeamRun.Post(ctx, c)
 				}
+			}
+			if strings.HasPrefix(option, "evo-") {
+				// 进化: only the owner, from the verified private chat.
+				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
+					return "进化", "没有处理：" + why + "。请回到电脑「进化」里处理。", false
+				}
+				text, err := evoTap(ctx, d.DB, s, sys.Evolve, id, option, credits)
+				if err != nil {
+					logf("evolve %d %s: %v", id, option, err)
+					return "进化", "没能处理，请回到电脑「进化」里看。", false
+				}
+				s.WakeTeam()
+				return "进化", text, false
 			}
 			if option == "mem-ok" || option == "mem-no" {
 				// 分工提议: only the owner, from the verified private chat.
@@ -596,8 +618,38 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			sys.Ops.Titled(ctx, scheduler.NoticeConfig, title, body, body, c.ID, n)
 		}}
 	sys.Conf.Recover(context.Background())
+	// 进化: the generations of AgentRelay itself; upgrading and going back
+	// run in a detached script.
+	sys.Evolve = &evolve.Service{DB: d.DB, DataDir: appData, Version: d.Version, Logf: logf,
+		Path: func() string { return settings().LoginPath },
+		Repo: func(ctx context.Context) string {
+			if t, _, err := team.EvoTeam(ctx, d.DB); err == nil && t != nil {
+				return t.Project
+			}
+			return ""
+		},
+		Notify: func(ctx context.Context, e evolve.Event) {
+			if sys.Ops == nil {
+				return
+			}
+			title, body := evolve.EventText(e)
+			n := 1
+			if e.State == "failed" {
+				n = 2
+			} else if e.Kind == "auto_rollback" {
+				n = 3
+			}
+			sys.Ops.Titled(ctx, scheduler.NoticeEvoEvent, title, body, body, e.ID, n)
+		}}
+
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
-		Conf:    sys.Conf,
+		Conf: sys.Conf, Evolve: sys.Evolve, Quota: credits,
+		PlanNow: func() string {
+			if sys.TeamRun == nil {
+				return "AgentRelay 还在启动，请稍后再点。"
+			}
+			return sys.TeamRun.PlanNow()
+		},
 		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
@@ -723,6 +775,18 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		// 长期团队的汇报: a card at once when it is over the line (at night
 		// too when the team says so); at night the others wait for the
 		// morning as progress text.
+		Quota: credits,
+		// 进化: the week's improvement plan.
+		Evo: func(ctx context.Context, p team.EvoPlan) {
+			waiting := 0
+			for _, it := range p.Items {
+				if it.State == "proposed" {
+					waiting = 1
+				}
+			}
+			body := team.EvoPlanText(p)
+			sys.Ops.Titled(ctx, scheduler.NoticeEvoPlan, "下一代要改的 · 本周", body, body, p.ID, waiting)
+		},
 		Retro: func(ctx context.Context, r team.Retro) {
 			waiting := 0
 			for _, m := range r.Proposed {
@@ -811,6 +875,37 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		return nil, fmt.Errorf("app: team runner: %w", err)
 	}
 	setupSvc.SetTeamRunner(sys.TeamRun)
+	// 进化: this generation recorded; the upgrades and goings back under way
+	// settled and told; every 5 minutes, going back by itself when failures
+	// clearly went up right after an upgrade, and 「下一代可以升级了」 when an
+	// improvement handed over is done.
+	if err := sys.Evolve.Start(ctx); err != nil {
+		logf("app: evolve: %v", err)
+	}
+	evoCtx, evoStop := context.WithCancel(context.Background())
+	sys.closers = append(sys.closers, evoStop)
+	go func() {
+		tick := time.NewTicker(5 * time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-evoCtx.Done():
+				return
+			case <-tick.C:
+			}
+			if err := sys.Evolve.Check(evoCtx); err != nil {
+				logf("app: evolve check: %v", err)
+			}
+			done, err := team.EvoDone(evoCtx, d.DB)
+			if err != nil {
+				logf("app: evolve done: %v", err)
+			}
+			for _, it := range done {
+				body := it.Code + " 做完了：" + it.Title + "\n来自：" + it.Source + "\n合进 main 后点「升级」：在 main 的副本里跑测试、打包，过了等手上的活做完再换；上一代留着。"
+				sys.Ops.Titled(evoCtx, scheduler.NoticeEvoUpgrade, "下一代可以升级了", body, body, it.ID, 0)
+			}
+		}
+	}()
 	return sys, nil
 }
 
@@ -1075,4 +1170,36 @@ func delegateTap(ctx context.Context, db *sql.DB, s *setup.Service, id int64, op
 		return "读不到这个团队的配置，请回到电脑处理。", nil
 	}
 	return team.Rechoose(ctx, db, env, id, map[string]string{u.Questions[qi].Q: u.Questions[qi].Options[oi].Label}, "phone")
+}
+
+// evoTap carries out a button of a 进化 card.
+func evoTap(ctx context.Context, db *sql.DB, s *setup.Service, ev *evolve.Service, id int64, option string, quota func() (float64, float64)) (string, error) {
+	switch option {
+	case "evo-pick":
+		return "好，回电脑「进化」里一条条挑。", nil
+	case "evo-later":
+		return "好，先不升。要升级时在电脑「进化」里点「升级」。", nil
+	case "evo-up":
+		return ev.Upgrade(ctx, "phone")
+	}
+	p, err := team.EvoPlanOf(ctx, db, id)
+	if err != nil {
+		return "找不到这份计划了。", nil
+	}
+	_, limit := quota()
+	var said []string
+	for _, it := range p.Items {
+		if it.State != "proposed" {
+			continue
+		}
+		out, err := team.DecideEvoItem(ctx, db, it.ID, true, limit, s.TeamEnv, time.Now())
+		if err != nil {
+			return "", err
+		}
+		said = append(said, out)
+	}
+	if len(said) == 0 {
+		return "这份计划里没有还没定的了。", nil
+	}
+	return strings.Join(said, "\n"), nil
 }

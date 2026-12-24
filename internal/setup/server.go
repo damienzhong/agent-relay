@@ -254,6 +254,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == membersAPI:
 		s.members(w, r)
 		return
+	case r.URL.Path == evolveAPI:
+		s.evolve(w, r)
+		return
 	case r.URL.Path == teamReadAPI:
 		s.teamRead(w, r)
 		return

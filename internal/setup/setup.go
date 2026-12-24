@@ -13,6 +13,7 @@ package setup
 
 import (
 	"agentrelay/internal/confchange"
+	"agentrelay/internal/evolve"
 	"context"
 	"database/sql"
 	"errors"
@@ -90,6 +91,12 @@ type Config struct {
 	// Conf writes a project's configuration back into the project
 	// (写回项目文件); nil leaves project files read-only on the page.
 	Conf *confchange.Service
+	// Evolve is 进化 (generations, upgrade, going back); PlanNow starts this
+	// week's improvement plan now; Quota is the month's Kiro credits (used,
+	// limit). Nil: the page says there is none.
+	Evolve  *evolve.Service
+	PlanNow func() string
+	Quota   func() (used, limit float64)
 
 	// Locations are the official install locations per executor; nil uses
 	// DefaultLocations(Home).
