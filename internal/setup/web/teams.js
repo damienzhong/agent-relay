@@ -1772,11 +1772,11 @@
     if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
     if (mode === "watch" && watch) return `<div class="tm">${watchPage()}</div>`;
     // A dialog shows its own error.
-    const feedback = error && !(nt || (job && team) || (fire && team)) ? `<div role="alert" class="tm-tip warn">${esc(error)} ${conflict || !teams ? btn("reload","重新加载团队","link") : ""}</div>` :
+    const feedback = error && !(nt || (job && team && !job.quiet) || (fire && team) || (blSet && team)) ? `<div role="alert" class="tm-tip warn">${esc(error)} ${conflict || !teams ? btn("reload","重新加载团队","link") : ""}</div>` :
       note ? `<div role="status" class="good">${esc(note)}</div>` : "";
     const html = !teams ? (busy ? "正在读取团队…" : "") : mode==="member" ? memberForm() :
       mode==="edit" ? teamForm() : mode==="workNew" ? newWork() : mode==="workView" ? (work ? (isNeed(work) ? needDetail() : workDetail()) : busy ? "正在读取协作任务…" : head(team.name + "　/　协作任务", "协作任务", btn("workBack", "返回协作任务"))) : mode ? moduleForm() : overview();
-    return `<div class="tm">${feedback}${html}${nt ? newTeamDialog() : ""}${job && team ? jobDialog() : ""}${fire && team ? fireDialog() : ""}</div>`;
+    return `<div class="tm">${feedback}${html}${nt ? newTeamDialog() : ""}${job && team && !job.quiet ? jobDialog() : ""}${fire && team ? fireDialog() : ""}${blSee && team ? blSeeDialog() : ""}${blSet && team ? blSetDialog() : ""}</div>`;
   }
 
   function next() {
@@ -1816,6 +1816,18 @@
       case "verifyNew": reset(); created=false; mode="verify"; supp=null; startVerify(); return perform("reload", async () => { await loadWorks(); await loadCommits(); });
       case "members": reset(); section="members"; break;
       case "wbjob": startJob(false); break;
+      case "blask": return blAsk();
+      case "blok": return blAccept();
+      case "blmanual": return blManual();
+      case "bldrop": { const r = blCur(); if (!r) break; return perform("bldrop", async () => { await blDecide(r, "dropped"); bl.flow = ""; bl.change = false; await loadButler(); note = "先不办了。想做的时候再跟管家说。"; }); }
+      case "blchange": if (bl) bl.change = !bl.change; break;
+      case "blflow": if (bl) { bl.flow = val; bl.change = false; } break;
+      case "blsee": blSee = true; break;
+      case "blseeclose": blSee = false; break;
+      case "blset": { const v = bl?.v; blSet = { tool: v && !v.auto ? v.tool : "", model: v && !v.auto ? v.model : "" }; if (blSet.tool && blSet.tool !== "kiro") loadModels(blSet.tool); break; }
+      case "blauto": if (blSet) { if (val === "1") { blSet.tool = ""; blSet.model = ""; } else { blSet.tool = bl?.v?.tool || (bl?.v?.tools || [])[0] || "kiro"; blSet.model = bl?.v?.model || ""; if (blSet.tool !== "kiro") loadModels(blSet.tool); } } break;
+      case "blsetclose": blSet = null; break;
+      case "blsetgo": return blSave();
       case "bview": board.view = val; break;
       case "fgate": { const g = { plan: team.gates?.plan !== false, design: team.gates?.design !== false, release: team.gates?.release !== false }; g[val] = !g[val];
         const what = { plan: "方案", design: "设计稿", release: "发布前" }[val];
@@ -2142,7 +2154,9 @@
     }
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
-    if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
+    if(key==="btext"){ if(bl) bl.text=el.value; return; }
+    if(key==="blmodel"&&blSet){ blSet.model=el.value; return; }
+    if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change&&!job.butler){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
     if(rulesOf&&key==="ruleadd"){ rulesOf.add=el.value; return; }
     if(key==="bq"){ board.q=el.value; const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-tf="bq"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } return; }
@@ -2174,6 +2188,8 @@
     if(!k||el.tagName!=="SELECT"||busy) return;
     error=note="";
     if(k==="bwho"){ board.who=Number(v); draw(); return; }
+    if(k==="bltool"&&blSet){ blSet.tool=v; blSet.model=""; if(v!=="kiro") loadModels(v); draw(); return; }
+    if(k==="blmodel"&&blSet){ blSet.model=v; draw(); return; }
     if(/^jobtool-\d+$/.test(k)&&job?.hire){ job.hire[Number(k.slice(8))].tool=v; draw(); return; }
     if(k==="nproject"){ const t=teams.find(x=>x.project===v); if(t){ pick(t.id); startNeed(); } draw(); return; }
     if(k==="nteam"){ pick(Number(v)); startNeed(); draw(); return; }
@@ -2218,6 +2234,22 @@
     else if (mode === "workView" && work && moving(work)) { const was = work.state + work.step.id; loadWork(work.id).then(() => { if (work.state + work.step.id !== was) note = ""; draw(); }, () => {}); }
     else if (!mode && section === "work" && works && works.some(moving)) loadWorks().then(draw, () => {});
   }, 4000);
+  // 管家在想: the recommendation is read again every 2 seconds until it is
+  // ready (the seconds go on meanwhile).
+  setInterval(() => {
+    if (busy || window.ARK?.K?.tab !== "teams" || document.hidden || mode || section !== "bench" || job || blSee) return;
+    if (blCur()?.state === "thinking") {
+      const a = document.activeElement, typing = a && a.dataset?.tf === "btext";
+      if (!typing) loadButler();
+    }
+  }, 2000);
+  // Enter sends to the butler; Shift+Enter is a new line.
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
+    e.preventDefault();
+    if (bl) bl.text = e.target.value;
+    handle("blask");
+  });
   // ---- 团队页的概览 (v7 09-team): the project's teams, the goals with their
   // stages, the members and what each is on, the handoff record and the
   // conversations of the project.
@@ -2282,7 +2314,7 @@
   // 你换过的会记住: the team's last two changes of a pick to the same flow
   // (flow_prefs, from the server) come first. 一个人干 is never picked.
   const prefer = raw => team?.flow_prefs?.[raw] || raw;
-  const recTag = (j, k) => k !== j.guess ? "" : `<span class="wb-rec">${j.raw && j.raw !== j.guess ? "你上两次都换成了这种" : "按这件事挑的"}</span>`;
+  const recTag = (j, k) => k !== j.guess ? "" : `<span class="wb-rec">${j.butler ? "管家推荐的" : j.raw && j.raw !== j.guess ? "你上两次都换成了这种" : "按这件事挑的"}</span>`;
   const flowSteps = f => { const g = team.gates || {}, who = r => { const a = allMembers().find(x => x.role === r); return a ? av(a) : ""; };
     const step = (t, r, mine) => `<span class="${mine ? "me" : ""}">${r ? who(r) : ""}${t}</span>`;
     const rel = step("合进 main" + (g.release !== false ? " · 你看" : ""), "", g.release !== false);
@@ -2313,7 +2345,7 @@
     const tabs = WB_TABS.map(([k, t, i]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="wb-tab ${tab === k ? "on" : ""}" data-team="${k === "set" ? "edit" : "section:" + k}" ${busy ? "disabled" : ""}>${svg(i)}${t}${n[k] ? `<span class="wb-c ${k === "work" && wait ? "o" : ""}">${n[k]}</span>` : ""}</button>`).join("");
     return `<div class="wb-head"><span class="wb-logo" aria-hidden="true">${esc((projectName(team.project) || team.name).slice(0, 1).toUpperCase())}</span><div><h1>${esc(team.name)}</h1>
       <div class="wb-meta"><span title="${esc(team.project)}">${esc(path)}</span>${ms ? `<span>成员 ${ms} 位</span>` : ""}${live ? `<span>${live} 件在做</span>` : ""}${team.created_at ? `<span>${since(team.created_at)}</span>` : ""}</div></div>
-      <div class="tm-row wb-acts">${btn("wbjob", "＋ 交活", "pri")}</div></div><div class="wb-tabs" role="tablist">${tabs}</div>`;
+      </div><div class="wb-tabs" role="tablist">${tabs}</div>`;
   }
   const since = ms => { const d = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 864e5); return d < 1 ? "今天建好" : "来了 " + d + " 天"; };
   // spark is a small line of values (no inline style: an SVG path).
@@ -2364,7 +2396,9 @@
         mine[0] ? ["idle", "排着", (mine[0].code ? mine[0].code + " " : "") + mine[0].title] : ["idle", "空闲", a.deliverable || ""];
       return `<div class="wb-mr">${av(a)}<div><b>${esc(a.name)}</b> <small class="wb-tool">${esc(TOOL_CHIP[a.tool] || a.tool)}</small><small>${esc(desc)}</small></div><span class="wb-st ${cls}">${st}</span></div>`;
     }).join("");
-    return `<div class="card wb-sec"><div class="wb-h2"><h2>成员<span class="wb-n">${ms.length || ""}</span></h2>${ms.length ? btn("section:members", "管理 ›", "link") : ""}</div>${rows || `<p class="wb-em">还没有成员。交第一件事时，按这件事招人；招来的人留在团队里接后面的活。</p>`}</div>`;
+    const live = d.works.filter(liveWork).length, bv = bl?.team === team.id ? bl.v : null;
+    const butler = `<div class="wb-mr">${blAv()}<div><b>管家</b> <small class="wb-tool">${esc(bv ? (tools[bv.tool] || "") : "")}</small><small>常驻${live ? " · 盯着 " + live + " 件活" : ""}</small></div><span class="wb-st run">在岗</span></div>`;
+    return `<div class="card wb-sec"><div class="wb-h2"><h2>成员<span class="wb-n">${ms.length || ""}</span></h2>${btn("section:members", "管理 ›", "link")}</div>${butler}${rows || `<p class="wb-em">还没有成员。跟管家说第一件事，它按这件事推荐招谁；招来的人留在团队里接后面的活。</p>`}</div>`;
   }
   function recentSide(d) {
     const ev = d.events.slice(0, 6).map(e => `<div class="wb-ev"><span class="wb-tm">${esc(hm(e.at))}</span><div>${esc(e.code ? e.code + " " : "")}${esc(e.title)}<small>${esc(e.text)}</small></div></div>`).join("");
@@ -2374,26 +2408,167 @@
     const bar = `<span class="wb-stg" aria-hidden="true">${r.stages.map((x, i) => `<i class="${x.done ? "d" : i === cur ? "n" : ""}"></i>`).join("")}</span>`;
     const who = w.step?.member ? av(allMembers().find(a => a.id === w.step.member.id) || { role: "custom" }) : "";
     return `<div class="wb-wr"><span class="wb-code">${esc(w.code || "")}</span><div class="wb-tt"><b>${esc(w.title)}</b><small>${esc(r.next || r.label)}</small></div>${act ? btn("workOpen:" + w.id, "去看") : bar + who + btn("workOpen:" + w.id, "打开", "link")}</div>`; };
+  // ---- 团队管家 (v26 16a): the team's resident butler replaces 从这里开始
+  // and ＋交活. The owner says what to do; the butler (the best model on
+  // this Mac, one read-only turn) recommends the flow and the members:
+  // 就这么办 hires the missing ones and sends it, 我来配 opens the 交活
+  // dialog. Its greeting is put together here from the digest (no model).
+  let bl = null, blSee = false, blSet = null;
+  const BL_NAME = { product: "产品", dev: "研发", qa: "验收" };
+  function ensureButler() { if (team && (!bl || bl.team !== team.id)) { bl = { team: team.id, v: null, error: "", text: "", req: rid(), flow: "", change: false }; loadButler(); } }
+  async function loadButler() {
+    const id = team?.id;
+    if (!id) return;
+    try { const v = await request(api + "/butler?team=" + id); if (bl?.team === id) { bl.v = v; bl.error = ""; bl.skew = Date.now() - (v.now || Date.now()); } }
+    catch (e) { if (bl?.team === id) bl.error = e.message; }
+    draw();
+  }
+  const blCur = () => { const r = bl?.team === team?.id ? bl.v?.recs?.[0] : null; return r && (r.state === "thinking" || r.state === "ready") ? r : null; };
+  const blTag = () => { const v = bl?.v; return v ? `<span class="bt-tag">${esc(v.short)}${v.auto ? " · 最好的" : ""}</span>` : ""; };
+  const blAv = (cls = "") => `<span class="av bt wb-av ${cls}" aria-hidden="true">管</span>`;
+  const blMsg = html => `<div class="bt-msg">${blAv("s")}<div class="bt-body">${html}</div></div>`;
+  // The members a plan uses for flow: the plan's own for its roles, the
+  // others resident when the team has one, else to hire.
+  function blMembers(p, flow) {
+    const roleList = { feature: ["product", "dev", "qa"], small: ["dev", "qa"], fix: ["dev", "qa"], solo: ["dev"] }[flow] || ["dev", "qa"];
+    const ms = allMembers(), dflt = ms[0]?.tool || Object.keys(tools).find(t => ready(t, team.project)) || "kiro";
+    return roleList.map(role => {
+      const mine = ms.find(a => a.role === role), given = (p.members || []).find(m => m.role === role);
+      if (mine) return { role, tool: mine.tool, why: given?.why || ROLE_DO[role], member: mine.id, name: mine.name, hire: false };
+      return { role, tool: given?.tool || dflt, why: given?.why || ROLE_DO[role], hire: true };
+    });
+  }
+  const blTime = m => !m ? "" : m < 60 ? `约 ${m} 分钟` : m < 1440 ? `约 ${Math.max(1, Math.round(m / 30) / 2)} 小时` : `约 ${Math.round(m / 720) / 2} 天`;
+  const blCost = c => { if (!c) return ""; const q = window.ARK.K.data?.quota; return q && q.known && q.limit > 0 ? `约 ${Math.max(0.1, Math.round(c / q.limit * 1000) / 10)}%` : `约 ${Math.round(c * 10) / 10}`; };
+  function blGreeting(d) {
+    const ms = allMembers(), wait = d.works.filter(w => digestRow(w).owner), doing = d.works.filter(w => liveWork(w) && !digestRow(w).owner);
+    if (!ms.length && !d.works.length) return blMsg(`<p>我是这个团队的管家。跟我说要做什么，我按这件事推荐走哪种流程、用哪几位成员；你不满意可以自己配。</p>`);
+    const h = new Date().getHours(), hi = h < 11 ? "早。" : h >= 18 ? "晚上好。" : "";
+    const done = d.works.filter(w => w.state === "closed").length, codes = doing.slice(0, 3).map(w => w.code || w.title).join("、");
+    const parts = [done && `今天团队做完 ${done} 件`, doing.length && `${esc(codes)}${doing.length > 3 ? " 等 " + doing.length + " 件" : ""} 还在做`].filter(Boolean);
+    const first = parts.length ? hi + parts.join("，") + "。" : `${hi}现在团队手上没活，跟我说要做什么。`;
+    const asks = wait.slice(0, 3).map(w => { const r = digestRow(w); return `<div class="bt-ask"><span>${esc(w.code ? w.code + " " : "")}<b>${esc(w.title)}</b>${r.next ? "：" + esc(r.next) : ""}</span>${btn("workOpen:" + w.id, "去看", "pri")}</div>`; }).join("");
+    return blMsg(`<p>${first}</p>`) + (wait.length ? blMsg(`<p>有 ${wait.length} 件要你定${wait.length > 3 ? "，先看这 3 件" : ""}：</p>${asks}`) : "");
+  }
+  function blThinking(r) {
+    const s = Math.max(0, Math.round((Date.now() - (bl.skew || 0) - r.at) / 1000));
+    return blMsg(`<div class="bt-think" role="status"><span class="bt-dots" aria-hidden="true"><i></i><i></i><i></i></span>管家在想：在读项目里和这件事有关的地方，看团队里谁合适…<small>${s} 秒</small></div>
+      <div class="tm-row bt-acts">${btn("blmanual", "我来配")}<small>等不及可以先自己配</small></div>`);
+  }
+  function blRecCard(r) {
+    const p = r.plan, flow = bl.flow || p.flow, f = FLOWS[flow], ms = blMembers(p, flow), hires = ms.filter(m => m.hire);
+    const opts = bl.change ? `<div class="wb-opts bt-opts" role="radiogroup" aria-label="换一种流程">${Object.entries(FLOWS).map(([k, x]) => `<button type="button" role="radio" aria-checked="${flow === k}" class="wb-op ${flow === k ? "on" : ""}" data-team="blflow:${k}" ${busy ? "disabled" : ""}><span class="wb-rd"></span><span><b>${x.name}</b>${k === p.flow ? `<span class="wb-rec">管家推荐的</span>` : ""}<small>${x.why}</small></span></button>`).join("")}</div>` : "";
+    const rows = ms.map(m => `<div class="bt-mem">${av({ role: m.role })}<div><b>${esc(m.name || BL_NAME[m.role])}</b><small>${esc(m.hire ? "新招 · " + m.why : m.why)}</small></div><span class="bt-chip">${esc(tools[m.tool] || m.tool)}</span><span class="bt-chip ${m.hire ? "hire" : "stay"}">${m.hire ? "招一位" : "常驻"}</span></div>`).join("");
+    const t = flow === p.flow ? blTime(p.minutes) : "", c = flow === p.flow ? blCost(p.credits) : "";
+    const meta = [t && `预计 <b>${t}</b>`, c && `额度 <b>${c}</b>`, hires.length ? `要招 <b>${hires.map(m => BL_NAME[m.role]).join("、")}</b>` : `团队里的人都在，<b>不用招</b>`].filter(Boolean).join("<span></span>");
+    const go = hires.length ? `招${hires.map(m => BL_NAME[m.role]).join("、")}，开始` : "就这么办";
+    const why = flow === p.flow ? p.why : f.why;
+    return blMsg(`<p>${esc(flow === p.flow ? p.say : `换成「${f.name}」：${f.why}。`)}</p>
+      <div class="bt-card">${r.fallback ? `<small class="wb-one w">管家没想出来，按字挑的${r.error ? "（" + esc(r.error) + "）" : ""}。</small>` : ""}<small class="bt-k">按这件事推荐的</small>
+        <div class="bt-flow"><b>${f.name}</b>${btn("blchange", "换一种 ▾", "")}</div>${opts}<p class="bt-why">${esc(why)}</p>${flowSteps(flow)}
+        <div class="bt-mems">${rows}</div><div class="bt-meta">${meta}</div>
+        <div class="tm-row bt-acts">${btn("blok", go, "pri")}${btn("blmanual", "我来配")}${btn("bldrop", "先不办", "link")}<small class="wb-push">「我来配」打开交活弹窗，流程和成员都能改</small></div></div>`);
+  }
+  function butlerBox(full) {
+    ensureButler();
+    const d = digestOf(), r = blCur();
+    const body = bl?.error && !bl.v ? `<p class="wb-em">${esc(bl.error)}</p>` : !bl?.v ? `<p class="wb-em">正在读…</p>` :
+      r ? `<div class="bt-me">${esc(r.goal)}</div>` + (r.state === "thinking" ? blThinking(r) : blRecCard(r)) : blGreeting(d);
+    const off = !!r || busy;
+    return `<div class="card bt ${full ? "full" : ""}"><div class="bt-head">${blAv()}<div><b>管家</b><small>团队常驻 · 推荐成员和流程、帮你盯着卡住的活</small></div><span class="wb-push"></span>${blTag()}${btn("blsee", "看会话", "link")}</div>
+      <div class="bt-log">${body}</div>
+      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${r ? "先处理上面这件，再说下一件" : "跟管家说要做什么…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
+        <button type="button" class="b pri bt-send" data-team="blask" aria-label="发给管家" ${off ? "disabled" : ""}>${busy === "blask" ? "…" : svg("send")}</button></div></div>`;
+  }
+  async function blAsk() {
+    const text = (bl?.text || "").trim();
+    if (!text) { error = "先写一句要团队做什么。"; return draw(); }
+    await perform("blask", async () => {
+      const r = await request(api + "/butler", { op: "ask", team: team.id, goal: text, request: bl.req });
+      bl.text = ""; bl.req = rid(); bl.flow = ""; bl.change = false;
+      bl.v = { ...bl.v, recs: [r, ...(bl.v?.recs || []).filter(x => x.id !== r.id)] };
+    });
+  }
+  const blDecide = (r, state, flow = "", task = 0) => request(api + "/butler", { op: "decide", rec: r.id, state, flow, task });
+  async function blAccept() {
+    const r = blCur();
+    if (!r?.plan) return;
+    const flow = bl.flow || r.plan.flow, hires = blMembers(r.plan, flow).filter(m => m.hire);
+    job = { goal: r.goal, step: "ask", hire: null, request: rid(), flow, guess: flow, raw: "", chosen: true, change: false, rec: r.id, quiet: true };
+    if (hires.length) job.hire = hires.map(m => { const a = baseMember(m.role, BL_NAME[m.role], roles[m.role][1]); a.tool = m.tool; return { ...a, on: true }; });
+    await (hires.length ? hireAndSend() : sendJob());
+    if (job?.quiet) { job = null; draw(); }
+  }
+  async function blManual() {
+    const r = blCur();
+    if (!r) return;
+    await perform("blmanual", async () => { await blDecide(r, "manual"); });
+    if (error) return;
+    const flow = r.plan ? bl.flow || r.plan.flow : prefer(guessFlow(r.goal));
+    goal = r.goal;
+    job = { goal: r.goal, step: "ask", hire: null, request: rid(), flow, guess: flow, raw: flow === "solo" ? "" : flow, chosen: false, change: false, rec: r.id, butler: !!r.plan };
+    loadButler();
+  }
+  // 看会话: what the butler answered for the last recommendations.
+  function blSeeDialog() {
+    const recs = (bl?.v?.recs || []).filter(r => r.state !== "thinking");
+    const st = { ready: "等你定", accepted: "照办了", manual: "你自己配的", dropped: "先不办" };
+    const items = recs.map(r => `<div class="bt-see"><div class="tm-row"><b>${esc(r.goal)}</b><span class="wb-push wb-em">${esc(hm(r.at))} · ${st[r.state] || ""}</span></div>
+      ${r.reply ? `<pre>${esc(r.reply)}</pre>` : `<p class="wb-em">${esc(r.error || "没有回答")}${r.fallback ? "，按字挑的" : ""}</p>`}</div>`).join("");
+    return `<div class="k-modal-bg"><div class="k-modal wb-dlg bt-dlg" role="dialog" aria-label="管家的会话"><div class="wb-dh"><h4>管家的会话</h4>${btn("blseeclose", "✕", "link")}</div>
+      <p class="wb-note">每次推荐是一轮只读的对话：管家读项目、看成员和最近的活，不改任何文件。下面是它最近几次的回答。</p>${items || `<p class="wb-em">还没有推荐过。</p>`}</div></div>`;
+  }
+  // 成员页的管家 (16a-member): its model, its week and what it may do.
+  function butlerCard() {
+    ensureButler();
+    const v = bl?.v, w = v?.week;
+    const since = team.created_at ? "来了 " + Math.max(0, Math.floor((Date.now() - team.created_at) / 864e5)) + " 天" : "";
+    const model = v ? `<b>${esc(v.label)}</b><small>${v.auto ? "默认用这台 Mac 上最好的" : "你指定的"}（${esc(tools[v.tool] || "还没有连好的工具")}）；推荐和拿不准的事才用模型，例行的事照规矩办，不花额度</small>` : `<small>正在读…</small>`;
+    const wk = w ? `<b>推荐 ${w.recs} 次</b><small>${w.credits ? "花了 " + esc(blCost(w.credits).replace("约 ", "")) + " 额度" : "还没花额度"}</small>` : "";
+    const acc = w ? w.decided ? `<b>${w.decided} 次里你接受了 ${w.accepted} 次</b><small>你改过的会记住，下次先这么推荐</small>` : `<b>还没有</b><small>跟管家说一件事，它推荐过才算</small>` : "";
+    const ok = ["会话被占着：等空出来重派", "报告格式不对：让成员改了重交", "结果不明：换一次尝试", "派活卡住超过平时两倍：去看一眼，告诉你"];
+    const ask = ["取消一件活、换流程", "招人、请走成员", "两件活抢同一位成员时排先后", "同一个问题重试两次还没好"];
+    const no = ["写代码、替成员干活", "批设计稿、合进 main（关口还是你点）", "改红线和权限"];
+    const li = (l, ic, cls) => l.map(x => `<li class="${cls}">${svg(ic)}<span>${esc(x)}</span></li>`).join("");
+    return `<div class="bt-row"><div class="card bt-mc"><div class="wb-mch">${blAv("l")}<div><b>管家</b><small>团队常驻${since ? " · " + since : ""} · 不算进成员数</small></div><span class="wb-push"></span>${btn("blset", "调整")}${btn("blsee", "看会话")}</div>
+        <div class="bt-kv"><span>模型</span><div>${model}</div></div><div class="bt-kv"><span>这周</span><div>${wk}</div></div><div class="bt-kv"><span>推荐准不准</span><div>${acc}</div></div></div>
+      <div class="card bt-can"><h2>它能做什么</h2><small>自己办，办完告诉你</small><ul>${li(ok, "check", "ok")}</ul><small>先问你</small><ul>${li(ask, "hand", "ask")}</ul><small>不做</small><ul>${li(no, "x", "no")}</ul></div></div>`;
+  }
+  // 调整: the butler's tool and model (默认用最好的).
+  function blSetDialog() {
+    const s = blSet, v = bl?.v, conn = v?.tools || [];
+    const list = s.tool ? listOf(s.tool) : [];
+    const modelField = !s.tool ? "" : list.length ? select("blmodel", "模型", s.model, [["", "工具默认模型"], ...list.filter(m => m.id).map(m => [m.id, m.name === m.id ? m.id : m.name + "（" + m.id + "）"])])
+      : `<label>模型 ID<input data-tf="blmodel" value="${esc(s.model)}" maxlength="128" placeholder="${s.tool === "claude" ? "例如 opus" : s.tool === "kiro" ? "例如 claude-opus-5.5" : "留空用默认"}" autocomplete="off"></label>`;
+    return `<div class="k-modal-bg"><div class="k-modal wb-dlg" role="dialog" aria-label="调整管家"><div class="wb-dh"><h4>管家用哪个模型</h4>${btn("blsetclose", "✕", "link")}</div>
+      ${error ? `<div role="alert" class="tm-tip warn">${esc(error)}</div>` : ""}
+      ${choice("blauto:1", "用这台 Mac 上最好的（推荐）", !s.tool, v?.auto ? "现在是 " + v.label + "。连上更好的工具后自动换。" : "Claude Code 的 Opus 优先，其次 Kiro 里最新的 Opus，再次 Codex。")}
+      ${choice("blauto:0", "指定一个", !!s.tool, "只对这个团队的管家生效。")}
+      ${s.tool ? select("bltool", "工具", s.tool, conn.map(t => [t, tools[t]])) + modelField : ""}
+      <small class="wb-one">推荐、拿不准的协调、回答问题才用模型；好模型要想十几到几十秒，等不及可以先「我来配」。</small>
+      <div class="wb-df">${btn("blsetclose", "取消")}${btn("blsetgo", "保存", "pri")}</div></div></div>`;
+  }
+  async function blSave() {
+    const s = blSet;
+    await perform("blsetgo", async () => {
+      const v = await request(api + "/butler", { op: "set", team: team.id, tool: s.tool, model: (s.model || "").trim(), effort: "" });
+      bl.v = v; blSet = null; note = v.auto ? "管家用这台 Mac 上最好的：" + v.label + "。" : "管家改用 " + v.label + "。";
+    });
+  }
+  // wside is a task in the narrow column: code, title, what is next, the stages.
+  const wside = w => { const r = digestRow(w), cur = r.stages.findIndex(x => x.now);
+    const bar = `<span class="wb-stg" aria-hidden="true">${r.stages.map((x, i) => `<i class="${x.done ? "d" : i === cur ? "n" : ""}"></i>`).join("")}</span>`;
+    return `<button type="button" class="bt-ws" data-team="workOpen:${w.id}" ${busy ? "disabled" : ""}><span class="wb-code">${esc(w.code || "")}</span><span class="wb-tt"><b>${esc(w.title)}</b><small>${esc(r.next || r.label)}</small>${bar}</span></button>`; };
   function bench() {
-    const d = digestOf(), ms = allMembers();
-    const wait = d.works.filter(w => digestRow(w).owner), doing = d.works.filter(w => liveWork(w) && !digestRow(w).owner);
-    const done = d.works.filter(w => w.state === "closed");
-    const fresh = !ms.length && !d.works.length;
+    const d = digestOf();
+    const doing = d.works.filter(liveWork);
     // 长期团队 (09b): the goal, its reports and the regular checks stay on top.
     const lc = team.long ? longCards(team.long) : { left: "", right: "" };
-    const right = lc.right + memberSide(d) + recentSide(d);
-    if (fresh) {
-      const s1 = `<div class="wb-stp ok"><span class="wb-k">✓</span><div><b>建好团队</b><small>项目里的规矩已经带上，在「规矩」里看</small></div></div>`;
-      const s2 = `<div class="wb-stp"><span class="wb-k">2</span><div><b>交第一件事</b><small>说一句要做什么</small></div></div>
-        <div class="wb-ask"><textarea data-tf="wbgoal" rows="2" maxlength="2000" placeholder="例如「首页加一个收益日历」" aria-label="交给团队的第一件事">${esc(goal)}</textarea>${btn("wbgo", "交给团队", "pri")}</div>`;
-      const s3 = `<div class="wb-stp"><span class="wb-k">3</span><div><b>按这件事招人</b><small>推荐产品、研发、验收，你点头才招；招来的人常驻，接着干后面的活</small></div></div>`;
-      const s4 = `<div class="wb-stp"><span class="wb-k">4</span><div><b>看结果、拍板</b><small>设计稿和合进 main 这两处会等你</small></div></div>`;
-      return benchHead("bench") + kpis() + `<div class="wb-cols"><div>${lc.left}<div class="card wb-start"><h2>从这里开始</h2>${s1}${s2}${s3}${s4}</div></div><div>${right}</div></div>`;
-    }
-    const waitBox = wait.length ? `<div class="card wb-sec wb-wait"><div class="wb-h2"><h2>${svg("hand")} 等你<span class="wb-n">${wait.length}</span></h2></div>${wait.slice(0, 5).map(w => wrow(w, true)).join("")}</div>` : "";
-    const doingBox = `<div class="card wb-sec"><div class="wb-h2"><h2>在做<span class="wb-n">${doing.length || ""}</span></h2>${btn("section:work", "全部任务 ›", "link")}</div>${doing.slice(0, 6).map(w => wrow(w)).join("") || `<p class="wb-em">现在没有在做的。点右上角「交活」说一句。</p>`}</div>`;
-    const doneLine = done.length ? `<div class="card wb-sec wb-done">${svg("check")}<span>做完的 ${done.length} 件</span><span class="wb-em">最近：${esc((done[0].code ? done[0].code + " " : "") + done[0].title)}</span>${btn("section:work", "全部 ›", "link")}</div>` : "";
-    return benchHead("bench") + kpis() + `<div class="wb-cols"><div>${lc.left}${waitBox}${doingBox}${chart()}${doneLine}</div><div>${right}</div></div>`;
+    ensureButler();
+    // A recommendation under way takes the whole width (16a-rec).
+    if (blCur()) return benchHead("bench") + butlerBox(true);
+    const doingBox = `<div class="card wb-sec"><div class="wb-h2"><h2>在做<span class="wb-n">${doing.length || ""}</span></h2>${btn("section:work", "全部任务 ›", "link")}</div>${doing.slice(0, 6).map(wside).join("") || `<p class="wb-em">现在没有在做的。跟管家说一句。</p>`}</div>`;
+    return benchHead("bench") + kpis() + `<div class="wb-cols"><div>${lc.left}${butlerBox(false)}</div><div>${lc.right}${memberSide(d)}${doingBox}</div></div>`;
   }
   // flowPage is how a task goes through this team now: the need flow, with
   // who does each step and where it waits for the owner (团队设置的开关).
@@ -2503,8 +2678,8 @@
         <div class="wb-now"><span class="wb-st ${cls}">${sw}</span>${esc(now)}</div>${nums}${warn}
         <div class="tm-row wb-mft">${btn("wbmem:" + a.id, "调整")}${btn("watch:" + a.id, "看会话")}${btn("fire:" + a.id, "请走", "link wb-push")}</div></div>`;
     }).join("");
-    const hire = `<button type="button" class="wb-mc wb-hire" data-team="wbmem:0" ${busy ? "disabled" : ""}><span class="wb-pl">＋</span><b>招人</b><small>平时不用手动招：交活时缺谁会问你。想先备着一位，在这里招。</small></button>`;
-    return benchHead("members") + `<div class="tm-row wb-tools"><span class="wb-note">招进来就常驻，接着干后面的活；干得好留下，不满意请走，它做过的记录都留着。数字是这 30 天的。</span><span class="wb-push">${btn("section:modules", "模块和会话", "link")}</span></div>
+    const hire = `<button type="button" class="wb-mc wb-hire" data-team="wbmem:0" ${busy ? "disabled" : ""}><span class="wb-pl">＋</span><b>招人</b><small>平时不用手动招：跟管家说要做什么，缺谁它会推荐。想先备着一位，在这里招。</small></button>`;
+    return benchHead("members") + butlerCard() + `<div class="tm-row wb-tools"><span class="wb-note">招进来就常驻，接着干后面的活；干得好留下，不满意请走，它做过的记录都留着。数字是这 30 天的。</span><span class="wb-push">${btn("section:modules", "模块和会话", "link")}</span></div>
       <div class="wb-mg">${cards}${hire}</div>`;
   }
   // fireDialog is 请走 (14b-fire): the member goes, its records stay; one
@@ -2648,6 +2823,8 @@
     if (!pm) { error = `这个模块还没有${lead === "dev" ? "研发" : "产品"}成员，没法开工。`; return draw(); }
     await perform("wbgo", async () => {
       const r = await wpost({ op: "need", module: mod.id, need: { member: pm.id, goal: j.goal, flow: j.flow, guess: j.raw || "", draft: false, request: j.request, materials: [] } });
+      // 团队管家: the recommendation this came from knows what was sent.
+      if (j.rec) { try { await request(api + "/butler", { op: "decide", rec: j.rec, state: j.quiet ? "accepted" : "manual", flow: j.flow, task: r.id }); } catch (e) { /* the task is sent; the count may miss it */ } bl = null; }
       job = null; goal = ""; reset(); mode = "workView"; work = null; review = null; viewing = 0; answers = null; history = false; showReport = false; allLog = false; need = null; pv = null; lp = null;
       await loadWork(r.id);
       note = r.existing ? "同样的事已经交给团队了，已打开原来的那件。" : manual(work) ? "已生成交给产品成员的交接指令。复制后在 IDE 里由你发出。" : j.flow === "feature" ? "已交给产品成员，先出方案和设计稿。" : j.flow === "solo" ? "按「一个人干」交给研发成员，做完给你看结果，你同意了才合进 main。" : `按「${FLOWS[j.flow].name}」交给研发成员，做完自动交给验收。`;

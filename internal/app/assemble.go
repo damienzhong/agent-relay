@@ -1411,6 +1411,14 @@ type trialAware struct {
 	logf func(string, ...any)
 }
 
+// Recommend is the butler's recommendation turn (团队管家), run here.
+func (t trialAware) Recommend(id int64) bool {
+	if b, ok := t.TeamRunner.(interface{ Recommend(int64) bool }); ok {
+		return b.Recommend(id)
+	}
+	return false
+}
+
 func (t trialAware) Stop(task int64) bool {
 	ctx := context.Background()
 	if t.ev != nil && t.ev.OnTrial(ctx, task) {
