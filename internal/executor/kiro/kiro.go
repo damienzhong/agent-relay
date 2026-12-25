@@ -203,7 +203,8 @@ func (e *Executor) realScope(req executor.Request, hookExec string) (scope, erro
 		}
 		return r, err
 	}
-	s := scope{task: req.Task, hookCommand: HookCommand(hookExec), skills: projectSkills(req.Skills)}
+	s := scope{task: req.Task, hookCommand: HookCommand(hookExec), skills: projectSkills(req.Skills),
+		plugins: req.Skills.NamedPrompt(true) + req.Skills.AgentsPrompt()}
 	if e.testHookCommand != nil {
 		s.hookCommand = e.testHookCommand(hookExec)
 	}

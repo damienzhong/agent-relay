@@ -230,6 +230,8 @@ type line struct {
 	Request   json.RawMessage `json:"request"`
 	Message   json.RawMessage `json:"message"`
 	SessionID string          `json:"session_id"`
+	// Parent is the Agent call a subagent's message belongs to.
+	Parent string `json:"parent_tool_use_id"`
 }
 
 type initLine struct {
@@ -341,12 +343,22 @@ func (r *run) onLine(l line, raw []byte) {
 			}
 			return
 		}
+		if cr.ToolName == AgentTool {
+			// A subagent starts without asking: a skill is on. What it does
+			// asks like everything else.
+			if in, ok := agentInput(cr.Input); ok && slices.Contains(r.l.tools(), AgentTool) {
+				r.allow(l.RequestID, in)
+			} else {
+				r.deny(l.RequestID, denyMessage, false)
+			}
+			return
+		}
 		ar := actionRequest(cr.ToolName, cr.Input, r.l.workspace, l.RequestID, cr.ToolUseID)
 		if !r.q.push(&pending{id: l.RequestID, input: cr.Input, req: ar}) {
 			r.deny(l.RequestID, denyMessage, true)
 		}
 	case "assistant":
-		r.onAssistant(l.Message)
+		r.onAssistant(l.Message, l.Parent != "")
 	case "user":
 		r.onToolResults(l.Message)
 	case "rate_limit_event":
@@ -376,6 +388,11 @@ func (r *run) onLine(l line, raw []byte) {
 func checkInit(in initLine, full bool, want []string) []string {
 	var bad []string
 	tools := append([]string(nil), in.Tools...)
+	for i, t := range tools {
+		if t == initAgentTool {
+			tools[i] = AgentTool
+		}
+	}
 	sort.Strings(tools)
 	if strings.Join(tools, ",") != strings.Join(want, ",") {
 		bad = append(bad, "tools")
@@ -392,7 +409,7 @@ func checkInit(in initLine, full bool, want []string) []string {
 	return bad
 }
 
-func (r *run) onAssistant(raw json.RawMessage) {
+func (r *run) onAssistant(raw json.RawMessage, sub bool) {
 	var m message
 	var cs []content
 	if json.Unmarshal(raw, &m) != nil || json.Unmarshal(m.Content, &cs) != nil {
@@ -401,13 +418,17 @@ func (r *run) onAssistant(raw json.RawMessage) {
 	for _, c := range cs {
 		switch c.Type {
 		case "text":
-			if strings.TrimSpace(c.Text) != "" {
+			if strings.TrimSpace(c.Text) != "" && !sub {
 				r.mu.Lock()
 				r.lastText = c.Text
 				r.mu.Unlock()
 			}
 		case "tool_use":
-			r.cb.OnStep(executor.Step{Text: stepText(c.Name, c.Input)})
+			step := stepText(c.Name, c.Input)
+			if sub {
+				step = "子任务：" + step
+			}
+			r.cb.OnStep(executor.Step{Text: step})
 			r.mu.Lock()
 			r.calls[c.ID] = c.Name
 			r.mu.Unlock()
@@ -439,6 +460,12 @@ func stepText(tool string, input json.RawMessage) string {
 		return "在改文件"
 	case SkillTool:
 		return "在用 skill：" + skillName(input)
+	case AgentTool:
+		var in struct {
+			Description string `json:"description"`
+		}
+		_ = json.Unmarshal(input, &in)
+		return strings.TrimSuffix("派了子任务："+strings.Join(strings.Fields(in.Description), " "), "：")
 	}
 	return "在用 " + tool
 }

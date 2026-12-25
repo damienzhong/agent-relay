@@ -59,6 +59,8 @@ type Skill struct {
 	Copies []Copy `json:"copies"`
 	Differ bool   `json:"differ,omitempty"`
 	Pick   string `json:"pick,omitempty"`
+	// Manual: only used when the owner names it (disable-model-invocation).
+	Manual bool `json:"manual,omitempty"`
 	// On per tool; Fixed: the tool always has it (Kiro reads a project's
 	// .kiro/skills itself and has no way to leave one out).
 	On    map[string]bool `json:"on"`
@@ -119,7 +121,7 @@ func scan(scope, base, home string, roots []root, cache map[string]string) []Ski
 			}
 			s := at[name]
 			if s == nil {
-				s = &Skill{ID: scope + ":" + name, Name: name, Scope: scope, Note: note(file)}
+				s = &Skill{ID: scope + ":" + name, Name: name, Scope: scope, Note: note(file), Manual: manual(file)}
 				at[name] = s
 				names = append(names, name)
 			}
@@ -230,6 +232,18 @@ func digest(dir string) string {
 
 // note is the description in SKILL.md's front matter, on one line.
 func note(file string) string {
+	s := front(file, "description")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return s
+}
+
+// manual reports a skill its author keeps for the owner to name.
+func manual(file string) bool { return front(file, "disable-model-invocation") == "true" }
+
+// front is one value of a Markdown file's front matter, on one line.
+func front(file, key string) string {
 	f, err := os.Open(file)
 	if err != nil {
 		return ""
@@ -254,7 +268,7 @@ func note(file string) string {
 			parts = append(parts, strings.TrimSpace(l))
 			continue
 		}
-		if v, ok := strings.CutPrefix(l, "description:"); ok {
+		if v, ok := strings.CutPrefix(l, key+":"); ok {
 			in = true
 			if v = strings.TrimSpace(v); !strings.HasPrefix(v, ">") && !strings.HasPrefix(v, "|") {
 				parts = append(parts, v)
@@ -264,9 +278,6 @@ func note(file string) string {
 	s := strings.Join(strings.Fields(strings.ToValidUTF8(strings.Join(parts, " "), "")), " ")
 	if len(s) > 1 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
 		s = s[1 : len(s)-1]
-	}
-	if r := []rune(s); len(r) > 200 {
-		s = string(r[:200]) + "…"
 	}
 	return s
 }
@@ -365,7 +376,7 @@ func ForRun(ctx context.Context, db *sql.DB, home, project, cwd, tool string) (*
 	for i := len(list) - 1; i >= 0; i-- { // the project's come last in the list
 		s := &list[i]
 		of := func(c Copy) executor.Skill {
-			return executor.Skill{Name: s.Name, Note: s.Note, Path: c.dir, Dir: c.real, Global: s.Scope == ""}
+			return executor.Skill{Name: s.Name, Note: s.Note, Path: c.dir, Dir: c.real, Global: s.Scope == "", Manual: s.Manual}
 		}
 		for _, c := range s.Copies {
 			if c.own == tool && (finds || s.Scope == "") {
@@ -379,6 +390,15 @@ func ForRun(ctx context.Context, db *sql.DB, home, project, cwd, tool string) (*
 	}
 	for _, l := range [][]executor.Skill{set.On, set.Own} {
 		sort.SliceStable(l, func(i, j int) bool { return l[i].Name < l[j].Name })
+	}
+	plugins, err := LoadPlugins(ctx, db, home)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range plugins {
+		if p.On[tool] {
+			set.Plugins = append(set.Plugins, p.run)
+		}
 	}
 	return set, nil
 }

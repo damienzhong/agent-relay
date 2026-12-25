@@ -3,7 +3,7 @@
 // per AI helper, for AgentRelay's own conversations and teams. mem.js draws
 // the tabs and hands over what is below them. Clicks are data-a="ks…".
 (function () {
-  const { esc } = window.ARW;
+  const { esc } = window.ARW, plugins = window.ARPlugins;
   const api = "/api/console/skills";
   const GROUP = 4; // this many skills with one prefix are folded into a row
   let io, D = null, loading = false, error = "", note = "", busy = "";
@@ -68,7 +68,7 @@
   }
   function row(s, sub) {
     const on = open === s.id;
-    return `<div class="sk-r ${sub ? "sub" : ""}"><button type="button" class="sk-t" data-a="ksopen:${esc(s.id)}" aria-expanded="${on}"><b>${esc(s.name)}</b>${s.differ && !s.pick ? `<span class="pill warn">内容不同 · 去选</span>` : ""}<span class="ar-note">${esc(s.note)}</span></button>${cols([s], s.name, s.id + "|")}</div>${on ? detail(s) : ""}`;
+    return `<div class="sk-r ${sub ? "sub" : ""}"><button type="button" class="sk-t" data-a="ksopen:${esc(s.id)}" aria-expanded="${on}"><b>${esc(s.name)}</b>${s.manual ? `<span class="ar-cftag g" title="作者写明只能由人点名：在消息里写 /${esc(s.name)}，或者直接说用它">点名才用</span>` : ""}${s.differ && !s.pick ? `<span class="pill warn">内容不同 · 去选</span>` : ""}<span class="ar-note">${esc(s.note)}</span></button>${cols([s], s.name, s.id + "|")}</div>${on ? detail(s) : ""}`;
   }
   function group(title, list, key) {
     if (!list.length) return "";
@@ -87,25 +87,27 @@
   }
   function summary(t) {
     const who = !t.connected ? `还没连接，选好先存着 · <button type="button" class="b link" data-a="ktab:conn">去连接</button>` : t.members ? `${t.members} 位团队成员和对话在用` : "对话在用";
-    return `<div class="card ar-box"><b>${esc(t.name)}</b><div class="sk-big">${D.skills.filter((s) => s.on[t.id]).length}<span> 个开着</span></div><div class="ar-note">${who}</div></div>`;
+    return `<div class="card ar-box"><b>${esc(t.name)}</b><div class="sk-big">${D.skills.filter((s) => s.on[t.id]).length}<span> 个开着${plugins.on(t.id) ? `、${plugins.on(t.id)} 个插件` : ""}</span></div><div class="ar-note">${who}</div></div>`;
   }
   // rows is what the search and the filters leave, below the bar.
   function rows() {
     acts = [];
     const need = q.trim().toLowerCase();
     const list = D.skills.filter((s) => (scope === "all" || s.scope === (scope === "global" ? "" : scope)) && (!only || D.tools.some((t) => s.on[t.id])) && (!need || (s.name + " " + s.note).toLowerCase().includes(need)));
-    const groups = D.projects.map((p) => group(p.name + " 项目", list.filter((s) => s.scope === p.dir), p.dir)).join("") + group("全局", list.filter((s) => !s.scope), "");
-    return groups || `<div class="card ar-box ar-note">${D.skills.length ? "没有符合条件的 skill。" : "这台 Mac 上还没有 skill。放进 ~/.claude/skills、~/.kiro/skills、~/.agents/skills，或者项目里的同名文件夹，就会列在这里。"}</div>`;
+    const groups = (scope === "all" || scope === "plugin" ? plugins.card(D.tools, need, only) : "") + (scope === "plugin" ? "" : D.projects.map((p) => group(p.name + " 项目", list.filter((s) => s.scope === p.dir), p.dir)).join("") + group("全局", list.filter((s) => !s.scope), ""));
+    return groups || `<div class="card ar-box ar-note">${scope === "plugin" ? "还没有插件。点「添加」，从 GitHub 或者你已有的市场里加。" : D.skills.length ? "没有符合条件的 skill。" : "这台 Mac 上还没有 skill。点「添加」，或者放进 ~/.claude/skills、~/.kiro/skills、~/.agents/skills，或者项目里的同名文件夹，就会列在这里。"}</div>`;
   }
   function page() {
-    if (!D) { if (!loading && !error) setTimeout(load, 0); return error ? `<div class="tm-tip warn" role="alert">${esc(error)} <button type="button" class="b link" data-a="ksload">再试一次</button></div>` : `<div class="ar-sub">正在读取…</div>`; }
-    const opts = [["all", "全部"], ...D.projects.map((p) => [p.dir, p.name + " 项目"]), ["global", "全局"]];
+    if (!D) { if (!loading && !error) setTimeout(() => { load(); plugins.load(); }, 0); return error ? `<div class="tm-tip warn" role="alert">${esc(error)} <button type="button" class="b link" data-a="ksload">再试一次</button></div>` : `<div class="ar-sub">正在读取…</div>`; }
+    const opts = [["all", "全部"], ...D.projects.map((p) => [p.dir, p.name + " 项目"]), ["global", "全局"], ["plugin", "插件"]];
     return `<div class="sk-sum">${D.tools.map(summary).join("")}</div>
-      <div class="ar-cwb"><div>开关只管 AgentRelay 里的对话和团队，从下一次任务开始生效。你在终端和 IDE 里用的 skill 不受影响。</div></div>
-      <div class="sk-bar"><input id="ks-q" type="search" placeholder="搜 skill" value="${esc(q)}" aria-label="搜 skill"><select data-sk="scope" aria-label="看哪个范围">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === scope ? "selected" : ""}>${esc(t)}</option>`).join("")}</select><label><input type="checkbox" data-sk="only" ${only ? "checked" : ""}> 只看开着的</label>${error ? `<span class="sk-err" role="alert">${esc(error)}</span>` : note ? `<span class="sk-ok" role="status">${esc(note)}</span>` : ""}</div>
+      <div class="ar-cwb"><div>开关只管 AgentRelay 里的对话和团队，从下一次任务开始生效。打开就是允许 AI 用它、按它派子任务，不会再问一遍。你在终端和 IDE 里用的 skill 不受影响。</div></div>
+      <div class="sk-bar"><input id="ks-q" type="search" placeholder="搜 skill" value="${esc(q)}" aria-label="搜 skill"><select data-sk="scope" aria-label="看哪个范围">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === scope ? "selected" : ""}>${esc(t)}</option>`).join("")}</select><label><input type="checkbox" data-sk="only" ${only ? "checked" : ""}> 只看开着的</label>${error ? `<span class="sk-err" role="alert">${esc(error)}</span>` : note ? `<span class="sk-ok" role="status">${esc(note)}</span>` : ""}<span class="pl-end">${plugins.button()}</span></div>
+      ${plugins.panel()}
       <div id="ks-list">${rows()}</div>`;
   }
   function click(k, val) {
+    if (plugins.click(k, val)) return true;
     if (!k.startsWith("ks")) return false;
     note = error = "";
     switch (k) {
@@ -136,5 +138,5 @@
   const typed = (e) => { if (e.target.id === "ks-q" && !e.isComposing) search(e.target); else if (e.target.id === "ks-text") text = e.target.value; };
   document.addEventListener("input", typed);
   document.addEventListener("compositionend", (e) => { if (e.target.id === "ks-q") search(e.target); });
-  window.ARSkills = { init: (x) => { io = x; }, page, click, load: () => { D = null; file = null; error = note = ""; load(); } };
+  window.ARSkills = { init: (x) => { io = x; plugins.init(x); }, page, click, load: () => { D = null; file = null; error = note = ""; load(); plugins.load(); } };
 })();

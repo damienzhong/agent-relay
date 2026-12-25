@@ -281,10 +281,17 @@ func message(ev im.Event, q *Quote) Action {
 		}
 		return Action{Kind: Message, Number: n, Text: rest}
 	}
+	return AsMessage(text, q)
+}
+
+// AsMessage is text as a message for the AI, to the task of the card it
+// replies to. The scheduler uses it for a "/" word that is no command but
+// one of the owner's skills.
+func AsMessage(text string, q *Quote) Action {
 	switch {
 	case q != nil && q.Kind == QuoteIDENotice:
 		return Action{Kind: IDEReply, Session: q.IDESession, Text: text}
-	case q != nil:
+	case q != nil && q.TaskID != 0:
 		return Action{Kind: Message, TaskID: q.TaskID, Text: text}
 	}
 	return Action{Kind: Message, Text: text}

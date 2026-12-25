@@ -28,7 +28,11 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	if err != nil {
 		return err
 	}
-	a := router.Parse(ev, s.quote(ctx, chat, ev))
+	q := s.quote(ctx, chat, ev)
+	a := router.Parse(ev, q)
+	if a.Kind == router.Unknown && s.cfg.Skill != nil && s.cfg.Skill(ctx, a.Word) {
+		a = router.AsMessage(strings.TrimSpace(ev.Text), q)
+	}
 	h := handler{s: s, chat: chat, ev: ev}
 	switch a.Kind {
 	case router.Message:

@@ -129,14 +129,15 @@ type Config struct {
 
 // Service holds the setup state. It is safe for concurrent use.
 type Service struct {
-	bridge bridgeCache // the earlier bridge on this Mac (conflict.go)
-	cfg    Config
-	db     *sql.DB
-	tasks  *task.Store
-	now    func() time.Time
-	state  *stateFile
-	chans  map[string]ChannelProvider
-	order  []string // channel IDs in registration order
+	bridge  bridgeCache // the earlier bridge on this Mac (conflict.go)
+	cfg     Config
+	db      *sql.DB
+	tasks   *task.Store
+	now     func() time.Time
+	state   *stateFile
+	plugins pluginWork // adding and updating plugins (plugins.go)
+	chans   map[string]ChannelProvider
+	order   []string // channel IDs in registration order
 
 	mu      sync.Mutex
 	running map[string]bool // step keys whose check is running

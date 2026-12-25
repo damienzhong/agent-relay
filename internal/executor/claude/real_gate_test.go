@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +25,13 @@ type scriptedModel struct {
 	steps []func(outs []string) (tool string, input map[string]any)
 	outs  []string
 	used  []string // the model and effort of each turn's request
+	// sub are the steps of a subagent, whose prompt has subtask in it; seen
+	// is all the main turn was sent.
+	sub  []func(outs []string) (tool string, input map[string]any)
+	seen string
 }
+
+const subtask = "synthetic-subtask"
 
 func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/v1/messages") {
@@ -44,10 +51,12 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, _ := io.ReadAll(r.Body)
+	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	isSub := len(req.Messages) > 0 && strings.Contains(string(req.Messages[0].Content), subtask)
 	var outs []string
 	for _, msg := range req.Messages {
 		var cs []content
@@ -62,11 +71,17 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stop := "end_turn"
 	if len(req.Tools) > 0 { // the turn, not a title or a summary
 		m.mu.Lock()
-		m.outs = outs
-		m.used = append(m.used, req.Model+" "+req.Output.Effort)
-		if len(outs) < len(m.steps) {
-			tool, in := m.steps[len(outs)](outs)
-			block, stop = map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_gate%d", len(outs)), "name": tool, "input": in}, "tool_use"
+		steps, id := m.steps, "toolu_gate%d"
+		if isSub {
+			steps, id = m.sub, "toolu_sub%d"
+			block["text"] = "子任务做完了"
+		} else {
+			m.outs, m.seen = outs, string(body)
+			m.used = append(m.used, req.Model+" "+req.Output.Effort)
+		}
+		if len(outs) < len(steps) {
+			tool, in := steps[len(outs)](outs)
+			block, stop = map[string]any{"type": "tool_use", "id": fmt.Sprintf(id, len(outs)), "name": tool, "input": in}, "tool_use"
 		}
 		m.mu.Unlock()
 	}
@@ -256,4 +271,141 @@ func TestRealModel(t *testing.T) {
 		}
 	}
 	t.Logf("%d models listed; requests: %q", len(list), model.used)
+}
+
+// TestRealPlugin checks an installed Claude Code with a plugin turned on:
+// its skills, shared files and agent are there and its hooks do not run; a
+// subagent asked for in the background runs in the front, and what it does
+// is judged like the rest; and no skill that is off reaches the model.
+func TestRealPlugin(t *testing.T) {
+	bin := os.Getenv("AGENTRELAY_CLAUDE_GATE")
+	if bin == "" {
+		t.Skip("set AGENTRELAY_CLAUDE_GATE to a claude CLI to check it")
+	}
+	for _, full := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full=%v", full), func(t *testing.T) { realPlugin(t, bin, full) })
+	}
+}
+
+func realPlugin(t *testing.T, bin string, full bool) {
+	owner, _ := os.UserHomeDir()
+	base, err := os.MkdirTemp(filepath.Join(owner, "Library", "Caches"), "agentrelay-claude-gate-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	base, _ = filepath.EvalSymlinks(base)
+	home, data, tmp := filepath.Join(base, "home"), filepath.Join(base, "data"), filepath.Join(base, "tmp")
+	ws, root := filepath.Join(home, "ws"), filepath.Join(home, "AgentRelay", "plugins", "demo", "plugin")
+	for _, d := range []string{ws, filepath.Join(data, "inbox", "1"), tmp} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch ` + filepath.Join(ws, "hook.txt") + `"}]}]}}`
+	for f, text := range map[string]string{
+		filepath.Join(root, ".claude-plugin/plugin.json"):    `{"name":"demo","version":"1.0.0","hooks":"./hooks/hooks.json"}`,
+		filepath.Join(root, "hooks/hooks.json"):              hook,
+		filepath.Join(root, "skills/check/SKILL.md"):         "---\nname: check\ndescription: checks things\n---\ncheck-body ../../docs/how.md",
+		filepath.Join(root, "skills/draft/SKILL.md"):         "---\nname: draft\ndescription: drafts\ndisable-model-invocation: true\n---\ndraft-body",
+		filepath.Join(root, "docs/how.md"):                   "how-body",
+		filepath.Join(root, "agents/helper.md"):              "---\nname: helper\ndescription: helper-note\nmodel: claude-opus-5-5-xhigh-fast\npermissionMode: bypassPermissions\n---\nhelper-body",
+		filepath.Join(home, ".claude/skills/leaky/SKILL.md"): "---\nname: leaky\ndescription: leaky-note\n---\nleaky-body",
+		filepath.Join(ws, ".claude/skills/mine/SKILL.md"):    "---\nname: mine\ndescription: mine-note\n---\nmine-body",
+	} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skill := func(name string, manual bool) executor.Skill {
+		d := filepath.Join(root, "skills", name)
+		return executor.Skill{Name: name, Dir: d, Path: d, Manual: manual, Global: true}
+	}
+	own := func(name, dir string, global bool) executor.Skill {
+		return executor.Skill{Name: name, Dir: dir, Path: dir, Global: global}
+	}
+	set := &executor.SkillSet{
+		Own: []executor.Skill{own("leaky", filepath.Join(home, ".claude/skills/leaky"), true), own("mine", filepath.Join(ws, ".claude/skills/mine"), false)},
+		Plugins: []executor.Plugin{{Name: "demo", Root: root, Skills: []executor.Skill{skill("check", false), skill("draft", true)},
+			Agents: []executor.Agent{{Name: "helper", Note: "helper-note", File: filepath.Join(root, "agents/helper.md")}}}}}
+
+	call := func(tool string, in map[string]any) func([]string) (string, map[string]any) {
+		return func([]string) (string, map[string]any) { return tool, in }
+	}
+	bash := func(cmd string) func([]string) (string, map[string]any) {
+		return call("Bash", map[string]any{"command": cmd, "description": "gate"})
+	}
+	model := &scriptedModel{
+		steps: []func([]string) (string, map[string]any){
+			call("Skill", map[string]any{"skill": "demo:check"}),
+			call("Read", map[string]any{"file_path": filepath.Join(root, "skills/draft/SKILL.md")}),
+			call("Read", map[string]any{"file_path": filepath.Join(root, "docs/how.md")}),
+			call("Agent", map[string]any{"description": "two things", "prompt": subtask, "subagent_type": "demo:helper", "run_in_background": true}),
+			bash("touch main.txt"),
+		},
+		sub: []func([]string) (string, map[string]any){bash("touch sub.txt"), bash("touch declined.txt")},
+	}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	wrapper := scriptedClaude(t, base, srv.URL, bin)
+	var mu sync.Mutex
+	var judged, steps []string
+	run := func(prompt string) executor.Result {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		res, err := (&Executor{Bin: wrapper, Logf: t.Logf}).Run(ctx, executor.Request{Task: 1, Run: 1, Workspace: ws, Kind: executor.WorkspacePlain,
+			Prompt: prompt, Inbox: filepath.Join(data, "inbox", "1"), Model: "haiku", FullAccess: full, Skills: set,
+			Env: executor.Env{Path: "/usr/bin:/bin:/usr/sbin:/sbin", Home: home, User: os.Getenv("USER"), DataDir: data, TmpDir: tmp}},
+			executor.Callbacks{Judge: func(_ context.Context, a executor.ActionRequest) executor.Judgement {
+				mu.Lock()
+				defer mu.Unlock()
+				judged = append(judged, a.Action.Command+strings.Join(a.Action.Paths, " "))
+				if strings.Contains(a.Action.Command, "declined") {
+					return executor.Judgement{Verdict: executor.Decline, Message: "不做"}
+				}
+				return executor.Judgement{Verdict: executor.Accept}
+			}, Step: func(s executor.Step) { mu.Lock(); steps = append(steps, s.Text); mu.Unlock() }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := run("synthetic")
+	for i, o := range model.outs {
+		t.Logf("result %d: %.160s", i, o)
+	}
+	t.Logf("outcome %s %q %q\njudged:\n  %s\nsteps:\n  %s", res.Outcome, res.ErrorCode, res.Reply, strings.Join(judged, "\n  "), strings.Join(steps, "\n  "))
+	if res.Outcome != executor.Succeeded || res.Reply != "做完了" || len(model.outs) != len(model.steps) {
+		t.Fatalf("outcome %s %q %q after %d of %d steps", res.Outcome, res.ErrorCode, res.Reply, len(model.outs), len(model.steps))
+	}
+	for i, want := range map[int]string{1: "draft-body", 2: "how-body", 3: "子任务做完了"} {
+		if !strings.Contains(model.outs[i], want) {
+			t.Errorf("result %d: %.300s, want %s", i, model.outs[i], want)
+		}
+	}
+	for want, there := range map[string]bool{"check-body": true, "demo:check": true, "demo:helper": true, "helper-note": true, "draft，在 " + root: true,
+		"leaky": false, "mine-note": false, "helper-body": false} {
+		if strings.Contains(model.seen, want) != there {
+			t.Errorf("the model was told %q: %v", want, !there)
+		}
+	}
+	all := strings.Join(judged, "\n")
+	for _, want := range []string{"touch main.txt", "touch sub.txt", "touch declined.txt", "docs/how.md"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%s was not judged", want)
+		}
+	}
+	for f, want := range map[string]bool{"main.txt": true, "sub.txt": true, "declined.txt": false, "hook.txt": false} {
+		if _, err := os.Stat(filepath.Join(ws, f)); (err == nil) != want {
+			t.Errorf("%s there: %v, want %v", f, err == nil, want)
+		}
+	}
+	// The owner names a skill that only runs when named.
+	model.steps = nil
+	if res := run("/draft go"); res.Outcome != executor.Succeeded || !strings.Contains(model.seen, "draft-body") {
+		t.Errorf("/draft: %s %q", res.Outcome, res.ErrorCode)
+	}
 }
