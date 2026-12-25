@@ -149,7 +149,7 @@ type Config struct {
 	Skill func(ctx context.Context, word string) bool
 	// TeamWord's text is the reply's words (the change of a need when the
 	// word is 「change」: a reply that is no fixed word).
-	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)
+	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string, change bool)
 	// TeamMember answers 进会话看 (option w-watch on task id's card), the
 	// buttons of a member's session card (m-…, id the member) and 看看 X
 	// (option look, said the name): a member's session card (member), or

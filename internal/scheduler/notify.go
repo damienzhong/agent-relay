@@ -352,6 +352,9 @@ const (
 	// name the release and the digest.
 	NoticeTeamRelease = "team_release"
 	NoticeTeamReply   = "team_reply"
+	// NoticeTeamChange: a change to a need waits for the owner (需求变了，
+	// 计划要重排); Number is the task. 按新计划做 · 先不加 · 做完这个再加.
+	NoticeTeamChange = "team_change"
 	// NoticeTeamMember: a member's session card (手机 ⑲～㉑); Number is the
 	// member. A reply quoting it says something to the member.
 	NoticeTeamMember = "team_member"

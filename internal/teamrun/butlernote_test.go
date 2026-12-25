@@ -42,7 +42,16 @@ func TestButlerRedispatchesBusySession(t *testing.T) {
 	f.r.Start(f.ctx)
 	id := f.create(1)
 	f.r.Wake()
+	// It is 自动开始 before the runner takes it too: wait for the dispatch.
+	deadline := time.Now().Add(5 * time.Second)
+	for f.kiro.calls() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	w := f.wait(id, "ready")
+	for !w.Hold && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		w = f.wait(id, "ready")
+	}
 	if !w.Hold {
 		t.Fatalf("not held: %q", w.Reason)
 	}
@@ -55,7 +64,7 @@ func TestButlerRedispatchesBusySession(t *testing.T) {
 			t.Fatalf("round %d: %+v", i, ns)
 		}
 		f.r.Wake()
-		deadline := time.Now().Add(5 * time.Second)
+		deadline = time.Now().Add(5 * time.Second)
 		for f.kiro.calls() < 1+i && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}

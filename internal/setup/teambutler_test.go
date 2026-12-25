@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agentrelay/internal/task"
 	"agentrelay/internal/team"
 )
 
@@ -193,5 +194,24 @@ func TestButlerSayAndPhone(t *testing.T) {
 	}
 	if _, text = f.svc.PhoneRec(context.Background(), rec.ID, "br-ok", "ev-6"); !strings.Contains(text, "已经交给团队了") {
 		t.Fatalf("again %q", text)
+	}
+}
+
+// 安全概览：红线、这 7 天拦下和先问的次数、审计哈希链校验，本机直接查。
+func TestSecurityOverview(t *testing.T) {
+	f, p, _ := teamFixture(t)
+	f.svc.tasks.AppendAudit(context.Background(), task.AuditEvent{Type: "action_judged", Decision: "denied", RuleID: "deny.credential"})
+	f.svc.tasks.AppendAudit(context.Background(), task.AuditEvent{Type: "approval_requested", RuleID: "ask.push"})
+	f.svc.tasks.AppendAudit(context.Background(), task.AuditEvent{Type: "approval_decided", Decision: "declined"})
+	r, b := p.do("GET", securityAPI, nil)
+	var v Security
+	if r.StatusCode != 200 || json.Unmarshal(b, &v) != nil {
+		t.Fatalf("%d %s", r.StatusCode, b)
+	}
+	if len(v.RedLines) < 5 || v.Denied != 1 || v.Asked != 1 || v.Declined != 1 || !v.Audit.OK || v.Audit.Hashed < 3 {
+		t.Fatalf("%+v", v)
+	}
+	if r, _ := p.do("POST", securityAPI, map[string]any{}); r.StatusCode == 200 {
+		t.Fatal("POST taken")
 	}
 }

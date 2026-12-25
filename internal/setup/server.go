@@ -278,6 +278,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == teamCheckAPI:
 		s.teamCheck(w, r)
 		return
+	case r.URL.Path == securityAPI:
+		s.securityView(w, r)
+		return
 	case r.URL.Path == teamButlerAPI:
 		s.teamButler(w, r)
 		return

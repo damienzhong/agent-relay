@@ -35,6 +35,8 @@ type CheckCard struct {
 	Advice  bool // it advises something (a weekly summary's 交给研发排)
 	Decided bool
 	Night   bool // the team wants an over-the-line report at night too
+	// To is the dev team 交给研发 hands it to ("" none: the card says so).
+	To string
 }
 
 // CardOf is check id's card.
@@ -59,6 +61,19 @@ func CardOf(ctx context.Context, db *sql.DB, id int64, loc *time.Location) (Chec
 			c.Text = CheckText(c.Team, r, loc)
 			if i := strings.Index(c.Text, "\n"); i >= 0 {
 				c.Text = c.Text[i+1:] // the title line is the card's title
+			}
+			if (c.Over || c.Advice) && !c.Decided {
+				// 团队之间交接先问你 (需求 51): the card names the team it would go to.
+				dt, _, _, err := devTeam(ctx, db, teamID)
+				if err != nil {
+					return c, err
+				}
+				if dt != nil {
+					c.To = dt.Name
+					c.Text += "\n**要不要交给研发团队「" + dt.Name + "」？** 交过去后它按这件事配流程，到关口再找你；你不点，AgentRelay 不会自己交。"
+				} else {
+					c.Text += "\n这个项目还没有能接需求的研发团队（要有产品成员）。要交给研发，先回电脑建一个。"
+				}
 			}
 			return c, nil
 		}

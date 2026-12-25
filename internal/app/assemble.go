@@ -510,21 +510,23 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			return id
 		},
 		// 暂停、继续、取消、先做、进度 replying to a team card: local, no AI.
-		TeamWord: func(ctx context.Context, id int64, word, request, text string) (string, string) {
+		TeamWord: func(ctx context.Context, id int64, word, request, text string) (string, string, bool) {
 			s := svcRef.Load()
 			if s == nil {
-				return "", "AgentRelay 还在启动，请稍后再说。"
+				return "", "AgentRelay 还在启动，请稍后再说。", false
 			}
 			if rec := team.RecOfCard(id); rec > 0 {
 				// A reply quoting a butler's recommendation: 「按新功能做」
 				// does it in that flow.
-				return s.PhoneRec(ctx, rec, word, request)
+				title, out := s.PhoneRec(ctx, rec, word, request)
+				return title, out, false
 			}
 			if member := team.MemberOfCard(id); member > 0 {
 				// A reply quoting a member's session card (手机 ⑳): a fixed
 				// word acts on the task it works on, anything else is said
 				// to it (插一句话). Local, no model.
-				return memberWord(ctx, d.DB, s, member, word, request, text, logf)
+				title, out := memberWord(ctx, d.DB, s, member, word, request, text, logf)
+				return title, out, false
 			}
 			if id < 0 {
 				// A reply quoting a long-term team's report: a key result
@@ -532,28 +534,28 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				title, out, err := team.CheckWord(ctx, d.DB, -id, text)
 				if err != nil {
 					logf("team check %d word: %v", -id, err)
-					return "", ""
+					return "", "", false
 				}
 				s.WakeTeam()
-				return title, out
+				return title, out, false
 			}
 			var tid int64
 			if err := d.DB.QueryRowContext(ctx, "SELECT team_id FROM team_task WHERE id=?", id).Scan(&tid); err != nil {
-				return "", "找不到这个协作任务了。"
+				return "", "找不到这个协作任务了。", false
 			}
 			env, err := s.TeamEnv(ctx, tid)
 			if err != nil {
-				return "", "读不到这个团队的配置，请回到电脑处理。"
+				return "", "读不到这个团队的配置，请回到电脑处理。", false
 			}
 			title, out, err := team.DoWord(ctx, d.DB, env, id, word, request, text)
 			if err != nil {
 				logf("team word %s %s: %v", team.Code(id), word, err)
-				return "", ""
+				return "", "", false
 			}
 			if word != team.WordProgress && word != team.WordChange {
 				s.WakeTeam()
 			}
-			return title, out
+			return title, out, word == team.WordChange && team.ChangeCard(out)
 		},
 		// 进会话看、看看 App 在干嘛 (手机 ⑲㉒): a member's session card.
 		TeamMember: func(ctx context.Context, id int64, option, request, said string) (string, string, int64, []string) {
@@ -1196,7 +1198,8 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 	env.Phone, env.PhoneWhy = rcpt, why
 	env.Post = post // a release's confirm card
 	title, text, more, err := team.PhoneAction(ctx, db, env, id, option, request)
-	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil || (team.LoopOption(option) || team.ReleaseWakes(option)) && err == nil {
+	if o, _, ok := team.ParseDesignOption(option); ok && (o == team.PhoneApprove || o == team.PhonePass) && err == nil || (team.LoopOption(option) || team.ReleaseWakes(option)) && err == nil ||
+		strings.HasPrefix(option, "w-") && option != "w-progress" && option != "w-watch" && err == nil {
 		s.WakeTeam() // an approval may have made a develop step ready
 	}
 	if err != nil {

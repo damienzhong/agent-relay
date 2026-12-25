@@ -164,12 +164,16 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		}
 		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这句现在办不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
 		if f := h.s.cfg.TeamWord; f != nil {
-			title, text := f(ctx, a.Number, a.Word, h.ev.DedupKey, a.Text)
+			title, text, change := f(ctx, a.Number, a.Word, h.ev.DedupKey, a.Text)
 			if title != "" {
 				r.Reason = title
 			}
 			if text != "" {
 				r.Text = text
+			}
+			if change && a.Number > 0 {
+				// 中途改需求: the card with 按新计划做 · 先不加 · 做完这个再加.
+				r.Word = NoticeTeamChange
 			}
 		}
 		return h.reply(ctx, r)
