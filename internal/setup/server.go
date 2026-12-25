@@ -257,6 +257,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == evolveAPI:
 		s.evolve(w, r)
 		return
+	case r.URL.Path == shotAPI:
+		s.shot(w, r)
+		return
 	case r.URL.Path == skillsAPI:
 		s.skills(w, r)
 		return

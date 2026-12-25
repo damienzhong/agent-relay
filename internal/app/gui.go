@@ -93,6 +93,13 @@ func (g *guiBridge) PickFolder(ctx context.Context) (string, error) {
 
 func (g *guiBridge) PickExecutable(context.Context) (string, error) { return "", errNoExecutablePanel }
 
+// Screenshot is setup.Screenshotter: the owner drags a box, the picture
+// goes to path.
+func (g *guiBridge) Screenshot(ctx context.Context, path string) error {
+	var r control.ScreenshotResult
+	return g.submit(ctx, control.GUIScreenshot, control.ScreenshotParams{Path: path}, &r)
+}
+
 func (g *guiBridge) RequestNotifications(ctx context.Context) (bool, error) {
 	var r control.NotificationPermissionResult
 	if err := g.submit(ctx, control.GUINotificationPermission, nil, &r); err != nil {

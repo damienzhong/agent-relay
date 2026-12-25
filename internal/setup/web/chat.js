@@ -389,8 +389,26 @@
   }
   // sbar is the line under the message box: the project, the branch and the
   // context the conversation's session has used, and the automatic model.
+  const TOOLS = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  // tool is the AI helper the open conversation uses (借鉴 Kiro Crew ⑥).
+  function tool() {
+    const L = CH.list || {}, v = CH.view;
+    if (CH.open.kind === "task" && v) return v.chat.executor;
+    if (CH.open.kind === "ide") return "kiro";
+    const ws = CH.ws || L.current || ((L.places || [])[0] || {}).id || 0;
+    return ((L.places || []).find((p) => p.id === ws) || {}).executor || "";
+  }
+  // level is the permission level in the message box (⑤): the global one
+  // only; a click goes to 设置 → 权限.
+  function level() {
+    const g = (window.ARK.K.data && window.ARK.K.data.global) || {};
+    const [t, cls, why] = g.full_access ? ["完全权限", "full", "什么都直接做；红线照样问你"] : g.strict ? ["严格", "strict", "改文件、跑命令都先问你"] : ["和 IDE 一样", "", "平时不问，红线才问你"];
+    return `<button type="button" class="ar-perm ${cls}" data-a="ktab:perm" title="${esc(why)}。点了去「设置 · 权限」改，对所有对话都生效">${ic("shield", "s")} ${t}</button>`;
+  }
   function sbar() {
     const L = CH.list || {}, v = CH.view, bits = [];
+    const tl = TOOLS[tool()];
+    if (tl) bits.push(`<span title="这个对话用的 AI 助手">${ic("bolt", "s")} ${esc(tl)}</span>`);
     if (CH.open.kind === "task" && v) {
       bits.push(`<span>${ic("folder", "s")} ${esc(v.chat.workspace)}</span>`);
       const evs = (v.messages || []).filter((m) => m.role === "ai" && m.evidence).map((m) => m.evidence);
@@ -420,7 +438,7 @@
     const can = CH.list && CH.list.can_send;
     return `<div class="ar-cmsg">${askCard()}${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : CH.good ? `<div class="ar-cgood" role="status">${esc(CH.good)}</div>` : ""}</div>
       <div class="card ar-comp"><div class="ar-files">${files}</div><div class="ar-row"><textarea id="c-text" rows="1" placeholder="${ph}" aria-label="消息"></textarea>
-      <button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
+      ${level()}<button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
       <button class="b pri sm ar-send" data-a="csend" ${CH.sending || !can ? "disabled" : ""} aria-label="发送" title="${can ? "发送（回车）" : "后台还没准备好"}">${CH.sending ? `<span class="spin"></span>` : ic("send", "s")}</button></div>
       <input type="file" id="c-file" class="hidden" multiple></div>${sbar()}`;
   }
@@ -440,7 +458,7 @@
     if (!app.querySelector("#c-text") || !tmp.querySelector("#c-text")) return false;
     const swap = (sel) => { const a = app.querySelector(sel), b = tmp.querySelector(sel); if (a && b) a.replaceWith(b); };
     const listTop = (app.querySelector("#c-list") || {}).scrollTop || 0;
-    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-send", ".ar-sbar"].forEach(swap);
+    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-perm", ".ar-send", ".ar-sbar"].forEach(swap);
     const l = app.querySelector("#c-list");
     if (l) l.scrollTop = listTop;
     const t = app.querySelector("#c-thread"), nt = tmp.querySelector("#c-thread");
@@ -584,5 +602,30 @@
     CH.stick = t.scrollHeight - t.scrollTop - t.clientHeight < 40;
   }, true);
 
-  window.ARChat = { init: (h) => { host = h; }, page, patch, click, after, load, open: (o) => { open(o); }, state: CH };
+  // place is the project a new conversation starts in (the picker's).
+  function placeName() {
+    const L = CH.list;
+    if (!L) return "";
+    const ws = CH.ws || L.current || (L.places[0] || {}).id || 0;
+    return ((L.places || []).find((p) => p.id === ws) || {}).name || "";
+  }
+  // startNew sends text as a new conversation in the picked project (命令框
+  // 的「新对话」).
+  async function startNew(text) {
+    const K = window.ARK.K;
+    K.tab = "chat"; K.toast = "";
+    if (!CH.list) await load();
+    CH.files = [];
+    open({ kind: "new" });
+    host.render();
+    if (text) send(text);
+  }
+  // attach adds a file (a screenshot) to the message box.
+  function attach(f) {
+    if (CH.files.length >= 9) { CH.error = "一次最多发 9 个文件。"; return; }
+    CH.files.push(f);
+    CH.note = "截图已附上，再说一句就能发。";
+    setTimeout(() => { const ta = document.getElementById("c-text"); if (ta) ta.focus(); }, 0);
+  }
+  window.ARChat = { init: (h) => { host = h; }, page, patch, click, after, load, open: (o) => { open(o); }, state: CH, place: placeName, startNew, attach, csrf: () => host.csrf() };
 })();

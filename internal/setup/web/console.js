@@ -128,8 +128,52 @@
     else pill = `<span class="pill ok"><span class="dot"></span>正在运行</span>`;
     const act = activity().find((a) => a[2] && a[0] === "wt");
     const left = quotaLeft();
-    appTitle("AgentRelay" + (title ? " · " + title : ""), [pill, act ? act[1] : "", left == null ? "" : `额度剩 ${left}%`]);
-    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}</div></header>`;
+    // In AgentRelay's own window the title is the window's; the status stays here.
+    appTitle("AgentRelay" + (title ? " · " + title : ""), []);
+    const d = K.data || {};
+    const cmd = `<button type="button" class="ar-cmdk" data-a="kzpal" title="搜对话、团队、设置，或者直接说一句（⌘K）">${ic("eye", "s")}<span>搜对话、团队、设置，或说一句…</span><kbd>⌘K</kbd></button>`
+      + (d.shot ? `<button type="button" class="ar-shot" data-a="kzshot" ${K.shooting ? "disabled" : ""} title="拖一个框截屏，图直接附到对话的输入框">${ic("mac", "s")} ${K.shooting ? "截屏中…" : "截屏"}</button>` : "");
+    const e = d.evo;
+    const evo = e ? `<a href="#" class="ar-evop ${e.kind === "switch" ? "org" : ""}" data-a="ktab:evo" title="到「进化」页">${ic(e.kind === "up" ? "spark" : e.kind === "trial" ? "swap" : "hand", "s")}${esc(e.text)}</a>` : "";
+    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tc">${cmd}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${connChips(v)}${evo}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}</div></header>`;
+  }
+  // shot is 截屏: the owner drags a box; the picture goes to the message
+  // box of 对话 (the open conversation, else a new one).
+  async function shot(render) {
+    if (K.shooting) return;
+    K.shooting = true; K.toast = ""; render();
+    try {
+      const r = await fetch("/api/console/screenshot", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": window.ARChat.csrf() }, body: "{}" });
+      const v = await r.json().catch(() => ({}));
+      if (!r.ok) K.toast = v.error || "没截成，再试一次。";
+      else if (!v.cancelled && v.data) {
+        if (K.tab !== "chat") { K.tab = "chat"; window.ARChat.load(); }
+        window.ARChat.attach({ name: v.name, kind: "image", data: v.data });
+      }
+    } catch (e) { K.toast = "连不上 AgentRelay 后台，确认它在运行后再试。"; }
+    K.shooting = false;
+    render();
+  }
+  // conn are the top bar's connections: each chat app of a line (手机) and
+  // each AI helper a line uses, a green dot when fine; a click goes to 设置
+  // → 连接.
+  function connChips(v) {
+    const c = (v && v.configured) || {}, lines = c.lines || [];
+    const out = [], seen = {};
+    for (const l of lines) {
+      if (seen["c" + l.channel]) continue;
+      seen["c" + l.channel] = 1;
+      const bad = l.reconfigure_text || l.offline || l.state === "paused";
+      out.push(`<a href="#" class="ar-conn" data-a="ktab:conn" title="${esc(bad ? (l.reconfigure_text || l.reason_text || "手机 " + l.channel_name + " 连不上") : "手机 " + l.channel_name + " 已连")}"><i class="${bad ? "bad" : ""}"></i><span>手机 · ${esc(l.channel_name)}</span></a>`);
+    }
+    for (const x of c.executors || []) {
+      if (!lines.some((l) => l.executor === x.executor) || seen["e" + x.executor]) continue;
+      seen["e" + x.executor] = 1;
+      const ok = x.ready;
+      const left = x.executor === "kiro" ? quotaLeft() : null;
+      out.push(`<a href="#" class="ar-conn" data-a="ktab:conn" title="${esc(ok ? x.name + " 已登录" + (left == null ? "" : " · 额度剩 " + left + "%") : x.name + " 没登录或登录过期，点了去重新登录")}"><i class="${ok ? "" : "warn"}"></i><span>${esc(x.name)}</span></a>`);
+    }
+    return out.join("");
   }
   // appTitle tells AgentRelay's own window what its title bar shows (the
   // page's top bar is hidden there): the page, and the status on the right.
@@ -681,7 +725,7 @@
       if (!r.ok) return;
       const d = await r.json();
       if (d.wt_note) K.toast = d.wt_note; // shown at the next drawing
-      K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt });
+      K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt, evo: d.evo, shot: d.shot, global: d.global });
     } catch (e) { return; }
     const top = document.querySelector(".ar-top");
     if (top && K.view) top.outerHTML = topBar(K.view);
@@ -959,6 +1003,8 @@
       case "kteam": K.toast = ""; if (val === "new") { K.tab = "teams"; window.ARTeams.create(K.view); } else { K.tab = "teams"; window.ARTeams.show(Number(val)); } render(); return true;
       case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
       case "knew": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "new" }); render(); return true;
+      case "kzpal": window.ARPal.open(); return true;
+      case "kzshot": shot(render); return true;
       case "kconv": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "task", id: Number(val) }); render(); return true;
       case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); if (val === "evo") window.AREvo.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
