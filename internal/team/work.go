@@ -125,6 +125,8 @@ type Work struct {
 	// when it is not), for the list's 下一步.
 	ReleaseVoid string  `json:"release_void,omitempty"`
 	Tester      *Member `json:"tester,omitempty"`
+	// Graph is a need's 任务图 (detail only).
+	Graph *TaskGraph `json:"graph,omitempty"`
 }
 
 type Step struct {
@@ -1018,6 +1020,9 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 			return nil, err
 		}
 		labelByRelease(w, w.Releases)
+		if w.Graph, err = GraphOf(ctx, db, w); err != nil {
+			return nil, err
+		}
 		if w.Assessment != nil && w.Assessment.Verdict == "release" || len(w.Releases) > 0 {
 			w.ReleaseProblem = ReleaseReady(ctx, db, w, w.Assessment)
 			if c, err := ReleaseConfigOf(ctx, db, w.TeamID); err == nil && c != nil {
