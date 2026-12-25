@@ -325,6 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         switch kind {
         case "pick_folder":
             outcome = pickFolder(params)
+        case "screenshot":
+            outcome = screenshot(params)
         case "app_location":
             outcome = .success(Location.describe())
         case "move_app":
@@ -352,6 +354,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         _ = try? client.call(answer, timeout: 10)
         after?()
+    }
+
+    /// 截屏: the console window steps aside, the owner drags a box
+    /// (screencapture -i, esc cancels), the window comes back. The picture
+    /// goes to the path the background gave, in its data directory.
+    func screenshot(_ p: [String: Any]) -> Outcome {
+        guard let path = p["path"] as? String, path.hasPrefix("/") else {
+            return .failure(code: "failed", message: "没有给截图存放的位置")
+        }
+        try? FileManager.default.removeItem(atPath: path)
+        let hidden = DispatchQueue.main.sync { console.stepAside() }
+        defer { DispatchQueue.main.sync { if hidden { console.stepBack() } } }
+        Thread.sleep(forTimeInterval: hidden ? 0.35 : 0.05)
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        t.arguments = ["-i", "-x", "-t", "png", path]
+        do {
+            try t.run()
+        } catch {
+            return .failure(code: "failed", message: "截图程序没能启动：\(error.localizedDescription)")
+        }
+        t.waitUntilExit()
+        guard FileManager.default.fileExists(atPath: path) else {
+            return .failure(code: "cancelled", message: "")
+        }
+        return .success(["path": path])
     }
 
     func pickFolder(_ p: [String: Any]) -> Outcome {

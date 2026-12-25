@@ -232,6 +232,11 @@ const (
 	// GUINotify: post a notification; clicking it opens the setup page.
 	// NotifyParams → NotifyResult.
 	GUINotify = "notify"
+	// GUIScreenshot: the owner drags a box on the screen (screencapture
+	// -i), the console window out of the way meanwhile; the picture is
+	// written to the path given. ScreenshotParams → ScreenshotResult;
+	// GUICancelled when the owner pressed esc.
+	GUIScreenshot = "screenshot"
 	// GUILoginItem: the login item, the LaunchAgent
 	// ~/Library/LaunchAgents/com.agentrelay.agent.plist. LoginItemParams →
 	// LoginItemResult.
@@ -269,6 +274,14 @@ type PickFolderParams struct {
 }
 
 type PickFolderResult struct {
+	Path string `json:"path"`
+}
+
+type ScreenshotParams struct {
+	Path string `json:"path"` // where the PNG goes (absolute)
+}
+
+type ScreenshotResult struct {
 	Path string `json:"path"`
 }
 

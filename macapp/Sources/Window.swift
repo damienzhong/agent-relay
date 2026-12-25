@@ -125,6 +125,20 @@ final class ConsoleWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
 
     func reload() { web?.reload() }
 
+    /// stepAside hides the console window for a screenshot; true when it
+    /// was showing (stepBack brings it back).
+    func stepAside() -> Bool {
+        guard let w = window, w.isVisible else { return false }
+        w.orderOut(nil)
+        return true
+    }
+
+    func stepBack() {
+        guard let w = window else { return }
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     // MARK: window
 
     func windowWillClose(_ notification: Notification) {

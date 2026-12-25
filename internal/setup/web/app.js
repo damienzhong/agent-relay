@@ -113,6 +113,7 @@
   window.ARChat.init({ render, expired, csrf: () => st.csrf });
   window.ARMem.init({ render, expired, csrf: () => st.csrf });
   window.AREvo.init({ render, expired, csrf: () => st.csrf });
+  window.ARPal.init({ act, render, ready: () => !!(st.view && st.view.mode === "configured") });
   Z.init({ st, act, send, render: () => render(), reload: () => refresh(false) });
 
   // apply shows a state. An action's answer sets the error; a poll keeps
