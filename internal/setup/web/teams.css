@@ -546,3 +546,14 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm .bt-ws small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tm .bt-ws .wb-stg i{width:14px}
 .tm .bt-ws .wb-code{padding-top:2px}
+/* 团队管家第二批: what it did, what it asks, its answers, the quick asks. */
+.bt-did{background:var(--fill);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.bt-did>div{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.5}
+.bt-did .i{color:var(--ok);flex:none;margin-top:3px}
+.tm .bt-did small{display:inline;color:var(--ink3);font-size:12px}
+.bt-q{background:var(--accent-bg);box-shadow:0 0 0 1px var(--accent-line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.bt-q p{margin:0;line-height:1.6}
+.bt-ans{line-height:1.65;margin-top:3px;word-break:break-word}
+.bt-chips{gap:8px;flex-wrap:wrap}
+.tm .bt-chip.q{border:0;box-shadow:0 0 0 1px var(--line);background:var(--card);color:var(--ink2);border-radius:99px;padding:5px 12px;font:500 13px -apple-system,sans-serif;cursor:pointer}
+.tm .bt-chip.q:hover{background:var(--fill)}

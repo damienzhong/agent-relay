@@ -1817,6 +1817,9 @@
       case "members": reset(); section="members"; break;
       case "wbjob": startJob(false); break;
       case "blask": return blAsk();
+      case "blchip": { const c = blChips(digestOf())[Number(val)]; if (c) return blAsk("q", c); break; }
+      case "blwork": { const n = (bl?.v?.notes || []).find(x => x.id === Number(val)); if (n) return blAsk("work", n.text); break; }
+      case "blpick": return perform("blpick:" + val + ":" + extra, async () => { const r = await request(api + "/butler", { op: "choose", team: team.id, note: Number(val), choice: Number(extra), request: rid() }); note = r.text; await loadButler(); refreshDigest(); });
       case "blok": return blAccept();
       case "blmanual": return blManual();
       case "bldrop": { const r = blCur(); if (!r) break; return perform("bldrop", async () => { await blDecide(r, "dropped"); bl.flow = ""; bl.change = false; await loadButler(); note = "先不办了。想做的时候再跟管家说。"; }); }
@@ -2238,7 +2241,7 @@
   // ready (the seconds go on meanwhile).
   setInterval(() => {
     if (busy || window.ARK?.K?.tab !== "teams" || document.hidden || mode || section !== "bench" || job || blSee) return;
-    if (blCur()?.state === "thinking") {
+    if (blCur()?.state === "thinking" || (bl?.v?.notes || []).some(n => n.kind === "qa" && n.state === "thinking")) {
       const a = document.activeElement, typing = a && a.dataset?.tf === "btext";
       if (!typing) loadButler();
     }
@@ -2443,13 +2446,32 @@
   function blGreeting(d) {
     const ms = allMembers(), wait = d.works.filter(w => digestRow(w).owner), doing = d.works.filter(w => liveWork(w) && !digestRow(w).owner);
     if (!ms.length && !d.works.length) return blMsg(`<p>我是这个团队的管家。跟我说要做什么，我按这件事推荐走哪种流程、用哪几位成员；你不满意可以自己配。</p>`);
-    const h = new Date().getHours(), hi = h < 11 ? "早。" : h >= 18 ? "晚上好。" : "";
+    const h = new Date().getHours(), hi = h >= 5 && h < 11 ? "早。" : h >= 18 && h < 23 ? "晚上好。" : "";
     const done = d.works.filter(w => w.state === "closed").length, codes = doing.slice(0, 3).map(w => w.code || w.title).join("、");
     const parts = [done && `今天团队做完 ${done} 件`, doing.length && `${esc(codes)}${doing.length > 3 ? " 等 " + doing.length + " 件" : ""} 还在做`].filter(Boolean);
     const first = parts.length ? hi + parts.join("，") + "。" : `${hi}现在团队手上没活，跟我说要做什么。`;
     const asks = wait.slice(0, 3).map(w => { const r = digestRow(w); return `<div class="bt-ask"><span>${esc(w.code ? w.code + " " : "")}<b>${esc(w.title)}</b>${r.next ? "：" + esc(r.next) : ""}</span>${btn("workOpen:" + w.id, "去看", "pri")}</div>`; }).join("");
-    return blMsg(`<p>${first}</p>`) + (wait.length ? blMsg(`<p>有 ${wait.length} 件要你定${wait.length > 3 ? "，先看这 3 件" : ""}：</p>${asks}`) : "");
+    // 管家替你办的 (16a-bench): what it did by the rules in the last 18 hours.
+    const notes = bl?.v?.notes || [], did = notes.filter(n => n.kind === "done").slice(-5);
+    const didBox = did.length ? `<div class="bt-did">${did.map(n => `<div>${svg("check")}<span>${esc(n.text)}<small> · ${esc(hm(n.at))}${n.night ? " · 没打扰你" : ""}</small></span></div>`).join("")}</div>` : "";
+    return blMsg(`<p>${first}</p>${didBox}`) + (wait.length ? blMsg(`<p>有 ${wait.length} 件要你定${wait.length > 3 ? "，先看这 3 件" : ""}：</p>${asks}`) : "") + blAsks(notes);
   }
+  // 先问你 (16a-coord): what the butler is not sure of, with its options.
+  function blAsks(notes) {
+    const open = notes.filter(n => n.kind === "ask" && n.state === "open");
+    if (!open.length) return "";
+    return blMsg(`<p>${open.length > 1 ? `有 ${open.length} 件我拿不准，要你定：` : "有一件我拿不准，要你定："}</p>${open.map(n => `<div class="bt-q"><p>${esc(n.text)}</p><div class="tm-row bt-acts">${(n.options || []).map((o, i) => btn("blpick:" + n.id + ":" + i, o, i ? "" : "pri")).join("")}</div></div>`).join("")}`);
+  }
+  const blMd = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  // 问管家: today's questions and answers, oldest first.
+  function blQA(notes) {
+    return notes.filter(n => n.kind === "qa").slice(-4).map(n => `<div class="bt-me">${esc(n.text)}</div>` + (n.state === "thinking" ?
+      blMsg(`<div class="bt-think" role="status"><span class="bt-dots" aria-hidden="true"><i></i><i></i><i></i></span>管家在想…<small>${Math.max(0, Math.round((Date.now() - (bl.skew || 0) - n.at) / 1000))} 秒</small></div>`) :
+      blMsg(`<div class="bt-ans">${blMd(n.answer)}</div>${/没有调用 AI）$/.test(n.answer || "") ? "" : `<div class="tm-row bt-acts">${btn("blwork:" + n.id, "这是要做的事？让管家推荐", "link")}</div>`}`))).join("");
+  }
+  // The quick asks (16a-bench): 现在怎么样, where the first task under way is, the week's credits.
+  const blChips = d => { const run = d.works.find(w => w.state === "running") || d.works.find(liveWork);
+    return ["现在怎么样", run ? (run.code || "") + " 卡在哪" : "", "这周花了多少"].filter(x => x && !/^ /.test(x)); };
   function blThinking(r) {
     const s = Math.max(0, Math.round((Date.now() - (bl.skew || 0) - r.at) / 1000));
     return blMsg(`<div class="bt-think" role="status"><span class="bt-dots" aria-hidden="true"><i></i><i></i><i></i></span>管家在想：在读项目里和这件事有关的地方，看团队里谁合适…<small>${s} 秒</small></div>
@@ -2473,20 +2495,26 @@
     ensureButler();
     const d = digestOf(), r = blCur();
     const body = bl?.error && !bl.v ? `<p class="wb-em">${esc(bl.error)}</p>` : !bl?.v ? `<p class="wb-em">正在读…</p>` :
-      r ? `<div class="bt-me">${esc(r.goal)}</div>` + (r.state === "thinking" ? blThinking(r) : blRecCard(r)) : blGreeting(d);
-    const off = !!r || busy;
+      r ? `<div class="bt-me">${esc(r.goal)}</div>` + (r.state === "thinking" ? blThinking(r) : blRecCard(r)) : blGreeting(d) + blQA(bl.v.notes || []);
+    const qThinking = (bl?.v?.notes || []).some(n => n.kind === "qa" && n.state === "thinking");
+    const chips = !r && bl?.v && !qThinking ? `<div class="tm-row bt-chips">${blChips(d).map((c, i) => `<button type="button" class="bt-chip q" data-team="blchip:${i}" ${busy ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>` : "";
+    const off = !!r || busy || qThinking;
     return `<div class="card bt ${full ? "full" : ""}"><div class="bt-head">${blAv()}<div><b>管家</b><small>团队常驻 · 推荐成员和流程、帮你盯着卡住的活</small></div><span class="wb-push"></span>${blTag()}${btn("blsee", "看会话", "link")}</div>
-      <div class="bt-log">${body}</div>
-      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${r ? "先处理上面这件，再说下一件" : "跟管家说要做什么…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
+      <div class="bt-log">${body}${chips}</div>
+      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${r ? "先处理上面这件，再说下一件" : "跟管家说要做什么，或者问问现在怎么样…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
         <button type="button" class="b pri bt-send" data-team="blask" aria-label="发给管家" ${off ? "disabled" : ""}>${busy === "blask" ? "…" : svg("send")}</button></div></div>`;
   }
-  async function blAsk() {
-    const text = (bl?.text || "").trim();
-    if (!text) { error = "先写一句要团队做什么。"; return draw(); }
+  // blAsk is a sentence to the butler: the server answers a question and
+  // recommends for anything else (op q or work forces one way).
+  async function blAsk(op = "say", said) {
+    const text = (said ?? bl?.text ?? "").trim();
+    if (!text) { error = "先写一句要团队做什么，或者要问的。"; return draw(); }
     await perform("blask", async () => {
-      const r = await request(api + "/butler", { op: "ask", team: team.id, goal: text, request: bl.req });
-      bl.text = ""; bl.req = rid(); bl.flow = ""; bl.change = false;
-      bl.v = { ...bl.v, recs: [r, ...(bl.v?.recs || []).filter(x => x.id !== r.id)] };
+      const a = await request(api + "/butler", { op, team: team.id, goal: text, request: bl.req });
+      if (said === undefined) bl.text = "";
+      bl.req = rid(); bl.flow = ""; bl.change = false;
+      if (a.kind === "rec") bl.v = { ...bl.v, recs: [a.rec, ...(bl.v?.recs || []).filter(x => x.id !== a.rec.id)] };
+      else bl.v = { ...bl.v, notes: [...(bl.v?.notes || []).filter(x => x.id !== a.note.id), a.note] };
     });
   }
   const blDecide = (r, state, flow = "", task = 0) => request(api + "/butler", { op: "decide", rec: r.id, state, flow, task });

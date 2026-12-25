@@ -87,3 +87,29 @@ func TestRecommendFallsBackWhenToolMissing(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// 问管家：记录答不了的问题，用管家的模型只读想一轮；手机上问的，答完发回手机。
+func TestAnswerRunsReadOnly(t *testing.T) {
+	f := newFx(t, team.Member{})
+	var posted []team.BNote
+	done := make(chan struct{})
+	f.r.cfg.ButlerNote = func(_ context.Context, n team.BNote) { posted = append(posted, n); close(done) }
+	f.codex.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
+		return executor.Result{Outcome: executor.Succeeded, Reply: "上次退回是因为字号不对。", Credits: 0.3}, nil
+	}
+	q, _, err := team.AskQuestion(f.ctx, f.db, f.env, f.team.ID, "为什么上次退回了？", rid(), "phone", team.Butler{Team: f.team.ID, Tool: "codex"}, time.Now())
+	if err != nil || q.State != "thinking" {
+		t.Fatal(q, err)
+	}
+	f.r.Answer(q.ID)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("not posted")
+	}
+	q, _ = team.NoteByID(f.ctx, f.db, q.ID)
+	req := f.codex.req(0)
+	if q.State != "ready" || q.Answer != "上次退回是因为字号不对。" || q.Credits != 0.3 || len(posted) != 1 || req.Task != team.ButlerQABase+q.ID || req.FullAccess || !strings.Contains(req.Prompt, "为什么上次退回了") {
+		t.Fatalf("%+v %+v", q, req)
+	}
+}

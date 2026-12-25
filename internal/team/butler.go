@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,9 @@ import (
 
 // ButlerBase makes the executor request ids of a recommendation's turn.
 const ButlerBase int64 = ReplayBase + 1<<32
+
+// ButlerQABase makes the executor request ids of an answer's turn.
+const ButlerQABase int64 = ButlerBase + 1<<32
 
 // ButlerLimit is how long a recommendation may think before the console
 // falls back to the words (好模型要想十几到几十秒).
@@ -117,6 +121,9 @@ type Rec struct {
 	At       int64    `json:"at"`
 	Ended    int64    `json:"ended_at,omitempty"`
 	Decided  int64    `json:"decided_at,omitempty"`
+	// Source: console or phone (a phone one is posted when it is ready).
+	Source string `json:"source"`
+	Posted int64  `json:"-"`
 }
 
 // FlowRoles are the roles each need flow needs, in order.
@@ -126,12 +133,12 @@ var flowWhy = map[string]string{NeedFeature: "要出方案和设计稿、改好�
 
 var roleWhy = map[string]string{"product": "出方案和设计稿", "dev": "照设计稿做，自测", "qa": "跑测试，对照设计稿验收"}
 
-const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at"
+const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at,source,posted_at"
 
 func scanRec(row interface{ Scan(...any) error }) (Rec, error) {
 	var r Rec
 	var plan string
-	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided)
+	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided, &r.Source, &r.Posted)
 	if err == nil && plan != "" {
 		var p RecPlan
 		if json.Unmarshal([]byte(plan), &p) == nil {
@@ -148,6 +155,109 @@ func RecByID(ctx context.Context, q querier, id int64) (Rec, error) {
 		return r, Invalid("找不到这次推荐，请刷新。")
 	}
 	return r, err
+}
+
+// RecFromPhone marks recommendation id as asked from the phone: its card
+// is posted when it is ready.
+func RecFromPhone(ctx context.Context, db *sql.DB, id int64) error {
+	_, err := db.ExecContext(ctx, "UPDATE butler_rec SET source='phone' WHERE id=?", id)
+	return err
+}
+
+// RecPosted marks recommendation id's card sent; false: it was already.
+func RecPosted(ctx context.Context, db *sql.DB, id int64, now time.Time) (bool, error) {
+	res, err := db.ExecContext(ctx, "UPDATE butler_rec SET posted_at=? WHERE id=? AND posted_at=0", now.UnixMilli(), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// PlanFor is rec's plan with flow (the owner's change), fitted to the
+// team as it is now.
+func PlanFor(ctx context.Context, db *sql.DB, r Rec, flow string) (RecPlan, error) {
+	t, err := teamByID(ctx, db, r.Team)
+	if err != nil {
+		return RecPlan{}, err
+	}
+	p := RecPlan{Flow: NeedSmall}
+	if r.Plan != nil {
+		p = *r.Plan
+	}
+	if flow != "" && flow != p.Flow {
+		p.Flow, p.Say, p.Why, p.Minutes, p.Credits = flow, "", flowWhy[flow], 0, 0
+	}
+	fitPlan(t, &p)
+	return p, nil
+}
+
+// HireFor are the members to hire for p's missing roles, as the console's
+// 就这么办 hires them (the role's default name, deliverable and prompt).
+func HireFor(p RecPlan) []Member {
+	defaults := map[string][3]string{
+		"product": {"产品", "任务书和设计稿", "提出产品建议，整理需求与设计依据，交给我审批。"},
+		"dev":     {"研发", "实现和自测报告", "依据已批准的任务书实现功能，提交变更和自测结果。"},
+		"qa":      {"验收", "验收报告与复现证据", "独立核对验收标准，记录问题和复现步骤。禁止修改业务代码。"},
+	}
+	var out []Member
+	for _, m := range p.Members {
+		if !m.Hire {
+			continue
+		}
+		d := defaults[m.Role]
+		out = append(out, Member{Name: d[0], Role: m.Role, Deliverable: d[1], Prompt: d[2], Tool: m.Tool})
+	}
+	return out
+}
+
+// RecText is a recommendation as the phone card says it.
+func RecText(teamName string, r Rec, p RecPlan) string {
+	var b strings.Builder
+	if r.Fallback {
+		b.WriteString("管家没想出来，按字挑的")
+		if r.Error != "" {
+			b.WriteString("（" + r.Error + "）")
+		}
+		b.WriteString("。\n")
+	}
+	fmt.Fprintf(&b, "%s\n**%s**：%s\n", teamName, NeedFlowNames[p.Flow], p.Why)
+	steps := map[string]string{NeedFeature: "产品出方案和设计稿 › 研发做 › 验收测 › 合进 main", NeedSmall: "研发做 › 验收测 › 合进 main", NeedFix: "研发复现和修 › 验收复验 › 合进 main", NeedSolo: "研发做完自测 › 你看结果 · 合进 main"}
+	b.WriteString(steps[p.Flow] + "\n")
+	var who, hire []string
+	for _, m := range p.Members {
+		if m.Hire {
+			hire = append(hire, roleNames[m.Role])
+			who = append(who, roleNames[m.Role]+" "+toolNames[m.Tool]+"（招一位）")
+		} else {
+			who = append(who, m.Name+" "+toolNames[m.Tool])
+		}
+	}
+	b.WriteString(strings.Join(who, " · "))
+	if len(hire) == 0 {
+		b.WriteString("，都在，不用招")
+	}
+	if p.Minutes > 0 || p.Credits > 0 {
+		b.WriteString("\n预计")
+		if p.Minutes > 0 {
+			b.WriteString(" " + minutesText(p.Minutes))
+		}
+		if p.Credits > 0 {
+			fmt.Fprintf(&b, "，额度约 %s", strconv.FormatFloat(float64(int(p.Credits*10+0.5))/10, 'f', -1, 64))
+		}
+	}
+	b.WriteString("\n要换流程，长按这张卡片回一句「按新功能做」「按小改动做」「按修问题做」或「按一个人干」。")
+	return b.String()
+}
+
+func minutesText(m int) string {
+	switch {
+	case m < 60:
+		return fmt.Sprintf("约 %d 分钟", m)
+	case m < 1440:
+		return "约 " + strconv.FormatFloat(float64(int(float64(m)/30+0.5))/2, 'f', -1, 64) + " 小时"
+	}
+	return "约 " + strconv.FormatFloat(float64(int(float64(m)/720+0.5))/2, 'f', -1, 64) + " 天"
 }
 
 // AskButler records a recommendation for goal, thinking, with butler b

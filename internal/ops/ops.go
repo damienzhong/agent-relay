@@ -725,6 +725,20 @@ func (o *Ops) Titled(ctx context.Context, kind, title, text, buttonText string, 
 	return ok
 }
 
+// Choices posts a Titled notice with a button per choice (团队管家's asks
+// and recommendations); false: there is no notification chat.
+func (o *Ops) Choices(ctx context.Context, kind, title, text string, number int64, count int, choices []string) bool {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Reason: title, Text: text,
+			Number: number, Count: count, Choices: choices})
+	}
+	return ok
+}
+
 // send posts text, a notice of kind (scheduler.Notice*), in the
 // notification chat when there is one.
 func (o *Ops) send(ctx context.Context, kind, text string) {

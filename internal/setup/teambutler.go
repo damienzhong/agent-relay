@@ -34,10 +34,16 @@ type ButlerView struct {
 	Tools []string `json:"tools"`
 	// Now is this Mac's time (ms), for the seconds a recommendation thinks.
 	Now int64 `json:"now"`
+	// Notes are what the butler did and asked in the last 18 hours (and
+	// the asks still open), with the owner's questions and its answers.
+	Notes []team.BNote `json:"notes"`
 }
 
-// butlerRunner is the team runner's recommendation turn.
-type butlerRunner interface{ Recommend(id int64) bool }
+// butlerRunner is the team runner's recommendation and answer turns.
+type butlerRunner interface {
+	Recommend(id int64) bool
+	Answer(id int64) bool
+}
 
 // connectedTools are the tools that passed the login check, best first.
 func (s *Service) connectedTools(ctx context.Context) []string {
@@ -170,6 +176,9 @@ func (s *Service) butlerView(ctx context.Context, teamID int64) (ButlerView, err
 	if err := team.StaleRecs(ctx, s.db, teamID, s.now()); err != nil {
 		return ButlerView{}, err
 	}
+	if err := team.StaleQAs(ctx, s.db, teamID, s.now()); err != nil {
+		return ButlerView{}, err
+	}
 	b, auto, tools, err := s.butlerOf(ctx, teamID)
 	if err != nil {
 		return ButlerView{}, err
@@ -179,7 +188,10 @@ func (s *Service) butlerView(ctx context.Context, teamID int64) (ButlerView, err
 	if v.Recs, err = team.Recs(ctx, s.db, teamID, 6); err != nil {
 		return v, err
 	}
-	v.Week, err = team.Week(ctx, s.db, teamID, s.now().Add(-7*24*time.Hour))
+	if v.Week, err = team.Week(ctx, s.db, teamID, s.now().Add(-7*24*time.Hour)); err != nil {
+		return v, err
+	}
+	v.Notes, err = team.Notes(ctx, s.db, teamID, s.now().Add(-18*time.Hour))
 	return v, err
 }
 
@@ -195,6 +207,55 @@ type butlerPost struct {
 	Tool    string `json:"tool"`
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
+	Note    int64  `json:"note"`
+	Choice  int    `json:"choice"`
+}
+
+// SayAnswer is what the butler made of a sentence: a question answered
+// (Note) or work recommended (Rec).
+type SayAnswer struct {
+	Kind string      `json:"kind"` // qa, rec
+	Note *team.BNote `json:"note,omitempty"`
+	Rec  *team.Rec   `json:"rec,omitempty"`
+}
+
+// butlerSay is a sentence to the butler: a question is answered (from the
+// records, else by the model), anything else is work to recommend for.
+// asQ forces one way (the quick asks are questions; 当成要做的事 is work).
+func (s *Service) butlerSay(ctx context.Context, in butlerPost, source string, asQ *bool) (SayAnswer, error) {
+	q := team.IsQuestion(in.Goal)
+	if asQ != nil {
+		q = *asQ
+	}
+	if !q {
+		r, err := s.butlerAsk(ctx, in)
+		if err == nil && source == "phone" && r.Source != "phone" {
+			if err = team.RecFromPhone(ctx, s.db, r.ID); err == nil {
+				r.Source = "phone"
+				if r.State == "ready" { // decided at once (no runner): post it now
+					r, err = team.RecByID(ctx, s.db, r.ID)
+				}
+			}
+		}
+		return SayAnswer{Kind: "rec", Rec: &r}, err
+	}
+	b, _, _, err := s.butlerOf(ctx, in.Team)
+	if err != nil {
+		return SayAnswer{}, err
+	}
+	env, err := s.TeamEnv(ctx, in.Team)
+	if err != nil {
+		return SayAnswer{}, err
+	}
+	n, existing, err := team.AskQuestion(ctx, s.db, env, in.Team, in.Goal, in.Request, source, b, s.now())
+	if err != nil || existing || n.State != "thinking" {
+		return SayAnswer{Kind: "qa", Note: &n}, err
+	}
+	run, _ := s.runner().(butlerRunner)
+	if run == nil || !run.Answer(n.ID) {
+		n, err = team.EndQA(ctx, s.db, n.ID, team.Ended{Error: "AgentRelay 的派活还没准备好"}, "", s.now())
+	}
+	return SayAnswer{Kind: "qa", Note: &n}, err
 }
 
 func (s *Service) butlerAsk(ctx context.Context, in butlerPost) (team.Rec, error) {
@@ -238,6 +299,30 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 	case "ask":
 		v, err := s.svc.butlerAsk(ctx, in)
 		s.teamAnswer(w, v, err)
+	case "say", "q", "work":
+		var asQ *bool
+		if in.Op != "say" {
+			v := in.Op == "q"
+			asQ = &v
+		}
+		v, err := s.svc.butlerSay(ctx, in, "console", asQ)
+		s.teamAnswer(w, v, err)
+	case "choose":
+		note, err := team.NoteByID(ctx, s.svc.db, in.Note)
+		if err != nil {
+			s.teamAnswer(w, nil, err)
+			return
+		}
+		env, err := s.svc.TeamEnv(ctx, note.Team)
+		if err != nil {
+			s.teamAnswer(w, nil, err)
+			return
+		}
+		n, text, err := team.ChooseNote(ctx, s.svc.db, env, in.Note, in.Choice, in.Request, s.svc.now())
+		if err == nil {
+			s.svc.WakeTeam()
+		}
+		s.teamAnswer(w, map[string]any{"note": n, "text": text}, err)
 	case "decide":
 		v, err := team.DecideRec(ctx, s.svc.db, in.Rec, in.State, in.Flow, in.Task, s.svc.now())
 		s.teamAnswer(w, v, err)

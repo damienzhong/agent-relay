@@ -45,6 +45,15 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		if done, err := h.looseDecide(ctx, a); done || err != nil {
 			return err
 		}
+		// 跟管家说一句 (v26 16a-phone): 「团队名：…」 goes to its butler.
+		if f := h.s.cfg.Butler; f != nil && q == nil && a.TaskID == 0 && a.Number == 0 && len(h.ev.Attachments) == 0 {
+			if title, text, ok := f(ctx, a.Text, h.ev.DedupKey); ok {
+				if ok, err := h.once(ctx); !ok {
+					return err
+				}
+				return h.reply(ctx, Reply{Kind: ReplyNotice, Word: NoticeTeamButler, Reason: title, Text: text, Count: ButlerSaid})
+			}
+		}
 		return h.message(ctx, a, false)
 	case router.NewTask:
 		return h.message(ctx, a, true)

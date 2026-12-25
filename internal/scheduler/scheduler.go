@@ -156,6 +156,10 @@ type Config struct {
 	// the members to choose from ("id:name" each, a card with a button
 	// per member). Local, no AI.
 	TeamMember func(ctx context.Context, id int64, option, request, said string) (title, text string, member int64, choices []string)
+	// Butler answers a message for a team's butler (「骑牛记：…」, 手机 ⑦⑨):
+	// ok false when the message is not one (it goes on as a message).
+	// request is the event's dedup key (a redelivery does nothing again).
+	Butler func(ctx context.Context, text, request string) (title, reply string, ok bool)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.
