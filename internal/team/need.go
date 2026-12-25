@@ -1269,8 +1269,23 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				if err := testFeedback(ctx, q, w, handoff, from, p); err != nil {
 					return "", err
 				}
-			} else if err := feedbackSource(ctx, q, w, handoff, from, p); err != nil {
+			} else if err := feedbackSource(ctx, q, w, handoff, from, false, p); err != nil {
 				return "", err
+			}
+		} else if prev := w.Step.Round - 1; prev > 0 {
+			// The version before was not finished (no digest), so this round
+			// starts from the design's commit in a new copy. The owner's
+			// feedback on it (反馈修改) or 让研发继续做 still goes with it;
+			// after 交回产品 the design changed and it does not.
+			var kind string
+			err := q.QueryRowContext(ctx, `SELECT COALESCE(d.kind,'') FROM team_step s LEFT JOIN team_decision d ON d.step_id=s.id WHERE s.task_id=? AND s.kind='develop' AND s.round=?`, w.ID, prev).Scan(&kind)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return "", err
+			}
+			if err == nil && (kind == "revise" || kind == "") {
+				if err := feedbackSource(ctx, q, w, handoff, prev, true, p); err != nil {
+					return "", err
+				}
 			}
 		}
 		p("")

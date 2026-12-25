@@ -1343,6 +1343,37 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 		text = "换一次尝试：原尝试 A-" + fmt.Sprint(attempt) + " 作废，它之后送回的报告不再计入。"
 		again = true
+	case "continue":
+		// 让研发继续做: the developer said the round is unfinished, so the next
+		// round starts from the same approved design in a new copy. The
+		// unfinished round's copy and report stay where they are.
+		if w.SourceKind != "need" || w.Step.Kind != StepDevelop || w.Step.State != "reported" || !strings.HasPrefix(w.Reason, "研发交付说明：未完成") {
+			return Invalid("只有研发说没做完的需求，才能让研发继续做。")
+		}
+		dev, err := memberOfRole(ctx, tx, w.TeamID, w.ModuleID, "dev")
+		if err != nil {
+			return err
+		}
+		if dev == nil {
+			return Invalid("这个模块没有研发成员了，没法继续做。请先在「成员与会话」里添加研发成员。")
+		}
+		if err := move([]string{"pending"}, "review", ""); err != nil {
+			return err
+		}
+		design, commit := devBase(w.Step)
+		snapDev, _ := json.Marshal(dev)
+		res, err := tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`,
+			w.ID, StepDevelop, dev.ID, string(snapDev), w.Step.Round+1, devInput(design, commit, 0))
+		if err != nil {
+			return err
+		}
+		next, _ := res.LastInsertId()
+		if err := newAttempt(ctx, tx, w.ID, next, now); err != nil {
+			return err
+		}
+		text = fmt.Sprintf("你让研发继续做：第 %d 轮没做完，从设计第 %d 版重新开第 %d 轮，在新副本里做。第 %d 轮的副本和交付说明都保留。",
+			w.Step.Round, design, w.Step.Round+1, w.Step.Round)
+		again = true
 	case "pause":
 		if w.State == "running" {
 			// The turn under way ends first; RunEnded then pauses.
