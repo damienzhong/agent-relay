@@ -310,6 +310,28 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		}
 		return exec(`DELETE FROM team_module WHERE id=? AND team_id=? AND
    EXISTS(SELECT 1 FROM team_module WHERE team_id=? AND id<>?)`, c.ModuleID, c.TeamID, c.TeamID, c.ModuleID)
+	case "hire":
+		// 招人 (v22 13p-team): the members a task needs, hired together
+		// into the module; each gets its own session at its first task.
+		var found bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_module WHERE id=? AND team_id=?)", c.ModuleID, c.TeamID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return Conflict
+		}
+		if len(c.Members) == 0 || len(c.Members) > 8 {
+			return Invalid("一次招 1 到 8 位成员。")
+		}
+		for _, a := range c.Members {
+			if a.ID != 0 || a.Session != "" {
+				return Invalid("招来的成员只能用新的专属会话。")
+			}
+			if err := save(ctx, tx, c.Project, c.ModuleID, a, check); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "save", "remove":
 		var found bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_module WHERE id=? AND team_id=?)", c.ModuleID, c.TeamID).Scan(&found); err != nil {

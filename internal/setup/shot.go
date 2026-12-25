@@ -67,6 +67,8 @@ func (s *Server) shot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
 		return
 	}
+	// Dragging the box may take longer than the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(shotLimit + 30*time.Second))
 	v, err := s.svc.Screenshot(r.Context())
 	switch {
 	case errors.Is(err, ErrCancelled):

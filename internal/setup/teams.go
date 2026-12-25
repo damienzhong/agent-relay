@@ -44,6 +44,13 @@ func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		if r.URL.Query().Has("sessions") {
 			out, err = s.svc.teamSessions(ctx, r.URL.Query().Get("sessions"))
+		} else if r.URL.Query().Has("stats") {
+			var id int64
+			if id, err = strconv.ParseInt(r.URL.Query().Get("stats"), 10, 64); err != nil {
+				err = team.Invalid("请刷新后重试。")
+			} else {
+				out, err = team.StatsOf(ctx, s.svc.db, id, s.svc.now())
+			}
 		} else if r.URL.Query().Has("handoff_for") {
 			out, err = s.svc.handoffFor(ctx, r.URL.Query().Get("handoff_for"))
 		} else {
@@ -171,7 +178,17 @@ func (s *Service) addTeamProject(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	if len(execs) == 0 && len(added) == 0 {
-		return "", team.Invalid("只能选已添加的文件夹，或它里面的子文件夹。别的位置请先在「连接」里添加。")
+		// A folder the owner chose in the folder panel is added for every
+		// AI helper that has a workspace, as 「连接」 would add it.
+		if !s.wasPicked(real) {
+			return "", team.Invalid("只能选已添加的文件夹，或它里面的子文件夹。别的位置请点「选择文件夹…」在窗口里选，或先在「连接」里添加。")
+		}
+		if execs, err = s.helpers(ctx); err != nil {
+			return "", err
+		}
+		if len(execs) == 0 {
+			return "", team.Invalid("还没有连好任何 AI 助手。请先在「连接」里接一个，再建团队。")
+		}
 	}
 	for _, exec := range execs {
 		if added[exec] {
