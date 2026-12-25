@@ -476,6 +476,11 @@ var teamWords = map[string]string{
 	"按新计划做": "replan", "按新计划": "replan", "重排": "replan",
 	"做完再加": "later", "做完这个再加": "later",
 	"先不加": "drop", "不加了": "drop",
+	// 换流程 (v25 15a): only before the first step has delivered.
+	"按新功能做": "flow-feature", "按新功能": "flow-feature", "按新功能走": "flow-feature", "换成新功能": "flow-feature",
+	"按小改动做": "flow-small", "按小改动": "flow-small", "按小改动走": "flow-small", "换成小改动": "flow-small",
+	"按修问题做": "flow-fix", "按修问题": "flow-fix", "按修问题走": "flow-fix", "换成修问题": "flow-fix",
+	"按一个人干": "flow-solo", "一个人干": "flow-solo", "按一个人干做": "flow-solo", "换成一个人干": "flow-solo",
 }
 
 // planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).

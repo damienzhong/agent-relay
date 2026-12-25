@@ -181,3 +181,31 @@ func TestCheckWord(t *testing.T) {
 		t.Fatalf("gone %q", text)
 	}
 }
+
+// 证据 ▾（⑯）：每个读数和它怎么读的；升级前没记证据的说清楚；回复里的「## 证据」
+// 遮掉像密钥的内容后存下；检查提示词要它写证据。都不调用 AI。
+func TestCheckProof(t *testing.T) {
+	n, _, id := opsFx(t)
+	title, text, err := CheckProof(n.ctx, n.db, id)
+	if err != nil || title != "运维 · 每日检查 · 证据" || !strings.Contains(text, "**闪退率**：0.31%（鸿蒙 Mate 60）") || !strings.Contains(text, "没写每个数是从哪读的") || !strings.Contains(text, "看会话") {
+		t.Fatalf("no evidence %q %q %v", title, text, err)
+	}
+	reply := "查完了。\n\n## 读数\n- 闪退率：0.31（鸿蒙）\n\n## 结论\n越线。\n\n## 建议\n无\n\n## 证据\n- 闪退率：跑了 `crashstat --day`，输出 0.31%\n- token=sk-abcdefghijklmnopqrstuvwxyz0123456789\n"
+	ev := ReplyEvidence(reply)
+	if !strings.Contains(ev, "crashstat --day") || strings.Contains(ev, "sk-abcdefghijklmnopqrstuvwxyz0123456789") {
+		t.Fatalf("evidence %q", ev)
+	}
+	if ReplyEvidence("## 证据\n无\n") != "" || ReplyEvidence("## 读数\n- 闪退率：1\n") != "" {
+		t.Fatal("empty evidence kept")
+	}
+	n.db.Exec("UPDATE team_check SET evidence=? WHERE id=?", ev, id)
+	if _, text, _ := CheckProof(n.ctx, n.db, id); !strings.Contains(text, "**它怎么读的**") || !strings.Contains(text, "crashstat --day") {
+		t.Fatalf("evidence shown %q", text)
+	}
+	if _, text, _ := CheckProof(n.ctx, n.db, id+100); !strings.Contains(text, "找不到这次汇报") {
+		t.Fatalf("missing %q", text)
+	}
+	if p := checkPrompt(&LongCheck{Kind: "daily", At: time.Now(), Team: Team{Name: "运维"}, Member: Member{Name: "运维"}, Long: Long{Goal: "稳"}}, nil); !strings.Contains(p, "## 证据") {
+		t.Fatalf("prompt %q", p)
+	}
+}

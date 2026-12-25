@@ -228,13 +228,13 @@ func TestTeamProgressButtons(t *testing.T) {
 }
 
 // 长期团队的汇报：越线时有「交给研发」「先不管」，每周小结有建议时是「交给研发排」
-// 「知道了」，处理过的没有按钮；卡片记成负的检查编号，长按回复能找到它。
+// 「知道了」，处理过的只剩「证据 ▾」；每张都有「证据 ▾」；卡片记成负的检查编号，长按回复能找到它。
 func TestTeamCheckCard(t *testing.T) {
 	for _, c := range []struct {
 		count int
 		want  string
-	}{{scheduler.TeamCheckOver, "交给研发=7/chk-dev|先不管=7/chk-skip"}, {scheduler.TeamCheckAdvice, "交给研发排=7/chk-dev|知道了=7/chk-skip"},
-		{scheduler.TeamCheckOver | scheduler.TeamCheckDecided, ""}, {0, ""}} {
+	}{{scheduler.TeamCheckOver, "交给研发=7/chk-dev|先不管=7/chk-skip|证据 ▾=7/chk-ev"}, {scheduler.TeamCheckAdvice, "交给研发排=7/chk-dev|知道了=7/chk-skip|证据 ▾=7/chk-ev"},
+		{scheduler.TeamCheckOver | scheduler.TeamCheckDecided, "证据 ▾=7/chk-ev"}, {0, "证据 ▾=7/chk-ev"}} {
 		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamCheck, Reason: "骑牛记运维 · 每日检查", Text: "闪退率 0.31%，越线", Number: 7, Count: c.count}
 		card, ok := replyCard(r, func(s string) string { return s })
 		var opts []string

@@ -1711,6 +1711,7 @@
     const hand = r ? box("它手上的活", `<div><b>${esc(r.code)}</b>　${esc(r.title)}</div>` +
       `<small>${r.started ? "开始于 " + ago(r.started) : "还没开始"}${r.credits ? " · 用了 " + (Math.round(r.credits * 100) / 100) + " " + unit(m.tool) : ""}</small>`,
       btn("workOpen:" + r.task_id, "打开任务", "link")) : box("它手上的活", `<p class="tm-muted">还没有派给它的活。</p>`);
+    const o = v.other, other = o ? box(o.kind === "check" ? "最近一次检查" : "最近一次复盘", `<div>${esc(o.title)}</div><small>${o.running ? "正在做 · " : ""}开始于 ${esc(ago(o.started))} · 左边是这次的会话</small>`) : "";
     const last = box("上一轮做到哪了", r && r.step ? `<p>${esc(r.step)}</p><small>${esc(ago(r.last || r.ended))}</small>` : `<p class="tm-muted">还没有记下步骤。</p>`) +
       `<small class="tm-muted">换成员、换会话、重启后都从这里接着做。</small>`;
     const tag = `<span class="tm-wtag">${esc(tools[m.tool] || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
@@ -1721,7 +1722,7 @@
       (watch.error ? tip(watch.error, "warn") : "") +
       `<div class="tm-watch"><div class="tm-wmain"><section class="tm-wthread">${body}</section>
         <div class="tm-wcomp"><textarea id="tm-aside" rows="2" maxlength="2000" placeholder="插一句话给 ${esc(m.name)}…" aria-label="插一句话给 ${esc(m.name)}">${esc(watch.text || "")}</textarea>${btn("aside", "发给它", "pri", !!busy)}</div></div>
-        <div class="tm-wside">${hand}${last}</div></div>`;
+        <div class="tm-wside">${other}${hand}${last}</div></div>`;
   }
 
   function page(v) {

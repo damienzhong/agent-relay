@@ -178,6 +178,8 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			case r.Count&scheduler.TeamCheckAdvice != 0:
 				c.Buttons = []im.Button{b("交给研发排", "chk-dev", false), b("知道了", "chk-skip", false)}
 			}
+			// 证据 ▾ (⑯): where each number was read, on every report.
+			c.Buttons = append(c.Buttons, b("证据 ▾", "chk-ev", false))
 		case scheduler.NoticeConfig:
 			// 写回项目文件 (㉓～㉖): approve or not, redo, undo.
 			if r.Reason != "" {

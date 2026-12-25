@@ -19,8 +19,9 @@ import (
 
 // Check card options (im.Callback.Option of a check's buttons).
 const (
-	CheckToDev = "chk-dev"
-	CheckSkip  = "chk-skip"
+	CheckToDev    = "chk-dev"
+	CheckSkip     = "chk-skip"
+	CheckEvidence = "chk-ev" // 证据 ▾: where each number was read
 )
 
 // CheckCard is a check's report as the phone card shows it.
@@ -63,6 +64,62 @@ func CardOf(ctx context.Context, db *sql.DB, id int64, loc *time.Location) (Chec
 		}
 	}
 	return c, sql.ErrNoRows
+}
+
+// CheckProof is 证据 ▾ on check id's card: each reading with what the
+// member wrote about where it read it, and the session that holds the
+// whole turn. Local: no model is called, nothing changes.
+func CheckProof(ctx context.Context, db *sql.DB, id int64) (string, string, error) {
+	var teamID int64
+	var team, kind, member string
+	err := db.QueryRowContext(ctx, `SELECT c.team_id,t.name,c.kind,COALESCE(m.name,'') FROM team_check c JOIN ai_team t ON t.id=c.team_id
+ LEFT JOIN team_member m ON m.id=c.member_id WHERE c.id=?`, id).Scan(&teamID, &team, &kind, &member)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "长期团队", "找不到这次汇报了，可能团队已经删掉。", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	title := team + " · " + map[string]string{"daily": "每日检查", "weekly": "每周小结"}[kind] + " · 证据"
+	rs, err := reportsOf(ctx, db, teamID, 0, 1<<30)
+	if err != nil {
+		return "", "", err
+	}
+	var r *Report
+	for i := range rs {
+		if rs[i].ID == id {
+			r = &rs[i]
+		}
+	}
+	if r == nil {
+		return title, "这次检查还没做完，做完再看证据。", nil
+	}
+	var b strings.Builder
+	if r.State != "done" {
+		fmt.Fprintf(&b, "这次没有查成：%s\n", r.Error)
+	}
+	for _, x := range r.Readings {
+		v := "读不到"
+		if x.Value != nil {
+			v = num(*x.Value) + x.Unit
+		}
+		fmt.Fprintf(&b, "**%s**：%s", x.Name, v)
+		if x.Note != "" {
+			b.WriteString("（" + x.Note + "）")
+		}
+		b.WriteString("\n")
+	}
+	if r.Evidence != "" {
+		b.WriteString("**它怎么读的**\n" + r.Evidence + "\n")
+	} else if r.State == "done" {
+		b.WriteString("这次它没写每个数是从哪读的（升级前的检查也没有记）。\n")
+	}
+	who := "检查成员"
+	if member != "" {
+		who = "「" + member + "」"
+	}
+	b.WriteString("完整过程在" + who + "的会话里：回到电脑在团队的「成员」里点「看会话」。")
+	return title, b.String(), nil
 }
 
 // devTeam is the team of the same project a long-term team hands a

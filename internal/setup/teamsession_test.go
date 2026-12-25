@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,6 +44,10 @@ func TestMemberSession(t *testing.T) {
 			VALUES (3, 8, 5, 'kiro', 'k-1', 'key', '/w', 'sent', ?1, ?1, ?1, '改 module.json5 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789')`,
 		`INSERT INTO team_run (task_id, attempt_id, member_id, tool, session_id, session_key, write_dir, state, created_at)
 			VALUES (3, 8, 6, 'codex', 'thread-9', 'key2', '/w', 'ended', ?1)`,
+		`INSERT INTO team_member (id, module_id, name, role, deliverable, prompt, tool, per_task, daily) VALUES (7, 10, '设计', 'product', '稿', '', 'claude', 0, 0)`,
+		`INSERT INTO team_member (id, module_id, name, role, deliverable, prompt, tool, per_task, daily) VALUES (9, 10, '运维', 'custom', '报告', '', 'kiro', 0, 0)`,
+		`INSERT INTO team_retro (task_id, team_id, member_id, state, session_id, started_at) VALUES (3, 1, 7, 'done', '5f1e3d0a-ff52-4936-9c3c-6f651f685b92', ?1)`,
+		`INSERT INTO team_check (team_id, member_id, kind, due_at, state, session_id, started_at) VALUES (1, 9, 'daily', ?1, 'running', 'k-1', ?1)`,
 	} {
 		if _, err := f.db.Exec(q, now); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -61,9 +67,41 @@ func TestMemberSession(t *testing.T) {
 		len(v.Turns) != 2 || v.Turns[0].Role != "owner" || v.Turns[1].Detail != "flutter test 通过" || strings.Contains(string(b), "ghp_") {
 		t.Fatalf("kiro member: %d %s", code, b)
 	}
+	// Codex and Claude Code members: read from the files the tool keeps
+	// (thread-9 is not there yet: said so).
 	code, v, b = get("6")
-	if code != 200 || v.Running || v.Session != "thread-9" || len(v.Turns) != 0 || !strings.Contains(v.Unread, "Codex") {
+	if code != 200 || v.Running || v.Session != "thread-9" || len(v.Turns) != 0 || !strings.Contains(v.Unread, "读不出") {
+		t.Fatalf("codex member, no file: %d %s", code, b)
+	}
+	thread := filepath.Join(f.home, ".codex", "sessions", "2026", "12", "25", "rollout-2026-12-25T09-00-00-thread-9.jsonl")
+	mustDir(t, filepath.Dir(thread))
+	os.WriteFile(thread, []byte(`{"type":"session_meta","payload":{"id":"thread-9"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd</environment_context>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"按任务包测录音页"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"先看看"}]}}
+{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"测完了，2 项通过 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"}}
+`), 0o600)
+	code, v, b = get("6")
+	if code != 200 || len(v.Turns) != 2 || v.Turns[0].Text != "按任务包测录音页" || !strings.HasPrefix(v.Turns[1].Text, "测完了") || strings.Contains(string(b), "ghp_") || v.Unread != "" {
 		t.Fatalf("codex member: %d %s", code, b)
+	}
+	// A retro in a Claude Code session after its last dispatch (none).
+	claude := filepath.Join(f.home, ".claude", "projects", "-w", "5f1e3d0a-ff52-4936-9c3c-6f651f685b92.jsonl")
+	mustDir(t, filepath.Dir(claude))
+	os.WriteFile(claude, []byte(`{"type":"user","message":{"role":"user","content":"写这次复盘"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Read"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"..."}]}}
+{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"子任务"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"卡在设计稿审了两轮。"}]}}
+`), 0o600)
+	code, v, b = get("7")
+	if code != 200 || v.Other == nil || v.Other.Kind != "retro" || !strings.Contains(v.Other.Title, "复盘 T-3") || len(v.Turns) != 2 || v.Turns[1].Text != "卡在设计稿审了两轮。" {
+		t.Fatalf("claude member's retro: %d %s", code, b)
+	}
+	// A check running in a Kiro session: shown, and it counts as running.
+	code, v, b = get("9")
+	if code != 200 || v.Other == nil || v.Other.Kind != "check" || !strings.HasPrefix(v.Other.Title, "每日检查 · ") || !v.Running || v.Session != "k-1" || len(v.Turns) != 2 {
+		t.Fatalf("check member: %d %s", code, b)
 	}
 	if code, _, b = get("404"); code != http.StatusNotFound {
 		t.Fatalf("unknown member: %d %s", code, b)
