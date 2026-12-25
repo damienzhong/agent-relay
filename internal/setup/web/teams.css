@@ -432,3 +432,18 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .wb-racts{gap:4px;flex:none}
 .wb-addrule{padding:6px 0 10px}
 .wb-rl .tm-row{flex:none}
+/* 多种流程 (v25 15a) */
+.wb-pick2{border-radius:12px;box-shadow:0 0 0 1px var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.wb-pt{display:flex;align-items:center;gap:8px}.wb-pt b{font-size:15px}
+.wb-rec{font-size:11px;font-weight:800;color:var(--blue);background:var(--blue-bg);border-radius:5px;padding:1px 6px;margin-left:6px}
+.wb-steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:12.5px;color:var(--ink2)}
+.wb-steps span{background:var(--fill2);border-radius:6px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px}
+.wb-steps span.me{background:var(--accent-bg);color:var(--accent);font-weight:700}
+.wb-steps em{font-style:normal;color:var(--ink3)}
+.tm .wb-steps .wb-av{width:18px;height:18px;border-radius:5px;font-size:9.5px}
+.wb-opts{display:flex;flex-direction:column;gap:8px}
+.tm .wb-op{display:flex;gap:12px;align-items:flex-start;text-align:left;border:0;border-radius:12px;box-shadow:0 0 0 1px var(--line);padding:12px 14px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
+.tm .wb-op.on{box-shadow:0 0 0 2px var(--blue)}
+.wb-rd{width:16px;height:16px;border-radius:99px;box-shadow:0 0 0 1.5px var(--line3);flex:none;margin-top:3px;background:var(--card)}
+.wb-op.on .wb-rd{box-shadow:0 0 0 1.5px var(--blue);background:radial-gradient(var(--blue) 0 4px,var(--card) 5px)}
+.wb-op b{font-size:14.5px}

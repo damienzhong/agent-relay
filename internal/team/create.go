@@ -176,6 +176,8 @@ type newTask struct {
 	// first design).
 	role, stepKind, stepInput string
 	flow                      int
+	// needFlow is a need's flow (feature when empty).
+	needFlow string
 }
 
 func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, error) {
@@ -231,6 +233,9 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		if role == "product" {
 			return 0, false, Invalid("请选择这个模块里的产品成员。")
 		}
+		if role == "dev" {
+			return 0, false, Invalid("这个模块还没有研发成员。")
+		}
 		return 0, false, Invalid("请选择这个模块里的独立验收成员。")
 	}
 	if env.Member != nil {
@@ -262,9 +267,9 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		prev = replaces
 	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,
- source_kind,goal,branch,commit_at,mode,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
-		string(items), key, prev, state, t.sourceKind, t.goal, t.branch, t.commitAt, mode, now, now)
+ source_kind,need_flow,goal,branch,commit_at,mode,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
+		string(items), key, prev, state, t.sourceKind, needFlowOr(t.needFlow), t.goal, t.branch, t.commitAt, mode, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			tx.Rollback()
@@ -291,7 +296,7 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		text += "，第 " + fmt.Sprint(in.Round) + " 轮"
 	}
 	if t.sourceKind == "need" {
-		text = strings.Replace(text, "交给产品成员", "交给产品成员「"+a.Name+"」", 1) + "。"
+		text = strings.Replace(strings.Replace(text, "交给产品成员", "交给产品成员「"+a.Name+"」", 1), "交给研发成员", "交给研发成员「"+a.Name+"」", 1) + "。"
 	} else {
 		text += "，验收人「" + a.Name + "」。"
 	}
