@@ -1,0 +1,255 @@
+package setup
+
+import (
+	"context"
+	"net/http"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentrelay/internal/team"
+)
+
+// teamButlerAPI is the team's butler (v26 16a): GET ?team= is its model,
+// its latest recommendations and its week; POST op ask (a sentence to
+// recommend for: one read-only turn of the model, in the background),
+// decide (就这么办, 我来配, 先不办) and set (its tool and model).
+const teamButlerAPI = "/api/console/teams/butler"
+
+// ButlerView is the page's answer.
+type ButlerView struct {
+	Tool   string `json:"tool"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+	// Auto: it follows the best model on this Mac (默认用最好的).
+	Auto bool `json:"auto"`
+	// Label names the model in full (Claude Opus 5.5), Short on the tag.
+	Label string          `json:"label"`
+	Short string          `json:"short"`
+	Recs  []team.Rec      `json:"recs"`
+	Week  team.ButlerWeek `json:"week"`
+	// Tools are the tools connected on this Mac.
+	Tools []string `json:"tools"`
+	// Now is this Mac's time (ms), for the seconds a recommendation thinks.
+	Now int64 `json:"now"`
+}
+
+// butlerRunner is the team runner's recommendation turn.
+type butlerRunner interface{ Recommend(id int64) bool }
+
+// connectedTools are the tools that passed the login check, best first.
+func (s *Service) connectedTools(ctx context.Context) []string {
+	out := []string{}
+	for _, t := range []string{Claude, Kiro, Codex} {
+		var on bool
+		if s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed')`, t).Scan(&on) == nil && on {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var verRE = regexp.MustCompile(`\d+`)
+
+// newer says whether model id a has a higher version than b.
+func newer(a, b string) bool {
+	x, y := verRE.FindAllString(a, -1), verRE.FindAllString(b, -1)
+	for i := 0; i < len(x) && i < len(y); i++ {
+		p, _ := strconv.Atoi(x[i])
+		q, _ := strconv.Atoi(y[i])
+		if p != q && p < 1000 && q < 1000 { // a date is not a version
+			return p > q
+		}
+	}
+	return len(x) > len(y)
+}
+
+// kiroModels are the Kiro models known here: the account's list when it
+// was read, and the ones members already use.
+func (s *Service) kiroModels(ctx context.Context) []string {
+	seen := map[string]bool{}
+	var out []string
+	s.mu.Lock()
+	for _, l := range s.models {
+		for _, m := range l {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				out = append(out, m.ID)
+			}
+		}
+	}
+	s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT model FROM team_member WHERE tool='kiro' AND model<>''")
+	if err == nil {
+		for rows.Next() {
+			var m string
+			if rows.Scan(&m) == nil && !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+		rows.Close()
+	}
+	sort.Strings(out)
+	return out
+}
+
+// bestButler is the best model on this Mac: Claude Code's Opus, else
+// Kiro's newest Opus (its default when none is known), else Codex
+// thinking deep.
+func (s *Service) bestButler(ctx context.Context, tools []string) team.Butler {
+	for _, t := range tools {
+		switch t {
+		case Claude:
+			return team.Butler{Tool: Claude, Model: "opus"}
+		case Kiro:
+			best := ""
+			for _, m := range s.kiroModels(ctx) {
+				if strings.Contains(strings.ToLower(m), "opus") && (best == "" || newer(m, best)) {
+					best = m
+				}
+			}
+			return team.Butler{Tool: Kiro, Model: best}
+		case Codex:
+			return team.Butler{Tool: Codex, Effort: "high"}
+		}
+	}
+	return team.Butler{}
+}
+
+// butlerLabel names b's model: in full and on the tag.
+func butlerLabel(b team.Butler) (string, string) {
+	m := strings.ToLower(b.Model)
+	for _, k := range []string{"opus", "sonnet", "haiku"} {
+		if strings.Contains(m, k) {
+			name := "Claude " + strings.ToUpper(k[:1]) + k[1:]
+			if v := verRE.FindAllString(b.Model, -1); len(v) > 0 && len(v[0]) < 4 {
+				name += " " + strings.Join(filterVer(v), ".")
+			}
+			return name, strings.ToUpper(k[:1]) + k[1:]
+		}
+	}
+	if b.Model != "" {
+		return b.Model, b.Model
+	}
+	if b.Tool == "" {
+		return "还没有连好的工具", "未连接"
+	}
+	return displayName(b.Tool) + " 默认模型", displayName(b.Tool)
+}
+
+func filterVer(v []string) []string {
+	var out []string
+	for _, x := range v {
+		if len(x) >= 4 {
+			break
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// butlerOf is team's butler as it runs now.
+func (s *Service) butlerOf(ctx context.Context, teamID int64) (team.Butler, bool, []string, error) {
+	b, err := team.ButlerOf(ctx, s.db, teamID)
+	if err != nil {
+		return b, false, nil, err
+	}
+	tools := s.connectedTools(ctx)
+	if b.Tool != "" {
+		return b, false, tools, nil
+	}
+	best := s.bestButler(ctx, tools)
+	best.Team = teamID
+	return best, true, tools, nil
+}
+
+func (s *Service) butlerView(ctx context.Context, teamID int64) (ButlerView, error) {
+	if err := team.StaleRecs(ctx, s.db, teamID, s.now()); err != nil {
+		return ButlerView{}, err
+	}
+	b, auto, tools, err := s.butlerOf(ctx, teamID)
+	if err != nil {
+		return ButlerView{}, err
+	}
+	v := ButlerView{Tool: b.Tool, Model: b.Model, Effort: b.Effort, Auto: auto, Tools: tools, Now: s.now().UnixMilli()}
+	v.Label, v.Short = butlerLabel(b)
+	if v.Recs, err = team.Recs(ctx, s.db, teamID, 6); err != nil {
+		return v, err
+	}
+	v.Week, err = team.Week(ctx, s.db, teamID, s.now().Add(-7*24*time.Hour))
+	return v, err
+}
+
+type butlerPost struct {
+	Op      string `json:"op"`
+	Team    int64  `json:"team"`
+	Goal    string `json:"goal"`
+	Request string `json:"request"`
+	Rec     int64  `json:"rec"`
+	State   string `json:"state"`
+	Flow    string `json:"flow"`
+	Task    int64  `json:"task"`
+	Tool    string `json:"tool"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+}
+
+func (s *Service) butlerAsk(ctx context.Context, in butlerPost) (team.Rec, error) {
+	b, _, _, err := s.butlerOf(ctx, in.Team)
+	if err != nil {
+		return team.Rec{}, err
+	}
+	r, existing, err := team.AskButler(ctx, s.db, in.Team, in.Goal, in.Request, b, s.now())
+	if err != nil || existing {
+		return r, err
+	}
+	run, _ := s.runner().(butlerRunner)
+	if run == nil || !run.Recommend(r.ID) {
+		return team.EndRec(ctx, s.db, r.ID, team.Ended{Error: "AgentRelay 的派活还没准备好"}, "", s.now())
+	}
+	return r, nil
+}
+
+func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if r.Method == http.MethodGet {
+		id, _ := strconv.ParseInt(r.URL.Query().Get("team"), 10, 64)
+		if id <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
+			return
+		}
+		v, err := s.svc.butlerView(ctx, id)
+		s.teamAnswer(w, v, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
+		return
+	}
+	var in butlerPost
+	if err := readJSON(w, r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
+		return
+	}
+	switch in.Op {
+	case "ask":
+		v, err := s.svc.butlerAsk(ctx, in)
+		s.teamAnswer(w, v, err)
+	case "decide":
+		v, err := team.DecideRec(ctx, s.svc.db, in.Rec, in.State, in.Flow, in.Task, s.svc.now())
+		s.teamAnswer(w, v, err)
+	case "set":
+		err := team.SetButler(ctx, s.svc.db, team.Butler{Team: in.Team, Tool: in.Tool, Model: in.Model, Effort: in.Effort}, s.svc.now())
+		if err != nil {
+			s.teamAnswer(w, nil, err)
+			return
+		}
+		v, err := s.svc.butlerView(ctx, in.Team)
+		s.teamAnswer(w, v, err)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
+	}
+}
