@@ -1605,8 +1605,10 @@ func failReason(err error, handoff string) string {
 // feedbackSource writes the owner's feedback on product version from into
 // the next develop step's source: the pictures (path and SHA-256 as
 // delivered), each mark's place as fractions of the picture and the
-// words. Nothing else of any conversation goes with it.
-func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, from int, p func(string, ...any)) error {
+// words. Nothing else of any conversation goes with it. unfinished is a
+// version the developer did not finish: it has no digest and this round's
+// copy is exported again from the design's commit, not copied from it.
+func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, from int, unfinished bool, p func(string, ...any)) error {
 	var step int64
 	var digest string
 	err := q.QueryRowContext(ctx, `SELECT s.id,COALESCE(t.digest,'') FROM team_step s LEFT JOIN team_product t ON t.step_id=s.id WHERE s.task_id=? AND s.kind='develop' AND s.round=?`, w.ID, from).Scan(&step, &digest)
@@ -1624,10 +1626,17 @@ func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, fro
 	var report string
 	_ = q.QueryRowContext(ctx, "SELECT path FROM team_artifact WHERE step_id=? AND kind='report' AND late=0 ORDER BY id DESC LIMIT 1", step).Scan(&report)
 	p("")
-	p("## 用户对成品第 %d 版的反馈", from)
-	p("")
-	p("- 上一版（成品第 %d 版，摘要 %s）的交付说明：%s", from, short(digest), filepath.Join(handoff, report))
-	p("- 这次的独立副本是从成品第 %d 版的副本复制的，接着它改，不用从头做。", from)
+	if unfinished {
+		p("## 上一版（成品第 %d 版）没做完", from)
+		p("")
+		p("- 上一版的交付说明：%s。先读它的「还没做的」，这一轮接着把没做的做完。", filepath.Join(handoff, report))
+		p("- 这次的独立副本是从设计的提交重新导出的，不含上一版的改动。上一版的副本在 %s 下面，先把它的改动搬过来、核对一致，再接着做；交付说明里写明搬了什么。", filepath.Dir(filepath.Join(handoff, report)))
+	} else {
+		p("## 用户对成品第 %d 版的反馈", from)
+		p("")
+		p("- 上一版（成品第 %d 版，摘要 %s）的交付说明：%s", from, short(digest), filepath.Join(handoff, report))
+		p("- 这次的独立副本是从成品第 %d 版的副本复制的，接着它改，不用从头做。", from)
+	}
 	p("- 标注坐标按原图比例：0 是左边或上边，1 是右边或下边；box 是框选的两个对角，arrow 从 (x1,y1) 指向 (x2,y2)。")
 	n := 0
 	for _, m := range marks {

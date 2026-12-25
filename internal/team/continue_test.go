@@ -63,6 +63,50 @@ func TestContinueUnfinishedRound(t *testing.T) {
 	}
 }
 
+// 没做完的一版：「反馈修改」的话和「让研发继续做」都要进下一轮的研发交接，
+// 并指回上一版的交付说明和副本。以前这两种情况下一轮什么都收不到。
+func TestUnfinishedFeedbackReachesNextRound(t *testing.T) {
+	for _, tc := range []struct{ name, kind string }{{"revise", "revise"}, {"continue", "continue"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newNeedFx(t, false)
+			id, w := n.approved("加一个邀请家人的入口")
+			if err := os.WriteFile(filepath.Join(w.Snapshot, "src", "invite.go"), []byte("package export\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			n.deliver(id, unfinishedText)
+			w = n.state(id, "pending")
+			const words = "这一轮把界面做完，缺 key 的项写未验证"
+			if tc.kind == "revise" {
+				if r := n.decideProduct(id, Decide{Step: w.Step.ID, Kind: "revise", Text: words}); !r.Done {
+					t.Fatalf("revise %+v", r)
+				}
+			} else if err := n.act(id, "continue"); err != nil {
+				t.Fatal(err)
+			}
+			w = n.state(id, "ready")
+			if w.Step.Round != 2 {
+				t.Fatalf("round %d", w.Step.Round)
+			}
+			src, err := os.ReadFile(filepath.Join(n.env.Handoff, sourceOf(w)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := string(src)
+			for _, want := range []string{"上一版（成品第 1 版）没做完", "develop-r1/report-", "先把它的改动搬过来"} {
+				if !strings.Contains(s, want) {
+					t.Fatalf("round 2 source has no %q:\n%s", want, s)
+				}
+			}
+			if tc.kind == "revise" && !strings.Contains(s, words) {
+				t.Fatalf("round 2 source lost the owner's feedback:\n%s", s)
+			}
+			if strings.Contains(s, "接着它改，不用从头做") {
+				t.Fatalf("round 2 source says the copy was copied from an unfinished version:\n%s", s)
+			}
+		})
+	}
+}
+
 // A need whose developer reported 已完成 is not offered 继续做.
 func TestContinueRefusedWhenFinished(t *testing.T) {
 	n := newNeedFx(t, false)
