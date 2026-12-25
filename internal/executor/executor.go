@@ -83,10 +83,15 @@ type Request struct {
 	// Env is the base environment. The executor process gets KiroEnv or
 	// CodexEnv as its whole environment.
 	Env Env
-	// Model and Effort are Kiro's --model and --effort; empty leaves the
-	// flag out. Codex runs its default model.
+	// Model and Effort are the --model and --effort of Kiro and Claude Code
+	// and the model and effort of Codex's turn/start; empty leaves them out.
 	Model  string
 	Effort string
+	// OwnModel (AI team members, with Codex and Claude Code): Model and
+	// Effort are all there is to say, so an empty one means the CLI's
+	// default even in a resumed session. Without it a resumed session keeps
+	// the model its last turn ran with.
+	OwnModel bool
 	// TrustedConfig maps the absolute path of each Kiro hook or MCP
 	// configuration file the owner let run (setup page) to the SHA-256 of
 	// the content the owner saw. The Kiro executor starts only when every

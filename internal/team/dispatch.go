@@ -459,11 +459,7 @@ func Claim(ctx context.Context, db *sql.DB, env Env, job *Job, p Plan) (int64, s
 }
 
 func memberWho(m Member) string {
-	model := m.Model
-	if model == "" {
-		model = "默认模型"
-	}
-	return "「" + m.Name + "」（" + toolName(m.Tool) + " · " + model + "）"
+	return "「" + m.Name + "」（" + toolName(m.Tool) + " · " + m.ModelText() + "）"
 }
 
 // Sent records that the CLI exists and gets the prompt now.

@@ -216,8 +216,12 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		input = append(input, map[string]any{"type": "localImage", "path": img})
 	}
 	params := map[string]any{"threadId": r.threadID, "input": input}
-	if r.e.Effort != "" {
-		params["effort"] = r.e.Effort
+	model, effort := r.modelOf(ctx, check)
+	if model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort
 	}
 	// Not cut short by ctx: once the turn exists its ID is needed to
 	// interrupt it.
@@ -424,6 +428,8 @@ func (r *run) end(ctx context.Context, cause endCause) executor.Result {
 				res.NeedsOwner, res.ErrorCode = executor.LoginExpired, CodeUnauthorized
 			case errorKind(r.turnErr) == "usageLimitExceeded":
 				res.ErrorCode = CodeUsageLimit
+			case errorKind(r.turnErr) == "modelNotFound":
+				res.ErrorCode = CodeModel
 			}
 		}
 	case cause == endProtocol:

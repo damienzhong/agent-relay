@@ -38,7 +38,14 @@
     return (c.executors || []).some(e => e.executor === tool && e.verified && e.ready);
   };
   const models = () => view.configured.kiro?.models || [];
-  const model = a => models().find(m => m.id === a.model)?.name || a.model || (a.session ? "沿用会话模型" : "工具默认模型");
+  // What Claude Code and Codex themselves list (GET /api/console/models):
+  // tool → {models, error, busy}. typed: the model ID is typed by hand.
+  const toolLists = {};
+  let typed = false;
+  const listOf = tool => tool === "kiro" ? models() : toolLists[tool]?.models || [];
+  const modelName = a => listOf(a.tool).find(m => m.id && m.id === a.model)?.name || a.model;
+  const model = a => modelName(a) || (a.session ? "沿用会话模型" : "工具默认模型");
+  const memberModel = a => (modelName(a) || "工具默认模型") + (a.effort ? " · " + a.effort : "");
   const unit = tool => tool === "kiro" ? "credits" : "tokens";
   const btn = (id, text, cls = "", off = false) => `<button type="button" class="b ${cls}" data-team="${esc(id)}" ${busy || off ? "disabled" : ""}>${esc(busy === id ? "处理中…" : text)}</button>`;
   const input = (key, label, value, max = 64, hint = "") => `<label>${label}<input data-tf="${key}" value="${esc(value)}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
@@ -174,7 +181,7 @@
   function startMember(a) {
     reset(); mode = "member"; member = a;
     source = a.session ? "existing" : "private";
-    strategy = a.model ? "fixed" : "default";
+    strategy = a.model ? "fixed" : "default"; typed = false;
   }
 
   function overview() {
@@ -261,18 +268,69 @@
     const kiro = a.tool==="kiro";
     const picks = models().map(m=>[m.id,m.name||m.id]);
     const fixed = strategy==="fixed";
-    let html = choice("strategy:default",a.session ? "沿用会话模型" : "使用工具默认模型",!fixed,"跟随所选工具或会话的设置。");
-    if (a.tool!=="codex") html += choice("strategy:fixed","指定固定模型",fixed,"仅对这位成员生效。");
-    if (fixed && kiro) {
+    if (!kiro) return toolModelStep(a,fixed);
+    let html = choice("strategy:default",a.session ? "沿用会话模型" : "使用工具默认模型",!fixed,"跟随所选工具或会话的设置。") +
+      choice("strategy:fixed","指定固定模型",fixed,"仅对这位成员生效。");
+    if (fixed) {
       if (a.model && !picks.some(([id])=>id===a.model)) picks.unshift([a.model,a.model+" · 待核对"]);
       html += select("model","Kiro 当前账号可用模型",a.model,[["","请选择模型"],...picks]) +
         select("effort","思考强度",a.effort,[["","工具默认"],...(view.configured.kiro?.efforts||[]).map(v=>[v,v])]) +
         tip("强度选项来自 Kiro CLI，具体支持情况需由所选模型确认。");
       if (!models().length) html += tip("未获取到可用模型，请检查 Kiro 连接后刷新。","warn");
-    } else if (fixed) html += input("model","Claude Code 模型 ID",a.model,128,"填写当前账号可用的模型 ID") + tip("仅检查 ID 格式，尚未验证账号可用性。");
-    if (a.tool==="codex") html += tip("Codex 目前沿用工具的默认模型和思考强度。");
-    const refresh = kiro && view.configured.kiro ? `<button class="b link" data-a="req" data-req="${window.ARW.req({action:"settings",args:{refresh_models:String(view.configured.kiro.profile)}})}">刷新可用模型</button>` : "";
+    }
+    const refresh = view.configured.kiro ? `<button class="b link" data-a="req" data-req="${window.ARW.req({action:"settings",args:{refresh_models:String(view.configured.kiro.profile)}})}">刷新可用模型</button>` : "";
     return [box("如何选择模型？",html,refresh),box("本次配置",person(a,tools[a.tool])+pair("执行模型",fixed ? a.model||"待选择" : model(a))+pair("思考强度",a.effort||"默认"))+
+      tip("空闲时不调用模型。更换工具后需重新选择模型与强度。")];
+  }
+  // Claude Code and Codex: the models and efforts are the ones the CLI
+  // lists; a model it does not list can be typed.
+  async function loadModels(tool, again) {
+    const was = toolLists[tool];
+    if (was?.busy || was?.models.length && !again) return;
+    toolLists[tool] = { models: was?.models || [], error: "", busy: true };
+    let v;
+    try { v = await request("/api/console/models?tool=" + tool + (again ? "&refresh=1" : "")); }
+    catch (e) { v = { models: [], error: e.message }; }
+    toolLists[tool] = { models: v.models.length ? v.models : was?.models || [], error: v.error || "", busy: false };
+    // A model saved earlier that the CLI does not list is shown as typed.
+    if (mode === "member" && member?.tool === tool && member.model && toolLists[tool].models.length && !picked(member)) typed = true;
+    draw();
+  }
+  // What an effort means; one that is not here says what the CLI says.
+  const effortNotes = { low: "想得少，最快也最省额度。", medium: "速度和深度折中，适合日常的活。", high: "想得更深，适合难一点的活，更慢也更费额度。",
+    xhigh: "比 high 再深一档，更慢也更费额度。", max: "想得最深，留给最难的活，额度用得快。", ultra: "想得最深，还会自己把活拆给几个子任务，额度用得最快。",
+    persistent: "会一直做下去，留给很长的任务；超过一次派活的时限照样会停。" };
+  const picked = a => listOf(a.tool).find(m => a.model ? m.id === a.model : m.default);
+  // The efforts to offer: the model's, or for a typed one every effort the
+  // CLI lists; the saved one always stays in sight.
+  const effortsOf = a => {
+    const m = picked(a), seen = new Map();
+    for (const e of m ? m.efforts || [] : listOf(a.tool).flatMap(x => x.efforts || [])) if (!seen.has(e.id)) seen.set(e.id, e);
+    if (a.effort && !seen.has(a.effort)) seen.set(a.effort, { id: a.effort });
+    return [...seen.values()];
+  };
+  const keepEffort = a => { const m = picked(a); if (m && a.effort && !(m.efforts || []).some(e => e.id === a.effort)) a.effort = ""; };
+  function toolModelStep(a, fixed) {
+    const name = tools[a.tool], l = toolLists[a.tool] || { models: [], error: "", busy: true };
+    const d = l.models.find(m => m.default), m = !fixed || a.model ? picked(a) : null, reading = l.busy && !l.models.length;
+    let html = choice("strategy:default","使用工具默认模型",!fixed,d ? "现在是 " + d.name + "。" : "跟随 " + name + " 自己的默认。") +
+      choice("strategy:fixed","指定固定模型",fixed,"仅对这位成员生效。");
+    if (reading) html += `<small role="status">正在向 ${name} 读取你账号能用的模型…</small>`;
+    else {
+      const byHand = typed || !l.models.length;
+      if (fixed && l.models.length) html += select("model_pick",name + " 里你账号能用的模型",byHand ? "other:" : a.model,[["","请选择模型"],
+        ...l.models.filter(x => x.id).map(x => [x.id, x.name === x.id ? x.id : x.name + "（" + x.id + "）"]),["other:","列表里没有，手动填模型 ID"]]);
+      if (fixed && byHand) html += input("model","模型 ID",a.model,128,"例如 " + (l.models.find(x => x.id)?.id || (a.tool === "claude" ? "opus" : "gpt-…"))) + `<small>只检查写法；账号能不能用，派活时才知道。</small>`;
+      else if (fixed && a.tool === "claude" && m && !m.id.startsWith("claude-")) html += `<small>「${esc(m.id)}」跟着 Claude Code 更新，总是这一档里最新的；要固定在某一版，选带完整 ID 的。</small>`;
+      const es = effortsOf(a), e = es.find(x => x.id === a.effort);
+      if (m && !es.length) html += tip("「" + m.name + "」不能调思考强度。");
+      else if (es.length) html += select("effort","思考强度",a.effort,[["","默认" + (m?.default_effort ? "（" + m.default_effort + "）" : "")],...es.map(x => [x.id,x.id])]) +
+        (e ? `<small>${esc(effortNotes[e.id] || e.description || "")}</small>` : "");
+      if (l.error) html += tip(l.error,"warn");
+    }
+    if (a.tool === "claude" && (!fixed || m?.efforts?.length && !a.effort)) html += tip("这里的默认和你终端里的不一定一样：AgentRelay 不读 ~/.claude/settings.json 里的模型和思考强度，想一样就在这里选。");
+    const again = `<button type="button" class="b link" data-team="models" ${l.busy ? "disabled" : ""}>${l.busy ? "正在读取…" : l.error ? "再试一次" : "刷新模型列表"}</button>`;
+    return [box("如何选择模型？",html,again),box("本次配置",person(a,name)+pair("执行模型",fixed ? modelName(a)||"待选择" : d ? "默认（" + d.name + "）" : "工具默认模型")+pair("思考强度",a.effort||(m?.default_effort ? "默认（" + m.default_effort + "）" : "默认")))+
       tip("空闲时不调用模型。更换工具后需重新选择模型与强度。")];
   }
   function memberForm() {
@@ -296,7 +354,7 @@
         tip("禁止访问生产凭据、直接推送和合并。保存配置不启动执行器；协作任务按这里的权限执行，不跟随「完全权限」。")+
         (changed ? tip("保存后解除原会话的绑定，保留历史和文件。新会话不继承授权。","warn"):""));
       right=box("成员预算 · "+unit(a.tool),`<div class="tm-grid">${input("per_task","单任务上限",a.per_task||"",10,"未设置") + input("daily","每日上限",a.daily||"",10,"未设置")}</div><small>填整数，留空表示未设置。更换工具会清空预算。</small>`)+
-        box("保存前确认",person(a,tools[a.tool])+pair("模型",model(a))+pair("会话",a.session ? "…"+a.session.slice(-6) : "专属会话"));
+        box("保存前确认",person(a,tools[a.tool])+pair("模型",model(a))+pair("思考强度",a.effort||"默认")+pair("会话",a.session ? "…"+a.session.slice(-6) : "专属会话"));
     }
     return head(team.name+"　/　"+mod.name+"　/　成员与会话",a.id ? "配置成员 · "+(mod.members.find(v=>v.id===a.id)?.name||"") : "添加成员",btn("cancel","返回成员列表"))+
       steps(titles)+`<div class="tm-split"><div>${left}</div><aside>${right}</aside></div>`+
@@ -358,7 +416,7 @@
   const when = ms => new Date(ms).toLocaleString();
   const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const finput = (key, label, value, max = 200, hint = "") => `<label>${label}<input data-wf="${key}" value="${esc(value ?? "")}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
-  const memberLine = a => tools[a.tool] + " · " + (a.model || "默认模型") + (a.effort ? " · " + a.effort : "") + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
+  const memberLine = a => tools[a.tool] + " · " + memberModel(a) + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
   // permBox is the reviewer's permissions: the package states them, and an
   // AgentRelay dispatch enforces what it can (the team's own rules).
   const permBox = (report, hand) => box("权限", pair("验收依据、送验单快照", "只读") + pair("验收报告", "只写这一份") +
@@ -475,7 +533,7 @@
     const r = w.run, a = w.step.member;
     if (!r) return "";
     const st = { recorded: "正在准备", sent: "正在执行", ended: "已做完", not_sent: "没有发出去", unclear: "结果不明", stopped: "已停下" }[r.state] || r.state;
-    return box("执行情况", pair("谁在做", a.name + "（" + tools[r.tool] + " · " + (a.model || "默认模型") + "）") +
+    return box("执行情况", pair("谁在做", a.name + "（" + tools[r.tool] + " · " + memberModel(a) + "）") +
       `<div class="tm-line tm-pair"><span>在哪个会话</span><b title="${esc(r.session)}">${esc(r.session ? "…" + r.session.slice(-12) : "新的专属会话")}</b></div>` +
       (r.tool === "kiro" && r.folder ? pair("到哪里找", "在 Kiro IDE 里打开文件夹 " + r.folder + " 的窗口，在会话列表里找「…" + r.session.slice(-6) + "」") : "") +
       pair("开始时间", clock(r.started || r.created)) + pair("最后活动", clock(r.last || r.ended)) + (r.step ? pair("最近一步", r.step) : "") +
@@ -545,7 +603,7 @@
     const [label, tone] = showState(w);
     const r = w.run;
     const commit = w.source_kind === "commit";
-    const infoBox = `<section><div class="tm-line"><h2>验收信息</h2></div>${person(a, tools[a.tool] + " · " + (a.model || "默认模型"))}<hr>` +
+    const infoBox = `<section><div class="tm-line"><h2>验收信息</h2></div>${person(a, tools[a.tool] + " · " + memberModel(a))}<hr>` +
       pair("项目", projectName(team.project)) + pair(commit ? "本地版本" : "送验版本", shortV(w.version) + (commit ? "" : w.version_kind === "digest" ? " · 内容摘要" : w.version_check === "local" ? " · 本地已找到" : " · 待核对")) +
       (commit && w.branch ? pair("分支", w.branch) : "") + pair("执行方式", hand ? "在 IDE 手动开始" : "AgentRelay 自动执行") +
       pair("会话", r?.session ? "…" + r.session.slice(-6) : a.session ? "会话 …" + a.session.slice(-6) : "验收专属会话") +
@@ -591,7 +649,6 @@
   const home = () => view.configured.home || "";
   const tilde = p => { const h = home(); return h && p && (p === h || p.startsWith(h + "/")) ? "~" + p.slice(h.length) : p; };
   const icon = name => `<span class="tm-ico tm-ico-${name}" aria-hidden="true"></span>`;
-  const memberModel = a => a.tool === "codex" ? "工具默认模型" : a.model ? (models().find(m => m.id === a.model)?.name || a.model) : "工具默认模型";
   // 验证已有成果
   const dayText = ms => {
     if (!ms) return "";
@@ -923,7 +980,7 @@
   }
   function memberBox(w, title) {
     const a = w.step.member, hand = manual(w), dev = stepOf(w) === "dev", test = stepOf(w) === "test";
-    return box(title, person(a, tools[a.tool] + " · " + (a.model || "默认模型")) + "<hr>" + pair("工作方式", hand ? "手动交接" : "自动执行") +
+    return box(title, person(a, tools[a.tool] + " · " + memberModel(a)) + "<hr>" + pair("工作方式", hand ? "手动交接" : "自动执行") +
       pair("执行位置", hand ? tools[a.tool] + (a.tool === "kiro" ? " IDE" : "") : dev ? "本地隔离副本" : test ? "测试副本（体验过的那一版）" : "交接目录里的设计文件夹") +
       (dev && w.snapshot ? `<small title="${esc(w.snapshot)}">独立副本：${esc(tilde(w.snapshot))}</small>` : "") +
       pair("开始时间", startText(w, hand)) + (w.run && !hand ? pair("需求累计用量", w.run.state === "sent" ? "结束后统计" : credits(w.run) + (w.run.tool === "kiro" ? " credits" : " · 统计不到")) : ""));
@@ -942,7 +999,7 @@
     const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w);
     const steps3 = (at) => `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === at ? "on" : i < at ? "done" : ""}"><i>${i < at ? "✓" : i + 1}</i>${t}</li>`).join("")}</ol>`;
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
-    const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
+    const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + memberModel(w.step.member))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
     if (["acceptance", "fix", "recheck"].includes(w.step.kind) || w.need_flow === "solo" && w.assessment) { const t = (!rl?.eval && releaseDetail(w, headHTML)) || loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
@@ -1690,6 +1747,7 @@
     }
     step++;
     if (member && step===1 && source==="existing") readSessions();
+    if (member && step===2 && member.tool!=="kiro") loadModels(member.tool);
     return "";
   }
   function submit() {
@@ -1958,18 +2016,19 @@
       case "tool":
         if (member.tool!==val) {
           Object.assign(member,{tool:val,model:"",effort:"",session:"",daily:0,per_task:0});
-          strategy="default"; source="private"; sessions=[];query="";
+          strategy="default"; typed=false; source="private"; sessions=[];query="";
         }
         break;
       case "strategy":
         strategy=val;
-        if(val==="default") { member.model="";member.effort=""; }
+        if(val==="default") { member.model="";typed=false;if(member.tool==="kiro") member.effort="";else keepEffort(member); }
         break;
       case "source":
         if(source!==val) {member.session="";source=val;query="";}
         if(val==="existing") return readSessions();
         break;
       case "sessions":return readSessions();
+      case "models": loadModels(member.tool,true); break;
       case "bind": member.session=sessions[Number(val)].id;break;
       case "back":step--;break;
       case "next":error=next();break;
@@ -2093,9 +2152,11 @@
         note="角色已变化，已切换到新的专属会话。保存后才会解除原绑定。";
       }
       member.role=v;
+    } else if(k==="model_pick"){
+      typed=v==="other:"; member.model=typed?"":v; keepEffort(member);
     } else {
       (member||draft)[k]=v;
-      if(k==="model") member.effort="";
+      if(k==="model") { if(member.tool==="kiro") member.effort="";else keepEffort(member); }
     }
     draw();
   });
@@ -2395,7 +2456,7 @@
         `<div class="wb-ms"><div><b>${m.steps}</b><small>做了几步</small></div><div class="${m.rework > 1 ? "bad" : ""}"><b>${m.rework == null ? "—" : m.rework}</b><small>${kind}${m.rework == null ? "" : " 轮"}</small></div><div class="${m.failures ? "bad" : ""}"><b>${m.failures}</b><small>出问题</small></div></div>
          <small>每步约 ${m.minutes} 分钟${m.credits != null ? " · " + m.credits + " 额度" : ""}</small>`;
       const warn = m?.worse ? `<small class="wb-one w">换个工具可能更好，提议在${`<button class="b link" data-a="ktab:mem">技能与记忆 · 成员表现</button>`}里等你。</small>` : "";
-      return `<div class="card wb-mc"><div class="wb-mch">${av(a)}<div><b>${esc(a.name)}</b><small>${esc(tools[a.tool] || a.tool)} · ${esc(roles[a.role]?.[0] || "")}</small></div></div>
+      return `<div class="card wb-mc"><div class="wb-mch">${av(a)}<div><b>${esc(a.name)}</b><small>${esc(tools[a.tool] || a.tool)} · ${esc(roles[a.role]?.[0] || "")}</small><small>${esc(memberModel(a))}</small></div></div>
         <div class="wb-now"><span class="wb-st ${cls}">${sw}</span>${esc(now)}</div>${nums}${warn}
         <div class="tm-row wb-mft">${btn("wbmem:" + a.id, "调整")}${btn("watch:" + a.id, "看会话")}${btn("fire:" + a.id, "请走", "link wb-push")}</div></div>`;
     }).join("");

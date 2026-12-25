@@ -586,6 +586,8 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 			res.ErrorCode = CodeUsageLimit
 		case networkBlocked(errText):
 			res.ErrorCode = CodeNetwork
+		case strings.Contains(errText, "issue with the selected model"):
+			res.ErrorCode = CodeModel
 		}
 	case cause == CodeConfig:
 		res.Outcome, res.NeedsOwner, res.ErrorCode = executor.Failed, executor.ConfigCheckFailed, CodeConfig

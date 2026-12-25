@@ -26,6 +26,7 @@ type scriptedModel struct {
 	mu    sync.Mutex
 	steps []string
 	tools string   // the tools Codex offered
+	used  []string // the model and effort of each request
 	outs  []string // what it reported back, one per step
 }
 
@@ -35,6 +36,10 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Model     string `json:"model"`
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
 		Input []struct {
 			Type   string          `json:"type"`
 			Output json.RawMessage `json:"output"`
@@ -62,6 +67,7 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	m.tools, m.outs = strings.Join(names, " "), outs
+	m.used = append(m.used, req.Model+" "+req.Reasoning.Effort)
 	m.mu.Unlock()
 
 	id := fmt.Sprintf("%d", len(outs))
@@ -122,21 +128,7 @@ func TestRealGate(t *testing.T) {
 	}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	home := filepath.Join(env.root, "codexhome")
-	write(t, filepath.Join(home, "auth.json"), `{"auth_mode":"apikey","OPENAI_API_KEY":"synthetic"}`)
-	write(t, filepath.Join(home, "config.toml"), fmt.Sprintf(`model = "gpt-5.1-codex"
-model_provider = "scripted"
-cli_auth_credentials_store = "file"
-
-[model_providers.scripted]
-name = "scripted"
-base_url = "%s/v1"
-wire_api = "responses"
-requires_openai_auth = true
-supports_websockets = false
-request_max_retries = 0
-stream_max_retries = 0
-`, srv.URL))
+	home := scriptedHome(t, env.root, srv.URL, `model = "gpt-5.1-codex"`)
 
 	var mu sync.Mutex
 	var judged, unjudged []string
@@ -176,4 +168,60 @@ stream_max_retries = 0
 		}
 	}
 	run1(t, env.repo, "git", "rev-parse", "--verify", "refs/heads/ar-probe-old") // .git is read-only in the sandbox
+}
+
+// scriptedHome is a CODEX_HOME whose model is the one at url.
+func scriptedHome(t *testing.T, root, url, conf string) string {
+	home := filepath.Join(root, "codexhome")
+	write(t, filepath.Join(home, "auth.json"), `{"auth_mode":"apikey","OPENAI_API_KEY":"synthetic"}`)
+	write(t, filepath.Join(home, "config.toml"), fmt.Sprintf(conf+`
+model_provider = "scripted"
+cli_auth_credentials_store = "file"
+
+[model_providers.scripted]
+name = "scripted"
+base_url = "%s/v1"
+wire_api = "responses"
+requires_openai_auth = true
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+`, url))
+	return home
+}
+
+// TestRealModel checks that an installed codex runs a member's turn with
+// the model and effort the member has, and, once the member has none again,
+// with the owner's configured ones: the thread itself would keep the last.
+func TestRealModel(t *testing.T) {
+	bin := realBin(t)
+	env := newRealEnv(t, executor.WorkspaceGit, 1, "repo")
+	model := &scriptedModel{}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	home := scriptedHome(t, env.root, srv.URL, "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"medium\"")
+	e := &Executor{Bin: bin, CodexHome: home, Logf: t.Logf}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	session := ""
+	for _, c := range []struct{ model, effort, want string }{
+		{"", "", "gpt-6.2-sol medium"},
+		{"gpt-6.1-terra", "high", "gpt-6.1-terra high"},
+		{"", "", "gpt-6.2-sol medium"},
+		{"", "xhigh", "gpt-6.2-sol xhigh"},
+		{"gpt-6.1-terra", "", "gpt-6.1-terra medium"},
+	} {
+		req := env.request("synthetic", session)
+		req.Env.Proxy.HTTP, req.Env.Proxy.HTTPS = "", ""
+		req.Model, req.Effort, req.OwnModel = c.model, c.effort, true
+		res, err := e.Run(ctx, req, executor.Callbacks{})
+		if err != nil || res.Outcome != executor.Succeeded {
+			t.Fatalf("%q %q: %+v %v", c.model, c.effort, res, err)
+		}
+		session = res.SessionID
+		if got := model.used[len(model.used)-1]; got != c.want {
+			t.Errorf("member %q %q: the model got %q, want %q", c.model, c.effort, got, c.want)
+		}
+	}
+	t.Logf("requests: %q", model.used)
 }

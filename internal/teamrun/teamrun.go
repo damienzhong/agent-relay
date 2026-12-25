@@ -618,7 +618,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
 		Project: job.Project,
-		Model:   m.Model, Effort: m.Effort,
+		Model:   m.Model, Effort: m.Effort, OwnModel: true,
 		// The team's own rules: never the owner's 完全权限. Kiro continues
 		// the member's session in the shared ~/.kiro, which only 「和 IDE
 		// 一样」 runs do; the judge below keeps it to the package's rules.
@@ -846,12 +846,8 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 	if job.Session != "" {
 		where = "会话 " + job.Session
 	}
-	model := m.Model
-	if model == "" {
-		model = "默认模型"
-	}
 	text := "AI 团队 · " + job.Work.Code + " 开始了\n" + job.Work.Title +
-		"\n**谁在做**：" + m.Name + "（" + toolName(m.Tool) + " · " + model + "）" +
+		"\n**谁在做**：" + m.Name + "（" + toolName(m.Tool) + " · " + m.ModelText() + "）" +
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
 	if m.Tool == "kiro" {
@@ -1021,6 +1017,8 @@ func failReason(code, tool string) string {
 		return "Codex 自己中断了这一轮"
 	case claude.CodeNetwork:
 		return "Claude Code 连不上网络"
+	case claude.CodeModel: // codexapp.CodeModel too
+		return "你的 " + toolName(tool) + " 账号用不了这位成员的模型（模型 ID 可能填错了），请在成员的「模型与强度」里换一个"
 	}
 	if code == "" {
 		return toolName(tool) + " 这一轮没有正常结束"

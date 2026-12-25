@@ -668,7 +668,9 @@ func toolName(t string) string {
 	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[t]
 }
 
-func memberLine(a Member) string {
+// ModelText is the member's model and effort as the cards and records say
+// them: 「默认模型」, 「opus · high」.
+func (a Member) ModelText() string {
 	model := a.Model
 	if model == "" {
 		model = "默认模型"
@@ -676,11 +678,15 @@ func memberLine(a Member) string {
 	if a.Effort != "" {
 		model += " · " + a.Effort
 	}
+	return model
+}
+
+func memberLine(a Member) string {
 	session := "专属会话"
 	if a.Session != "" {
 		session = "会话 " + a.Session
 	}
-	return toolName(a.Tool) + " · " + model + " · " + session
+	return toolName(a.Tool) + " · " + a.ModelText() + " · " + session
 }
 
 // packageText is the acceptance package. project (an AgentRelay attempt)
