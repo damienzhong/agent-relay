@@ -1087,6 +1087,47 @@ func SaveMark(ctx context.Context, db *sql.DB, env Env, teamID int64, in MarkIn)
 	return r.LastInsertId()
 }
 
+// AutoPass passes the experience of a product version by itself for a
+// need with no design (小改动, 修问题): a finished version (已完成) of the
+// need's current develop step goes on to the tester, once (the decision's
+// request is derived from the step). A problem that stops it (no QA
+// member, the copy changed) leaves the version waiting for the owner, with
+// the reason in the handoff log.
+func AutoPass(ctx context.Context, db *sql.DB, env Env, task int64) error {
+	w, err := load(ctx, db, task)
+	if err != nil || w.SourceKind != "need" || !direct(w) || w.Step == nil || w.Step.Kind != StepDevelop {
+		return err
+	}
+	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil {
+		return nil
+	}
+	products, err := productsOf(ctx, db, w, env.Handoff)
+	if err != nil {
+		return err
+	}
+	done := false
+	for _, pr := range products {
+		done = done || pr.Step == w.Step.ID && pr.Verdict == "已完成"
+	}
+	if !done {
+		return nil // 未完成 or 超出设计: the owner decides
+	}
+	_, err = DecideProduct(ctx, db, env, w.TeamID, Decide{Task: w.ID, Step: w.Step.ID, Kind: "approve", Request: fmt.Sprintf("auto-product-%d", w.Step.ID), Channel: "auto"})
+	var bad Invalid
+	if errors.As(err, &bad) {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		if e := event(ctx, tx, w.ID, w.Step.ID, 0, "auto_hold", "", "按「"+NeedFlowNames[w.NeedFlow]+"」走，这一版本该自动交给验收，但没能交："+string(bad)+"这一版等你处理。", env.now()); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	return err
+}
+
 // DecideProduct records the owner's decision on a product version and
 // starts what follows: revise (反馈修改: the developer makes the next
 // version from a copy of this one, with the marks and the words), approve
@@ -1208,6 +1249,10 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		stepKind, stepRound, stepInput = StepTest, n, testInput(round, cur.Digest)
 		text = fmt.Sprintf("你在%s通过了成品第 %d 版的体验（摘要 %s），交给「%s」独立测试。体验通过不等于质量通过，本次不含合并、发布或上线授权。",
 			channelNames[d.Channel], round, short(cur.Digest), next.Name)
+		if d.Channel == "auto" {
+			text = fmt.Sprintf("按「%s」走，研发交了成品第 %d 版（摘要 %s），自动交给「%s」独立测试。不含合并、发布或上线授权。",
+				NeedFlowNames[w.NeedFlow], round, short(cur.Digest), next.Name)
+		}
 	case "revise":
 		d.Text = strings.TrimSpace(d.Text)
 		if utf8.RuneCountInString(d.Text) > 1000 || !printable(strings.ReplaceAll(d.Text, "\n", " ")) {
@@ -1244,6 +1289,9 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		text = fmt.Sprintf("你在%s对成品第 %d 版提出了修改（%d 条标注%s），交给「%s」出第 %d 版。只带截图、标注和文字，不带其他会话记录；新版仍由你体验。",
 			channelNames[d.Channel], round, len(drafts), map[bool]string{true: "和一段说明", false: ""}[d.Text != ""], next.Name, round+1)
 	case "redesign":
+		if direct(w) {
+			return Decided{}, Invalid("这件事按「" + NeedFlowNames[w.NeedFlow] + "」走，没有设计稿可改。要先出设计稿，请取消它，按「新功能」重新交；或者反馈修改，让研发按你的话缩小改动。")
+		}
 		if cur.Verdict != "超出设计" {
 			return Decided{}, Invalid("只有研发说超出了已批准设计的那一版，才交产品改设计。")
 		}
@@ -1688,9 +1736,9 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	if pr == nil {
 		return Invalid(fmt.Sprintf("找不到通过体验的成品第 %d 版。", n))
 	}
-	var approved *Design
+	approved := noDesign(w, pr.Design)
 	for i := range designs {
-		if designs[i].Version == pr.Design && designs[i].Decision != nil && designs[i].Decision.Kind == "approve" {
+		if approved == nil && designs[i].Version == pr.Design && designs[i].Decision != nil && designs[i].Decision.Kind == "approve" {
 			approved = &designs[i]
 		}
 	}
@@ -1706,7 +1754,11 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	p("")
 	p("- 送测版本：成品第 %d 版（内容摘要 %s）：用户实际体验过的研发副本，不是项目当前的 HEAD", n, sum)
 	p("- 用户在%s通过体验：%s", channelNames[channel], time.UnixMilli(at).Format("2006-01-02 15:04"))
-	p("- 批准的设计：第 %d 版（%s，SHA-256 %s）", approved.Version, approved.Path, short(approved.SHA))
+	if approved.Version == 0 {
+		p("- 这件事按「%s」走，没有设计稿：验收依据是用户的话", NeedFlowNames[w.NeedFlow])
+	} else {
+		p("- 批准的设计：第 %d 版（%s，SHA-256 %s）", approved.Version, approved.Path, short(approved.SHA))
+	}
 	p("")
 	p("## 一、验收依据（先读，据此写检查清单）")
 	p("")

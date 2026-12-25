@@ -62,9 +62,12 @@ type Work struct {
 	// the owner picked, P2.3.1). Goal is what the owner wants checked;
 	// Branch and CommitAt describe the commit.
 	SourceKind string `json:"source_kind"`
-	Goal       string `json:"goal"`
-	Branch     string `json:"branch"`
-	CommitAt   int64  `json:"commit_at"`
+	// NeedFlow is the flow a need goes through (feature, small, fix,
+	// solo); "feature" for everything else.
+	NeedFlow string `json:"need_flow"`
+	Goal     string `json:"goal"`
+	Branch   string `json:"branch"`
+	CommitAt int64  `json:"commit_at"`
 	// Mode is how the task's attempts are carried: auto (AgentRelay
 	// dispatches them) or manual (the owner starts them in the IDE).
 	Mode       string `json:"mode"`
@@ -852,7 +855,7 @@ func instruction(w *Work, handoff string) string {
 }
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
- t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
+ t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.need_flow,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
  s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
  FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id) LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
@@ -863,7 +866,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var a Attempt
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
-		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
+		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.NeedFlow, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
 		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
 		return nil, err
 	}
@@ -1528,6 +1531,11 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		if err := AutoApprove(ctx, db, env, w.ID); err != nil {
+			return err
+		}
+	}
+	if a.Kind == "report" && w.SourceKind == "need" && w.Step.Kind == StepDevelop {
+		if err := AutoPass(ctx, db, env, w.ID); err != nil {
 			return err
 		}
 	}

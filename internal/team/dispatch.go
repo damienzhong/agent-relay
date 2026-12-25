@@ -770,6 +770,16 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 			return res, err
 		}
 	}
+	if w.SourceKind == "need" && w.Step.Kind == StepDevelop && res.Verdict == "已完成" && res.State == "pending" {
+		// 小改动、修问题: no experience gate, on to the tester.
+		if err := AutoPass(ctx, db, env, task); err != nil {
+			return res, err
+		}
+		// Passed on to the tester: no 等你体验 card.
+		if w2, err := load(ctx, db, task); err == nil && w2.State != "pending" {
+			res.State = w2.State
+		}
+	}
 	if w.SourceKind == "need" && w.Step.Kind == StepFix && e.Refused > 0 {
 		// Tried to write outside its copy: turned down, and automatic
 		// fixing stops here (the report, if any, is kept for the record).

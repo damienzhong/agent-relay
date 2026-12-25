@@ -1103,7 +1103,7 @@
   function productHead(w, p, old) {
     const latest = latestProduct(w);
     return `<section class="tm-banner ${p.verdict === "已完成" && !p.changed ? "ok" : "wa"} tm-wide">${icon(p.verdict === "已完成" ? "check" : "warn")}<div><h2>${p.verdict === "超出设计" ? `成品第 ${p.n} 版超出了已批准的设计，等你决定` : p.verdict === "已完成" ? (old ? `成品第 ${p.n} 版（旧版）` : `成品第 ${p.n} 版已交付，等你体验`) : `成品第 ${p.n} 版没有做完`}</h2>
-      <p>按设计第 ${p.design} 版　·　交付人 ${esc(p.member)}　·　${esc(dayText(p.at))}${p.digest ? "　·　版本摘要 " + esc(dg(p.digest)) : ""}</p>
+      <p>${p.design ? "按设计第 " + p.design + " 版" : "按「" + (FLOWS[work?.need_flow]?.name || "小改动") + "」，没有设计稿"}　·　交付人 ${esc(p.member)}　·　${esc(dayText(p.at))}${p.digest ? "　·　版本摘要 " + esc(dg(p.digest)) : ""}</p>
       ${p.changed ? `<div class="tm-tip warn" role="alert">研发副本在交付后改过（现在 ${esc(dg(p.now || ""))}），和你体验的不是同一版，不能按它送测。请反馈修改，让研发重新交一版。</div>` : ""}
       ${old ? `<div class="tm-tip warn">这是第 ${p.n} 版，已经有第 ${latest.n} 版。旧版的「通过体验，交给测试」已失效。 ${btn("pvview:0", "看第 " + latest.n + " 版", "link")}</div>` : ""}
       ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
@@ -1726,6 +1726,10 @@
       case "firego": return doFire();
       case "wbgo": { const r = startJob(true); if (r && r.then) return r.then(draw); break; }
       case "jobclose": job = null; break;
+      case "jobchange": job.change = true; break;
+      case "jobflow": job.flow = val; job.chosen = true; job.change = false;
+        if (job.step === "hire") { if (!missing().length) { job.step = "ask"; break; } return planHire(); }
+        break;
       case "jobtick": { const a = job?.hire?.[Number(val)]; if (a && !a.locked) a.on = !a.on; break; }
       case "jobhire": return hireAndSend();
       case "ntpick": return pickNewPath();
@@ -2028,7 +2032,7 @@
     }
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
-    if(key==="wbgoal"){ goal=el.value; return; }
+    if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change){ const g=guessFlow(goal); if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
     if(rulesOf&&key==="ruleadd"){ rulesOf.add=el.value; return; }
     if(key==="bq"){ board.q=el.value; const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-tf="bq"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } return; }
@@ -2151,6 +2155,28 @@
   let board = { view: "board", who: 0, q: "" }, mstats = null, fire = null;
   const WB_TABS = [["bench", "工作台", "home"], ["work", "任务", "doc"], ["members", "成员", "users"], ["flow", "流程", "swap"], ["rules", "规矩", "book"], ["set", "设置", "set"]];
   const NEEDED = ["product", "dev", "qa"]; // the need flow's roles, in order
+  // 多种流程 (v25 15a): the flows a task may take, the roles each needs and
+  // how its steps read. guessFlow picks one from the words, on this Mac.
+  const FLOWS = {
+    feature: { name: "新功能", why: "要出方案和设计稿、改好几处", roles: ["product", "dev", "qa"] },
+    small: { name: "小改动", why: "改一处、不用出设计稿", roles: ["dev", "qa"] },
+    fix: { name: "修问题", why: "你报了一个问题：先复现再修，补测试", roles: ["dev", "qa"] },
+  };
+  const guessFlow = g => { const t = (g || "").trim();
+    if (/修|闪退|崩溃|报错|出错|不对|不能用|打不开|失败|bug|BUG|Bug|错误/.test(t)) return "fix";
+    if (/加一个|新做|新增|新建|做一个|页面|功能|模块/.test(t) || t.length > 40) return "feature";
+    return "small"; };
+  const flowSteps = f => { const g = team.gates || {}, who = r => { const a = allMembers().find(x => x.role === r); return a ? av(a) : ""; };
+    const step = (t, r, mine) => `<span class="${mine ? "me" : ""}">${r ? who(r) : ""}${t}</span>`;
+    const rel = step("合进 main" + (g.release !== false ? " · 你看" : ""), "", g.release !== false);
+    const list = f === "feature" ? [step("产品出方案和设计稿" + (g.design !== false ? " · 你看" : ""), "product", g.design !== false), step("研发做", "dev"), step("验收测", "qa"), rel]
+      : f === "fix" ? [step("研发复现和修", "dev"), step("验收复验", "qa"), rel] : [step("研发做", "dev"), step("验收测", "qa"), rel];
+    return `<div class="wb-steps">${list.join("<em>›</em>")}</div>`; };
+  function flowCard(j) {
+    if (j.change) return `<div class="wb-opts" role="radiogroup" aria-label="怎么做">${Object.entries(FLOWS).map(([k, f]) => `<button type="button" role="radio" aria-checked="${j.flow === k}" class="wb-op ${j.flow === k ? "on" : ""}" data-team="jobflow:${k}" ${busy ? "disabled" : ""}><span class="wb-rd"></span><span><b>${f.name}</b>${k === j.guess ? `<span class="wb-rec">按这件事挑的</span>` : ""}<small>${f.why}</small>${flowSteps(k)}</span></button>`).join("")}</div>`;
+    const f = FLOWS[j.flow];
+    return `<div class="wb-pick2"><div class="wb-pt"><b>${f.name}</b>${j.flow === j.guess && !j.chosen ? `<span class="wb-rec">按这件事挑的</span>` : ""}${btn("jobchange", "换一种 ▾", "link wb-push")}</div><small>${f.why}</small>${flowSteps(j.flow)}</div>`;
+  }
   const ROLE_DO = { product: "出方案和设计稿", dev: "照设计稿做，自测", qa: "跑测试，对照设计稿验收" };
   const digestOf = () => (window.ARK.K.teams || []).find(x => x.id === team?.id) || { works: [], events: [], chats: [], handoffs: 0 };
   const allMembers = () => (team?.modules || []).flatMap(m => m.members);
@@ -2262,16 +2288,19 @@
     const node = (n, title, role, desc, gate) => { const a = who(role);
       const how = gate ? `<div class="wb-fg">${sw(gate[0], gate[1], gate[2])}<span class="wb-gt ${gate[1] ? "" : "auto"}">${gate[1] ? "你看了才往下" : "做完自动往下"}</span></div>` : `<span class="wb-gt auto">做完自动往下</span>`;
       return `<div class="wb-fn"><div class="wb-fh"><span class="wb-k2">${n}</span><b>${title}</b></div><small>${desc}</small><div class="wb-fw">${a ? av(a) + esc(a.name) : `<span class="wb-em">交活时招</span>`}</div>${how}</div>`; };
-    const nodes = [
-      node(1, "方案", "product", "做什么、不做什么、交互流程", ["plan", g.plan !== false, "方案要我看"]),
-      node(2, "设计稿", "product", "照方案画静态稿", ["design", g.design !== false, "设计稿要我看"]),
-      node(3, "开发", "dev", "在独立副本里照设计稿做，自测", null),
-      node(4, "测试和修复", "qa", "跑测试；小问题自己修，最多两轮", null),
-      node(5, "发布", "dev", "合进 main、打 tag", ["release", g.release !== false, "发布前要我看"])];
-    const n = d => `<b>${d}</b>`;
-    const missing = NEEDED.filter(r => !who(r)).map(r => roles[r][0]);
-    return benchHead("flow") + `<p class="wb-note">交给团队的活按这个顺序做。开关管哪一步停下来等你，改了只对之后交上来的生效；红线和合进 main 的授权不受开关影响。</p>
-      <div class="card wb-sec"><div class="wb-h2"><h2>新功能</h2><span class="wb-em wb-push">${missing.length ? "还缺 " + esc(missing.join("、")) + "，交活时招" : "这 " + n(ms.length) + " 位走这一种"}</span></div><div class="wb-fl">${nodes.join(`<span class="wb-ar" aria-hidden="true">›</span>`)}</div></div>`;
+    const arrow = `<span class="wb-ar" aria-hidden="true">›</span>`;
+    const rel = node(0, "合进 main", "dev", "合进 main、打 tag", ["release", g.release !== false, "发布前要我看"]);
+    const num = (h, k) => h.replace('<span class="wb-k2">0</span>', `<span class="wb-k2">${k}</span>`);
+    const flows = [
+      ["新功能", FLOWS.feature.why, [node(1, "方案", "product", "做什么、不做什么、交互流程", ["plan", g.plan !== false, "方案要我看"]), node(2, "设计稿", "product", "照方案画静态稿", ["design", g.design !== false, "设计稿要我看"]),
+        node(3, "开发", "dev", "在独立副本里照设计稿做，自测", null), node(4, "测试和修复", "qa", "跑测试；小问题自己修，最多两轮", null), num(rel, 5)], "feature"],
+      ["小改动", FLOWS.small.why, [node(1, "开发", "dev", "在独立副本里直接改，自测", null), node(2, "测试和修复", "qa", "按你的话测；小问题自己修", null), num(rel, 3)], "small"],
+      ["修问题", FLOWS.fix.why, [node(1, "复现和修", "dev", "先复现，再修，补回归测试", null), node(2, "复验", "qa", "确认修好、没带坏别处", null), num(rel, 3)], "fix"]];
+    const used = k => digestOf().works.filter(w => isNeed(w) && (w.need_flow || "feature") === k).length;
+    const lack = roles2 => roles2.filter(r => !who(r)).map(r => roles[r][0]);
+    return benchHead("flow") + `<p class="wb-note">交活时按你说的话挑一种，挑完给你看一眼，可以换。开关管哪一步停下来等你，改了只对之后交上来的生效；「合进 main」的开关三种流程共用。红线和合进 main 的授权不受开关影响。</p>` +
+      flows.map(([name, why, ns, k]) => { const m = lack(FLOWS[k].roles);
+        return `<div class="card wb-sec"><div class="wb-h2"><h2>${name}</h2><span class="wb-em">${why}</span><span class="wb-em wb-push">${m.length ? "还缺 " + esc(m.join("、")) + "，交活时招 · " : ""}用过 ${used(k)} 次</span></div><div class="wb-fl">${ns.join(arrow)}</div></div>`; }).join("");
   }
   async function loadRules() {
     const id = team?.id;
@@ -2440,12 +2469,15 @@
   // product, a dev and a QA member; the ones missing are hired first, as
   // proposed from the project (产品、研发必须有，验收可以先不招).
   function startJob(go) {
-    if (!go) { job = { goal: "", step: "ask", hire: null, request: rid() }; return; }
+    if (!go) { job = { goal: "", step: "ask", hire: null, request: rid(), flow: "small", guess: "small", chosen: false, change: false }; goal = ""; return; }
     if (!goal.trim()) { error = "请写一句要团队做什么。"; return; }
-    job = { ...(job || { request: rid() }), goal: goal.trim(), step: "hire", hire: null };
+    // From the workbench's own box: show the flow first.
+    if (!job) { const g = guessFlow(goal); job = { goal: goal.trim(), step: "ask", hire: null, request: rid(), flow: g, guess: g, chosen: false, change: false }; return; }
+    if (!job.chosen) job.flow = job.guess = guessFlow(goal);
+    job = { ...job, goal: goal.trim(), hire: null, change: false };
     return planHire();
   }
-  function missing() { const have = new Set((mod?.members || []).map(a => a.role)); return NEEDED.filter(r => !have.has(r)); }
+  function missing() { const have = new Set((mod?.members || []).map(a => a.role)); return FLOWS[job?.flow || "feature"].roles.filter(r => !have.has(r)); }
   async function planHire() {
     const need = missing();
     if (!need.length) return sendJob();
@@ -2456,7 +2488,7 @@
       const p = proposed.find(m => m.role === role);
       const a = baseMember(role, p?.name || roles[role][0].slice(0, 2), p?.deliverable || roles[role][1]);
       a.tool = p?.tool || Object.keys(tools).find(t => ready(t, team.project)) || "kiro";
-      return { ...a, on: true, locked: role !== "qa", why: p?.why || ROLE_DO[role] };
+      return { ...a, on: true, locked: role !== "qa", why: job.flow !== "feature" && role !== "product" ? { dev: job.flow === "fix" ? "复现、修、补回归测试" : "直接改，自测", qa: job.flow === "fix" ? "复验：确认修好、没带坏别处" : "按你的话测，小问题自己修" }[role] : p?.why || ROLE_DO[role] };
     });
     draw();
   }
@@ -2464,17 +2496,17 @@
     const j = job;
     if (j.step === "ask") return `<div class="k-modal-bg"><div class="k-modal wb-dlg" role="dialog" aria-label="交活"><div class="wb-dh"><h4>交活</h4>${btn("jobclose", "✕", "link")}</div>
       ${error ? `<div role="alert" class="tm-tip warn">${esc(error)}</div>` : ""}<label class="wb-lbl">要团队做什么</label><textarea data-tf="wbgoal" rows="3" maxlength="2000" placeholder="例如「首页加一个收益日历」" aria-label="要团队做什么">${esc(goal)}</textarea>
+      <label class="wb-lbl">怎么做</label><div id="wb-flowcard">${flowCard(j)}</div>
       <div class="wb-df">${btn("jobclose", "取消")}${btn("wbgo", "交给团队", "pri")}</div></div></div>`;
     const hires = j.hire || [], on = hires.filter(a => a.on);
     const rows = !j.hire ? `<p class="wb-em">正在按项目配人…</p>` : hires.map((a, i) => `<div class="wb-who">${a.locked ? `<span class="tm-tick on wb-lock" title="现在的流程离不开${esc(a.name)}">✓</span>` : `<button type="button" class="tm-tick ${a.on ? "on" : ""}" role="checkbox" aria-checked="${a.on}" aria-label="要不要${esc(a.name)}" data-team="jobtick:${i}" ${busy ? "disabled" : ""}>${a.on ? "✓" : ""}</button>`}${av(a)}<div><b>${esc(a.name)}</b><small>${esc(a.why)}</small></div>
       <select data-tf="jobtool-${i}" aria-label="${esc(a.name)}用的 AI 工具" ${busy ? "disabled" : ""}>${Object.entries(tools).map(([v, t]) => `<option value="${v}" ${v === a.tool ? "selected" : ""}>${t}</option>`).join("")}</select></div>`).join("");
-    const have = allMembers(), roleIn = r => have.some(a => a.role === r) || on.some(a => a.role === r), g = team.gates || {};
-    const flow = [roleIn("product") && "产品出方案和设计稿" + (g.design !== false ? " · 你看" : ""), roleIn("dev") && "研发做", roleIn("qa") && "验收", "合进 main" + (g.release !== false ? " · 你看" : "")].filter(Boolean);
+    const have = allMembers();
     const waiting = on.filter(a => !ready(a.tool, team.project));
     return `<div class="k-modal-bg"><div class="k-modal wb-dlg" role="dialog" aria-label="先招人"><div class="wb-dh"><h4>先招人</h4>${btn("jobclose", "✕", "link")}</div>
       ${error ? `<div role="alert" class="tm-tip warn">${esc(error)}</div>` : ""}<div class="wb-job">${esc(j.goal)}</div>
-      <label class="wb-lbl">这件事要招 ${on.length} 位</label>${rows}
-      ${j.hire ? `<label class="wb-lbl">按这 ${on.length + have.length} 位排的流程</label><div class="wb-flow2">${flow.map(x => `<span>${esc(x)}</span>`).join("<em>›</em>")}</div>` : ""}
+      <div id="wb-flowcard" class="wb-mt">${flowCard(j)}</div>
+      <label class="wb-lbl">这种流程还缺 ${on.length} 位</label>${rows}
       ${waiting.length ? `<small class="wb-one w">${esc(waiting.map(a => tools[a.tool]).filter((x, i, l) => l.indexOf(x) === i).join("、"))} 还没连到这个项目，可以先招，派活前去「连接」里连好。</small>` : ""}
       <small class="wb-one">招来的人留在团队里，接着干后面的活；不满意可以在「成员」里请走。</small>
       <div class="wb-df">${btn("jobclose", "取消")}${btn("jobhire", `招这 ${on.length} 位，开始`, "pri", !j.hire || !on.length)}</div></div></div>`;
@@ -2485,17 +2517,19 @@
       await request(api, { action: "hire", team: team.id, module: mod.id, revision: team.revision, members: list });
       const mid = mod.id;
       await load(team.id, mid);
+      // Hired: trying again only sends it, never hires twice.
+      j.step = "ask"; j.hire = null;
     });
     if (!error) return sendJob();
   }
   async function sendJob() {
-    const j = job, pm = (mod?.members || []).find(a => a.role === "product");
-    if (!pm) { error = "这个模块还没有产品成员，没法开工。"; return draw(); }
+    const j = job, lead = j.flow === "feature" ? "product" : "dev", pm = (mod?.members || []).find(a => a.role === lead);
+    if (!pm) { error = `这个模块还没有${lead === "dev" ? "研发" : "产品"}成员，没法开工。`; return draw(); }
     await perform("wbgo", async () => {
-      const r = await wpost({ op: "need", module: mod.id, need: { member: pm.id, goal: j.goal, draft: false, request: j.request, materials: [] } });
+      const r = await wpost({ op: "need", module: mod.id, need: { member: pm.id, goal: j.goal, flow: j.flow, draft: false, request: j.request, materials: [] } });
       job = null; goal = ""; reset(); mode = "workView"; work = null; review = null; viewing = 0; answers = null; history = false; showReport = false; allLog = false; need = null; pv = null; lp = null;
       await loadWork(r.id);
-      note = r.existing ? "同样的事已经交给团队了，已打开原来的那件。" : manual(work) ? "已生成交给产品成员的交接指令。复制后在 IDE 里由你发出。" : "已交给产品成员，先出方案和设计稿。";
+      note = r.existing ? "同样的事已经交给团队了，已打开原来的那件。" : manual(work) ? "已生成交给产品成员的交接指令。复制后在 IDE 里由你发出。" : j.flow === "feature" ? "已交给产品成员，先出方案和设计稿。" : `按「${FLOWS[j.flow].name}」交给研发成员，做完自动交给验收。`;
       refreshDigest();
     });
   }
@@ -2521,7 +2555,10 @@
     const label = need ? (w.label || states[w.state]?.[0] || "") : (w.state === "ready" && manual(w) ? "待在 IDE 开始" : states[w.state]?.[0] || "");
     const tone = need ? needTone(w) : (states[w.state]?.[1] || "");
     const next = need ? needNext(w) : listStep(w);
-    const at = stageAt(w), list = need ? NEED_STAGES : [["送验"], ["验收"], ["你看结论", 1]];
+    // 小改动、修问题 (v25): no plan, design or experience.
+    const dir = need && ["small", "fix"].includes(w.need_flow);
+    const full = stageAt(w), at = dir ? [0, 0, 0, 0, 1, 2, 3, 4, 5][full] : full;
+    const list = !need ? [["送验"], ["验收"], ["你看结论", 1]] : dir ? NEED_STAGES.filter((x, i) => ![0, 1, 3].includes(i)) : NEED_STAGES;
     // 方案、设计稿: a 你看 gate when the team's switch is on (关口开关).
     const g = (teams || []).find(t => t.id === w.team)?.gates || {};
     const stages = list.map(([t, gate], i) => ({ t, gate: typeof gate === "string" ? g[gate] !== false : !!gate, done: i < at, now: i === at }));
