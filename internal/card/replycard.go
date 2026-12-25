@@ -465,7 +465,9 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			c.Buttons = []im.Button{team("查看成品", "preview", false), team("反馈修改", "feedback", false)}
 			if r.Count&scheduler.TeamNoPass == 0 {
 				pass := "通过体验，交给测试 v" + version
-				if r.Count&scheduler.TeamManual != 0 {
+				if r.Count&scheduler.TeamSolo != 0 {
+					pass = "看过了，同意合进 main v" + version
+				} else if r.Count&scheduler.TeamManual != 0 {
 					pass = "通过并生成测试指令 v" + version
 				}
 				c.Buttons = append(c.Buttons, team(pass, "pass", true))

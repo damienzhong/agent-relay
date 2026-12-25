@@ -54,8 +54,10 @@ type Card struct {
 	// designs, not development.
 	Plan bool
 	// NoPass: a product card (Kind product) without 通过体验 (the version
-	// is not done, or goes past the approved design).
+	// is not done, or goes past the approved design). Solo: a product card
+	// of 一个人干 (passing is agreeing to merge, no tester).
 	NoPass bool
+	Solo   bool
 	// File is the file of a 附件未送达 card (Kind resend), from 1.
 	File int
 	// A result card of the test loop (Kind assess, P2.3.4): the check

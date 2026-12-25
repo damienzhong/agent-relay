@@ -32,6 +32,10 @@ type Team struct {
 	// CreatedAt: when the team was made (ms); 0 for an older team with no
 	// task to date it by.
 	CreatedAt int64 `json:"created_at,omitempty"`
+	// FlowPrefs (你换过的会记住): the flow to pick first for words the
+	// console would pick a flow for, when the owner changed that pick to
+	// the same other flow on the team's last two such needs.
+	FlowPrefs map[string]string `json:"flow_prefs,omitempty"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
@@ -185,10 +189,54 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 	if err != nil {
 		return nil, err
 	}
+	prefs, err := flowPrefs(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	for i := range result {
 		result[i].Long = ls[result[i].ID]
+		result[i].FlowPrefs = prefs[result[i].ID]
 	}
 	return result, nil
+}
+
+// flowPrefs are every team's FlowPrefs: for each flow the console picked
+// from the words, the flow the owner changed it to on both of the last two
+// needs it picked that flow for.
+func flowPrefs(ctx context.Context, db *sql.DB) (map[int64]map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT team_id,need_guess,need_flow FROM team_task WHERE source_kind='need' AND need_guess<>'' ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type key struct {
+		team  int64
+		guess string
+	}
+	last := map[key][]string{}
+	for rows.Next() {
+		var k key
+		var flow string
+		if err := rows.Scan(&k.team, &k.guess, &flow); err != nil {
+			return nil, err
+		}
+		if len(last[k]) < 2 {
+			last[k] = append(last[k], flow)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[int64]map[string]string{}
+	for k, fs := range last {
+		if len(fs) == 2 && fs[0] == fs[1] && fs[0] != k.guess {
+			if out[k.team] == nil {
+				out[k.team] = map[string]string{}
+			}
+			out[k.team][k.guess] = fs[0]
+		}
+	}
+	return out, nil
 }
 
 func label(s string) bool {

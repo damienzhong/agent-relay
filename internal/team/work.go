@@ -1654,7 +1654,7 @@ func labelByRelease(w *Work, rs []Release) {
 // assessInto sets w's assessment and names its state by it while the need
 // is in its test loop.
 func assessInto(ctx context.Context, q querier, w *Work, handoff string) error {
-	if w.Step == nil || !(checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
+	if w.Step == nil || !(checkKind(w.Step.Kind) || w.Step.Kind == StepFix || solo(w) && w.Step.Kind == StepDevelop) {
 		return nil
 	}
 	a, err := Assess(ctx, q, w, handoff)

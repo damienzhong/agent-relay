@@ -1095,8 +1095,8 @@ func SaveMark(ctx context.Context, db *sql.DB, env Env, teamID int64, in MarkIn)
 // the reason in the handoff log.
 func AutoPass(ctx context.Context, db *sql.DB, env Env, task int64) error {
 	w, err := load(ctx, db, task)
-	if err != nil || w.SourceKind != "need" || !direct(w) || w.Step == nil || w.Step.Kind != StepDevelop {
-		return err
+	if err != nil || w.SourceKind != "need" || !direct(w) || solo(w) || w.Step == nil || w.Step.Kind != StepDevelop {
+		return err // 一个人干: the owner looks at the result
 	}
 	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil {
 		return nil
@@ -1227,6 +1227,9 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 			return Decided{}, Invalid("这一版是升级前交付的（或找不到研发副本），没有记下版本摘要，没法锁定送测内容。请反馈修改，让研发重新交一版。")
 		case cur.Changed:
 			return Decided{}, Invalid(fmt.Sprintf("成品第 %d 版的研发副本在交付后改过（交付时 %s，现在 %s），送测内容和你体验的不一样了。本次没有送测；请让研发重新交一版。", round, short(cur.Digest), short(cur.Now)))
+		}
+		if solo(w) {
+			return soloPass(ctx, db, env, w, d, round, cur)
 		}
 		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa"); err != nil {
 			return Decided{}, err
@@ -1364,6 +1367,56 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 	return Decided{Done: true, Text: text, Latest: latest}, nil
 }
 
+// soloPass is the owner passing a version of a need done alone (一个人干):
+// there is no tester, so the decision only records that the owner looked
+// at this version (its digest locked); the need stays on the develop step
+// and its assessment is computed from the developer's self-test (Assess).
+// A version whose self-test failed is not passed. With 发布前要我看 off,
+// AutoRelease merges it by itself, as after a test loop.
+func soloPass(ctx context.Context, db *sql.DB, env Env, w *Work, d Decide, round int, cur *Product) (Decided, error) {
+	for _, c := range cur.Tested {
+		if c.Result == Failed {
+			return Decided{}, Invalid("研发自测里有失败的检查项（" + c.Item + "）。这件事没有单独验收，自测失败的一版不能合进 main：请反馈修改，让研发修好再交。")
+		}
+	}
+	text := fmt.Sprintf("你在%s看过了成品第 %d 版（摘要 %s），同意按「一个人干」合进 main。没有单独验收，研发自测就是证据；合进 main 仍按团队的发布开关来。",
+		channelNames[d.Channel], round, short(cur.Digest))
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return Decided{}, err
+	}
+	defer tx.Rollback()
+	now := env.now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO team_decision(task_id,step_id,kind,channel,request,report_sha,text,screen,answers,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+		w.ID, d.Step, "approve", d.Channel, d.Request, cur.Digest, "", "", "", now); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			tx.Rollback()
+			t, _, err := productDecided(ctx, db, d.Step, round, round)
+			return Decided{Text: t, Latest: round}, err
+		}
+		return Decided{}, err
+	}
+	r, err := tx.ExecContext(ctx, "UPDATE team_task SET reason='',hold=0,revision=revision+1,updated_at=? WHERE id=? AND state='pending'", now, w.ID)
+	if err != nil {
+		return Decided{}, err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return Decided{}, Conflict
+	}
+	if err := event(ctx, tx, w.ID, d.Step, 0, "passed", d.Request, text, now); err != nil {
+		return Decided{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Decided{}, err
+	}
+	if a, err := AutoRelease(ctx, db, env, w.ID); err != nil {
+		return Decided{}, err
+	} else if a.Text != "" {
+		text += "\n" + a.Text
+	}
+	return Decided{Done: true, Text: text, Latest: round}, nil
+}
+
 // sameSession says why the tester cannot test in its session: it is the
 // developer's (bound to the same session, or the session a develop
 // dispatch of this need used). "" when it is another one.
@@ -1402,7 +1455,7 @@ func productDecided(ctx context.Context, db *sql.DB, step int64, round, latest i
 	t := fmt.Sprintf("成品第 %d 版已经在%s%s（%s），这次没有再做。", round, channelNames[channel], word, time.UnixMilli(at).Format("01-02 15:04"))
 	switch {
 	case kind == "approve":
-		t += "测试只按那次通过开始一次。"
+		t += "只按那次通过往下走一次。"
 	case latest > round:
 		t += fmt.Sprintf("请看第 %d 版。", latest)
 	}

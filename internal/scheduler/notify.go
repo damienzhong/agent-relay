@@ -333,8 +333,9 @@ const (
 	NoticeTeamDesign = "team_design"
 	// NoticeTeamProduct: a need's product version waits for the owner's
 	// experience (P2.3.3); Count the version times TeamDesignStep plus
-	// TeamManual (passing only makes an IDE instruction) and TeamNoPass
-	// (not done or past the design: no 通过体验).
+	// TeamManual (passing only makes an IDE instruction), TeamNoPass
+	// (not done or past the design: no 通过体验) and TeamSolo (一个人干:
+	// passing is agreeing to merge it, there is no tester).
 	NoticeTeamProduct = "team_product"
 	// NoticeTeamResend: one file of a product version did not arrive on
 	// the phone (P2.3.3 04D); Count the version times TeamDesignStep plus
@@ -363,6 +364,7 @@ const (
 	TeamManual     = 1
 	TeamQuestion   = 2
 	TeamNoPass     = 4
+	TeamSolo       = 2 // a NoticeTeamProduct of 一个人干 (TeamQuestion's bit: design cards only)
 	TeamPlan       = 8 // a NoticeTeamDesign of a plan (方案这一关)
 	TeamDesignStep = 16
 	// A NoticeTeamAssess's Count.

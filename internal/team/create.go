@@ -176,8 +176,9 @@ type newTask struct {
 	// first design).
 	role, stepKind, stepInput string
 	flow                      int
-	// needFlow is a need's flow (feature when empty).
-	needFlow string
+	// needFlow is a need's flow (feature when empty); needGuess the flow
+	// the console picked from the words ("" when unknown).
+	needFlow, needGuess string
 }
 
 func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, error) {
@@ -267,9 +268,9 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		prev = replaces
 	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,
- source_kind,need_flow,goal,branch,commit_at,mode,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
-		string(items), key, prev, state, t.sourceKind, needFlowOr(t.needFlow), t.goal, t.branch, t.commitAt, mode, now, now)
+ source_kind,need_flow,need_guess,goal,branch,commit_at,mode,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
+		string(items), key, prev, state, t.sourceKind, needFlowOr(t.needFlow), t.needGuess, t.goal, t.branch, t.commitAt, mode, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			tx.Rollback()
