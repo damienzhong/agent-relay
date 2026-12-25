@@ -1452,6 +1452,9 @@ func Assess(ctx context.Context, q querier, w *Work, handoff string) (*Assessmen
 	if w.SourceKind != "need" || handoff == "" {
 		return nil, nil
 	}
+	if solo(w) {
+		return assessSolo(ctx, q, w, handoff)
+	}
 	chain, err := chainOf(ctx, q, w.ID)
 	if err != nil || len(chain) == 0 {
 		return nil, err

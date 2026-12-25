@@ -39,10 +39,16 @@ type NeedIntake struct {
 	ModuleID int64  `json:"module"`
 	MemberID int64  `json:"member"` // the member who takes it first: product (feature), dev (small, fix)
 	Goal     string `json:"goal"`
-	// Flow (v25): feature (default), small or fix. small and fix start at
-	// the dev member with no design (design version 0), and the owner's
-	// experience is passed by itself: dev → test → release.
+	// Flow (v25): feature (default), small, fix or solo. small, fix and
+	// solo start at the dev member with no design (design version 0). For
+	// small and fix the owner's experience is passed by itself: dev → test
+	// → release; for solo (一个人干) there is no tester: dev → the owner
+	// looks → release, the developer's self-test is the evidence.
 	Flow string `json:"flow,omitempty"`
+	// Guess: the flow the console picked from the words (before the owner
+	// changed it); kept so that a change made twice is remembered
+	// (FlowPrefs). Anything but feature, small or fix is dropped.
+	Guess string `json:"guess,omitempty"`
 	// Manual: the owner starts each step in the IDE (only instructions).
 	Manual    bool       `json:"manual"`
 	Draft     bool       `json:"draft"`
@@ -97,12 +103,15 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 	if !label(in.Title) {
 		in.Title = "新需求"
 	}
+	if n.Guess != NeedFeature && n.Guess != NeedSmall && n.Guess != NeedFix {
+		n.Guess = ""
+	}
 	switch n.Flow {
 	case "", NeedFeature:
-	case NeedSmall, NeedFix:
+	case NeedSmall, NeedFix, NeedSolo:
 		return createDirect(ctx, db, env, n, in)
 	default:
-		return 0, false, Invalid("请选新功能、小改动或修问题。")
+		return 0, false, Invalid("请选新功能、小改动、修问题或一个人干。")
 	}
 	g, err := GatesOf(ctx, db, n.TeamID)
 	if err != nil {
@@ -113,7 +122,7 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 		first = "plan-v1"
 	}
 	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
-		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: first, flow: FlowNeed}
+		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: first, flow: FlowNeed, needGuess: n.Guess}
 	t.sum = digest([]byte(n.Goal))
 	t.text = "提出需求「" + clipRunes(oneLine(n.Goal), 80) + "」，交给产品成员整理方案、研发验收要点和静态设计稿。批准设计之前不会开始研发"
 	if g.Plan {
@@ -140,6 +149,9 @@ func needFlowOr(f string) string {
 	return f
 }
 
+// flowLine is the line of a phone card naming the need's flow.
+func flowLine(w *Work) string { return "按「" + NeedFlowNames[needFlowOr(w.NeedFlow)] + "」走" }
+
 // noDesign is what stands for the approved design of a need with none
 // (design version 0 of a small change or a fix): the owner's words are
 // what is checked. nil for any other need or version.
@@ -162,9 +174,15 @@ func designWord(w *Work, version int) string {
 	return fmt.Sprintf("第 %d 版", version)
 }
 
-// direct: a need with no design (小改动, 修问题): its develop steps work
-// from design version 0.
-func direct(w *Work) bool { return w.NeedFlow == NeedSmall || w.NeedFlow == NeedFix }
+// direct: a need with no design (小改动, 修问题, 一个人干): its develop
+// steps work from design version 0.
+func direct(w *Work) bool {
+	return w.NeedFlow == NeedSmall || w.NeedFlow == NeedFix || w.NeedFlow == NeedSolo
+}
+
+// solo: a need the developer does alone (一个人干): no tester, the owner
+// looks at the result and the developer's self-test is the evidence.
+func solo(w *Work) bool { return w.NeedFlow == NeedSolo }
 
 // createDirect records a small change or a fix for the module's dev
 // member: the first step is a develop step on the project's current
@@ -183,12 +201,18 @@ func createDirect(ctx context.Context, db *sql.DB, env Env, n NeedIntake, in Int
 	if n.Flow == NeedFix {
 		in.Deliverables = []string{"复现步骤、修复和回归测试"}
 	}
+	if n.Flow == NeedSolo {
+		in.Deliverables = []string{"改动和完整的自测结果"}
+	}
 	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
-		materials: n.Materials, role: "dev", stepKind: StepDevelop, stepInput: devInput(0, head, 0), flow: FlowNeed, needFlow: n.Flow}
+		materials: n.Materials, role: "dev", stepKind: StepDevelop, stepInput: devInput(0, head, 0), flow: FlowNeed, needFlow: n.Flow, needGuess: n.Guess}
 	t.sum = digest([]byte(n.Goal))
 	t.text = "按「" + name + "」交给研发成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。不出设计稿，研发在独立副本里改、自测，做完交给验收测试"
 	if n.Flow == NeedFix {
 		t.text = "按「修问题」交给研发成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。研发先复现，再在独立副本里修、补回归测试，做完交给验收复验"
+	}
+	if n.Flow == NeedSolo {
+		t.text = "按「一个人干」交给研发成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。不出设计稿，研发在独立副本里改、自测，做完给你看结果；没有单独验收，你同意了才合进 main"
 	}
 	return create(ctx, db, env, t)
 }
@@ -1296,6 +1320,9 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 				p("- 先按用户说的复现这个问题，复现步骤写进交付说明；复现不了就结论写「未完成」，写清楚试了什么。")
 				p("- 修好以后补一条能挡住它再出现的测试（回归测试）。")
 			}
+			if w.NeedFlow == NeedSolo {
+				p("- 这件事没有单独验收：你的自测就是用户决定合不合进 main 的依据。上面的每一条研发验收要点都要实际运行，写进自测检查项；跑不了的标「尚未实测」并写清楚原因。")
+			}
 			p("- 只做用户说的这件事，改动尽量小。要改的比用户说的多得多、或者要先出设计稿的，不要交成新版：交付说明的结论写「超出设计」，在「补充」里写清楚，由用户决定。")
 			p("- 只授权开发：不推送、不合并、不发布，不改项目工作区里的文件。")
 		} else {
@@ -1526,7 +1553,11 @@ func needPackage(w *Work, handoff, project string) string {
 			p("1. 先读上面的研发交接，逐条看研发验收要点和设计稿。")
 		}
 		p("2. 在独立副本 %s 里实现，只在那里改文件、跑命令。项目 %s 的工作区可能有用户没提交的改动：不要在那里改文件、跑命令或切换分支。", copy, project)
-		p("3. 能实际运行的自测就实际运行，记下做了什么、看到了什么。")
+		if solo(w) {
+			p("3. 没有单独验收，自测要做全：每一条研发验收要点都实际运行，记下做了什么、看到了什么；项目已有的相关测试也跑一遍。")
+		} else {
+			p("3. 能实际运行的自测就实际运行，记下做了什么、看到了什么。")
+		}
 		p("4. 把交付说明写到 %s。", report)
 		p("")
 		p("## 权限")
@@ -1722,6 +1753,9 @@ func needInstruction(w *Work, handoff string) string {
 		if w.NeedFlow == NeedFix {
 			what = "修问题：先复现用户报的问题，再修，补一条回归测试"
 		}
+		if solo(w) {
+			what = "改动：按用户说的直接改，没有设计稿，也没有单独验收，自测要做全"
+		}
 		return fmt.Sprintf("请以研发成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的%s。\n"+
 			"先读任务包：%s\n在独立副本 %s 里改文件、跑命令，不改项目工作区里的文件。\n"+
 			"交付说明写到：%s，开头按任务包里的格式填写任务、步骤、尝试、研发人、设计版本和结论，再写改动摘要、自测检查项和怎么体验。\n"+
@@ -1828,6 +1862,8 @@ func needReported(w *Work, verdict, cost string, executed bool) string {
 		return loopReported(w, verdict, by)
 	case w.Step.Kind == StepDevelop && verdict == "超出设计":
 		return by + "研发交付说明，结论「超出设计」：这一版不当成新版，等你决定交产品改设计还是按已批准的设计重做。没有推送或合并。"
+	case w.Step.Kind == StepDevelop && solo(w):
+		return by + fmt.Sprintf("研发交付说明（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试和研发人。按「一个人干」走：没有单独验收，等你看结果；你同意了才合进 main，没有推送或合并。", w.Step.Round, verdict)
 	case w.Step.Kind == StepDevelop && direct(w):
 		return by + fmt.Sprintf("研发交付说明（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试和研发人。按「%s」走：做完了就自动交给验收测试，没有推送或合并。", w.Step.Round, verdict, NeedFlowNames[w.NeedFlow])
 	case w.Step.Kind == StepDevelop:

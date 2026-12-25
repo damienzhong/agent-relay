@@ -769,6 +769,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if c.NoPass {
 				n |= scheduler.TeamNoPass
 			}
+			if c.Solo {
+				n |= scheduler.TeamSolo
+			}
 			if sys.Ops.Titled(ctx, scheduler.NoticeTeamProduct, c.Title, c.Plain, c.Body, c.Task, n) && c.Step != 0 {
 				// Posted: a restart does not post it again.
 				_ = team.CardPosted(context.WithoutCancel(ctx), d.DB, c.Step, "product")

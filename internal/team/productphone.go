@@ -31,7 +31,7 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 		return Card{}, fmt.Errorf("team: no product of %s: %v", Code(id), err)
 	}
 	p := products[len(products)-1]
-	c := Card{Task: id, Kind: "product", Version: p.N, Title: project + " / " + Code(id) + " · " + w.Title}
+	c := Card{Task: id, Kind: "product", Version: p.N, Title: project + " / " + Code(id) + " · " + w.Title, Solo: solo(w)}
 	where := "回到电脑在「AI 团队 → 协作任务 → " + Code(id) + "」里"
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -50,6 +50,7 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 		c.NoPass = true
 		line("**成品第 %d 版没有做完** · %s", p.N, p.Member)
 	}
+	line("%s", flowLine(w))
 	if len(p.Summary) > 0 {
 		label := "改动摘要"
 		if p.N > 1 {
@@ -93,7 +94,9 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 			line("**本机试用**：缺%s，不能直接打开，先看截图或录屏。", strings.Join(p.Try.Missing, "、"))
 		}
 	}
-	if !c.NoPass {
+	if !c.NoPass && solo(w) {
+		line("没有单独验收：通过就是你同意把第 %d 版合进 main，研发自测就是证据。合进 main 仍按团队的发布开关，不含部署授权。", p.N)
+	} else if !c.NoPass {
 		qa, err := memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa")
 		if err != nil {
 			return Card{}, err
@@ -115,7 +118,9 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 	if redact.Screen(body) != body {
 		// Something like a credential: no details leave the Mac.
 		body = fmt.Sprintf("**成品第 %d 版**\n这一版的交付说明里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
-		if !c.NoPass {
+		if !c.NoPass && solo(w) {
+			body += fmt.Sprintf("\n没有单独验收：通过就是同意第 %d 版合进 main，不含部署授权。", p.N)
+		} else if !c.NoPass {
 			body += fmt.Sprintf("\n仅送测第 %d 版，不含发布授权。", p.N)
 		}
 	}

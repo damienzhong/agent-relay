@@ -65,6 +65,7 @@ func TestTeamProductButtons(t *testing.T) {
 		{2 * scheduler.TeamDesignStep, "查看成品|反馈修改|通过体验，交给测试 v2", "preview-v2|feedback-v2|pass-v2"},
 		{1*scheduler.TeamDesignStep | scheduler.TeamManual, "查看成品|反馈修改|通过并生成测试指令 v1", "preview-v1|feedback-v1|pass-v1"},
 		{3*scheduler.TeamDesignStep | scheduler.TeamNoPass, "查看成品|反馈修改", "preview-v3|feedback-v3"},
+		{2*scheduler.TeamDesignStep | scheduler.TeamSolo, "查看成品|反馈修改|看过了，同意合进 main v2", "preview-v2|feedback-v2|pass-v2"},
 	} {
 		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProduct, Reason: "轻舟账本 / T-19 · 邀请家人一起记账",
 			Text: "**成品第 2 版**\n仅送测第 2 版，不含发布授权。", Number: 19, Count: c.count}

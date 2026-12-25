@@ -81,7 +81,6 @@ func TestFixFlow(t *testing.T) {
 	}
 	for _, in := range []NeedIntake{
 		{Flow: NeedFix, MemberID: n.product.ID},
-		{Flow: NeedSolo, MemberID: n.dev.ID},
 		{Flow: "x", MemberID: n.dev.ID},
 	} {
 		in.TeamID, in.ModuleID, in.Goal, in.Request = n.team.ID, n.team.Modules[0].ID, "另一个问题", n.request()

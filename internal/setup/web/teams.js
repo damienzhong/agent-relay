@@ -944,7 +944,7 @@
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
-    if (["acceptance", "fix", "recheck"].includes(w.step.kind)) { const t = (!rl?.eval && releaseDetail(w, headHTML)) || loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
+    if (["acceptance", "fix", "recheck"].includes(w.step.kind) || w.need_flow === "solo" && w.assessment) { const t = (!rl?.eval && releaseDetail(w, headHTML)) || loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
     // An old version: read only.
     if (old) {
@@ -1098,7 +1098,7 @@
   function selfBox(p) {
     const li = (c, warn) => `<li class="${warn ? "tm-warnt" : ""}">${esc(c.item)}<small>${esc(({ measured: "实测通过", failed: "失败", simulated: "模拟通过", unverified: "未验证", unknown: "无法识别", running: "执行中", pending: "待执行" })[c.result])}${c.record ? " · " + esc(c.record) : ""}</small></li>`;
     return box("研发自测", `<b>已实测 ${p.tested.length} 项</b><ul class="tm-points check">${p.tested.map(c => li(c, c.result === "failed")).join("") || "<li>没有</li>"}</ul>
-      <b>尚未实测 ${p.untested.length} 项</b><ul class="tm-points">${p.untested.map(c => li(c, true)).join("") || "<li>没有</li>"}</ul><small>尚未实测的项会原样交给质量成员，不会被记成通过。</small>`);
+      <b>尚未实测 ${p.untested.length} 项</b><ul class="tm-points">${p.untested.map(c => li(c, true)).join("") || "<li>没有</li>"}</ul><small>${work?.need_flow === "solo" ? "没有单独验收：尚未实测的项会在评估里列出来，不会被记成通过。" : "尚未实测的项会原样交给质量成员，不会被记成通过。"}</small>`);
   }
   function productHead(w, p, old) {
     const latest = latestProduct(w);
@@ -1157,14 +1157,17 @@
     const send = st.send ? `<section class="tm-sendbox" role="dialog" aria-label="发送前预览"><h2>发送前预览</h2>${pair("接收人", devA ? devA.name + "（研发成员 · " + tools[devA.tool] + "）" : "这个模块没有研发成员")}
       ${pair("要带的材料", drafts.length + " 条标注（原图与 SHA-256、按原图比例的坐标、文字）" + (st.overall.trim() ? " + 一段整体意见" : ""))}${pair("不带", "需求讨论、产品成员的私聊、其他会话记录")}${pair("下一步", "研发在原需求下出第 " + (p.n + 1) + " 版，第 " + p.n + " 版和反馈都保留")}
       <label class="tm-area"><textarea data-nf="pvoverall" rows="3" maxlength="1000" placeholder="整体意见（可选）">${esc(st.overall)}</textarea></label><div class="tm-row">${btn("pvsendcancel", "返回")}${btn("pvsend", "发送给研发", "pri", !devA || (!drafts.length && !st.overall.trim()))}</div></section>` : "";
-    const passBox = live ? box(hand ? "通过后手动交给" : "通过后自动交给", qa ? person(qa, tools[qa.tool] + " · " + memberModel(qa)) + `<small>${hand ? "只生成测试交接指令，由你在 IDE 里发送，不启动任何 AI。" : "质量成员在自己的独立会话里测试，不用研发的会话。"}测试的是你体验的这一版（摘要 ${esc(dg(p.digest))}），不是项目当前的代码。</small>` :
+    const one = w.need_flow === "solo", failed = (p.tested || []).some(c => c.result === "failed");
+    const passBox = live && one ? box("没有单独验收", `<small>按「一个人干」走：这一版只有研发自测。你通过就是同意把第 ${p.n} 版合进 main${team.gates?.release !== false ? "，之后还要你批准合并计划" : "，团队的发布开关关着，会自动合进 main"}。不打包、不部署。</small>` +
+      (failed ? tip("研发自测里有失败的检查项，这一版不能通过。请反馈修改，让研发修好再交。", "warn") : "")) : live ? box(hand ? "通过后手动交给" : "通过后自动交给", qa ? person(qa, tools[qa.tool] + " · " + memberModel(qa)) + `<small>${hand ? "只生成测试交接指令，由你在 IDE 里发送，不启动任何 AI。" : "质量成员在自己的独立会话里测试，不用研发的会话。"}测试的是你体验的这一版（摘要 ${esc(dg(p.digest))}），不是项目当前的代码。</small>` :
       tip("这个模块还没有质量成员，通过体验前请先添加。", "warn") + btn("members", "去成员与会话", "link")) : "";
     const state = !live ? tip("这一版现在是「" + w.label + "」。", "") : "";
     // 研发说没做完的一版没有版本摘要，不能送测：说明原因，给出继续做的按钮。
     const unfinished = live && p.verdict === "未完成" ? box("这一版不能送测", tip("研发说这一版没做完，没有版本摘要，所以「通过体验」点不了。可以让研发接着做下一轮；想先交代要改什么，就在上面写好再点「发送反馈」。", "warn") +
       `<div class="tm-row">${btn("wact:continue", `让研发继续做（第 ${p.n + 1} 轮）`, "pri")}</div><small>从已批准的设计重新做，会耗用研发成员的额度。这一版的副本和交付说明都保留。</small>`) : "";
     return headHTML + productHead(w, p) + `<div class="tm-split"><div>${mediaBox(w, p, live)}${cmp}${report}</div><aside>${summary}${live ? tryBox(p) : ""}${orig}${selfBox(p)}${markPanel}${send}${unfinished}${passBox}${state}</aside></div>` + hist +
-      (live ? foot(`仅送测第 ${p.n} 版，不含发布授权。体验通过不等于质量通过。`, btn("pvopen", "发送反馈（" + (drafts.length + (st.pending.length || st.text.trim() ? 1 : 0)) + " 条）", "", !drafts.length && !st.pending.length && !st.text.trim() && !st.overall.trim() && !st.send) + btn("pvpass", (hand ? "通过并生成测试指令" : "通过体验，交给测试") + " · 第 " + p.n + " 版", "pri", !qa || p.changed || !p.digest) + btn("wact:close", "结束需求", "link")) : "");
+      (live ? foot(one ? `只同意第 ${p.n} 版合进 main，不含部署授权。没有单独验收。` : `仅送测第 ${p.n} 版，不含发布授权。体验通过不等于质量通过。`, btn("pvopen", "发送反馈（" + (drafts.length + (st.pending.length || st.text.trim() ? 1 : 0)) + " 条）", "", !drafts.length && !st.pending.length && !st.text.trim() && !st.overall.trim() && !st.send) +
+        (one ? btn("pvpass", "看过了，同意合进 main · 第 " + p.n + " 版", "pri", failed || p.changed || !p.digest) : btn("pvpass", (hand ? "通过并生成测试指令" : "通过体验，交给测试") + " · 第 " + p.n + " 版", "pri", !qa || p.changed || !p.digest)) + btn("wact:close", "结束需求", "link")) : "");
   }
   // The test step: who tests which version, that it carries no release
   // authorisation, pause and stop, and the record of the pass.
@@ -1192,7 +1195,7 @@
   let lp = null; // { opt: chosen option label, text, mode: "iso" | "own" }
   const lpOf = () => lp || (lp = { opt: "", text: "", mode: "iso" });
   const checkPill = c => c.waiting ? pill("需要补验", "wa") : c.manual && c.result === "measured" ? pill("手动提交", "wa") :
-    pill(({ measured: c.self ? "修复者自测通过" : "实测通过", simulated: "仅模拟", failed: "失败", unverified: "未测", unknown: "无法识别" })[c.result] || "未测", ({ measured: "ok", failed: "bad" })[c.result] || "wa");
+    pill(({ measured: c.self ? (work?.need_flow === "solo" ? "研发自测通过" : "修复者自测通过") : "实测通过", simulated: "仅模拟", failed: "失败", unverified: "未测", unknown: "无法识别" })[c.result] || "未测", ({ measured: "ok", failed: "bad" })[c.result] || "wa");
   const loopWords = { [""]: "测试", acceptance: "测试", fix: "修复", recheck: "复验" };
   function loopBanner(w, a) {
     const r = w.run || {}, hand = manual(w), what = loopWords[w.step.kind];
@@ -1204,7 +1207,8 @@
     }
     const tone = { release: "ok", hold: "bad", decide: "wa" }[a.verdict] || "wa";
     let acts = "";
-    if (a.verdict === "hold") acts = (a.stop?.held ? btn("lprecheck", "重新核对") : "") + btn("lpev", "查看证据") + btn("lpdev", "交给研发处理", "pri");
+    if (a.verdict === "hold" && w.need_flow === "solo") acts = btn("lpev", "查看证据") + btn("wact:cancel", "取消这件事", "pri");
+    else if (a.verdict === "hold") acts = (a.stop?.held ? btn("lprecheck", "重新核对") : "") + btn("lpev", "查看证据") + btn("lpdev", "交给研发处理", "pri");
     else if (a.verdict === "decide" && a.label !== "等你决定") acts = btn("lpev", "查看证据") + (a.issues.some(x => x.kind === "missing" && x.step === a.step) ? btn("lpsupp", "安排补验", "pri") : btn("lpdev", "交给研发处理"));
     else if (a.verdict === "release") acts = btn("report", showReport ? "收起完整报告" : "查看完整报告");
     else if (a.label === "等你决定") acts = btn("report", showReport ? "收起报告" : "查看报告");
@@ -1257,7 +1261,7 @@
   }
   function scopeBox(a) {
     return box("评估范围", pair("目标版本", (a.target_name || "") + " · " + dg(a.target)) + pair("体验版本", a.experienced_name + " · " + dg(a.experienced)) + pair("环境", "本地隔离副本") +
-      pair("未覆盖", (a.uncovered || []).join("、")) + pair("修复轮次", `已用 ${a.rounds.length} 轮 / 上限 ${a.max_rounds} 轮`) +
+      pair("未覆盖", (a.uncovered || []).join("、")) + (a.step_kind === "develop" ? "" : pair("修复轮次", `已用 ${a.rounds.length} 轮 / 上限 ${a.max_rounds} 轮`)) +
       (a.stop ? pair(a.stop.held ? "挂起原因" : "暂停原因", a.stop.text) : "") +
       `<div class="tm-tip">${icon("lock")}仅供评估，不会自动合并或发布；发布需要你另行授权。</div>`);
   }
@@ -1482,7 +1486,7 @@
     const prep = a.verdict === "release" && !(w.releases || []).some(r => !["void", "cancelled"].includes(r.state)) ? releasePrep(w) : "";
     const left = prep + (live ? decideBox(a) + suppPanel(w, a) + (supp ? suppBox(w) : "") : "") + checksBox(a) + issuesBox(a) + roundsBox(a) + report +
       (w.state === "ready" && manual(w) && w.instruction ? box("交接指令", needHandover(w, false)) : "");
-    const right = (live ? scopeBox(a) + diffBox(a) : memberBox(w, loopWords[w.step.kind] === "测试" ? "质量成员" : "本轮信息")) + timelineBox(w, "协作记录");
+    const right = (live ? scopeBox(a) + (a.step_kind === "develop" ? "" : diffBox(a)) : memberBox(w, loopWords[w.step.kind] === "测试" ? "质量成员" : "本轮信息")) + timelineBox(w, "协作记录");
     return headHTML + loopBanner(w, a) + `<div class="tm-split"><div>${left}</div><aside>${right}</aside></div>` +
       `<div class="tm-tip">${icon("info")}等待、刷新和浏览都不调用模型。${a.verdict === "release" ? "发布由团队配置的发布执行程序执行，每次都要你批准计划；AgentRelay 自己不合并、不部署。" : "只有「建议上线」的评估才能准备发布。"}</div>`;
   }
@@ -1568,6 +1572,10 @@
       case "pvredesign": if (!confirm("把这一版交回产品成员改设计？研发不会继续，下一版设计仍由你审核。")) return true; return productDecide("redesign", { text: st.overall });
       case "pvpass": {
         const p = latestProduct(work), hand = manual(work) || !!team.ide_visible;
+        if (work.need_flow === "solo") {
+          if (!confirm(`看过了成品第 ${p.n} 版，同意按「一个人干」合进 main？\n锁定这一版（摘要 ${dg(p.digest)}）。没有单独验收，研发自测就是证据。` + (team.gates?.release !== false ? "\n之后会生成合并计划，你批准后才合进 main。" : "\n团队的发布开关关着：找到一致的提交就自动合进 main，不打包、不部署。"))) return true;
+          return productDecide("approve", {});
+        }
         if (!confirm(`通过成品第 ${p.n} 版的体验，交给「${work.tester?.name}」测试？\n锁定这一版（摘要 ${dg(p.digest)}）作为送测内容。体验通过不等于质量通过，不含合并、发布或上线授权。` + ((latestProduct(work).marks || []).some(k => !k.sent) || st.pending.length || st.text.trim() ? "\n\n注意：还有没发送的反馈，通过后不会发给研发。" : "") + (hand ? "\n只生成测试交接指令，由你在 IDE 里发送。" : "\n质量成员会在独立会话里自动开始，可能使用额度。"))) return true;
         return productDecide("approve", {});
       }
@@ -2032,7 +2040,7 @@
     }
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
-    if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change){ const g=guessFlow(goal); if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
+    if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
     if(rulesOf&&key==="ruleadd"){ rulesOf.add=el.value; return; }
     if(key==="bq"){ board.q=el.value; const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-tf="bq"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } return; }
@@ -2161,21 +2169,27 @@
     feature: { name: "新功能", why: "要出方案和设计稿、改好几处", roles: ["product", "dev", "qa"] },
     small: { name: "小改动", why: "改一处、不用出设计稿", roles: ["dev", "qa"] },
     fix: { name: "修问题", why: "你报了一个问题：先复现再修，补测试", roles: ["dev", "qa"] },
+    solo: { name: "一个人干", why: "一位研发从头做到尾，自测完给你看，没有单独验收", roles: ["dev"] },
   };
   const guessFlow = g => { const t = (g || "").trim();
     if (/修|闪退|崩溃|报错|出错|不对|不能用|打不开|失败|bug|BUG|Bug|错误/.test(t)) return "fix";
     if (/加一个|新做|新增|新建|做一个|页面|功能|模块/.test(t) || t.length > 40) return "feature";
     return "small"; };
+  // 你换过的会记住: the team's last two changes of a pick to the same flow
+  // (flow_prefs, from the server) come first. 一个人干 is never picked.
+  const prefer = raw => team?.flow_prefs?.[raw] || raw;
+  const recTag = (j, k) => k !== j.guess ? "" : `<span class="wb-rec">${j.raw && j.raw !== j.guess ? "你上两次都换成了这种" : "按这件事挑的"}</span>`;
   const flowSteps = f => { const g = team.gates || {}, who = r => { const a = allMembers().find(x => x.role === r); return a ? av(a) : ""; };
     const step = (t, r, mine) => `<span class="${mine ? "me" : ""}">${r ? who(r) : ""}${t}</span>`;
     const rel = step("合进 main" + (g.release !== false ? " · 你看" : ""), "", g.release !== false);
     const list = f === "feature" ? [step("产品出方案和设计稿" + (g.design !== false ? " · 你看" : ""), "product", g.design !== false), step("研发做", "dev"), step("验收测", "qa"), rel]
+      : f === "solo" ? [step("研发做完自测", "dev"), step("你看结果 · 合进 main", "", true)]
       : f === "fix" ? [step("研发复现和修", "dev"), step("验收复验", "qa"), rel] : [step("研发做", "dev"), step("验收测", "qa"), rel];
     return `<div class="wb-steps">${list.join("<em>›</em>")}</div>`; };
   function flowCard(j) {
-    if (j.change) return `<div class="wb-opts" role="radiogroup" aria-label="怎么做">${Object.entries(FLOWS).map(([k, f]) => `<button type="button" role="radio" aria-checked="${j.flow === k}" class="wb-op ${j.flow === k ? "on" : ""}" data-team="jobflow:${k}" ${busy ? "disabled" : ""}><span class="wb-rd"></span><span><b>${f.name}</b>${k === j.guess ? `<span class="wb-rec">按这件事挑的</span>` : ""}<small>${f.why}</small>${flowSteps(k)}</span></button>`).join("")}</div>`;
+    if (j.change) return `<div class="wb-opts" role="radiogroup" aria-label="怎么做">${Object.entries(FLOWS).map(([k, f]) => `<button type="button" role="radio" aria-checked="${j.flow === k}" class="wb-op ${j.flow === k ? "on" : ""}" data-team="jobflow:${k}" ${busy ? "disabled" : ""}><span class="wb-rd"></span><span><b>${f.name}</b>${recTag(j, k)}<small>${f.why}</small>${flowSteps(k)}</span></button>`).join("")}</div>`;
     const f = FLOWS[j.flow];
-    return `<div class="wb-pick2"><div class="wb-pt"><b>${f.name}</b>${j.flow === j.guess && !j.chosen ? `<span class="wb-rec">按这件事挑的</span>` : ""}${btn("jobchange", "换一种 ▾", "link wb-push")}</div><small>${f.why}</small>${flowSteps(j.flow)}</div>`;
+    return `<div class="wb-pick2"><div class="wb-pt"><b>${f.name}</b>${j.flow === j.guess && !j.chosen ? recTag(j, j.flow) : ""}${btn("jobchange", "换一种 ▾", "link wb-push")}</div><small>${f.why}</small>${flowSteps(j.flow)}</div>`;
   }
   const ROLE_DO = { product: "出方案和设计稿", dev: "照设计稿做，自测", qa: "跑测试，对照设计稿验收" };
   const digestOf = () => (window.ARK.K.teams || []).find(x => x.id === team?.id) || { works: [], events: [], chats: [], handoffs: 0 };
@@ -2295,10 +2309,12 @@
       ["新功能", FLOWS.feature.why, [node(1, "方案", "product", "做什么、不做什么、交互流程", ["plan", g.plan !== false, "方案要我看"]), node(2, "设计稿", "product", "照方案画静态稿", ["design", g.design !== false, "设计稿要我看"]),
         node(3, "开发", "dev", "在独立副本里照设计稿做，自测", null), node(4, "测试和修复", "qa", "跑测试；小问题自己修，最多两轮", null), num(rel, 5)], "feature"],
       ["小改动", FLOWS.small.why, [node(1, "开发", "dev", "在独立副本里直接改，自测", null), node(2, "测试和修复", "qa", "按你的话测；小问题自己修", null), num(rel, 3)], "small"],
-      ["修问题", FLOWS.fix.why, [node(1, "复现和修", "dev", "先复现，再修，补回归测试", null), node(2, "复验", "qa", "确认修好、没带坏别处", null), num(rel, 3)], "fix"]];
+      ["修问题", FLOWS.fix.why, [node(1, "复现和修", "dev", "先复现，再修，补回归测试", null), node(2, "复验", "qa", "确认修好、没带坏别处", null), num(rel, 3)], "fix"],
+      ["一个人干", FLOWS.solo.why, [node(1, "做完自测", "dev", "一位研发从头做到尾，自测要做全", null),
+        `<div class="wb-fn"><div class="wb-fh"><span class="wb-k2">2</span><b>你看结果</b></div><small>没有单独验收，你同意了才往下</small><div class="wb-fw"><span class="wb-em">你</span></div><span class="wb-gt">你看了才往下</span></div>`, num(rel, 3)], "solo"]];
     const used = k => digestOf().works.filter(w => isNeed(w) && (w.need_flow || "feature") === k).length;
     const lack = roles2 => roles2.filter(r => !who(r)).map(r => roles[r][0]);
-    return benchHead("flow") + `<p class="wb-note">交活时按你说的话挑一种，挑完给你看一眼，可以换。开关管哪一步停下来等你，改了只对之后交上来的生效；「合进 main」的开关三种流程共用。红线和合进 main 的授权不受开关影响。</p>` +
+    return benchHead("flow") + `<p class="wb-note">交活时按你说的话挑一种，挑完给你看一眼，可以换。开关管哪一步停下来等你，改了只对之后交上来的生效；「合进 main」的开关四种流程共用。一个人干只能在交活时手动换，不会按字挑。红线和合进 main 的授权不受开关影响。</p>` +
       flows.map(([name, why, ns, k]) => { const m = lack(FLOWS[k].roles);
         return `<div class="card wb-sec"><div class="wb-h2"><h2>${name}</h2><span class="wb-em">${why}</span><span class="wb-em wb-push">${m.length ? "还缺 " + esc(m.join("、")) + "，交活时招 · " : ""}用过 ${used(k)} 次</span></div><div class="wb-fl">${ns.join(arrow)}</div></div>`; }).join("");
   }
@@ -2469,11 +2485,12 @@
   // product, a dev and a QA member; the ones missing are hired first, as
   // proposed from the project (产品、研发必须有，验收可以先不招).
   function startJob(go) {
-    if (!go) { job = { goal: "", step: "ask", hire: null, request: rid(), flow: "small", guess: "small", chosen: false, change: false }; goal = ""; return; }
+    if (!go) { const g = prefer("small"); job = { goal: "", step: "ask", hire: null, request: rid(), flow: g, guess: g, raw: "small", chosen: false, change: false }; goal = ""; return; }
     if (!goal.trim()) { error = "请写一句要团队做什么。"; return; }
     // From the workbench's own box: show the flow first.
-    if (!job) { const g = guessFlow(goal); job = { goal: goal.trim(), step: "ask", hire: null, request: rid(), flow: g, guess: g, chosen: false, change: false }; return; }
-    if (!job.chosen) job.flow = job.guess = guessFlow(goal);
+    if (!job) { const r = guessFlow(goal), g = prefer(r); job = { goal: goal.trim(), step: "ask", hire: null, request: rid(), flow: g, guess: g, raw: r, chosen: false, change: false }; return; }
+    job.raw = guessFlow(goal);
+    if (!job.chosen) job.flow = job.guess = prefer(job.raw);
     job = { ...job, goal: goal.trim(), hire: null, change: false };
     return planHire();
   }
@@ -2488,7 +2505,7 @@
       const p = proposed.find(m => m.role === role);
       const a = baseMember(role, p?.name || roles[role][0].slice(0, 2), p?.deliverable || roles[role][1]);
       a.tool = p?.tool || Object.keys(tools).find(t => ready(t, team.project)) || "kiro";
-      return { ...a, on: true, locked: role !== "qa", why: job.flow !== "feature" && role !== "product" ? { dev: job.flow === "fix" ? "复现、修、补回归测试" : "直接改，自测", qa: job.flow === "fix" ? "复验：确认修好、没带坏别处" : "按你的话测，小问题自己修" }[role] : p?.why || ROLE_DO[role] };
+      return { ...a, on: true, locked: role !== "qa", why: job.flow !== "feature" && role !== "product" ? { dev: job.flow === "fix" ? "复现、修、补回归测试" : job.flow === "solo" ? "从头做到尾，自测要做全" : "直接改，自测", qa: job.flow === "fix" ? "复验：确认修好、没带坏别处" : "按你的话测，小问题自己修" }[role] : p?.why || ROLE_DO[role] };
     });
     draw();
   }
@@ -2508,7 +2525,7 @@
       <div id="wb-flowcard" class="wb-mt">${flowCard(j)}</div>
       <label class="wb-lbl">这种流程还缺 ${on.length} 位</label>${rows}
       ${waiting.length ? `<small class="wb-one w">${esc(waiting.map(a => tools[a.tool]).filter((x, i, l) => l.indexOf(x) === i).join("、"))} 还没连到这个项目，可以先招，派活前去「连接」里连好。</small>` : ""}
-      <small class="wb-one">招来的人留在团队里，接着干后面的活；不满意可以在「成员」里请走。</small>
+      <small class="wb-one">招来的人留在团队里，接着干后面的活；不满意可以在「成员」里请走。${j.flow !== "solo" && (mod?.members || []).some(a => a.role === "dev") ? "换成「一个人干」就不用招。" : ""}</small>
       <div class="wb-df">${btn("jobclose", "取消")}${btn("jobhire", `招这 ${on.length} 位，开始`, "pri", !j.hire || !on.length)}</div></div></div>`;
   }
   async function hireAndSend() {
@@ -2526,10 +2543,10 @@
     const j = job, lead = j.flow === "feature" ? "product" : "dev", pm = (mod?.members || []).find(a => a.role === lead);
     if (!pm) { error = `这个模块还没有${lead === "dev" ? "研发" : "产品"}成员，没法开工。`; return draw(); }
     await perform("wbgo", async () => {
-      const r = await wpost({ op: "need", module: mod.id, need: { member: pm.id, goal: j.goal, flow: j.flow, draft: false, request: j.request, materials: [] } });
+      const r = await wpost({ op: "need", module: mod.id, need: { member: pm.id, goal: j.goal, flow: j.flow, guess: j.raw || "", draft: false, request: j.request, materials: [] } });
       job = null; goal = ""; reset(); mode = "workView"; work = null; review = null; viewing = 0; answers = null; history = false; showReport = false; allLog = false; need = null; pv = null; lp = null;
       await loadWork(r.id);
-      note = r.existing ? "同样的事已经交给团队了，已打开原来的那件。" : manual(work) ? "已生成交给产品成员的交接指令。复制后在 IDE 里由你发出。" : j.flow === "feature" ? "已交给产品成员，先出方案和设计稿。" : `按「${FLOWS[j.flow].name}」交给研发成员，做完自动交给验收。`;
+      note = r.existing ? "同样的事已经交给团队了，已打开原来的那件。" : manual(work) ? "已生成交给产品成员的交接指令。复制后在 IDE 里由你发出。" : j.flow === "feature" ? "已交给产品成员，先出方案和设计稿。" : j.flow === "solo" ? "按「一个人干」交给研发成员，做完给你看结果，你同意了才合进 main。" : `按「${FLOWS[j.flow].name}」交给研发成员，做完自动交给验收。`;
       refreshDigest();
     });
   }
@@ -2556,9 +2573,9 @@
     const tone = need ? needTone(w) : (states[w.state]?.[1] || "");
     const next = need ? needNext(w) : listStep(w);
     // 小改动、修问题 (v25): no plan, design or experience.
-    const dir = need && ["small", "fix"].includes(w.need_flow);
-    const full = stageAt(w), at = dir ? [0, 0, 0, 0, 1, 2, 3, 4, 5][full] : full;
-    const list = !need ? [["送验"], ["验收"], ["你看结论", 1]] : dir ? NEED_STAGES.filter((x, i) => ![0, 1, 3].includes(i)) : NEED_STAGES;
+    const dir = need && ["small", "fix"].includes(w.need_flow), one = need && w.need_flow === "solo";
+    const full = stageAt(w), at = one ? [0, 0, 0, 1, 2, 2, 2, 3, 4][full] : dir ? [0, 0, 0, 0, 1, 2, 3, 4, 5][full] : full;
+    const list = !need ? [["送验"], ["验收"], ["你看结论", 1]] : one ? [["开发"], ["你看", 1], ["评估"], ["发布", "release"]] : dir ? NEED_STAGES.filter((x, i) => ![0, 1, 3].includes(i)) : NEED_STAGES;
     // 方案、设计稿: a 你看 gate when the team's switch is on (关口开关).
     const g = (teams || []).find(t => t.id === w.team)?.gates || {};
     const stages = list.map(([t, gate], i) => ({ t, gate: typeof gate === "string" ? g[gate] !== false : !!gate, done: i < at, now: i === at }));

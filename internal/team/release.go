@@ -779,7 +779,19 @@ type Moved struct {
 // assessedBase is the commit the assessed version's copy was exported
 // from: the base of the develop round whose product the latest test took.
 func assessedBase(ctx context.Context, q querier, task int64) (string, error) {
-	var input string
+	var input, flow string
+	if err := q.QueryRowContext(ctx, "SELECT need_flow FROM team_task WHERE id=?", task).Scan(&flow); err != nil {
+		return "", err
+	}
+	if flow == NeedSolo {
+		// 一个人干: the develop round the owner passed.
+		if err := q.QueryRowContext(ctx, `SELECT s.input_version FROM team_step s JOIN team_decision d ON d.step_id=s.id AND d.kind='approve'
+ WHERE s.task_id=? AND s.kind=? ORDER BY s.id DESC LIMIT 1`, task, StepDevelop).Scan(&input); err != nil {
+			return "", err
+		}
+		_, base := devBase(&Step{Input: input})
+		return base, nil
+	}
 	if err := q.QueryRowContext(ctx, "SELECT input_version FROM team_step WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1", task, StepTest).Scan(&input); err != nil {
 		return "", err
 	}
@@ -943,22 +955,9 @@ func releaseCount(ctx context.Context, q querier, task int64) (int, error) {
 // differ from the assessed copy, and the digest of the commit's changes
 // against that base (the assessed version's digest when they agree).
 func commitAgainst(ctx context.Context, env Env, q querier, w *Work, a *Assessment, commit, code string) ([]string, string, error) {
-	chain, err := chainOf(ctx, q, w.ID)
+	rel, err := assessedCopy(ctx, env, q, w, a)
 	if err != nil {
 		return nil, "", err
-	}
-	var target *loopStep
-	for i := range chain {
-		if chain[i].ID == a.Step {
-			target = &chain[i]
-		}
-	}
-	if target == nil {
-		return nil, "", Invalid("找不到评估的那一版。")
-	}
-	rel, ok := snapshotOf(env.Handoff, stepWork(w, &Step{ID: target.ID, Kind: target.Kind, Round: target.Round, Input: target.Input}))
-	if !ok {
-		return nil, "", Invalid("找不到评估版本的副本了，没法核对提交。")
 	}
 	_, base, _, err := ReadFile(env.Handoff, manifestOf(rel))
 	if err != nil {
@@ -983,6 +982,38 @@ func commitAgainst(ctx context.Context, env Env, q querier, w *Work, a *Assessme
 	_ = json.Unmarshal(base, &manifest)
 	_, sum := changesWith(env.Handoff, out, manifest)
 	return copyDiff(env.Handoff, rel, out), sum, nil
+}
+
+// assessedCopy is the copy of the assessed version (relative to the
+// handoff folder): the check step's, or for 一个人干 the developer's copy
+// the owner passed.
+func assessedCopy(ctx context.Context, env Env, q querier, w *Work, a *Assessment) (string, error) {
+	if solo(w) {
+		var rel string
+		err := q.QueryRowContext(ctx, "SELECT copy FROM team_product WHERE task_id=? AND step_id=? AND digest=?", w.ID, a.Step, a.Target).Scan(&rel)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && rel == "" {
+			return "", Invalid("找不到评估版本的副本了，没法核对提交。")
+		}
+		return rel, err
+	}
+	chain, err := chainOf(ctx, q, w.ID)
+	if err != nil {
+		return "", err
+	}
+	var target *loopStep
+	for i := range chain {
+		if chain[i].ID == a.Step {
+			target = &chain[i]
+		}
+	}
+	if target == nil {
+		return "", Invalid("找不到评估的那一版。")
+	}
+	rel, ok := snapshotOf(env.Handoff, stepWork(w, &Step{ID: target.ID, Kind: target.Kind, Round: target.Round, Input: target.Input}))
+	if !ok {
+		return "", Invalid("找不到评估版本的副本了，没法核对提交。")
+	}
+	return rel, nil
 }
 
 // changesWith is changesOf against a given manifest.
