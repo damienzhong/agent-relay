@@ -228,8 +228,13 @@ func (l layout) args(req executor.Request) []string {
 	if l.inbox != "" {
 		a = append(a, "--add-dir", l.inbox)
 	}
-	if req.Model != "" {
+	switch {
+	case req.Model != "":
 		a = append(a, "--model", req.Model)
+	case req.OwnModel && req.SessionID != "":
+		// A resumed session runs with the model of its last answer, not
+		// with the default (real runs of 2.1.354 and 2.1.358, 2026-12-25).
+		a = append(a, "--model", "default")
 	}
 	if req.Effort != "" {
 		a = append(a, "--effort", req.Effort)

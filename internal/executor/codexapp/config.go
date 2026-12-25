@@ -234,6 +234,8 @@ type configCheck struct {
 	// MCP are all MCP server names in the effective configuration;
 	// Enabled are the ones not turned off.
 	MCP, Enabled []string
+	// Model and Effort are the owner's configured ones, "" when unset.
+	Model, Effort string
 }
 
 type configRead struct {
@@ -260,6 +262,8 @@ func checkConfig(raw json.RawMessage, entries []Entry) (configCheck, error) {
 			bad(key)
 		}
 	}
+	_ = json.Unmarshal(cr.Config["model"], &c.Model)
+	_ = json.Unmarshal(cr.Config["model_reasoning_effort"], &c.Effort)
 	str("default_permissions", ProfileName)
 	str("web_search", "disabled")
 	var b *bool

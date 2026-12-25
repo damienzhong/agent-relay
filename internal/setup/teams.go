@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/executor"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/team"
 )
@@ -405,11 +406,11 @@ func (s *Service) checkBinding(ctx context.Context, tx *sql.Tx, project string, 
 	if err := teamProject(ctx, tx, project, ""); err != nil {
 		return err
 	}
-	if m.Model != "" && !modelIDRE.MatchString(m.Model) {
+	if m.Model != "" && !executor.ValidModel(m.Model) {
 		return team.Invalid("模型 ID 格式有误，请重新选择。")
 	}
 	if m.Tool != Kiro {
-		return nil
+		return s.checkEffort(m)
 	}
 	if m.Effort != "" && !slices.Contains(Efforts, m.Effort) {
 		return team.Invalid("请重新选择思考强度。")

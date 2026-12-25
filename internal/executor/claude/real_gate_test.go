@@ -23,6 +23,7 @@ type scriptedModel struct {
 	mu    sync.Mutex
 	steps []func(outs []string) (tool string, input map[string]any)
 	outs  []string
+	used  []string // the model and effort of each turn's request
 }
 
 func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +32,10 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Model  string `json:"model"`
+		Output struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
 		Stream bool `json:"stream"`
 		Tools  []struct {
 			Name string `json:"name"`
@@ -58,13 +63,14 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(req.Tools) > 0 { // the turn, not a title or a summary
 		m.mu.Lock()
 		m.outs = outs
+		m.used = append(m.used, req.Model+" "+req.Output.Effort)
 		if len(outs) < len(m.steps) {
 			tool, in := m.steps[len(outs)](outs)
 			block, stop = map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_gate%d", len(outs)), "name": tool, "input": in}, "tool_use"
 		}
 		m.mu.Unlock()
 	}
-	msg := map[string]any{"id": "msg_gate", "type": "message", "role": "assistant", "model": "claude-haiku-4-5", "content": []any{block},
+	msg := map[string]any{"id": "msg_gate", "type": "message", "role": "assistant", "model": req.Model, "content": []any{block},
 		"stop_reason": stop, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
@@ -150,8 +156,7 @@ func realGate(t *testing.T, bin string, full bool) {
 	}}
 	srv := httptest.NewServer(model)
 	defer srv.Close()
-	wrapper := filepath.Join(base, "claude")
-	os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexport ANTHROPIC_BASE_URL=%q ANTHROPIC_API_KEY=synthetic DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\nexec %q \"$@\"\n", srv.URL, bin)), 0o700)
+	wrapper := scriptedClaude(t, base, srv.URL, bin)
 
 	var mu sync.Mutex
 	var judged []string
@@ -188,4 +193,67 @@ func realGate(t *testing.T, bin string, full bool) {
 			t.Errorf("%s there: %v, want %v", filepath.Base(path), err == nil, want)
 		}
 	}
+}
+
+// scriptedClaude is bin with the model at url.
+func scriptedClaude(t *testing.T, dir, url, bin string) string {
+	wrapper := filepath.Join(dir, "claude")
+	if err := os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexport ANTHROPIC_BASE_URL=%q ANTHROPIC_API_KEY=synthetic DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\nexec %q \"$@\"\n", url, bin)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return wrapper
+}
+
+// TestRealModel checks that an installed Claude Code runs a member's turn
+// with the model and effort the member has and goes back to its default
+// when the member has none, also in the same session; and that it lists the
+// models without being sent a message.
+func TestRealModel(t *testing.T) {
+	bin := os.Getenv("AGENTRELAY_CLAUDE_GATE")
+	if bin == "" {
+		t.Skip("set AGENTRELAY_CLAUDE_GATE to a claude CLI to check it")
+	}
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, home, data, tmp := filepath.Join(base, "ws"), filepath.Join(base, "home"), filepath.Join(base, "data"), filepath.Join(base, "tmp")
+	for _, d := range []string{ws, home, filepath.Join(data, "inbox", "1"), tmp} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	model := &scriptedModel{}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	wrapper := scriptedClaude(t, base, srv.URL, bin)
+	env := executor.Env{Path: "/usr/bin:/bin:/usr/sbin:/sbin", Home: home, User: os.Getenv("USER"), DataDir: data, TmpDir: tmp}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	list, err := Models(ctx, wrapper, executor.Request{Env: env}.ClaudeEnv(), filepath.Join(base, "list"))
+	if err != nil || len(model.used) != 0 {
+		t.Fatalf("models %v %v, requests %q", list, err, model.used)
+	}
+	session, first := "", ""
+	for i, c := range []struct{ model, effort, want string }{
+		{"", "", ""}, // the default, whatever it is
+		{"claude-sonnet-5-6", "max", "claude-sonnet-5-6 max"},
+		{"", "", ""},
+		{"claude-sonnet-5-6", "low", "claude-sonnet-5-6 low"},
+	} {
+		res, err := (&Executor{Bin: wrapper, Logf: t.Logf}).Run(ctx, executor.Request{Task: 1, Run: 1, Workspace: ws, Kind: executor.WorkspacePlain,
+			Prompt: "synthetic", SessionID: session, Inbox: filepath.Join(data, "inbox", "1"), Model: c.model, Effort: c.effort, OwnModel: true, Env: env}, executor.Callbacks{})
+		if err != nil || res.Outcome != executor.Succeeded {
+			t.Fatalf("%q %q: %+v %v", c.model, c.effort, res, err)
+		}
+		session = res.SessionID
+		got := model.used[len(model.used)-1]
+		if i == 0 {
+			first = got
+		}
+		if c.want == "" {
+			c.want = first
+		}
+		if got != c.want {
+			t.Errorf("member %q %q: the model got %q, want %q", c.model, c.effort, got, c.want)
+		}
+	}
+	t.Logf("%d models listed; requests: %q", len(list), model.used)
 }

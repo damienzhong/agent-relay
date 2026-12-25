@@ -664,6 +664,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
+		Models:      threads.toolModels,
 		IDELogin:    setup.KiroIDELogin(syncer),
 		Usage:       usage.Get,
 		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},

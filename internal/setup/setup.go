@@ -14,6 +14,7 @@ package setup
 import (
 	"agentrelay/internal/confchange"
 	"agentrelay/internal/evolve"
+	"agentrelay/internal/executor"
 	"context"
 	"database/sql"
 	"errors"
@@ -78,6 +79,10 @@ type Config struct {
 	Secrets  SecretStore
 	Channels []ChannelProvider
 	Verifier RunVerifier
+	// Models asks Claude Code or Codex which models the owner's account can
+	// use and the efforts each takes; it sends no message. Nil: the member
+	// page takes a typed model ID.
+	Models func(ctx context.Context, tool string) ([]executor.Model, error)
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
 	// Usage is the Kiro account's credits for the console's overview
@@ -137,7 +142,8 @@ type Service struct {
 	running map[string]bool // step keys whose check is running
 	ide     ConsoleIDE      // the IDE sessions 对话 lists (SetIDE)
 	logins  map[string]*loginProc
-	models  map[string][]Model // executor profile ID key → cached model list
+	models  map[string][]Model    // executor profile ID key → cached model list
+	tools   map[string]toolModels // Claude Code's and Codex's lists (toolmodels.go)
 	// direct are the Kiro models without a proxy (DirectModels), read at
 	// directAt.
 	direct   []string
@@ -205,7 +211,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, db: cfg.DB, tasks: cfg.Tasks, now: cfg.Now, state: st,
 		chans: map[string]ChannelProvider{}, running: map[string]bool{}, logins: map[string]*loginProc{},
-		models: map[string][]Model{}, detect: map[string]Detection{}, trials: map[int64]*trial{}}
+		models: map[string][]Model{}, tools: map[string]toolModels{}, detect: map[string]Detection{}, trials: map[int64]*trial{}}
 	for _, c := range cfg.Channels {
 		id := c.ID()
 		if id != "lark" && id != "dingtalk" {

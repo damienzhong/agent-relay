@@ -183,6 +183,27 @@ func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb execut
 	return (&claude.Executor{Bin: bin, Logf: p.logf}).Run(ctx, req, cb)
 }
 
+// toolModels lists the models Claude Code or Codex says the owner's account
+// can use, with the CLI an AI team dispatch would use and the environment
+// of the moment (setup.Config.Models).
+func (c *codexThreads) toolModels(ctx context.Context, tool string) ([]executor.Model, error) {
+	bin, home, err := cliOf(ctx, c.db, executor.ID(tool), team.RunBase)
+	if err != nil {
+		return nil, err
+	}
+	env := c.env(ctx)
+	switch executor.ID(tool) {
+	case claude.ID:
+		return claude.Models(ctx, bin, executor.Request{Env: env}.ClaudeEnv(), c.dir)
+	case codexapp.ID:
+		if home == "" {
+			home = filepath.Join(c.home, ".codex")
+		}
+		return (&idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}).Models(ctx)
+	}
+	return nil, fmt.Errorf("app: no model list for %s", tool)
+}
+
 // codexThreads is idesessions.Codex over the Codex CLI of the newest Codex
 // profile, with the login shell's environment of the moment.
 type codexThreads struct {
@@ -208,12 +229,16 @@ func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, erro
 	if home == "" {
 		home = filepath.Join(c.home, ".codex")
 	}
+	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: c.env(ctx)}, nil
+}
+
+func (c *codexThreads) env(ctx context.Context) executor.Env {
 	st := c.settings()
 	env := executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}
 	if c.proxy != nil {
 		env.Proxy = c.proxy(ctx)
 	}
-	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}, nil
+	return env
 }
 
 func (c *codexThreads) List(ctx context.Context, cwds []string) ([]idesessions.Thread, error) {

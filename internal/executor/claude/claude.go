@@ -47,6 +47,7 @@ const (
 	// CodeNetwork: the API refused the network the request came from
 	// (HTTP 403, unsupported region), or could not be reached: no proxy.
 	CodeNetwork = "network_blocked"
+	CodeModel   = "invalid_model" // the account does not have Request.Model (HTTP 404)
 )
 
 // Tools are the built-in tools a run gets; init must list exactly these.

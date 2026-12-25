@@ -453,8 +453,11 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 	if clash != "" {
 		return Invalid("这个模块里已有成员「" + clash + "」，去掉两端的 _、* 等符号后和「" + a.Name + "」同名，报告里分不清是谁。请换一个名字。")
 	}
-	if a.Tool != "kiro" && (a.Session != "" || a.Effort != "") || a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
-		return Invalid("所选工具不支持这项会话或模型设置。")
+	if a.Tool != "kiro" && a.Session != "" {
+		return Invalid("只有 Kiro 能绑定已有会话，请改用专属会话。")
+	}
+	if a.Tool == "kiro" && a.Model == "" && a.Effort != "" {
+		return Invalid("Kiro 要先指定模型，才能选思考强度。")
 	}
 	if a.Session != "" && a.ID > 0 {
 		var changed bool
