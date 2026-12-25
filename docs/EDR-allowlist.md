@@ -91,6 +91,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 钉钉 Stream 网关下发的 websocket 地址 | 钉钉长连接，文档示例为 `wss-open-connection.dingtalk.com` |
 | 钉钉给出的文件临时下载地址 | 下载使用者发来的附件；主机由平台给出，不固定 |
 | 使用者 git 仓库配置的远端（例如 `github.com`） | 使用者同意后代为推送任务分支；用使用者自己的 git 凭据 |
+| `github.com` 或使用者填的其他 https git 地址 | 使用者在控制台「技能」里点「查看」「添加」「更新」时，用系统的 `git` 下载 skill 和插件；不运行仓库里的钩子和子模块 |
 | `github.com`（经 `gh`） | 使用者同意后代为开 PR |
 | 一键安装的下载地址 | 见第 8 节；这个版本不提供一键安装 |
 
@@ -126,6 +127,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 | 位置 | 内容 |
 | --- | --- |
 | 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、Lark 和钉钉的应用密钥 `secrets.json`（0600）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
+| `~/AgentRelay/plugins/<名字>` | 使用者在控制台「技能」里添加的 skill 和插件，移除时删掉 |
 | git 工作区的 `.git` | `.git/worktrees/<编号>` 的 worktree 记录、`refs/heads/ar/` 下的任务分支；任务的提交对象在推送和清理副本前并入 `.git/objects`；不改使用者的工作目录、当前分支和未提交的改动 |
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
 | `<工作文件夹>/.kiro/hooks/agentrelay-ide-done.json`，git 仓库另加 `.git/info/exclude` 的一行 | 只在使用者开启「电脑上 Kiro IDE 做完时推到手机」时，写入前在控制台「通知」里列出并确认；关闭时删除 |

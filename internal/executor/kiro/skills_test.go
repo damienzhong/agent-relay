@@ -82,3 +82,30 @@ func TestChosenSkills(t *testing.T) {
 		t.Errorf("prompt without skills %q", p)
 	}
 }
+
+// 插件只写进提示词：每个 skill 在哪、做什么，子助手在哪；KIRO_HOME 不动。
+func TestPluginPrompt(t *testing.T) {
+	k := func(n string, manual bool) executor.Skill {
+		return executor.Skill{Name: n, Note: "note " + n, Dir: "/p/demo/skills/" + n, Path: "/p/demo/skills/" + n, Manual: manual}
+	}
+	set := &executor.SkillSet{Plugins: []executor.Plugin{{Name: "demo", Root: "/p/demo", Skills: []executor.Skill{k("auto", false), k("named", true)},
+		Agents: []executor.Agent{{Name: "helper", File: "/p/demo/agents/helper.md"}}}}}
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	e := &Executor{}
+	s, err := e.realScope(executor.Request{Task: 1, Workspace: root, Skills: set, Env: executor.Env{Home: root, DataDir: root, TmpDir: root}}, "/x/agentrelay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.prompt()
+	for _, want := range []string{"/p/demo/skills/<名字>/SKILL.md", "auto", "note auto", "named", "- helper，在 /p/demo/agents/helper.md"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt has no %s:\n%s", want, p)
+		}
+	}
+	if err := e.shareContext(root, filepath.Join(root, "kh"), set); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ := os.ReadDir(filepath.Join(root, "kh", "skills")); len(es) != 0 {
+		t.Errorf("KIRO_HOME got %v", es)
+	}
+}

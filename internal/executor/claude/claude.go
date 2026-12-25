@@ -58,6 +58,16 @@ var Tools = []string{"Bash", "Edit", "Read", "Write"}
 // through the other tools and is judged as ever.
 const SkillTool = "Skill"
 
+// AgentTool sends a part of the work to a subagent: a run with skills has
+// it, because skills tell the AI to use it and turning one on allows that.
+// A subagent has no other tools than the run, and every one of its calls
+// asks and is judged like the run's own (real runs of 2.1.354 and 2.1.358,
+// 2026-12-25). initAgentTool is its name in the init message.
+const (
+	AgentTool     = "Agent"
+	initAgentTool = "Task"
+)
+
 // pluginName is the plugin the run's skills come in: the AI sees them as
 // agentrelay:<name>.
 const pluginName = "agentrelay"

@@ -143,6 +143,10 @@ type Config struct {
 	// Remember records 「记住：…」 (text, the owner's whole message quote)
 	// as a global rule and says what it did; nil answers that it cannot.
 	Remember func(ctx context.Context, text, quote string) string
+	// Skill reports whether a "/" word that is no command (「/architect」)
+	// names a skill the owner turned on: the message then goes to the AI.
+	// Nil: every such word gets the help.
+	Skill func(ctx context.Context, word string) bool
 	// TeamWord's text is the reply's words (the change of a need when the
 	// word is 「change」: a reply that is no fixed word).
 	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)

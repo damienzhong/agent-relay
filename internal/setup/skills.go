@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,10 +51,10 @@ type skillChange struct {
 	Hash   string   `json:"hash"`
 }
 
-// skillProjects are the folders whose skills are listed: the teams'
+// SkillProjects are the folders whose skills are listed: the teams'
 // projects and the workspaces conversations run in.
-func (s *Service) skillProjects(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project FROM ai_team WHERE project <> ''
+func SkillProjects(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT project FROM ai_team WHERE project <> ''
 		UNION SELECT real_path FROM workspace WHERE removed_at IS NULL ORDER BY 1`)
 	if err != nil {
 		return nil, err
@@ -82,22 +83,29 @@ func (s *Service) skillsView(ctx context.Context, list []skills.Skill) (SkillsVi
 			v.Projects = append(v.Projects, SkillProject{Dir: k.Scope, Name: filepath.Base(k.Scope)})
 		}
 	}
+	var err error
+	v.Tools, err = s.skillTools(ctx)
+	return v, err
+}
+
+func (s *Service) skillTools(ctx context.Context) ([]SkillTool, error) {
+	var out []SkillTool
 	for _, id := range skills.Tools {
 		t := SkillTool{ID: id, Name: map[string]string{Kiro: "Kiro", Codex: "Codex", Claude: "Claude Code"}[id]}
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM executor_profile WHERE executor = ? AND login_state = 'passed'),
 			(SELECT COUNT(*) FROM team_member WHERE tool = ?)`, id, id).Scan(&t.Connected, &t.Members); err != nil {
-			return v, err
+			return nil, err
 		}
-		v.Tools = append(v.Tools, t)
+		out = append(out, t)
 	}
-	return v, nil
+	return out, nil
 }
 
 func (s *Server) skills(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	home := s.svc.cfg.Home
 	fail := func(code int, msg string) { writeJSON(w, code, map[string]string{"error": msg}) }
-	ps, err := s.svc.skillProjects(ctx)
+	ps, err := SkillProjects(ctx, s.svc.db)
 	if err != nil {
 		s.chatAnswer(w, nil, err)
 		return

@@ -58,6 +58,9 @@ type scope struct {
 	// hookCommand is the hook command, HookCommand of the app's agentrelay
 	// at its actual location.
 	hookCommand string
+	// plugins is what the prompt says about the plugins that are on: their
+	// skills are read where they are.
+	plugins string
 	// skills are the project's skills told in the prompt (projectSkills).
 	skills []executor.Skill
 }
@@ -166,7 +169,7 @@ func (s scope) rules() ([]rule, error) {
 // working directory; design「工作区」多个文件夹).
 func (s scope) prompt() string {
 	if len(s.more) == 0 {
-		return executor.FileReturnInstructions + skillsPrompt(s.skills)
+		return executor.FileReturnInstructions + skillsPrompt(s.skills) + s.plugins
 	}
 	var b strings.Builder
 	b.WriteString(executor.FileReturnInstructions)
@@ -175,7 +178,7 @@ func (s scope) prompt() string {
 	for _, f := range s.more {
 		b.WriteString("\n- " + f)
 	}
-	b.WriteString(skillsPrompt(s.skills))
+	b.WriteString(skillsPrompt(s.skills) + s.plugins)
 	return b.String()
 }
 

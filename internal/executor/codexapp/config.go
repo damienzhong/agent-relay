@@ -426,3 +426,13 @@ func skillArgs(set *executor.SkillSet) []string {
 	}
 	return []string{"--config", "skills.config=[" + b.String() + "]"}
 }
+
+// instructions are the thread's developerInstructions: Codex lists the
+// plugins' skills itself, but knows neither their agents nor 「/名字」.
+func instructions(set *executor.SkillSet) string {
+	s := executor.FileReturnInstructions
+	if set != nil && len(set.Plugins) > 0 {
+		s += "\n\n消息里写了 /名字 或 /插件:名字，就是用户点名要用那个 skill：先读它的 SKILL.md，按它做。"
+	}
+	return s + set.AgentsPrompt()
+}

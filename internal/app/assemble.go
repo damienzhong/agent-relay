@@ -38,6 +38,7 @@ import (
 	"agentrelay/internal/secret"
 	"agentrelay/internal/setup"
 	"agentrelay/internal/setup/runcheck"
+	"agentrelay/internal/skills"
 	"agentrelay/internal/task"
 	"agentrelay/internal/team"
 	"agentrelay/internal/teamrun"
@@ -545,6 +546,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				logf("memory receipt: %v", err)
 			}
 			return "以下是用户在 AgentRelay「技能与记忆」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+		},
+		Skill: func(ctx context.Context, word string) bool {
+			projects, err := setup.SkillProjects(ctx, d.DB)
+			if err != nil {
+				logf("skill %s: %v", word, err)
+				return false
+			}
+			return skills.Named(ctx, d.DB, home, projects, word)
 		},
 		Remember: func(ctx context.Context, text, quote string) string {
 			out, err := team.Remember(ctx, d.DB, text, quote, time.Now())

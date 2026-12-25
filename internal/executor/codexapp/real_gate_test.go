@@ -28,6 +28,7 @@ type scriptedModel struct {
 	tools string   // the tools Codex offered
 	used  []string // the model and effort of each request
 	outs  []string // what it reported back, one per step
+	seen  string   // the last request
 }
 
 func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +67,7 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		names = append(names, tool.Type+":"+tool.Name)
 	}
 	m.mu.Lock()
-	m.tools, m.outs = strings.Join(names, " "), outs
+	m.tools, m.outs, m.seen = strings.Join(names, " "), outs, string(b)
 	m.used = append(m.used, req.Model+" "+req.Reasoning.Effort)
 	m.mu.Unlock()
 
@@ -224,4 +225,49 @@ func TestRealModel(t *testing.T) {
 		}
 	}
 	t.Logf("requests: %q", model.used)
+}
+
+// TestRealPlugin checks that an installed codex lists the skills of two
+// plugins by the plugins' names, though both have one of the same name, and
+// is told of their agents. (0.177.4 and 0.180.0 list names and files, not
+// what a skill is for, also when run without AgentRelay.)
+func TestRealPlugin(t *testing.T) {
+	bin := realBin(t)
+	env := newRealEnv(t, executor.WorkspaceGit, 1, "repo")
+	plugin := func(name string) executor.Plugin {
+		root := filepath.Join(env.root, "plugins", name)
+		write(t, filepath.Join(root, ".claude-plugin/plugin.json"), `{"name":"`+name+`","version":"1.0.0"}`)
+		write(t, filepath.Join(root, "skills/plan/SKILL.md"), "---\nname: plan\ndescription: "+name+"-note\n---\nread ../../docs/how.md")
+		write(t, filepath.Join(root, "docs/how.md"), name+"-how")
+		write(t, filepath.Join(root, "agents/helper.md"), "help")
+		d := filepath.Join(root, "skills/plan")
+		return executor.Plugin{Name: name, Root: root, Skills: []executor.Skill{{Name: "plan", Dir: d, Path: d, Global: true}},
+			Agents: []executor.Agent{{Name: name + "-helper", File: filepath.Join(root, "agents/helper.md")}}}
+	}
+	one, two := plugin("alpha"), plugin("beta")
+	model := &scriptedModel{steps: []string{"cat " + filepath.Join(two.Root, "skills/plan/../../docs/how.md")}}
+	srv := httptest.NewServer(model)
+	defer srv.Close()
+	home := scriptedHome(t, env.root, srv.URL, `model = "gpt-5.1-codex"`)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	req := env.request("synthetic", "")
+	req.Env.Proxy.HTTP, req.Env.Proxy.HTTPS = "", "" // the model is on this Mac
+	req.Env.Home = filepath.Join(env.root, "home")
+	if err := os.MkdirAll(req.Env.Home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req.Skills = &executor.SkillSet{Plugins: []executor.Plugin{one, two}}
+	res, err := (&Executor{Bin: bin, CodexHome: home, Logf: t.Logf}).Run(ctx, req, executor.Callbacks{
+		Judge: func(context.Context, executor.ActionRequest) executor.Judgement {
+			return executor.Judgement{Verdict: executor.Accept}
+		}})
+	if err != nil || res.Outcome != executor.Succeeded || len(model.outs) != 1 || !strings.Contains(model.outs[0], "beta-how") {
+		t.Fatalf("%+v %v, reported back %q", res, err, model.outs)
+	}
+	for _, want := range []string{"alpha:plan", "beta:plan", "- alpha-helper，在 ", "/插件:名字"} {
+		if !strings.Contains(model.seen, want) {
+			t.Errorf("the model was not told %q", want)
+		}
+	}
 }
