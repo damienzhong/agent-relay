@@ -101,7 +101,7 @@ func (s *Service) readProject(ctx context.Context, project string) (*ProjectRead
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
 		return nil, team.Invalid("找不到这个项目目录，请检查后重试。")
 	}
-	if !s.insideAdded(ctx, real) {
+	if !s.insideAdded(ctx, real) && !s.wasPicked(real) {
 		return nil, team.Invalid("这个目录不在已添加的文件夹里。请先在「连接」里添加。")
 	}
 	p := &ProjectRead{Project: real, Name: filepath.Base(real), Stack: []string{}, Dirs: []string{}, Cmds: []string{}, Teams: []string{},

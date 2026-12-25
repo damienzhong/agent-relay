@@ -266,6 +266,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == teamReadAPI:
 		s.teamRead(w, r)
 		return
+	case r.URL.Path == teamPickAPI:
+		s.teamPick(w, r)
+		return
 	case r.URL.Path == teamCheckAPI:
 		s.teamCheck(w, r)
 		return

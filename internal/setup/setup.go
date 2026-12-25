@@ -154,6 +154,9 @@ type Service struct {
 	doctor *DoctorView      // the console's last 「一键体检」
 	// teamRunner starts AI team collaboration tasks (SetTeamRunner).
 	teamRunner TeamRunner
+	// picked are the folders the owner chose in the window's folder panel
+	// for 新建团队 (teampick.go), by real path, with when.
+	picked map[string]time.Time
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).
