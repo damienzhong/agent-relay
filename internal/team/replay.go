@@ -683,16 +683,8 @@ func HandEvoFix(ctx context.Context, db *sql.DB, request, title, source string, 
 	if err != nil {
 		return "读不到团队「" + t.Name + "」的配置，请回到电脑处理。", 0, nil
 	}
-	var mod int64
-	for _, md := range t.Modules {
-		for _, a := range md.Members {
-			if a.ID == m.ID {
-				mod = md.ID
-			}
-		}
-	}
-	goal := "自我进化：" + title + "\n来自：" + source + "\n（回放评测发现的退步，用户交给研发修的。照团队的关口走；修好后 AgentRelay 会再打一次下一代、再评测。）"
-	task, _, err := CreateNeed(ctx, db, env, NeedIntake{TeamID: t.ID, ModuleID: mod, MemberID: m.ID, Goal: cut(goal, MaxGoal-1), Request: request})
+	goal := "自我进化：" + title + "\n来自：" + source + "\n（回放评测发现的退步，用户交给研发修的。修好后 AgentRelay 会再打一次下一代、再评测。）"
+	task, said, err := evoNeed(ctx, db, env, t, m, goal, request)
 	var bad Invalid
 	if errors.As(err, &bad) {
 		return "没能交给研发：" + string(bad), 0, nil
@@ -704,5 +696,5 @@ func HandEvoFix(ctx context.Context, db *sql.DB, request, title, source string, 
 		cut(title, 120), cut(source, 160), "handed", task, now.UnixMilli()); err != nil {
 		return "", 0, err
 	}
-	return fmt.Sprintf("已交给「%s」：%s。%s先出方案，到关口再找你；修好后再评测一次。", t.Name, Code(task), m.Name), task, nil
+	return "已" + strings.TrimSuffix(said, "。") + "；修好后再评测一次。", task, nil
 }

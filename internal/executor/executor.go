@@ -341,6 +341,10 @@ type Result struct {
 	// nothing did. Codes are defined next to the executor that reports
 	// them.
 	ErrorCode string
+	// ErrorDetail is what the tool itself said went wrong when no code
+	// names it (Kiro's kiro_error: the runError's type and message,
+	// screened for credentials and cut short); "" otherwise.
+	ErrorDetail string
 	// NeedsOwner is set, with Outcome Failed, when the owner has to fix
 	// something on the Mac first.
 	NeedsOwner OwnerReason

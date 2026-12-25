@@ -64,6 +64,9 @@ type Config struct {
 	// Progress posts a step that started or ended as it should (held for
 	// the morning at night); nil uses Notice.
 	Progress func(ctx context.Context, text string)
+	// AsideRead posts that member read what the owner said to it (手机
+	// ⑳㉑): the card a reply quoting it says more to it.
+	AsideRead func(ctx context.Context, member int64, title, text string)
 	// Result posts the card of a task whose report was accepted (the
 	// checks, the gaps and 安排补验); nil posts the plain notice instead.
 	Result func(ctx context.Context, c team.Card)
@@ -480,6 +483,17 @@ func (r *Runner) block(ctx context.Context, env team.Env, job *team.Job, reason 
 }
 
 // progress posts a step that went as it should.
+// asideRead tells the phone that job's member read as, with its answer.
+func (r *Runner) asideRead(ctx context.Context, job *team.Job, as []team.Aside, reply string) {
+	if r.cfg.AsideRead == nil {
+		return
+	}
+	var name string
+	_ = r.cfg.DB.QueryRowContext(ctx, "SELECT t.name FROM ai_team t WHERE t.id=?", job.Work.TeamID).Scan(&name)
+	title, text := team.AsideRead(job.Member.Name, name, job.Work, as, reply, nil)
+	r.cfg.AsideRead(context.WithoutCancel(ctx), job.Member.ID, title, text)
+}
+
 func (r *Runner) progress(ctx context.Context, text string) {
 	if r.cfg.Progress != nil {
 		r.cfg.Progress(context.WithoutCancel(ctx), text)
@@ -707,6 +721,12 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		return outcome{claimed: true, retry: retry && !hold, reason: reason}
 	}
 	credits, tookIDE := res.Credits, res.TookFromIDE
+	if len(job.Asides) > 0 && runErr == nil && res.Outcome == executor.Succeeded {
+		// Carried in this dispatch's prompt: it read them.
+		if as, err := team.AsidesByID(bg, db, job.Asides); err == nil && len(as) > 0 {
+			r.asideRead(bg, job, as, res.Reply)
+		}
+	}
 	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
 		// The owner said something to the member while it worked (插一句话):
 		// the same session reads it in one more turn before the report is
@@ -725,6 +745,9 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
 			first := res
 			res, runErr = ex.Run(rctx, again, cb2)
+			if runErr == nil && res.Outcome == executor.Succeeded {
+				r.asideRead(bg, job, as, res.Reply)
+			}
 			credits += res.Credits
 			tookIDE = tookIDE || res.TookFromIDE
 			_, stopNow, _ = team.Flags(bg, db, run)
@@ -785,6 +808,10 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		e.Kind, e.Reason = "unclear", "没能确认 "+toolName(m.Tool)+" 的进程已经停下"
 	case res.Outcome == executor.Failed:
 		e.Kind, e.Reason = "failed", failReason(res.ErrorCode, m.Tool)
+		if res.ErrorDetail != "" {
+			// An error kiro-cli did not name: what it said, to judge a retry.
+			e.Reason += "（" + toolName(m.Tool) + " 原话：" + res.ErrorDetail + "）"
+		}
 	default:
 		e.Kind, e.Reason = "unclear", "这一轮停在了等确认的状态"
 	}

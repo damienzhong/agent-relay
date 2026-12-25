@@ -698,6 +698,11 @@ func TestParentFolderSession(t *testing.T) {
 // is not carried again.
 func TestAsideCarriedByNextDispatch(t *testing.T) {
 	f := newFx(t, team.Member{})
+	var read []string
+	var readMember int64
+	f.r.cfg.AsideRead = func(_ context.Context, member int64, title, text string) {
+		readMember, read = member, append(read, title+"\n"+text)
+	}
 	f.kiro.do = f.reviewer("sess_aaaaaaaa-0000-4000-8000-000000000002", 0.5)
 	if err := f.r.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -719,12 +724,16 @@ func TestAsideCarriedByNextDispatch(t *testing.T) {
 	if err != nil || len(as) != 1 || as[0].Run != w.Run.ID || as[0].Task != team.Code(id) || as[0].Delivered == 0 {
 		t.Fatalf("asides %+v %v", as, err)
 	}
+	// 读到了告诉你 (手机 ㉑): one card, the words and its answer.
+	if len(read) != 1 || readMember != f.qa.ID || !strings.Contains(read[0], "读到了你插的话") || !strings.Contains(read[0], "先别等我，识别那块留个接口") || !strings.Contains(read[0], "**它的回复**") {
+		t.Fatalf("read %d %q", readMember, read)
+	}
 	f.kiro.do = f.reviewer("sess_aaaaaaaa-0000-4000-8000-000000000002", 0.5)
 	id2 := f.create(2)
 	f.r.Wake()
 	f.wait(id2, "pending")
-	if strings.Contains(f.kiro.req(1).Prompt, "用户插的话") {
-		t.Fatal("an aside carried twice")
+	if strings.Contains(f.kiro.req(1).Prompt, "用户插的话") || len(read) != 1 {
+		t.Fatalf("an aside carried twice (%d read cards)", len(read))
 	}
 	var bad team.Invalid
 	if err := team.AddAside(f.ctx, f.db, f.qa.ID, "  ", "k2", time.Now()); !errors.As(err, &bad) {
@@ -740,6 +749,8 @@ func TestAsideCarriedByNextDispatch(t *testing.T) {
 // before the report is read; the task moves on only after that.
 func TestAsideReadBeforeTheTeamMovesOn(t *testing.T) {
 	f := newFx(t, team.Member{})
+	var read []string
+	f.r.cfg.AsideRead = func(_ context.Context, _ int64, title, text string) { read = append(read, title+"\n"+text) }
 	const sid = "sess_aaaaaaaa-0000-4000-8000-000000000003"
 	review := f.reviewer(sid, 0.5)
 	f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
@@ -776,6 +787,9 @@ func TestAsideReadBeforeTheTeamMovesOn(t *testing.T) {
 	f.db.QueryRow("SELECT COUNT(*) FROM team_event WHERE task_id=? AND kind='aside'", id).Scan(&n)
 	if n != 1 {
 		t.Fatalf("aside events %d", n)
+	}
+	if len(read) != 1 || !strings.Contains(read[0], "先别交给测试，等我看一眼") {
+		t.Fatalf("read %q", read)
 	}
 }
 

@@ -41,6 +41,7 @@ const (
 	UseNotice       Kind = "use_notice"       // 在手机上接着做 on an IDE completion push (task 29)
 	WorkSiteWrite   Kind = "wt_write"         // 允许 / 不允许 a work site write from this Mac: Number, Approve
 	TeamTask        Kind = "team_task"        // a button of an AI team result card: Number is the task, Word the option
+	TeamLook        Kind = "team_look"        // 看看 App 在干嘛: Text is the member's name ("" lists them)
 	Menu            Kind = "menu"             // the bot menu's 总览 / 等你拍板 / 额度: Word is the key
 	TeamWord        Kind = "team_word"        // 暂停 / 继续 / 取消 / 先做 / 进度 replying to an AI team card: Number is the task, Word the code
 	PlanChoice      Kind = "plan_choice"      // 交给研发团队 / 就在这里做 on a proposal: Number is the round, Word hand or keep
@@ -208,6 +209,14 @@ func message(ev im.Event, q *Quote) Action {
 	// other words change the task's need (中途改需求, 需求 41), also
 	// without a model. A reply with files is an ordinary message.
 	if q != nil && q.Kind == QuoteTeam {
+		if !files && q.TeamTask <= -memberCardBase {
+			// A member's session card (手机 ⑳): a fixed word acts on its
+			// current task; anything else is said to it (插一句话).
+			if w, ok := teamWords[strings.Trim(text, "。.！!？?，, ")]; ok && memberWords[w] {
+				return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}
+			}
+			return Action{Kind: TeamWord, Number: q.TeamTask, Word: "aside", Source: SourceReply, Text: text}
+		}
 		if !files && q.TeamTask < 0 {
 			// A long-term team's report (负的检查编号): its words add a key
 			// result or take one back (撤回), locally.
@@ -233,6 +242,16 @@ func message(ev im.Event, q *Quote) Action {
 	if strings.HasPrefix(text, "/") && !directive(text) {
 		if a, ok := command(text, files); ok {
 			return a
+		}
+	}
+	// 看看 App 在干嘛 (手机 ㉒): a member's session card, locally.
+	if !files && q == nil {
+		if m := lookRE.FindStringSubmatch(text); m != nil {
+			name := strings.TrimSpace(m[1] + m[2])
+			if name == "成员" || name == "团队" || name == "大家" || name == "团队成员" {
+				name = ""
+			}
+			return Action{Kind: TeamLook, Text: name}
 		}
 	}
 	// 记住：… (技能与记忆): the owner's own rule, recorded locally, no model.
@@ -489,6 +508,17 @@ var teamWords = map[string]string{
 	"按修问题做": "flow-fix", "按修问题": "flow-fix", "按修问题走": "flow-fix", "换成修问题": "flow-fix",
 	"按一个人干": "flow-solo", "一个人干": "flow-solo", "按一个人干做": "flow-solo", "换成一个人干": "flow-solo",
 }
+
+// memberCardBase starts the (negative) ids of members' session cards
+// among the team cards (team.MemberCardBase).
+const memberCardBase = 1 << 40
+
+// memberWords are the fixed words that also act from a member's session
+// card (on the task it works on).
+var memberWords = map[string]bool{"pause": true, "resume": true, "cancel": true, "first": true, "progress": true}
+
+// lookRE is 看看 App 在干嘛 / 看看服务端在做什么 / 看看验收的会话 / 看看成员.
+var lookRE = regexp.MustCompile(`^看看\s*(.{1,24}?)\s*(?:在干嘛|在干什么|在做什么|在忙什么|的会话)[？?。！!]?$|^看看(成员|团队|大家|团队成员)[？?。]?$`)
 
 // planWords are the replies that answer a proposal (交给研发团队 / 就在这里做).
 // rememberWords start a rule the owner makes in a conversation (team.RememberWords).

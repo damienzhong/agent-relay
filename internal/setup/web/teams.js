@@ -1259,7 +1259,10 @@
     // 研发说没做完的一版没有版本摘要，不能送测：说明原因，给出继续做的按钮。
     const unfinished = live && p.verdict === "未完成" ? box("这一版不能送测", tip("研发说这一版没做完，没有版本摘要，所以「通过体验」点不了。可以让研发接着做下一轮；想先交代要改什么，就在上面写好再点「发送反馈」。", "warn") +
       `<div class="tm-row">${btn("wact:continue", `让研发继续做（第 ${p.n + 1} 轮）`, "pri")}</div><small>从已批准的设计重新做，会耗用研发成员的额度。这一版的副本和交付说明都保留。</small>`) : "";
-    return headHTML + productHead(w, p) + `<div class="tm-split"><div>${mediaBox(w, p, live)}${cmp}${report}</div><aside>${summary}${live ? tryBox(p) : ""}${orig}${selfBox(p)}${markPanel}${send}${unfinished}${passBox}${state}</aside></div>` + hist +
+    // 验收要点逐条对照 (T-10): first, the points not covered on top.
+    const cv = p.cover || [], miss = cv.filter(c => c.missing);
+    const coverBox = cv.length ? box(miss.length ? `验收要点 · 未覆盖 ${miss.length} 条` : `验收要点 · ${cv.length} 条都对上了`, `<ul class="tm-points">${[...miss, ...cv.filter(c => !c.missing)].map(c => `<li class="${c.missing ? "tm-miss" : ""}"><b>${esc(c.point)}</b><small>${c.missing ? "未覆盖" + (c.proof && c.proof !== "未覆盖" ? " · " + esc(c.proof.replace(/^未覆盖/, "").replace(/^[（(]|[）)]$/g, "")) : "") : esc(c.proof)}</small></li>`).join("")}</ul>`) : "";
+    return headHTML + productHead(w, p) + `<div class="tm-split"><div>${mediaBox(w, p, live)}${cmp}${report}</div><aside>${coverBox}${summary}${live ? tryBox(p) : ""}${orig}${selfBox(p)}${markPanel}${send}${unfinished}${passBox}${state}</aside></div>` + hist +
       (live ? foot(one ? `只同意第 ${p.n} 版合进 main，不含部署授权。没有单独验收。` : `仅送测第 ${p.n} 版，不含发布授权。体验通过不等于质量通过。`, btn("pvopen", "发送反馈（" + (drafts.length + (st.pending.length || st.text.trim() ? 1 : 0)) + " 条）", "", !drafts.length && !st.pending.length && !st.text.trim() && !st.overall.trim() && !st.send) +
         (one ? btn("pvpass", "看过了，同意合进 main · 第 " + p.n + " 版", "pri", failed || p.changed || !p.digest) : btn("pvpass", (hand ? "通过并生成测试指令" : "通过体验，交给测试") + " · 第 " + p.n + " 版", "pri", !qa || p.changed || !p.digest)) + btn("wact:close", "结束需求", "link")) : "");
   }

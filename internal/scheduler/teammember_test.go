@@ -1,0 +1,38 @@
+package scheduler
+
+import (
+	"context"
+	"testing"
+
+	"agentrelay/internal/im"
+	"agentrelay/internal/task"
+)
+
+// 手机进成员会话（⑲㉒）：「进会话看」按钮和「看看 App 在干嘛」都交给 TeamMember，回复
+// 是那位成员的会话卡片；认不出是谁时回一张列成员的卡片。不调用 AI。
+func TestTeamMemberReplies(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	var calls []string
+	f.s.cfg.TeamMember = func(_ context.Context, id int64, option, _ string, said string) (string, string, int64, []string) {
+		calls = append(calls, option+"|"+said)
+		if option == "look" && said == "" {
+			return "团队成员", "选一位", 0, []string{"5:App"}
+		}
+		return "App 的会话", "**研发**", 5, nil
+	}
+	f.send(f.button(chatA, im.Callback{Object: im.CallbackTeam, ID: "12", Option: "w-watch"}))
+	if r := f.lastReply(); r.Word != NoticeTeamMember || r.Number != 5 || r.Reason != "App 的会话" {
+		t.Fatalf("watch %+v", r)
+	}
+	f.send(f.text(chatA, "看看 App 在干嘛"))
+	if r := f.lastReply(); r.Word != NoticeTeamMember || r.Number != 5 {
+		t.Fatalf("look %+v", r)
+	}
+	f.send(f.text(chatA, "看看成员"))
+	if r := f.lastReply(); r.Word != NoticeTeamMembers || len(r.Choices) != 1 {
+		t.Fatalf("list %+v", r)
+	}
+	if len(calls) != 3 || calls[0] != "w-watch|" || calls[1] != "look|App" || calls[2] != "look|" {
+		t.Fatalf("calls %v", calls)
+	}
+}

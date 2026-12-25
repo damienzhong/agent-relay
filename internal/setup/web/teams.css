@@ -481,3 +481,4 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .gr-att li{display:flex;gap:8px;align-items:flex-start;padding:7px 0;font-size:13px;border-top:1px solid var(--line2)}.gr-att li:first-child{border-top:0}
 .gr-att li>span{width:52px;flex:none;color:var(--ink3)}.gr-att li small{display:block;color:var(--ink3)}
 .gr-att b.run{color:var(--blue)}.gr-att b.bad{color:var(--bad)}.gr-att b.wait{color:var(--accent)}
+.tm-points li.tm-miss b,.tm-points li.tm-miss small{color:var(--warn-ink)}

@@ -132,3 +132,37 @@ func TestMemberSession(t *testing.T) {
 		t.Fatalf("unknown field: %d %s", code, b)
 	}
 }
+
+// 手机成员会话卡片（⑲）：手上的活、上一步、最近几轮各一行（遮掉密钥）；看全文是
+// 最近一轮的全文；找不到成员说清楚。只读。
+func TestMemberPhone(t *testing.T) {
+	f := newFixture(t)
+	f.svc.SetIDE(&memberIDE{})
+	now := f.clock.Now().UnixMilli()
+	for _, q := range []string{
+		`INSERT INTO ai_team (id, name, project) VALUES (1, '骑牛记账本', '/p/huiying')`,
+		`INSERT INTO team_module (id, team_id, name) VALUES (10, 1, '研发')`,
+		`INSERT INTO team_member (id, module_id, name, role, deliverable, prompt, tool, per_task, daily) VALUES (5, 10, 'App', 'dev', '代码', '', 'kiro', 0, 0)`,
+		`INSERT INTO team_task (id, team_id, module_id, title, source, source_file, source_sha, version, version_kind, version_check, basis, round, flow, deliverables, dedupe, state, created_at, updated_at)
+			VALUES (3, 1, 10, '鸿蒙录音页', '需求', '', '', 'v1', 'digest', 'local', '', 1, 1, '[]', 'd3', 'running', ?1, ?1)`,
+		`INSERT INTO team_step (id, task_id, kind, member_id, member, round, input_version, state) VALUES (7, 3, 'acceptance', 5, '{}', 1, 'v1', 'waiting_report')`,
+		`INSERT INTO team_attempt (id, step_id, n, mode, state, created_at) VALUES (8, 7, 1, 'manual', 'started', ?1)`,
+		`INSERT INTO team_run (task_id, attempt_id, member_id, tool, session_id, session_key, write_dir, state, created_at, started_at, last_at, last_step)
+			VALUES (3, 8, 5, 'kiro', 'k-1', 'key', '/w', 'sent', ?1, ?1, ?1, '打鸿蒙包、装到模拟器')`,
+	} {
+		if _, err := f.db.Exec(q, now); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	title, text, running, err := f.svc.MemberPhone(t.Context(), 5, false)
+	if err != nil || title != "App 的会话" || !running || !strings.Contains(text, "**骑牛记账本 · 研发** · 正在做") || !strings.Contains(text, "**手上的活**：T-3 鸿蒙录音页（正在做）") ||
+		!strings.Contains(text, "**上一步**：打鸿蒙包、装到模拟器") || !strings.Contains(text, "· 录音页做好了") || strings.Contains(text, "ghp_") || !strings.Contains(text, "长按这张卡片回复") {
+		t.Fatalf("card %q %v %v", text, running, err)
+	}
+	if _, full, _, _ := f.svc.MemberPhone(t.Context(), 5, true); !strings.Contains(full, "录音页做好了") || strings.Contains(full, "ghp_") || !strings.Contains(full, "看会话") {
+		t.Fatalf("full %q", full)
+	}
+	if _, _, _, err := f.svc.MemberPhone(t.Context(), 404, false); err == nil {
+		t.Fatal("unknown member")
+	}
+}

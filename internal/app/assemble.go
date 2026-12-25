@@ -501,6 +501,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if s == nil {
 				return "", "AgentRelay 还在启动，请稍后再说。"
 			}
+			if member := team.MemberOfCard(id); member > 0 {
+				// A reply quoting a member's session card (手机 ⑳): a fixed
+				// word acts on the task it works on, anything else is said
+				// to it (插一句话). Local, no model.
+				return memberWord(ctx, d.DB, s, member, word, request, text, logf)
+			}
 			if id < 0 {
 				// A reply quoting a long-term team's report: a key result
 				// to add, or 撤回.
@@ -529,6 +535,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				s.WakeTeam()
 			}
 			return title, out
+		},
+		// 进会话看、看看 App 在干嘛 (手机 ⑲㉒): a member's session card.
+		TeamMember: func(ctx context.Context, id int64, option, request, said string) (string, string, int64, []string) {
+			s := svcRef.Load()
+			if s == nil {
+				return "", "AgentRelay 还在启动，请稍后再看。", 0, nil
+			}
+			return memberCard(ctx, d.DB, s, id, option, said, logf)
 		},
 		// 技能与记忆: a new conversation session carries the global rules,
 		// and those of the team whose project holds the workspace.
@@ -807,6 +821,10 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
+		// 插一句话 read (手机 ㉑): a member's card, a reply says more to it.
+		AsideRead: func(ctx context.Context, member int64, title, text string) {
+			sys.Ops.Titled(ctx, scheduler.NoticeTeamMember, title, text, text, member, 0)
+		},
 		// 长期团队的汇报: a card at once when it is over the line (at night
 		// too when the team says so); at night the others wait for the
 		// morning as progress text.
@@ -1120,6 +1138,89 @@ func teamPhone(ctx context.Context, db *sql.DB, s *setup.Service, id int64, opti
 		return "", "没能读到 " + team.Code(id) + " 的结果，请回到电脑在「AI 团队 → 协作任务」里看。", false
 	}
 	return title, text, more
+}
+
+// memberCard answers 进会话看 (w-watch: id is a task), the buttons of a
+// member's session card (m-…: id is the member) and 看看 X (look: said is
+// the name, "" for all): the member's session card, or the members to
+// choose from. Read only.
+func memberCard(ctx context.Context, db *sql.DB, s *setup.Service, id int64, option, said string, logf func(string, ...any)) (string, string, int64, []string) {
+	member := id
+	switch option {
+	case "m-ok":
+		return "好", "好的。", 0, nil
+	case "w-watch":
+		m, err := team.MemberOfTask(ctx, db, id)
+		if err != nil || m == 0 {
+			return "", team.Code(id) + " 现在没有成员在做。", 0, nil
+		}
+		member = m
+	case "look":
+		m, list, err := team.FindMember(ctx, db, said)
+		if err != nil {
+			logf("app: team look %q: %v", said, err)
+			return "", "现在读不到团队成员，请回到电脑看。", 0, nil
+		}
+		if m == nil {
+			if len(list) == 0 {
+				return "团队成员", "还没有 AI 团队成员。回到电脑在「AI 团队」里建一个团队。", 0, nil
+			}
+			var b strings.Builder
+			if said != "" {
+				fmt.Fprintf(&b, "没认出「%s」是谁，选一位：\n", said)
+			}
+			var choices []string
+			for _, x := range list {
+				fmt.Fprintf(&b, "**%s** · %s · %s · %s\n", x.Name, x.Team, x.Tool, x.State)
+				choices = append(choices, fmt.Sprintf("%d:%s", x.ID, x.Name))
+			}
+			return "团队成员", strings.TrimRight(b.String(), "\n"), 0, choices
+		}
+		member = m.ID
+	}
+	title, text, _, err := s.MemberPhone(ctx, member, option == "m-full")
+	if err != nil {
+		logf("app: member card %d: %v", member, err)
+		return "", "找不到这位成员了，它可能已经被请走。", 0, nil
+	}
+	return title, text, member, nil
+}
+
+// memberWord is a reply quoting a member's session card: a fixed word on
+// the task it works on, anything else said to it (插一句话).
+func memberWord(ctx context.Context, db *sql.DB, s *setup.Service, member int64, word, request, text string, logf func(string, ...any)) (string, string) {
+	var name string
+	_ = db.QueryRowContext(ctx, "SELECT name FROM team_member WHERE id=?", member).Scan(&name)
+	if word != "aside" {
+		var task, tid int64
+		if err := db.QueryRowContext(ctx, "SELECT r.task_id,t.team_id FROM team_run r JOIN team_task t ON t.id=r.task_id WHERE r.member_id=? ORDER BY r.id DESC LIMIT 1", member).Scan(&task, &tid); err != nil {
+			return name + " 的会话", name + " 手上没有活，这句没有可以办的。"
+		}
+		env, err := s.TeamEnv(ctx, tid)
+		if err != nil {
+			return "", "读不到这个团队的配置，请回到电脑处理。"
+		}
+		title, out, err := team.DoWord(ctx, db, env, task, word, request, text)
+		if err != nil {
+			logf("team member word %d %s: %v", member, word, err)
+			return "", ""
+		}
+		if word != team.WordProgress {
+			s.WakeTeam()
+		}
+		return title, out
+	}
+	key := "phone-" + team.Digest([]byte(request))[:40]
+	if err := team.AddAside(ctx, db, member, text, key, time.Now()); err != nil {
+		var bad team.Invalid
+		if errors.As(err, &bad) {
+			return name + " 的会话", string(bad)
+		}
+		logf("team aside %d: %v", member, err)
+		return "", ""
+	}
+	_, _, running, _ := s.MemberPhone(ctx, member, false)
+	return "插给 " + name + " 的话", team.AsideSaid(running)
 }
 
 // teamResultCount is the Count of an AI team result card's notice: whether

@@ -21,6 +21,7 @@ import (
 	"agentrelay/internal/executor"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/proc"
+	"agentrelay/internal/redact"
 )
 
 // sandboxWait is how long a hook call waits for kiro-cli's first
@@ -451,6 +452,9 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 		res.Outcome = executor.Cancelled
 	case st.failed != nil:
 		res.Outcome, res.ErrorCode = executor.Failed, errorCode(st.failed)
+		if res.ErrorCode == ErrKiro {
+			res.ErrorDetail = errorDetail(st.failed)
+		}
 		if st.failed.Stage == "auth" {
 			res.NeedsOwner = executor.LoginExpired
 		}
@@ -490,6 +494,22 @@ func errorCode(e *runError) string {
 	default:
 		return ErrKiro
 	}
+}
+
+// errorDetail is an unknown runError as the owner may see it: its type
+// and message on one line, credentials screened, at most 200 characters.
+func errorDetail(e *runError) string {
+	msg := strings.Join(strings.Fields(redact.Screen(e.Message)), " ")
+	if r := []rune(msg); len(r) > 200 {
+		msg = string(r[:200]) + "…"
+	}
+	switch {
+	case e.ErrorType != "" && msg != "":
+		return e.ErrorType + "：" + msg
+	case e.ErrorType != "":
+		return e.ErrorType
+	}
+	return msg
 }
 
 // resumeFailed reports a run that could not load the --resume-id session.
