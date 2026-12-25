@@ -99,6 +99,25 @@ func TestTeamHireAndStats(t *testing.T) {
 	if r, _ := p.do("POST", teamAPI, hire); r.StatusCode != 409 {
 		t.Fatal("hired twice")
 	}
+	if ts[0].CreatedAt == 0 {
+		t.Fatal("no created_at on a new team")
+	}
+	// 请走 one and hire one more of the same role with another tool: the
+	// same name is free again, the old one's records stay with its id.
+	qa := ts[0].Modules[0].Members[2]
+	if r, b := p.do("POST", teamAPI, team.Change{Action: "remove", TeamID: tm.ID, ModuleID: tm.Modules[0].ID, Revision: ts[0].Revision, Member: team.Member{ID: qa.ID}}); r.StatusCode != 200 {
+		t.Fatalf("remove: %s", b)
+	}
+	ts, _ = team.List(t.Context(), f.db)
+	again := team.Change{Action: "hire", TeamID: tm.ID, ModuleID: tm.Modules[0].ID, Revision: ts[0].Revision, Members: []team.Member{member("qa", "验收")}}
+	again.Members[0].Tool = "codex"
+	if r, b := p.do("POST", teamAPI, again); r.StatusCode != 200 {
+		t.Fatalf("hire again: %s", b)
+	}
+	ts, _ = team.List(t.Context(), f.db)
+	if got := ts[0].Modules[0].Members; len(got) != 3 || got[2].Name != "验收" || got[2].Tool != "codex" || got[2].ID == qa.ID {
+		t.Fatalf("after 请走 %+v", got)
+	}
 	r, b := p.do("GET", teamAPI+"?stats="+jsonID(tm.ID), nil)
 	var v team.Stats
 	if r.StatusCode != 200 || json.Unmarshal(b, &v) != nil || len(v.Days) != team.StatDays || v.Done != 0 {
