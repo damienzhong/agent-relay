@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,14 +123,49 @@ echo '{"type":"item.started","item":{"type":"command_execution","command":"sleep
 trap 'exit 130' INT
 while :; do sleep 0.1; done
 `)
+	// Cancel once the fake reports its command and the detached child is
+	// up, not after a fixed delay: on a loaded machine the read-only check
+	// before the run can take longer than any delay, and cancelling it
+	// fails the run instead. The extra second lets the tracker (every
+	// 300 ms) see the child, as it does for real commands.
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(1500 * time.Millisecond); cancel() }()
-	start := time.Now()
-	res := run(t, &Executor{Bin: bin, CodexHome: t.TempDir()}, ctx)
+	defer cancel()
+	var once sync.Once
+	var cancelled time.Time
+	cb := executor.Callbacks{Step: func(executor.Step) {
+		once.Do(func() {
+			go func() {
+				for i := 0; i < 100; i++ {
+					if exec.Command("/usr/bin/pgrep", "-f", marker).Run() == nil {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				time.Sleep(time.Second)
+				cancelled = time.Now()
+				cancel()
+			}()
+		})
+	}}
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(60 * time.Second):
+			cancel()
+		}
+	}()
+	res, err := (&Executor{Bin: bin, CodexHome: t.TempDir()}).Run(ctx,
+		executor.Request{Task: 1, Workspace: t.TempDir(), Prompt: "read"}, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.IsZero() {
+		t.Fatalf("the run never reported its command: %+v", res)
+	}
 	if res.Outcome != executor.Cancelled {
 		t.Fatalf("result = %+v", res)
 	}
-	if d := time.Since(start); d > 10*time.Second {
+	if d := time.Since(cancelled); d > 10*time.Second {
 		t.Errorf("cancel took %s", d)
 	}
 	out, _ := exec.Command("/usr/bin/pgrep", "-f", marker).Output()
