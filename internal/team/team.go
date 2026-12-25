@@ -29,6 +29,9 @@ type Team struct {
 	// Long: the long-term goal of a long-term team (长期团队); nil for a
 	// team with none.
 	Long *Long `json:"long,omitempty"`
+	// CreatedAt: when the team was made (ms); 0 for an older team with no
+	// task to date it by.
+	CreatedAt int64 `json:"created_at,omitempty"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
@@ -140,7 +143,7 @@ const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
 type CheckBinding func(context.Context, *sql.Tx, string, Member) error
 
 func List(ctx context.Context, db *sql.DB) ([]Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,t.gate_release,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,t.gate_release,t.created_at,
  COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
  COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
  COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
@@ -155,7 +158,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 		var t Team
 		var m Module
 		var a Member
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &t.Gates.Release, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &t.Gates.Release, &t.CreatedAt, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].ID != t.ID {
@@ -239,7 +242,7 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		if err != nil {
 			return err
 		}
-		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible) VALUES(?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible)
+		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible,created_at) VALUES(?,?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}

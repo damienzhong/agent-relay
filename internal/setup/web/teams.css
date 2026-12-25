@@ -384,3 +384,45 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .wb-flow2{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:var(--ink2)}
 .wb-flow2 span{background:var(--fill2);border-radius:6px;padding:3px 9px}.wb-flow2 em{font-style:normal;color:var(--ink3)}
 @media (max-width:1100px){.wb-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.wb-cols{grid-template-columns:minmax(0,1fr)}.wb-fl{flex-direction:column}.wb-ar{transform:rotate(90deg);height:20px;width:auto}}
+/* 团队工作台第二批：任务看板、成员卡片、请走 */
+.wb-tools{gap:10px;align-items:center}
+.wb-push{margin-left:auto;display:flex;gap:4px;align-items:center}
+.tm .wb-push.b{margin-left:auto}
+.wb-seg{display:inline-flex;background:var(--fill2);border-radius:9px;padding:3px}
+.tm .wb-seg button{border:0;background:none;padding:5px 12px;border-radius:7px;font-size:13px;font-weight:600;color:var(--ink2);cursor:pointer}
+.tm .wb-seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(15,20,35,.12)}
+.tm .wb-q{width:200px}
+.tm .wb-tools select{width:auto}
+.wb-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
+.wb-lane{background:var(--fill);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.wb-lane h3{margin:0;font-size:13px;font-weight:700;color:var(--ink2);display:flex;align-items:center;gap:6px;padding:2px 4px}
+.wb-lane h3 i{width:8px;height:8px;border-radius:99px;background:var(--ink3);display:inline-block}
+.wb-lane h3 i.d{background:var(--blue)}.wb-lane h3 i.w{background:var(--accent)}.wb-lane h3 i.ok{background:var(--ok)}
+.tm .wb-tc{display:flex;flex-direction:column;gap:6px;text-align:left;background:var(--card);border:0;border-radius:10px;box-shadow:0 0 0 1px var(--line);padding:11px 12px;font:inherit;color:var(--ink);cursor:pointer;min-width:0}
+.tm .wb-tc:not(:disabled):hover{box-shadow:0 0 0 1.5px var(--blue)}
+.wb-tct{display:flex;align-items:center;gap:6px;font:600 11.5px var(--mono);color:var(--ink3)}
+.wb-tag{margin-left:auto;font:600 11px -apple-system,sans-serif;border-radius:5px;padding:1px 6px;background:var(--fill2);color:var(--ink2)}
+.wb-tc b{font-weight:650;font-size:13.5px}
+.wb-tcb{display:flex;align-items:center;gap:8px;min-width:0}
+.wb-tcn{flex:1;min-width:0;font-size:12px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm .wb-tc .wb-av{width:22px;height:22px;border-radius:6px;font-size:10.5px}
+.wb-none{padding:4px}
+.wb-mg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.wb-mc{padding:18px;gap:10px}
+.wb-mch{display:flex;align-items:center;gap:12px}
+.wb-mch>div{flex:1;min-width:0}.wb-mch b{font-size:16px}
+.tm .wb-mch .wb-av{width:44px;height:44px;border-radius:12px;font-size:16px}
+.wb-now{font-size:13px;color:var(--ink2);background:var(--fill);border-radius:9px;padding:8px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wb-now .wb-st{margin-right:6px}
+.wb-ms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.wb-ms b{display:block;font:600 18px var(--mono)}
+.wb-ms .bad b{color:var(--accent)}
+.wb-mft{gap:8px;margin-top:2px}
+.tm .wb-hire{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;border:1.5px dashed var(--line3);border-radius:12px;background:transparent;font:inherit;color:var(--ink);cursor:pointer;min-height:220px}
+.tm .wb-hire:not(:disabled):hover{border-color:var(--blue)}
+.wb-pl{width:44px;height:44px;border-radius:12px;background:var(--blue-bg);color:var(--blue);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:600}
+.wb-hire b{margin-top:10px;font-size:15px}.tm .wb-hire small{margin-top:4px;max-width:240px;color:var(--ink3)}
+.wb-chips{gap:8px;justify-content:flex-start}
+.tm .wb-chip{border:1px solid var(--line3);background:var(--card);color:var(--ink2);border-radius:9px;padding:7px 12px;font:inherit;font-size:13.5px;cursor:pointer}
+.tm .wb-chip.on{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue);color:var(--blue);font-weight:700}
+@media (max-width:1100px){.wb-board{grid-template-columns:repeat(2,minmax(0,1fr))}.wb-mg{grid-template-columns:repeat(2,minmax(0,1fr))}}
