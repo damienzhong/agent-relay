@@ -640,6 +640,13 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				n = 3
 			}
 			sys.Ops.Titled(ctx, scheduler.NoticeEvoEvent, title, body, body, e.ID, n)
+		},
+		NotifyCandidate: func(ctx context.Context, c evolve.Candidate) {
+			if sys.Ops == nil {
+				return
+			}
+			title, body, n := evolve.CandidateText(c)
+			sys.Ops.Titled(ctx, scheduler.NoticeEvoUpgrade, title, body, body, c.ID, n)
 		}}
 
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
@@ -884,7 +891,40 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 	evoCtx, evoStop := context.WithCancel(context.Background())
 	sys.closers = append(sys.closers, evoStop)
+	// 回放评测: the exams the records can still give (needs done before
+	// retros, or cancelled); a next generation built from main when an
+	// improvement handed over is done, replayed (in its own goroutine: the
+	// judging is a member's turn) before the owner is asked to upgrade.
+	var replaying atomic.Bool
+	evoPass := func() {
+		if _, err := team.SaveExams(evoCtx, d.DB, time.Now()); err != nil {
+			logf("app: exams: %v", err)
+		}
+		if _, err := team.EvoDone(evoCtx, d.DB); err != nil {
+			logf("app: evolve done: %v", err)
+		}
+		if _, err := sys.Evolve.Build(evoCtx); err != nil {
+			logf("app: next generation: %v", err)
+		}
+		built, err := sys.Evolve.Poll(evoCtx)
+		if err != nil {
+			logf("app: next generation: %v", err)
+		}
+		if len(built) == 0 || sys.TeamRun == nil || !replaying.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			defer replaying.Store(false)
+			_, limit := credits()
+			for _, c := range built {
+				if err := sys.Evolve.Replay(evoCtx, c, sys.TeamRun.JudgeReplay, limit); err != nil {
+					logf("app: replay %d: %v", c.ID, err)
+				}
+			}
+		}()
+	}
 	go func() {
+		evoPass()
 		tick := time.NewTicker(5 * time.Minute)
 		defer tick.Stop()
 		for {
@@ -896,14 +936,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if err := sys.Evolve.Check(evoCtx); err != nil {
 				logf("app: evolve check: %v", err)
 			}
-			done, err := team.EvoDone(evoCtx, d.DB)
-			if err != nil {
-				logf("app: evolve done: %v", err)
-			}
-			for _, it := range done {
-				body := it.Code + " 做完了：" + it.Title + "\n来自：" + it.Source + "\n合进 main 后点「升级」：在 main 的副本里跑测试、打包，过了等手上的活做完再换；上一代留着。"
-				sys.Ops.Titled(evoCtx, scheduler.NoticeEvoUpgrade, "下一代可以升级了", body, body, it.ID, 0)
-			}
+			evoPass()
 		}
 	}()
 	return sys, nil
@@ -1179,8 +1212,13 @@ func evoTap(ctx context.Context, db *sql.DB, s *setup.Service, ev *evolve.Servic
 		return "好，回电脑「进化」里一条条挑。", nil
 	case "evo-later":
 		return "好，先不升。要升级时在电脑「进化」里点「升级」。", nil
+	case "evo-look":
+		return "好，回电脑「进化」里看这次评测。", nil
 	case "evo-up":
-		return ev.Upgrade(ctx, "phone")
+		return ev.Upgrade(ctx, "phone", false)
+	case "evo-fix":
+		_, limit := quota()
+		return ev.Fix(ctx, id, limit, s.TeamEnv)
 	}
 	p, err := team.EvoPlanOf(ctx, db, id)
 	if err != nil {

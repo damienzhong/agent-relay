@@ -310,7 +310,7 @@ func StartRetro(ctx context.Context, db *sql.DB, task int64, now time.Time) (*Re
 	if _, err := tx.ExecContext(ctx, "UPDATE team_retro SET stats=? WHERE id=?", string(js), j.ID); err != nil {
 		return nil, err
 	}
-	if err := saveExam(ctx, tx, w, j.Stats.Outcome, at); err != nil {
+	if err := saveExam(ctx, tx, w, j.Stats.Outcome, "retro", at); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -333,14 +333,22 @@ type examStep struct {
 }
 
 // saveExam keeps the need's input and the owner's decisions as they were
-// (需求 91: the replays of 第 9 步).
-func saveExam(ctx context.Context, tx *sql.Tx, w *Work, outcome string, at int64) error {
+// (需求 91: the replays of 第 9 步). origin: retro, or backfill (kept from
+// the records afterwards).
+func saveExam(ctx context.Context, tx *sql.Tx, w *Work, outcome, origin string, at int64) error {
 	steps := []examStep{}
-	for _, e := range w.Events {
-		if ownerKinds[e.Kind] || strings.HasPrefix(e.Kind, "change") {
-			steps = append(steps, examStep{Kind: e.Kind, Text: e.Text, At: e.At})
+	// The task's events from the database (load leaves w.Events empty).
+	erows, err := tx.QueryContext(ctx, "SELECT kind,text,at FROM team_event WHERE task_id=? ORDER BY id", w.ID)
+	if err != nil {
+		return err
+	}
+	for erows.Next() {
+		var e examStep
+		if erows.Scan(&e.Kind, &e.Text, &e.At) == nil && (ownerKinds[e.Kind] || strings.HasPrefix(e.Kind, "change")) {
+			steps = append(steps, e)
 		}
 	}
+	erows.Close()
 	rows, err := tx.QueryContext(ctx, "SELECT kind,text,at FROM team_decision WHERE task_id=? AND text<>'' ORDER BY id", w.ID)
 	if err != nil {
 		return err
@@ -354,7 +362,7 @@ func saveExam(ctx context.Context, tx *sql.Tx, w *Work, outcome string, at int64
 	}
 	rows.Close()
 	js, _ := json.Marshal(steps)
-	_, err = tx.ExecContext(ctx, "INSERT INTO team_exam(task_id,team_id,goal,owner,outcome,at) VALUES(?,?,?,?,?,?) ON CONFLICT(task_id) DO NOTHING", w.ID, w.TeamID, w.Goal, string(js), outcome, at)
+	_, err = tx.ExecContext(ctx, "INSERT INTO team_exam(task_id,team_id,goal,owner,outcome,origin,at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(task_id) DO NOTHING", w.ID, w.TeamID, w.Goal, string(js), outcome, origin, at)
 	return err
 }
 

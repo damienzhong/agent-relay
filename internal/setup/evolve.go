@@ -11,10 +11,11 @@ import (
 	"agentrelay/internal/team"
 )
 
-// evolveAPI is 进化 (v7 第 9 步, 13h-evolve): GET is the generations, the
-// week's signals, the latest plan and the week's budget (?fetch=1 asks
-// origin for main first); POST is 现在出计划, 交给研发 / 不做 on an item,
-// 升级 and 回到上一代.
+// evolveAPI is 进化 (v7 第 9 步, 13h-evolve, 13i-replay): GET is the
+// generations, the week's signals, the latest plan, the week's budget,
+// the exams and the newest next generation with its replay (?fetch=1
+// asks origin for main first); POST is 现在出计划, 交给研发 / 不做 on an
+// item, 升级 (force: 仍然升级), 交给研发修 (fix) and 回到上一代.
 const evolveAPI = "/api/console/evolve"
 
 // EvolveView is the page's data.
@@ -33,6 +34,12 @@ type EvolveView struct {
 	Note    string          `json:"note,omitempty"`
 	Watch   int             `json:"watch_minutes"`
 	Extra   int             `json:"extra"`
+	// 回放评测: the newest exams (Total of them) and the newest next
+	// generation.
+	Exams     []team.Exam       `json:"exams"`
+	Total     int               `json:"exams_total"`
+	Candidate *evolve.Candidate `json:"candidate"`
+	MaxGates  int               `json:"max_gates"`
 }
 
 func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +59,7 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 	case http.MethodPost:
 		var c struct {
-			Action string `json:"action"` // plan, hand, decline, upgrade, back
+			Action string `json:"action"` // plan, hand, decline, upgrade, force, fix, back
 			ID     int64  `json:"id"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
@@ -72,8 +79,10 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 		case "hand", "decline":
 			note, err = team.DecideEvoItem(ctx, s.svc.db, c.ID, c.Action == "hand", limit, s.svc.TeamEnv, s.svc.now())
 			s.svc.WakeTeam()
-		case "upgrade":
-			note, err = ev.Upgrade(ctx, "console")
+		case "upgrade", "force":
+			note, err = ev.Upgrade(ctx, "console", c.Action == "force")
+		case "fix":
+			note, err = ev.Fix(ctx, c.ID, limit, s.svc.TeamEnv)
 		case "back":
 			note, err = ev.Back(ctx, "console", "你在控制台点的", false)
 		default:
@@ -121,5 +130,14 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Spent, out.Cap, _, _ = team.EvoBudget(ctx, s.svc.db, limit, now)
+	if out.Exams, out.Total, err = team.Exams(ctx, s.svc.db, 8); err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	if out.Candidate, err = ev.Latest(ctx); err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	out.MaxGates = team.MaxGates
 	writeJSON(w, http.StatusOK, out)
 }
