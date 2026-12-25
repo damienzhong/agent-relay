@@ -75,6 +75,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
 	scheduler.NoticeTeamMember:        {"成员的会话", replyInfo},
 	scheduler.NoticeTeamMembers:       {"团队成员", replyInfo},
+	scheduler.NoticeTeamButler:        {"管家", replyInfo},
 	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
 	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
@@ -178,6 +179,32 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("进会话看", "m-watch", false), b("好", "m-ok", false)}
 			} else {
 				c.Buttons = []im.Button{b("刷新", "m-watch", false), b("看全文", "m-full", false)}
+			}
+		case scheduler.NoticeTeamButler:
+			// 团队管家 (16a-phone): a recommendation (就这么办 · 回电脑配), an
+			// ask (its options), an answer (no buttons). Local taps.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch r.Count {
+			case scheduler.ButlerRec:
+				ok := "就这么办"
+				if len(r.Choices) > 0 && r.Choices[0] != "" {
+					ok = r.Choices[0]
+				}
+				c.Buttons = []im.Button{b(ok, "br-ok", true), b("回电脑配", "br-pc", false)}
+			case scheduler.ButlerAsk:
+				c.Status = replyWarn
+				for i, ch := range r.Choices {
+					if i > 3 {
+						break
+					}
+					c.Buttons = append(c.Buttons, b(ch, "bn-"+strconv.Itoa(i), i == 0))
+				}
 			}
 		case scheduler.NoticeTeamMembers:
 			// 看看谁 (㉒): a button per member.

@@ -385,6 +385,20 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				s.WakeTeam()
 				return "进化", text, false
 			}
+			if option == "br-ok" || option == "br-pc" || strings.HasPrefix(option, "bn-") {
+				// 团队管家: only the owner, from the verified private chat
+				// (就这么办 hires and hands work over).
+				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
+					return "管家", "没有处理：" + why + "。请回到电脑在团队的工作台里处理。", false
+				}
+				if strings.HasPrefix(option, "bn-") {
+					n, _ := strconv.Atoi(strings.TrimPrefix(option, "bn-"))
+					title, text := s.PhoneNote(ctx, id, n, request)
+					return title, text, false
+				}
+				title, text := s.PhoneRec(ctx, id, option, request)
+				return title, text, false
+			}
 			if option == "mem-ok" || option == "mem-no" {
 				// 分工提议: only the owner, from the verified private chat.
 				if rcpt, why := ownerRecipient(ctx, d.DB, reg, settings().NotifyBinding, binding); rcpt == nil {
@@ -501,6 +515,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if s == nil {
 				return "", "AgentRelay 还在启动，请稍后再说。"
 			}
+			if rec := team.RecOfCard(id); rec > 0 {
+				// A reply quoting a butler's recommendation: 「按新功能做」
+				// does it in that flow.
+				return s.PhoneRec(ctx, rec, word, request)
+			}
 			if member := team.MemberOfCard(id); member > 0 {
 				// A reply quoting a member's session card (手机 ⑳): a fixed
 				// word acts on the task it works on, anything else is said
@@ -576,6 +595,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				return ""
 			}
 			return out
+		},
+		// 跟管家说一句 (v26 16a-phone): 「团队名：…」.
+		Butler: func(ctx context.Context, text, request string) (string, string, bool) {
+			s := svcRef.Load()
+			if s == nil {
+				return "", "", false
+			}
+			return s.PhoneSay(ctx, text, request)
 		},
 		WorkSiteCodeWanted: func(text string) bool { return sys.WT != nil && sys.WT.CodeWanted(text) },
 		WorkSiteCode:       func(_ context.Context, text string) string { return sys.WT.AnswerCode(text) },
@@ -924,7 +951,50 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			sys.Ops.Titled(ctx, scheduler.NoticeTeamResult, c.Title, c.Plain, c.Body, c.Task, teamResultCount(c))
 		}, Logf: logf,
 		// 先给一个团队试用一天: the team on trial is the trial process's.
-		Scope: sys.Evolve.Scope}
+		Scope: sys.Evolve.Scope,
+		// 团队管家 (v26 16a): what it did goes as progress (held at night,
+		// in the morning's report); what it asks, a card with its options;
+		// a recommendation asked from the phone, its card.
+		Quiet: func() bool { return sys.Ops != nil && sys.Ops.Quiet() },
+		ButlerNote: func(ctx context.Context, n team.BNote) {
+			if sys.Ops == nil {
+				return
+			}
+			var name string
+			_ = d.DB.QueryRowContext(ctx, "SELECT name FROM ai_team WHERE id=?", n.Team).Scan(&name)
+			switch n.Kind {
+			case "done":
+				sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, "管家 · 替你处理了\n"+name+"\n✓ "+n.Text+"\n这类事照规矩办，不花额度。")
+			case "ask":
+				sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 要你定", name+"\n"+n.Text, n.ID, scheduler.ButlerAsk, n.Options)
+			case "qa":
+				body := "问：" + n.Text + "\n" + n.Answer
+				sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · "+name, body, 0, scheduler.ButlerSaid, nil)
+			}
+		},
+		ButlerRec: func(ctx context.Context, r team.Rec) {
+			if sys.Ops == nil {
+				return
+			}
+			var name string
+			_ = d.DB.QueryRowContext(ctx, "SELECT name FROM ai_team WHERE id=?", r.Team).Scan(&name)
+			p, err := team.PlanFor(ctx, d.DB, r, "")
+			if err != nil {
+				logf("butler rec %d: %v", r.ID, err)
+				return
+			}
+			ok := "就这么办"
+			var hire []string
+			for _, m := range p.Members {
+				if m.Hire {
+					hire = append(hire, map[string]string{"product": "产品", "dev": "研发", "qa": "验收"}[m.Role])
+				}
+			}
+			if len(hire) > 0 {
+				ok = "招" + strings.Join(hire, "、") + "，开始"
+			}
+			sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 按这件事推荐的", team.RecText(name, r, p), r.ID, scheduler.ButlerRec, []string{ok})
+		}}
 	posts := TeamPosts{Notice: trc.Notice, Progress: trc.Progress, Result: trc.Result, Check: trc.Check, Retro: trc.Retro}
 	sys.TeamRun = teamrun.New(trc)
 	sys.closers = append(sys.closers, sys.TeamRun.Close)
@@ -1415,6 +1485,14 @@ type trialAware struct {
 func (t trialAware) Recommend(id int64) bool {
 	if b, ok := t.TeamRunner.(interface{ Recommend(int64) bool }); ok {
 		return b.Recommend(id)
+	}
+	return false
+}
+
+// Answer is the butler's answer turn (问管家), run here.
+func (t trialAware) Answer(id int64) bool {
+	if b, ok := t.TeamRunner.(interface{ Answer(int64) bool }); ok {
+		return b.Answer(id)
 	}
 	return false
 }

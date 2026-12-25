@@ -1,17 +1,20 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"agentrelay/internal/team"
 )
 
 type butlerFake struct {
 	fakeRunner
-	asked []int64
+	asked, answered []int64
 }
 
 func (r *butlerFake) Recommend(id int64) bool { r.asked = append(r.asked, id); return true }
@@ -96,5 +99,99 @@ func TestButlerLabelAndNewer(t *testing.T) {
 	}
 	if !newer("claude-opus-5.5", "claude-opus-4.6") || newer("claude-opus-4.5", "claude-opus-5") || !newer("claude-opus-4.10", "claude-opus-4.9") {
 		t.Fatal("newer")
+	}
+}
+
+func (r *butlerFake) Answer(id int64) bool { r.answered = append(r.answered, id); return true }
+
+// 跟管家说一句：问题就答（记录里能答的不调模型），要做的事就推荐；手机上「团队名：…」
+// 也交给管家，「就这么办」招齐人再交活。
+func TestButlerSayAndPhone(t *testing.T) {
+	f, p, project, _ := verifyFixture(t)
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		c := exec.Command("/usr/bin/git", a...)
+		c.Dir = project
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Skip("no git: " + string(out))
+		}
+	}
+	p.post(t, teamAPI, team.Change{Action: "create", Name: "骑牛记账本", ModuleName: "通用", Project: project, AutoHandoff: true}, 200)
+	var ts []team.Team
+	_, b := p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	id := ts[0].ID
+	runner := &butlerFake{}
+	f.svc.SetTeamRunner(runner)
+	say := func(op, goal, req string) SayAnswer {
+		t.Helper()
+		var a SayAnswer
+		if err := json.Unmarshal(p.post(t, teamButlerAPI, map[string]any{"op": op, "team": id, "goal": goal, "request": req}, 200), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if a := say("say", "现在怎么样", "req-say-00001"); a.Kind != "qa" || a.Note.State != "ready" || !strings.Contains(a.Note.Answer, "手上没活") || len(runner.answered) != 0 {
+		t.Fatalf("%+v %+v", a, a.Note)
+	}
+	if a := say("say", "为什么上次退回了？", "req-say-00002"); a.Kind != "qa" || a.Note.State != "thinking" || len(runner.answered) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	team.EndQA(context.Background(), f.svc.db, runner.answered[0], team.Ended{OK: true, Reply: "因为字号不对。"}, "", time.Now())
+	if a := say("work", "为什么不加个导出", "req-say-00003"); a.Kind != "rec" || a.Rec.State != "thinking" || len(runner.asked) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	var v ButlerView
+	_, b = p.do("GET", teamButlerAPI+"?team="+strconv.FormatInt(id, 10), nil)
+	json.Unmarshal(b, &v)
+	if len(v.Notes) != 2 || v.Notes[1].Answer != "因为字号不对。" {
+		t.Fatalf("notes %+v", v.Notes)
+	}
+	team.DecideRec(context.Background(), f.svc.db, runner.asked[0], "dropped", "", 0, time.Now())
+
+	// The phone: a team named by part of its name.
+	if _, _, ok := f.svc.PhoneSay(context.Background(), "注意：别动生产", "ev-1"); ok {
+		t.Fatal("not a team, taken")
+	}
+	title, text, ok := f.svc.PhoneSay(context.Background(), "骑牛记：设置页的字号改成跟随系统", "ev-2")
+	if !ok || title != "管家 · 骑牛记账本" || !strings.Contains(text, "想好了发卡片") || len(runner.asked) != 2 {
+		t.Fatalf("%q %q %v", title, text, ok)
+	}
+	rec, _ := team.RecByID(context.Background(), f.svc.db, runner.asked[1])
+	if rec.Source != "phone" || rec.Goal != "设置页的字号改成跟随系统" {
+		t.Fatalf("%+v", rec)
+	}
+	if _, again, _ := f.svc.PhoneSay(context.Background(), "骑牛记：设置页的字号改成跟随系统", "ev-2"); !strings.Contains(again, "想好了") {
+		t.Fatalf("redelivery %q", again)
+	}
+	if _, text, _ := f.svc.PhoneSay(context.Background(), "骑牛记：现在怎么样", "ev-3"); !strings.Contains(text, "手上没活") {
+		t.Fatalf("now %q", text)
+	}
+	if _, text, ok := f.svc.PhoneSay(context.Background(), "团队现在怎么样", "ev-4"); !ok || !strings.Contains(text, "**骑牛记账本**") {
+		t.Fatalf("all %q", text)
+	}
+	// The butler thought: small. 「按一个人干」 on its card hires the dev and hands it over.
+	if _, err := team.EndRec(context.Background(), f.svc.db, rec.ID, team.Ended{OK: true, Reply: `{"flow":"small","members":[{"role":"dev","tool":"kiro"},{"role":"qa","tool":"kiro"}]}`}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, text = f.svc.PhoneRec(context.Background(), rec.ID, "flow-solo", "ev-5")
+	if !strings.Contains(text, "按「一个人干」交给研发") {
+		t.Fatalf("accept %q", text)
+	}
+	rec, _ = team.RecByID(context.Background(), f.svc.db, rec.ID)
+	if rec.State != "accepted" || rec.Chosen != team.NeedSolo || rec.Task == 0 {
+		t.Fatalf("%+v", rec)
+	}
+	_, b = p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	if ms := ts[0].Modules[0].Members; len(ms) != 1 || ms[0].Role != "dev" || ms[0].Tool != "kiro" {
+		t.Fatalf("hired %+v", ms)
+	}
+	var flow string
+	f.svc.db.QueryRow("SELECT need_flow FROM team_task WHERE id=?", rec.Task).Scan(&flow)
+	if flow != team.NeedSolo {
+		t.Fatalf("flow %q", flow)
+	}
+	if _, text = f.svc.PhoneRec(context.Background(), rec.ID, "br-ok", "ev-6"); !strings.Contains(text, "已经交给团队了") {
+		t.Fatalf("again %q", text)
 	}
 }

@@ -36,3 +36,23 @@ func TestTeamMemberReplies(t *testing.T) {
 		t.Fatalf("calls %v", calls)
 	}
 }
+
+// 跟管家说一句（手机 ⑦⑨）：Butler 认出是给团队的话就回管家的话；认不出照常是一条消息。
+func TestButlerSay(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	var said []string
+	f.s.cfg.Butler = func(_ context.Context, text, _ string) (string, string, bool) {
+		said = append(said, text)
+		if text == "骑牛记：现在怎么样" {
+			return "管家 · 骑牛记账本", "在做 1 件", true
+		}
+		return "", "", false
+	}
+	f.send(f.text(chatA, "骑牛记：现在怎么样"))
+	if r := f.lastReply(); r.Word != NoticeTeamButler || r.Count != ButlerSaid || r.Reason != "管家 · 骑牛记账本" || r.Text != "在做 1 件" {
+		t.Fatalf("%+v", r)
+	}
+	if len(said) != 1 {
+		t.Fatalf("said %v", said)
+	}
+}

@@ -106,3 +106,13 @@ func TestMemberCardWords(t *testing.T) {
 		}
 	}
 }
+
+// 管家的推荐卡片（手机 ⑦）：长按回「按新功能做」就按新功能办，别的话回一句怎么换。
+func TestButlerCardWords(t *testing.T) {
+	q := &Quote{Kind: QuoteTeam, TeamTask: -(1<<41 + 3)}
+	for text, want := range map[string]string{"按新功能做": "flow-feature", "按一个人干。": "flow-solo", "暂停": "butler", "好的": "butler"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != -(1<<41+3) || a.Word != want {
+			t.Errorf("%q: %+v", text, a)
+		}
+	}
+}

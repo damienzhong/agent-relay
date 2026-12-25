@@ -97,6 +97,17 @@ type Config struct {
 	Scope func() team.Scope
 	Pilot bool
 	Poll  time.Duration
+	// 团队管家 (v26 16a): ButlerNote posts what the butler did by the
+	// rules (done: as progress, held at night), what it asks (ask: a card
+	// with its options) and its answer to a question from the phone (qa);
+	// ButlerRec posts a recommendation asked from the phone once it is
+	// ready. Quiet says whether it is the night hours (asks wait for the
+	// morning). ButlerEvery is how often the rules are applied (0: a
+	// minute; negative: never, tests call Coordinate).
+	ButlerNote  func(ctx context.Context, n team.BNote)
+	ButlerRec   func(ctx context.Context, r team.Rec)
+	Quiet       func() bool
+	ButlerEvery time.Duration
 }
 
 // Runner dispatches the tasks. It is safe for concurrent use.
@@ -207,6 +218,10 @@ func (r *Runner) Start(ctx context.Context) error {
 	}
 	r.wg.Add(1)
 	go r.loop()
+	if r.cfg.ButlerEvery >= 0 {
+		r.wg.Add(1)
+		go r.butlerLoop()
+	}
 	r.Wake()
 	return nil
 }
@@ -770,6 +785,11 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			r.cfg.Logf("teamrun: report fix %s: %v", job.Work.Code, err)
 		}
 		if fix != "" {
+			if n, err := team.FixNote(bg, db, run, r.cfg.Now(), r.quiet()); err != nil {
+				r.cfg.Logf("teamrun: butler note of %s: %v", job.Work.Code, err)
+			} else if n != nil {
+				r.postNote(bg, *n)
+			}
 			again := req
 			again.Prompt = fix
 			if res.SessionID != "" {

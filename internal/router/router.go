@@ -209,6 +209,15 @@ func message(ev im.Event, q *Quote) Action {
 	// other words change the task's need (中途改需求, 需求 41), also
 	// without a model. A reply with files is an ordinary message.
 	if q != nil && q.Kind == QuoteTeam {
+		if !files && q.TeamTask <= -butlerCardBase {
+			// A butler's recommendation card (手机 ⑦): 「按新功能做」 does it in
+			// that flow; anything else is answered with how to.
+			w := teamWords[strings.Trim(text, "。.！!？?，, ")]
+			if !strings.HasPrefix(w, "flow-") {
+				w = "butler"
+			}
+			return Action{Kind: TeamWord, Number: q.TeamTask, Word: w, Source: SourceReply, Text: text}
+		}
 		if !files && q.TeamTask <= -memberCardBase {
 			// A member's session card (手机 ⑳): a fixed word acts on its
 			// current task; anything else is said to it (插一句话).
@@ -512,6 +521,10 @@ var teamWords = map[string]string{
 // memberCardBase starts the (negative) ids of members' session cards
 // among the team cards (team.MemberCardBase).
 const memberCardBase = 1 << 40
+
+// butlerCardBase starts the (negative) ids of the butler's recommendation
+// cards (team.ButlerCardBase).
+const butlerCardBase = 1 << 41
 
 // memberWords are the fixed words that also act from a member's session
 // card (on the task it works on).

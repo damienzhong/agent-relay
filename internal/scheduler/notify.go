@@ -357,8 +357,20 @@ const (
 	NoticeTeamMember = "team_member"
 	// NoticeTeamMembers: the members to choose from (㉒); Choices are
 	// "id:name", a button each.
-	NoticeTeamMembers    = "team_members"
+	NoticeTeamMembers = "team_members"
+	// NoticeTeamButler: the team's butler (v26 16a-phone). Count
+	// ButlerRec: a recommendation (Number the rec; 就这么办 · 回电脑配, a
+	// reply 「按新功能做」 changes the flow), ButlerAsk: it asks (Number the
+	// note, Choices its options), ButlerSaid: an answer, no buttons.
+	NoticeTeamButler     = "team_butler"
 	NoticeTeamSupplement = "team_supplement"
+)
+
+// The kinds of a NoticeTeamButler (its Count).
+const (
+	ButlerRec  = 1
+	ButlerAsk  = 2
+	ButlerSaid = 3
 )
 
 // The bits of Reply.Count of a NoticeTeamResult.

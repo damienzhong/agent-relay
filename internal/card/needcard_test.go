@@ -300,3 +300,30 @@ func TestTeamMemberCards(t *testing.T) {
 		t.Fatal("w-watch refused")
 	}
 }
+
+// 管家的卡片：推荐有「就这么办」「回电脑配」，记成推荐的编号（长按回复能找到）；
+// 要你定的每个选项一个按钮；回答没有按钮。
+func TestButlerCards(t *testing.T) {
+	e := func(s string) string { return s }
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamButler, Reason: "管家 · 按这件事推荐的", Text: "骑牛记", Number: 3, Count: scheduler.ButlerRec, Choices: []string{"招产品，开始"}}
+	card, ok := replyCard(r, e)
+	var opts []string
+	for _, b := range card.Buttons {
+		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+		if !im.TeamOption(b.Callback.Option) {
+			t.Errorf("option %q not accepted", b.Callback.Option)
+		}
+	}
+	if !ok || strings.Join(opts, "|") != "招产品，开始=3/br-ok|回电脑配=3/br-pc" || teamOf(r) != -(1<<41+3) {
+		t.Fatalf("rec %v %d", opts, teamOf(r))
+	}
+	r = scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamButler, Reason: "管家 · 要你定", Text: "x", Number: 9, Count: scheduler.ButlerAsk, Choices: []string{"就这样", "T-12 先做"}}
+	card, _ = replyCard(r, e)
+	if len(card.Buttons) != 2 || card.Buttons[1].Callback.Option != "bn-1" || card.Buttons[1].Callback.ID != "9" || !im.TeamOption("bn-1") || im.TeamOption("bn-4") || teamOf(r) != 0 {
+		t.Fatalf("ask %+v", card.Buttons)
+	}
+	r.Count, r.Choices = scheduler.ButlerSaid, nil
+	if card, _ = replyCard(r, e); len(card.Buttons) != 0 {
+		t.Fatalf("said %+v", card.Buttons)
+	}
+}
