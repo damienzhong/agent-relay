@@ -97,7 +97,7 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
+	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == "evo-fix" || o == "evo-look" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive

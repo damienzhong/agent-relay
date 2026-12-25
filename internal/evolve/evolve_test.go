@@ -196,13 +196,13 @@ func TestUpgrade(t *testing.T) {
 	s := f.svc(v1)
 	s.Repo = func(context.Context) string { return repo }
 	s.Start(ctx)
-	if out, err := s.Upgrade(ctx, "console"); err != nil || !strings.Contains(out, "不用升级") {
+	if out, err := s.Upgrade(ctx, "console", false); err != nil || !strings.Contains(out, "不用升级") {
 		t.Fatalf("%s %v", out, err)
 	}
 	os.WriteFile(filepath.Join(repo, "a"), []byte("2"), 0o644)
 	run(repo, "commit", "-qam", "2")
 	run(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-	out, err := s.Upgrade(ctx, "phone")
+	out, err := s.Upgrade(ctx, "phone", false)
 	if err != nil || !strings.Contains(out, "开始升级到") || len(f.scripts) != 1 {
 		t.Fatalf("%s %v", out, err)
 	}

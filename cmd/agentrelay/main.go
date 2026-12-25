@@ -106,6 +106,8 @@ func main() {
 		err = codexLogin(os.Args[2:])
 	case "run":
 		err = run(os.Args[2:])
+	case "replay":
+		err = replayCmd(os.Args[2:])
 	default:
 		usage()
 	}
@@ -142,6 +144,8 @@ func usage() {
                               --private 改用 AgentRelay 专属的登录位置
   agentrelay run --accept-codex-subagent-risk
                               连接钉钉 Stream，把本人单聊交给 Codex 只读执行
+  agentrelay replay --db <数据库副本> --in <关口.json> --out <结果.json>
+                              进化的回放评测用：下一代读一份数据库副本，写回它会怎样交出这些关口
   agentrelay version`)
 	os.Exit(2)
 }

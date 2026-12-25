@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"agentrelay/internal/team"
 )
 
 // Watch is how long after an upgrade failures are watched (主人定: 2 小时).
@@ -64,8 +66,16 @@ type Service struct {
 	Logf   func(string, ...any)
 	Now    func() time.Time
 	Notify func(context.Context, Event)
+	// NotifyCandidate tells how a next generation's replay ended.
+	NotifyCandidate func(context.Context, Candidate)
 	// Run starts a detached script (tests replace it).
 	Run func(script, log string) error
+	// RunNext runs the next generation's `agentrelay replay` (tests
+	// replace it).
+	RunNext func(ctx context.Context, bin, db, in, out string) error
+	// View is this generation's view of the gates (tests replace it;
+	// team.ViewGates otherwise).
+	View func(ctx context.Context, db *sql.DB, refs []team.GateRef) []team.GateView
 }
 
 func (s *Service) now() time.Time {
@@ -145,6 +155,10 @@ func (s *Service) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.Recover(ctx); err != nil {
+		return err
+	}
+	s.tellCandidates(ctx)
 	return s.tell(ctx)
 }
 
@@ -302,14 +316,33 @@ func (s *Service) open(ctx context.Context) (bool, error) {
 	return n > 0, err
 }
 
-// Upgrade builds the latest main in a copy, tests it, and installs it
-// when the tasks under way are done (a detached script).
-func (s *Service) Upgrade(ctx context.Context, channel string) (string, error) {
+// Upgrade installs the next generation the replay passed, the very copy
+// that was replayed, when the tasks under way are done (a detached
+// script). force is the owner's 仍然升级 on the Mac: one with a regression
+// or whose replay did not finish. Without a next generation it builds the
+// latest main in a copy, tests it and installs it (no replay).
+func (s *Service) Upgrade(ctx context.Context, channel string, force bool) (string, error) {
 	if busy, err := s.open(ctx); err != nil || busy {
 		if err != nil {
 			return "", err
 		}
 		return "已经在升级或回到上一代了，等它做完。", nil
+	}
+	c, err := s.Latest(ctx)
+	if err != nil {
+		return "", err
+	}
+	if c != nil && c.Version != strings.TrimSuffix(s.Version, "-dirty") {
+		switch {
+		case c.State == "building" || c.State == "built" || c.State == "replaying":
+			return "下一代 " + c.Version + " 还在打包或评测，做完了手机上告诉你。", nil
+		case c.State == "regressed" && !force:
+			return "", Invalid(fmt.Sprintf("下一代 %s 回放有 %d 处退步，没有找你升级。要升级，在电脑「进化」里点「仍然升级」。", c.Version, c.Down))
+		case c.State == "failed" && c.App != "" && !force:
+			return "", Invalid("下一代 " + c.Version + " 没评成：" + c.Problem + " 要升级，在电脑「进化」里点「仍然升级」。")
+		case c.State == "passed" || c.App != "":
+			return s.install(ctx, *c, channel, force)
+		}
 	}
 	ahead, main, err := s.Ahead(ctx, true)
 	if err != nil {
@@ -319,7 +352,7 @@ func (s *Service) Upgrade(ctx context.Context, channel string) (string, error) {
 		return "main 上没有比这一代新的提交，不用升级。", nil
 	}
 	repo := s.Repo(ctx)
-	id, err := s.record(ctx, "upgrade", main, fmt.Sprintf("main 比这一代新 %d 个提交", ahead), channel)
+	id, err := s.record(ctx, "upgrade", main, fmt.Sprintf("main 比这一代新 %d 个提交（没有回放评测）", ahead), channel)
 	if err != nil {
 		return "", err
 	}
@@ -327,7 +360,37 @@ func (s *Service) Upgrade(ctx context.Context, channel string) (string, error) {
 		s.fail(ctx, id, "没能开始："+err.Error())
 		return "", err
 	}
-	return fmt.Sprintf("开始升级到 %s：在 main 的副本里跑测试、打包，过了就等手上的活做完再换。你正在用的工作区不动。换好了手机上告诉你。", main), nil
+	return fmt.Sprintf("开始升级到 %s：在 main 的副本里跑测试、打包，过了就等手上的活做完再换。这次没有回放评测。你正在用的工作区不动。换好了手机上告诉你。", main), nil
+}
+
+// install puts next generation c in place of this one.
+func (s *Service) install(ctx context.Context, c Candidate, channel string, force bool) (string, error) {
+	if fi, err := os.Stat(filepath.Join(c.App, "Contents", "MacOS", "agentrelay")); err != nil || !fi.Mode().IsRegular() {
+		return "", Invalid("评测过的那份下一代不见了，等下次改进做完再打一份。")
+	}
+	why := fmt.Sprintf("回放评测过的下一代：进步 %d，持平 %d，退步 %d", c.Up, c.Same, c.Down)
+	switch {
+	case len(c.Gates) == 0 && c.State == "passed":
+		why = "还没有考题，这次没有回放"
+	case c.State == "failed":
+		why = "评测没做成，你选了仍然升级"
+	case c.State == "regressed":
+		why += "，你选了仍然升级"
+	}
+	if force && c.State != "passed" {
+		if _, err := s.DB.ExecContext(ctx, "UPDATE evo_candidate SET decided='force' WHERE id=?", c.ID); err != nil {
+			return "", err
+		}
+	}
+	id, err := s.record(ctx, "upgrade", c.Version, why, channel)
+	if err != nil {
+		return "", err
+	}
+	if err := s.launch(id, swapScript(c.App, s.DataDir, s.Version, id, "评测过的那份下一代不见了")); err != nil {
+		s.fail(ctx, id, "没能开始："+err.Error())
+		return "", err
+	}
+	return "开始升级到 " + c.Version + "：装的就是评测过的这一份，等手上的活做完再换。上一代留着。换好了手机上告诉你。", nil
 }
 
 // Back goes back to the previous generation (auto: by itself, why).
@@ -353,7 +416,7 @@ func (s *Service) Back(ctx context.Context, channel, why string, auto bool) (str
 	if err != nil {
 		return "", err
 	}
-	if err := s.launch(id, backScript(s.backupOf(g.Version), s.DataDir, s.Version, id)); err != nil {
+	if err := s.launch(id, swapScript(s.backupOf(g.Version), s.DataDir, s.Version, id, "留着的上一代不见了")); err != nil {
 		s.fail(ctx, id, "没能开始："+err.Error())
 		return "", err
 	}
@@ -376,12 +439,17 @@ func (s *Service) fail(ctx context.Context, id int64, why string) {
 }
 
 func (s *Service) launch(id int64, script string) error {
+	_ = os.Remove(s.resultOf(id))
+	return s.launchAs(fmt.Sprintf("event-%d.log", id), script)
+}
+
+// launchAs starts script detached, its output in the log named name.
+func (s *Service) launchAs(name, script string) error {
 	dir := filepath.Join(s.DataDir, "evolve")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	_ = os.Remove(s.resultOf(id))
-	log := filepath.Join(dir, fmt.Sprintf("event-%d.log", id))
+	log := filepath.Join(dir, name)
 	if s.Run != nil {
 		return s.Run(script, log)
 	}
@@ -434,31 +502,26 @@ git worktree add --quiet --detach "$wt" refs/remotes/origin/main || fail "没能
 cleanup() { cd "$repo" && git worktree remove --force "$wt" >/dev/null 2>&1; }
 trap cleanup EXIT
 cd "$wt"
-test -z "$(gofmt -l ./internal ./cmd)" || fail "main 上有没格式化的 Go 文件，没有升级"
-go vet ./... || fail "go vet 没过，没有升级"
-if ! go test ./... -count=1 2>&1 | tee test.log; then
-	again=$(grep -E '^FAIL[[:space:]]+agentrelay' test.log | awk '{print $2}' | sort -u)
-	[ -n "$again" ] || fail "测试没过，没有升级"
-	echo "rerun: $again"
-	go test $again -count=1 || fail "测试没过（重跑一次还是没过：$(echo $again | tr '\n' ' ')），没有升级"
-fi
-`, q(repo), q(wt)) + `scripts/build-app.sh --install || fail "打包或安装没成功"
+`, q(repo), q(wt)) + testPart(filepath.Join(data, "evolve", fmt.Sprintf("event-%d.test.log", id)), "没有升级") + `scripts/build-app.sh --install || fail "打包或安装没成功"
 echo "done $(date +%H:%M:%S)"
 `
 }
 
-func backScript(backup, data, cur string, id int64) string {
-	return "set -uo pipefail\n" + failLine(data, id) + fmt.Sprintf(`back=%s
-[ -x "$back/Contents/MacOS/agentrelay" ] || fail "留着的上一代不见了"
-`, q(backup)) + fmt.Sprintf(`tmp=$(mktemp -d)
-ditto "$back" "$tmp/AgentRelay.app" || fail "没能复制上一代"
-`) + keepScript(data, cur) + fmt.Sprintf(`rc=0
+// swapScript puts app (a kept generation or a next one) in place of the
+// installed copy, which is kept first; missing is the failure when app is
+// gone.
+func swapScript(app, data, cur string, id int64, missing string) string {
+	return "set -uo pipefail\n" + failLine(data, id) + fmt.Sprintf(`src=%s
+[ -x "$src/Contents/MacOS/agentrelay" ] || fail %s
+`, q(app), q(missing)) + `tmp=$(mktemp -d)
+ditto "$src" "$tmp/AgentRelay.app" || fail "没能复制要换上的那一代"
+` + keepScript(data, cur) + fmt.Sprintf(`rc=0
 %s/Contents/MacOS/agentrelay stop || rc=$?
 [ "$rc" = 130 ] && fail "停后台的时候取消了，什么都没换"
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
 for _ in $(seq 20); do pgrep -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' >/dev/null || break; sleep 0.5; done
 rm -rf %s
-ditto "$tmp/AgentRelay.app" %s || fail "没能装回上一代"
+ditto "$tmp/AgentRelay.app" %s || fail "没能换上"
 rm -rf "$tmp"
 open %s
 echo "done $(date +%%H:%%M:%%S)"

@@ -147,8 +147,8 @@ func EvoWeek(now time.Time) time.Time {
 	return m
 }
 
-// EvoSpent is what evolution spent this week (credits): the plans' turns
-// and the needs handed over from them.
+// EvoSpent is what evolution spent this week (credits): the plans' turns,
+// the needs handed over from them and the replays' judging.
 func EvoSpent(ctx context.Context, db *sql.DB, now time.Time) (float64, error) {
 	from := monday(now).UnixMilli()
 	var plans, needs float64
@@ -158,7 +158,11 @@ func EvoSpent(ctx context.Context, db *sql.DB, now time.Time) (float64, error) {
 	if err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(r.credits),0) FROM team_run r JOIN evo_item i ON i.task_id=r.task_id WHERE i.task_id>0 AND r.created_at>=?", from).Scan(&needs); err != nil {
 		return 0, err
 	}
-	return plans + needs, nil
+	var replays float64
+	if err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM evo_candidate WHERE started_at>=?", from).Scan(&replays); err != nil {
+		return 0, err
+	}
+	return plans + needs + replays, nil
 }
 
 // EvoBudget says whether evolution may spend more this week: limit is the

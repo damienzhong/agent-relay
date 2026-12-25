@@ -142,3 +142,80 @@ func (r *Runner) nextEvo() time.Time {
 	week := team.EvoWeek(now).AddDate(0, 0, 7)
 	return week
 }
+
+func replayKey(id int64) int64 { return -(1 << 42) - id }
+
+// JudgeReplay runs the judging of next generation id's replay by the
+// evolution team's QA member (else its product member): one read-only
+// turn in a new session (the member's own session is left as it is).
+// busy: the member (or the runner) is on something else.
+func (r *Runner) JudgeReplay(ctx context.Context, id int64, promptOf func(team.Team, team.Member) string) (team.Ended, bool) {
+	t, _, err := team.EvoTeam(ctx, r.cfg.DB)
+	if err != nil {
+		r.cfg.Logf("teamrun: replay %d: %v", id, err)
+		return team.Ended{Error: "AgentRelay 读不到研发 AgentRelay 自己的团队。"}, false
+	}
+	if t == nil {
+		return team.Ended{Error: "没有研发 AgentRelay 自己的团队，没人评判。"}, false
+	}
+	mp := team.ReplayJudge(*t)
+	if mp == nil {
+		return team.Ended{Error: "研发 AgentRelay 自己的团队里没有质量成员或产品成员来评判。"}, false
+	}
+	m, prompt := *mp, promptOf(*t, *mp)
+	r.mu.Lock()
+	full := r.closed || len(r.running) >= r.cfg.MaxRunning
+	busy := r.checking[m.ID] || r.dispatching[m.ID] > 0
+	if !full && !busy {
+		r.checking[m.ID] = true
+	}
+	r.mu.Unlock()
+	if full || busy {
+		return team.Ended{}, true
+	}
+	defer func() {
+		r.mu.Lock()
+		delete(r.checking, m.ID)
+		r.mu.Unlock()
+		r.Wake()
+	}()
+	var working bool
+	if err := r.cfg.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_run WHERE member_id=? AND state IN ('recorded','sent'))", m.ID).Scan(&working); err != nil {
+		return team.Ended{Error: "AgentRelay 读不到「" + m.Name + "」在不在忙。"}, false
+	}
+	if working {
+		return team.Ended{}, true
+	}
+	if problem := r.connected(ctx, m.Tool); problem != "" {
+		return team.Ended{Error: problem}, false
+	}
+	ws, problem := r.workspaceOf(ctx, m.Tool, t.Project)
+	if problem != "" {
+		return team.Ended{Error: problem}, false
+	}
+	ws.folder = t.Project
+	if m.Tool == "kiro" && r.cfg.OwnFolder != nil {
+		ws.folder = r.cfg.OwnFolder(t.Project)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	r.mu.Lock()
+	r.running[replayKey(id)] = &live{cancel: cancel}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	defer func() {
+		cancel()
+		r.mu.Lock()
+		delete(r.running, replayKey(id))
+		r.mu.Unlock()
+		r.wg.Done()
+	}()
+	bg := context.WithoutCancel(rctx)
+	e := r.readOnly(rctx, readTurn{key: id, base: team.ReplayBase, what: "回放评判", name: "team-replay-", code: t.Name + " 的回放评测",
+		member: m, project: t.Project, prompt: prompt, ws: ws,
+		setSession: func(sid string) {
+			if _, err := r.cfg.DB.ExecContext(bg, "UPDATE evo_candidate SET session_id=? WHERE id=?", sid, id); err != nil {
+				r.cfg.Logf("teamrun: replay %d session: %v", id, err)
+			}
+		}})
+	return e, false
+}

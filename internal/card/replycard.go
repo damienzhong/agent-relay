@@ -211,6 +211,12 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			switch {
 			case r.Word == scheduler.NoticeEvoPlan && r.Count == 1:
 				c.Buttons = []im.Button{b("都交给研发", "evo-all", true), b("回电脑挑", "evo-pick", false)}
+			case r.Word == scheduler.NoticeEvoUpgrade && r.Count == 1:
+				// ㊲ 评测有退步: not asked to upgrade.
+				c.Status = replyError
+				c.Buttons = []im.Button{b("交给研发修", "evo-fix", true), b("回电脑看", "evo-look", false)}
+			case r.Word == scheduler.NoticeEvoUpgrade && r.Count == 2:
+				c.Status = replyError
 			case r.Word == scheduler.NoticeEvoUpgrade:
 				c.Buttons = []im.Button{b("升级", "evo-up", true), b("先不升", "evo-later", false)}
 			case r.Word == scheduler.NoticeEvoEvent && r.Count == 2:
