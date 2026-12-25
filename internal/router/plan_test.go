@@ -29,7 +29,7 @@ func TestPlanChoice(t *testing.T) {
 func TestTeamWords(t *testing.T) {
 	q := &Quote{Kind: QuoteTeam, TeamTask: 12}
 	for text, want := range map[string]string{"暂停": "pause", "继续。": "resume", "取消": "cancel", "这个急，先做": "first", "进度？": "progress",
-		"按新计划做": "replan", "做完再加。": "later", "先不加": "drop"} {
+		"按新计划做": "replan", "做完再加。": "later", "先不加": "drop", "按新功能做": "flow-feature", "按小改动做。": "flow-small", "按修问题": "flow-fix", "一个人干": "flow-solo"} {
 		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != 12 || a.Word != want {
 			t.Errorf("%q: %+v", text, a)
 		}

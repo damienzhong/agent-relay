@@ -850,6 +850,9 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 		"\n**谁在做**：" + m.Name + "（" + toolName(m.Tool) + " · " + m.ModelText() + "）" +
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
+	if h := team.FlowHint(ctx, r.cfg.DB, job.Work); h != "" {
+		text += "\n" + h
+	}
 	if m.Tool == "kiro" {
 		text += "\n**到哪里找**：" + findText(folder, job.Session) +
 			"\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"

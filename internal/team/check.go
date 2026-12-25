@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"agentrelay/internal/redact"
 )
 
 // 长期团队的定期检查（v7 第 7 步）: at the times of a team's Long, the
@@ -257,6 +259,9 @@ type Report struct {
 	Over     int       `json:"over"`
 	Error    string    `json:"error"`
 	Credits  float64   `json:"credits"`
+	// Evidence: where the member read each number (its 证据 section,
+	// screened); "" for a check before 0044 or one that wrote none.
+	Evidence string `json:"evidence,omitempty"`
 	// Decision: dev (交给研发, NeedTask is the need), skip (先不管) or "".
 	Decision string `json:"decision"`
 	NeedTask int64  `json:"need_task,omitempty"`
@@ -278,6 +283,7 @@ func EndCheck(ctx context.Context, db *sql.DB, c *LongCheck, e Ended, now time.T
 	rep := Report{ID: c.ID, Kind: c.Kind, At: c.At.UnixMilli(), Credits: e.Credits, Readings: []Reading{}}
 	if e.OK {
 		rep.Readings, rep.Summary, rep.Advice = ParseCheck(e.Reply, c.Long.KRs)
+		rep.Evidence = ReplyEvidence(e.Reply)
 		if c.Kind == "daily" && !readAny(rep.Readings) && rep.Summary == "" {
 			e.OK, e.Error = false, "它这一轮没有按格式写读数和结论。"
 		}
@@ -297,8 +303,8 @@ func EndCheck(ctx context.Context, db *sql.DB, c *LongCheck, e Ended, now time.T
 		return rep, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "UPDATE team_check SET state=?,ended_at=?,credits=?,readings=?,summary=?,advice=?,over=?,error=? WHERE id=? AND state='running'",
-		rep.State, now.UnixMilli(), e.Credits, string(js), rep.Summary, rep.Advice, rep.Over, rep.Error, c.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE team_check SET state=?,ended_at=?,credits=?,readings=?,summary=?,advice=?,over=?,error=?,evidence=? WHERE id=? AND state='running'",
+		rep.State, now.UnixMilli(), e.Credits, string(js), rep.Summary, rep.Advice, rep.Over, rep.Error, rep.Evidence, c.ID); err != nil {
 		return rep, err
 	}
 	for _, r := range rep.Readings {
@@ -344,7 +350,7 @@ func RecoverChecksIn(ctx context.Context, db *sql.DB, now time.Time, s Scope) er
 
 // reportsOf are team's checks since (newest first, at most n).
 func reportsOf(ctx context.Context, q querier, team, since int64, n int) ([]Report, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id,kind,due_at,state,readings,summary,advice,over,error,credits,decision,need_task,
+	rows, err := q.QueryContext(ctx, `SELECT id,kind,due_at,state,readings,summary,advice,over,error,credits,evidence,decision,need_task,
  COALESCE((SELECT t.team_id FROM team_task t WHERE t.id=need_task),0) FROM team_check
  WHERE team_id=? AND due_at>=? AND state<>'running' ORDER BY due_at DESC,id DESC LIMIT ?`, team, since, n)
 	if err != nil {
@@ -355,7 +361,7 @@ func reportsOf(ctx context.Context, q querier, team, since int64, n int) ([]Repo
 	for rows.Next() {
 		var r Report
 		var js string
-		if err := rows.Scan(&r.ID, &r.Kind, &r.At, &r.State, &js, &r.Summary, &r.Advice, &r.Over, &r.Error, &r.Credits, &r.Decision, &r.NeedTask, &r.NeedTeam); err != nil {
+		if err := rows.Scan(&r.ID, &r.Kind, &r.At, &r.State, &js, &r.Summary, &r.Advice, &r.Over, &r.Error, &r.Credits, &r.Evidence, &r.Decision, &r.NeedTask, &r.NeedTeam); err != nil {
 			return nil, err
 		}
 		if json.Unmarshal([]byte(js), &r.Readings) != nil || r.Readings == nil {
@@ -412,7 +418,7 @@ func checkPrompt(c *LongCheck, recent []Report) string {
 	for _, k := range c.Long.KRs {
 		fmt.Fprintf(&b, "- %s：数字（一句说明）\n", k.Name)
 	}
-	b.WriteString("\n每项一行，名称照抄，数字不带单位。读不到就写「读不到（原因）」。\n\n## 结论\n一两句话：现在怎么样，有没有越线的，像是什么原因。\n\n## 建议\n要用户做什么或交给谁做；没有就写「无」。\n")
+	b.WriteString("\n每项一行，名称照抄，数字不带单位。读不到就写「读不到（原因）」。\n\n## 结论\n一两句话：现在怎么样，有没有越线的，像是什么原因。\n\n## 建议\n要用户做什么或交给谁做；没有就写「无」。\n\n## 证据\n每个读数一行：从哪读的（跑的命令、看的文件或页面）和看到的原样数字。不要贴密钥、口令或用户的个人信息。\n")
 	return b.String()
 }
 
@@ -436,6 +442,26 @@ var (
 	readNumRE = regexp.MustCompile(`^[<>≈~约]?\s*(-?\d+(?:\.\d+)?)`)
 	headRE    = regexp.MustCompile(`^\s*#{1,4}\s*(.+?)\s*$`)
 )
+
+// MaxEvidence bounds a check's evidence as kept.
+const MaxEvidence = 2000
+
+// ReplyEvidence is the 证据 section of a check's reply, screened for
+// credentials and cut to MaxEvidence ("" when there is none).
+func ReplyEvidence(reply string) string {
+	var keep []string
+	in := false
+	for _, line := range strings.Split(reply, "\n") {
+		if m := headRE.FindStringSubmatch(line); m != nil {
+			in = strings.HasPrefix(strings.TrimSpace(m[1]), "证据")
+			continue
+		}
+		if in {
+			keep = append(keep, line)
+		}
+	}
+	return cut(none(redact.Screen(block(keep))), MaxEvidence)
+}
 
 // ParseCheck reads a check's reply: the readings of krs (by name), the
 // conclusion and the advice. Lines it does not know are left out; a key

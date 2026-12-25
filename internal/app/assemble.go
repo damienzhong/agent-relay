@@ -443,6 +443,15 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				}
 				return title, text, false
 			}
+			if option == team.CheckEvidence {
+				// 证据 ▾: read only, local.
+				title, text, err := team.CheckProof(ctx, d.DB, id)
+				if err != nil {
+					logf("team check %d evidence: %v", id, err)
+					return "", "没能读出证据，请回到电脑在团队页里看。", false
+				}
+				return title, text, false
+			}
 			if option == team.CheckToDev || option == team.CheckSkip {
 				// 长期团队的汇报: 交给研发 makes a need for the project's
 				// dev team (its product member starts), 先不管 notes it.
