@@ -101,6 +101,11 @@ func loopThroughRunner(t *testing.T, probe bool) {
 	sessions := map[string]string{} // step kind → the session asked for
 	f.kiro.do = func(ctx context.Context, n int, req executor.Request, cb executor.Callbacks) (executor.Result, error) {
 		cb.OnStarted(4242, time.Now())
+		if req.Task >= team.CheckBase {
+			// The retro of the need, once it is live (a read-only turn of
+			// its own, not a step of the need): not what this test checks.
+			return executor.Result{Outcome: executor.Succeeded}, nil
+		}
 		w := f.get(req.Task - team.RunBase)
 		mu.Lock()
 		sessions[w.Step.Kind] = req.SessionID

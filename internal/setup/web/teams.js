@@ -991,12 +991,49 @@
     return `<section><div class="tm-line"><h2>${title}</h2><div class="tm-row">${btn("wrefresh", "刷新进度", "link")}${events.length > 5 ? btn("alllog", allLog ? "收起" : "查看全部", "link") : ""}</div></div>
       <ol class="tm-log tm-dots">${shown.map((e, i) => `<li class="${i === 0 ? "now" : ""}"><time>${esc(clock(e.at))}</time><b>${esc(e.text)}</b></li>`).join("")}</ol></section>`;
   }
+  // 任务图 (team-v10 10b ②③): the need's steps, who does each and how far it
+  // got (w.graph, from the server); a step opens its detail beside.
+  let ntab = { task: 0, tab: "stage", node: "" };
+  const NODE = { done: "做完", run: "在做", wait: "等你", todo: "待开始", bad: "出问题", skip: "跳过" };
+  function needTabs(w) {
+    if (!w.graph) return "";
+    if (ntab.task !== w.id) ntab = { task: w.id, tab: "stage", node: "" };
+    return `<div class="wb-tabs gr-tabs" role="tablist">${[["stage", "阶段"], ["graph", "任务图"], ["time", "时间线"]].map(([k, t]) => `<button type="button" role="tab" aria-selected="${ntab.tab === k}" class="wb-tab ${ntab.tab === k ? "on" : ""}" data-team="ntab:${k}">${t}</button>`).join("")}</div>`;
+  }
+  function graphNodeHTML(n, sel) {
+    return `<button type="button" class="gr-nd ${n.state} ${sel ? "sel" : ""} ${n.side ? "side" : ""}" data-team="gnode:${n.key}" aria-pressed="${sel}"><span class="gr-st"><i></i>${NODE[n.state] || ""}${n.gate ? `<em>你看</em>` : ""}<small>${esc(n.who || "")}</small></span><b>${esc(n.name)}</b><span class="gr-ln">${esc(n.line || "")}</span></button>`;
+  }
+  function graphPage(w) {
+    const g = w.graph, at = ntab.node || g.current;
+    const main = g.nodes.filter(n => !n.side), fix = g.nodes.find(n => n.side);
+    const done = i => ["done", "skip"].includes(main[i]?.state);
+    const col = main.map((n, i) => {
+      const row = n.key === "test" && fix ? `<div class="gr-row">${graphNodeHTML(n, at === n.key)}<div class="gr-loop"><small>${esc(g.loop[0])}</small><i class="gr-ar r"></i><i class="gr-ar l"></i><small>${esc(g.loop[1])}</small></div>${graphNodeHTML(fix, at === fix.key)}</div>` : graphNodeHTML(n, at === n.key);
+      return row + (i < main.length - 1 ? `<i class="gr-vl ${done(i) ? "d" : ""}"></i>` : "");
+    }).join("");
+    const legend = Object.entries(NODE).map(([k, t]) => `<span><i class="gr-dot ${k}"></i>${t}</span>`).join("") + `<span><em class="gr-gate">你看</em>关口</span>`;
+    const left = `<section><div class="tm-line"><h2>每一步谁做、做到哪</h2><small class="tm-muted">点一步看详情${fix ? "；回头修的那一圈画在旁边" : ""}</small></div><div class="gr-col">${col}</div><div class="gr-lg">${legend}</div></section>`;
+    const n = g.nodes.find(x => x.key === at) || g.nodes[0], last = (n.steps || []).at(-1);
+    const pills = { done: "ok", run: "blue", wait: "wa", bad: "bad" };
+    const kv = (k, v) => v ? `<div class="gr-kv"><span>${k}</span><b>${v}</b></div>` : "";
+    const credits = (n.steps || []).reduce((a, x) => a + (x.credits || 0), 0);
+    const tool = allMembers().find(a => a.id === last?.member_id)?.tool;
+    const detail = `<section><div class="tm-line"><h2>${esc(n.name)}${last && n.steps.length > 1 ? " · 第 " + n.steps.length + (["test", "fix"].includes(n.key) ? " 轮" : " 版") : ""}</h2><span class="pill ${pills[n.state] || ""}">${NODE[n.state] || ""}</span></div>` +
+      kv(n.state === "run" ? "谁在做" : "谁做", esc(n.who || "")) + (last ? kv("开始", esc(clock(last.started)) + (n.state === "run" ? " · 已做 " + esc(ago(last.started) === "刚刚" ? "不到 1 分钟" : ago(last.started).replace(/前$/, "")) : "")) +
+      (last.ended && n.state !== "run" ? kv("做完", esc(clock(last.ended))) : "") + kv("第几次", last.attempts > 1 ? "第 " + last.attempts + " 次" : "") +
+      kv("用量", credits ? "这一步 " + (Math.round(credits * 100) / 100) + " " + unit(tool || "kiro") : "") + kv("现在在做", n.state === "run" ? esc(last.doing || "") : "") : kv("说明", esc(n.line || ""))) +
+      (last?.member_id ? `<div class="tm-row gr-acts">${btn("watch:" + last.member_id, "看会话")}${n.state === "run" ? btn("watch:" + last.member_id, "插一句") : ""}</div>` : "") + `</section>`;
+    const hist = (n.steps || []).length ? box(["test", "fix"].includes(n.key) ? "这一步的几轮" : "这一步的几版", `<ul class="gr-att">${n.steps.map((x, i) => `<li><span>第 ${["test", "fix"].includes(n.key) ? i + 1 : x.round} ${["test", "fix"].includes(n.key) ? "轮" : "版"}</span><div><b class="${x.state}">${esc(x.result)}</b><small>${esc(x.member)}${x.tool ? " · " + esc(x.tool) : ""}${x.ended ? " · " + esc(clock(x.ended)) : ""}</small></div></li>`).join("")}</ul>`) : "";
+    return `<div class="tm-split"><div>${left}</div><aside>${detail}${hist}</aside></div>`;
+  }
   function needDetail() {
     const w = work, d = curDesign(w), hand = manual(w), dev = stepOf(w) === "dev";
     const live = !["cancelled", "closed"].includes(w.state);
     const old = viewing && d && viewing !== d.version ? (w.designs || []).find(x => x.version === viewing) : null;
     const actions = (d && (w.designs || []).length > 1 ? btn("nhistory", history ? "收起版本记录" : "查看版本记录") : "") + (live ? btn("wact:cancel", "取消需求", "k-danger") : "") + btn("workBack", "返回任务列表");
-    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w);
+    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w) + needTabs(w);
+    if (w.graph && ntab.tab === "graph") return headHTML + graphPage(w);
+    if (w.graph && ntab.tab === "time") return headHTML + timelineBox(w, "时间线");
     const steps3 = (at) => `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === at ? "on" : i < at ? "done" : ""}"><i>${i < at ? "✓" : i + 1}</i>${t}</li>`).join("")}</ol>`;
     const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
     const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + memberModel(w.step.member))}<hr><b>接下来</b>${steps3(at)}</section>`;
@@ -1891,6 +1928,8 @@
         return;
       }
       case "alllog": allLog=!allLog; break;
+      case "ntab": ntab = { ...ntab, tab: val, node: "" }; break;
+      case "gnode": ntab = { ...ntab, node: val }; break;
       case "reload": reset(); works = null; return open(true);
       case "section":
         section = val; reset();
