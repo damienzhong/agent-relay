@@ -94,6 +94,14 @@ if [ "$rc" = 130 ]; then
 	exit 1
 fi
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
+# 自我进化: a next generation on trial (a second background process for
+# one team) stops too; the new copy settles the trial when it starts.
+pkill -TERM -f 'agentrelay serve --pilot' || true
+for _ in $(seq 90); do
+	pgrep -f 'agentrelay serve --pilot' >/dev/null || break
+	sleep 1
+done
+pkill -KILL -f 'agentrelay serve --pilot' || true
 # open would hand the new copy's launch to a GUI process still quitting.
 for _ in $(seq 20); do
 	pgrep -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' >/dev/null || break

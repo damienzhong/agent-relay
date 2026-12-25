@@ -1,6 +1,7 @@
 package card
 
 import (
+	"strings"
 	"testing"
 
 	"agentrelay/internal/im"
@@ -26,6 +27,32 @@ func TestEvoReplayCards(t *testing.T) {
 	for _, o := range []string{"evo-fix", "evo-look"} {
 		if !im.TeamOption(o) {
 			t.Fatalf("option %s refused", o)
+		}
+	}
+}
+
+// 试用的卡片（㊳～㊵）：开始试用只能停；满一天问全部换或再试一天；停了能交给研发修。
+func TestEvoPilotCards(t *testing.T) {
+	card := func(n int) im.Card {
+		c, ok := replyCard(scheduler.Reply{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeEvoPilot, Reason: "试用", Text: "x", ButtonText: "x", Number: 4, Count: n}, func(s string) string { return s })
+		if !ok {
+			t.Fatalf("no card for %d", n)
+		}
+		return c
+	}
+	opts := func(c im.Card) string {
+		var o []string
+		for _, b := range c.Buttons {
+			if b.Callback.ID != "4" || !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("button %+v", b)
+			}
+			o = append(o, b.Text+"="+b.Callback.Option)
+		}
+		return strings.Join(o, ",")
+	}
+	for n, want := range map[int]string{1: "停止试用=evo-pstop", 2: "全部换=evo-switch,再试一天=evo-again", 3: "交给研发修=evo-pfix,知道了=evo-look"} {
+		if got := opts(card(n)); got != want {
+			t.Fatalf("%d: %s", n, got)
 		}
 	}
 }

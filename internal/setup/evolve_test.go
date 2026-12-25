@@ -64,3 +64,41 @@ func TestConsoleReplay(t *testing.T) {
 		t.Fatalf("decided %+v", v.Candidate)
 	}
 }
+
+// 进化页的试用：列出试用中的那一次和试用团队；换试用团队；停止试用交给进化服务。
+func TestConsolePilot(t *testing.T) {
+	var killed []int
+	f := newFixture(t, func(f *fixture) {
+		f.cfg.Evolve = &evolve.Service{DB: f.db, DataDir: f.data, Version: "aaaaaaa", Now: f.clock.Now, Sync: true,
+			Alive: func(pid int) bool { return pid == 77 }, Kill: func(pid int) { killed = append(killed, pid) }}
+	})
+	for _, q := range []string{
+		`INSERT INTO ai_team(id,name,project,handoff,revision) VALUES(2,'AgentRelay 产品研发团队','/x','/y',1),(3,'骑牛记账本','/p','/h',1)`,
+		`INSERT INTO evo_pilot(candidate_id,team_id,from_ver,version,state,pid,told,started_at,ends_at) VALUES(1,2,'aaaaaaa','bbbbbbb','running',77,1,1,2)`,
+	} {
+		if _, err := f.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := newPage(t, f)
+	p.open()
+	var v struct {
+		Pilot *evolve.Pilot  `json:"pilot"`
+		Teams []TeamPick     `json:"teams"`
+		Name  string         `json:"pilot_name"`
+		Note  string         `json:"note"`
+		Raw   map[string]any `json:"-"`
+	}
+	resp, b := p.do(http.MethodGet, evolveAPI, nil)
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil || v.Pilot == nil || v.Pilot.State != "running" || !v.Pilot.Alive || v.Pilot.TeamName != "AgentRelay 产品研发团队" || len(v.Teams) != 2 {
+		t.Fatalf("%d %s", resp.StatusCode, b)
+	}
+	resp, b = p.do(http.MethodPost, evolveAPI, map[string]any{"action": "pteam", "id": 3})
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil || !strings.Contains(v.Note, "骑牛记账本") || v.Name != "骑牛记账本" {
+		t.Fatalf("pteam: %d %s", resp.StatusCode, b)
+	}
+	resp, b = p.do(http.MethodPost, evolveAPI, map[string]any{"action": "pstop"})
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &v) != nil || !strings.Contains(v.Note, "正在停试用") || len(killed) != 1 || v.Pilot.State != "stopped" {
+		t.Fatalf("pstop: %d %s", resp.StatusCode, b)
+	}
+}

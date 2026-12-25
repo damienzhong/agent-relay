@@ -333,7 +333,12 @@ func CheckSent(ctx context.Context, db *sql.DB, id int64) error {
 // RecoverChecks ends the checks a previous process left running: their
 // outcome is unknown, they are not run again.
 func RecoverChecks(ctx context.Context, db *sql.DB, now time.Time) error {
-	_, err := db.ExecContext(ctx, "UPDATE team_check SET state='failed',ended_at=?,error='AgentRelay 退出时这次检查还没做完，没有重查。' WHERE state='running'", now.UnixMilli())
+	return RecoverChecksIn(ctx, db, now, Scope{})
+}
+
+// RecoverChecksIn is RecoverChecks for the teams of s.
+func RecoverChecksIn(ctx context.Context, db *sql.DB, now time.Time, s Scope) error {
+	_, err := db.ExecContext(ctx, "UPDATE team_check SET state='failed',ended_at=?,error='AgentRelay 退出时这次检查还没做完，没有重查。' WHERE state='running'"+s.cond("team_id"), now.UnixMilli())
 	return err
 }
 

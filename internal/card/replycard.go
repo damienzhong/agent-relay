@@ -81,6 +81,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeEvoPlan:           {"下一代要改的", replyInfo},
 	scheduler.NoticeEvoUpgrade:        {"下一代可以升级了", replyWarn},
 	scheduler.NoticeEvoEvent:          {"进化", replyOK},
+	scheduler.NoticeEvoPilot:          {"试用", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -199,7 +200,7 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			default:
 				c.Status = replyOK
 			}
-		case scheduler.NoticeEvoPlan, scheduler.NoticeEvoUpgrade, scheduler.NoticeEvoEvent:
+		case scheduler.NoticeEvoPlan, scheduler.NoticeEvoUpgrade, scheduler.NoticeEvoEvent, scheduler.NoticeEvoPilot:
 			// 进化 (㉞～㊱).
 			if r.Reason != "" {
 				c.Title = r.Reason
@@ -219,6 +220,17 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Status = replyError
 			case r.Word == scheduler.NoticeEvoUpgrade:
 				c.Buttons = []im.Button{b("升级", "evo-up", true), b("先不升", "evo-later", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 1:
+				// ㊳ 开始试用.
+				c.Buttons = []im.Button{b("停止试用", "evo-pstop", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 2:
+				// ㊴ 可以全部换.
+				c.Status = replyWarn
+				c.Buttons = []im.Button{b("全部换", "evo-switch", true), b("再试一天", "evo-again", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 3:
+				// ㊵ 试用停了.
+				c.Status = replyError
+				c.Buttons = []im.Button{b("交给研发修", "evo-pfix", true), b("知道了", "evo-look", false)}
 			case r.Word == scheduler.NoticeEvoEvent && r.Count == 2:
 				c.Status = replyError
 			case r.Word == scheduler.NoticeEvoEvent && r.Count == 3:

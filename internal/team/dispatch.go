@@ -889,7 +889,12 @@ func collect(w *Work, env Env, reply string) (report []byte, sum, verdict, bad s
 // but never sent goes back to 自动开始 (it is tried again); one that was
 // sent is 待核对, since what it did is unknown.
 func Recover(ctx context.Context, db *sql.DB, now time.Time) (retried, unclear int, err error) {
-	rows, err := db.QueryContext(ctx, "SELECT id,state FROM team_run WHERE state IN ('recorded','sent')")
+	return RecoverIn(ctx, db, now, Scope{})
+}
+
+// RecoverIn is Recover for the teams of s.
+func RecoverIn(ctx context.Context, db *sql.DB, now time.Time, s Scope) (retried, unclear int, err error) {
+	rows, err := db.QueryContext(ctx, "SELECT r.id,r.state FROM team_run r JOIN team_task t ON t.id=r.task_id WHERE r.state IN ('recorded','sent')"+s.cond("t.team_id"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -923,7 +928,7 @@ func Recover(ctx context.Context, db *sql.DB, now time.Time) (retried, unclear i
 	}
 	// A task left 执行中 without a live dispatch (should not happen).
 	_, err = db.ExecContext(ctx, `UPDATE team_task SET state='unclear',reason='执行状态丢失了，结果不明。请到 IDE 里看看，再决定读取报告或换一次尝试。',revision=revision+1,updated_at=?
- WHERE state='running' AND NOT EXISTS(SELECT 1 FROM team_run r WHERE r.task_id=team_task.id AND r.state IN ('recorded','sent'))`, now.UnixMilli())
+ WHERE state='running' AND NOT EXISTS(SELECT 1 FROM team_run r WHERE r.task_id=team_task.id AND r.state IN ('recorded','sent'))`+s.cond("team_id"), now.UnixMilli())
 	return retried, unclear, err
 }
 

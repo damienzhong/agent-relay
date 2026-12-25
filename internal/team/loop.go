@@ -568,8 +568,13 @@ func Advance(ctx context.Context, db *sql.DB, env Env, task int64) (made bool, e
 // AdvanceAll advances every need waiting at a step of the loop (at start:
 // a report accepted just before a restart). No AI.
 func AdvanceAll(ctx context.Context, db *sql.DB, env func(ctx context.Context, team int64) (Env, error)) (int, error) {
+	return AdvanceAllIn(ctx, db, env, Scope{})
+}
+
+// AdvanceAllIn is AdvanceAll for the teams of sc.
+func AdvanceAllIn(ctx context.Context, db *sql.DB, env func(ctx context.Context, team int64) (Env, error), sc Scope) (int, error) {
 	rows, err := db.QueryContext(ctx, `SELECT t.id,t.team_id FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id)
- WHERE t.source_kind='need' AND t.state IN ('pending','unclear') AND s.kind IN ('acceptance','fix','recheck')`)
+ WHERE t.source_kind='need' AND t.state IN ('pending','unclear') AND s.kind IN ('acceptance','fix','recheck')`+sc.cond("t.team_id"))
 	if err != nil {
 		return 0, err
 	}

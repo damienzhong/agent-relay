@@ -84,6 +84,16 @@ type Config struct {
 	Limit, RetryAfter time.Duration
 	// MaxRunning is how many team tasks run at once; 0 is MaxRunning.
 	MaxRunning int
+	// 自我进化 第三段 (先给一个团队试用一天): Scope is the teams this
+	// runner looks after now (nil: every team); the generation in use
+	// leaves out the team on trial. Pilot is the generation on trial, a
+	// second process: no releases, no improvement plan, no replay judging
+	// (the generation in use does those), its own band of ports, and a
+	// look at the database every Poll (the owner's actions arrive in the
+	// other process).
+	Scope func() team.Scope
+	Pilot bool
+	Poll  time.Duration
 }
 
 // Runner dispatches the tasks. It is safe for concurrent use.
@@ -129,13 +139,48 @@ func New(cfg Config) *Runner {
 		cfg.RetryAfter = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, checking: map[int64]bool{}, dispatching: map[int64]int{}, res: newResources(), ctx: ctx, cancel: cancel}
+	res := newResources()
+	if cfg.Pilot {
+		res.base = PortBase + MaxBands*PortsPerRun
+	}
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, checking: map[int64]bool{}, dispatching: map[int64]int{}, res: res, ctx: ctx, cancel: cancel}
+}
+
+// scope is the teams the runner looks after now.
+func (r *Runner) scope() team.Scope {
+	if r.cfg.Scope == nil {
+		return team.Scope{}
+	}
+	return r.cfg.Scope()
+}
+
+// Adopt takes team back after the generation on trial stopped (its
+// process is gone): what it left under way is recovered like after a
+// restart (a dispatch sent becomes 待核对, never sent again).
+func (r *Runner) Adopt(ctx context.Context, teamID int64) {
+	only := team.Scope{Only: teamID}
+	if retried, unclear, err := team.RecoverIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt team %d: %v", teamID, err)
+	} else if retried+unclear > 0 {
+		r.cfg.Logf("teamrun: adopted team %d: %d not sent, %d unclear", teamID, retried, unclear)
+	}
+	if err := team.RecoverChecksIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt checks: %v", err)
+	}
+	if err := team.RecoverRetrosIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt retros: %v", err)
+	}
+	if _, err := team.AdvanceAllIn(ctx, r.cfg.DB, r.cfg.Env, only); err != nil {
+		r.cfg.Logf("teamrun: adopt loops: %v", err)
+	}
+	r.Wake()
 }
 
 // Start recovers what a previous process left (a dispatch not yet sent
 // goes back to 自动开始, one sent is 待核对) and starts the event loop.
 func (r *Runner) Start(ctx context.Context) error {
-	retried, unclear, err := team.Recover(ctx, r.cfg.DB, r.cfg.Now())
+	sc := r.scope()
+	retried, unclear, err := team.RecoverIn(ctx, r.cfg.DB, r.cfg.Now(), sc)
 	if err != nil {
 		return err
 	}
@@ -143,15 +188,19 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.cfg.Logf("teamrun: recovered %d not sent, %d unclear", retried, unclear)
 	}
 	r.recoverLoop(ctx)
-	r.recoverReleases(ctx)
-	if err := team.RecoverChecks(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+	if !r.cfg.Pilot {
+		r.recoverReleases(ctx)
+	}
+	if err := team.RecoverChecksIn(ctx, r.cfg.DB, r.cfg.Now(), sc); err != nil {
 		r.cfg.Logf("teamrun: recover checks: %v", err)
 	}
-	if err := team.RecoverRetros(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+	if err := team.RecoverRetrosIn(ctx, r.cfg.DB, r.cfg.Now(), sc); err != nil {
 		r.cfg.Logf("teamrun: recover retros: %v", err)
 	}
-	if err := team.RecoverEvoPlans(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
-		r.cfg.Logf("teamrun: recover plans: %v", err)
+	if !r.cfg.Pilot {
+		if err := team.RecoverEvoPlans(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+			r.cfg.Logf("teamrun: recover plans: %v", err)
+		}
 	}
 	r.wg.Add(1)
 	go r.loop()
@@ -198,6 +247,12 @@ func (r *Runner) Close() {
 func (r *Runner) loop() {
 	defer r.wg.Done()
 	var timer *time.Timer
+	var poll <-chan time.Time
+	if r.cfg.Poll > 0 {
+		t := time.NewTicker(r.cfg.Poll)
+		defer t.Stop()
+		poll = t.C
+	}
 	for {
 		var fire <-chan time.Time
 		if timer != nil {
@@ -211,6 +266,7 @@ func (r *Runner) loop() {
 			return
 		case <-r.wake:
 		case <-fire:
+		case <-poll:
 		}
 		if timer != nil {
 			timer.Stop()
@@ -218,7 +274,9 @@ func (r *Runner) loop() {
 		}
 		r.pass()
 		r.passRetros()
-		r.passEvo(false)
+		if !r.cfg.Pilot {
+			r.passEvo(false)
+		}
 		// The next long-term team check: a timer, not a poll. A saved
 		// goal wakes the loop, which sets it again.
 		next := r.passChecks()
@@ -237,8 +295,13 @@ func (r *Runner) loop() {
 
 // pass starts every task that may start now, each in its own goroutine.
 func (r *Runner) pass() {
-	r.passReleases()
+	if !r.cfg.Pilot {
+		r.passReleases()
+	}
 	ids, err := team.Ready(r.ctx, r.cfg.DB)
+	if err == nil {
+		ids, err = team.InScope(r.ctx, r.cfg.DB, r.scope(), ids)
+	}
 	if err != nil {
 		r.cfg.Logf("teamrun: ready tasks: %v", err)
 		return
@@ -1037,7 +1100,8 @@ func (r *Runner) postAssess(ctx context.Context, env team.Env, task, step int64)
 // (once: a card is marked when posted).
 func (r *Runner) recoverLoop(ctx context.Context) {
 	db := r.cfg.DB
-	if _, err := team.AdvanceAll(ctx, db, r.cfg.Env); err != nil {
+	sc := r.scope()
+	if _, err := team.AdvanceAllIn(ctx, db, r.cfg.Env, sc); err != nil {
 		r.cfg.Logf("teamrun: advance at start: %v", err)
 	}
 	if r.cfg.Result == nil {
@@ -1049,6 +1113,9 @@ func (r *Runner) recoverLoop(ctx context.Context) {
 		return
 	}
 	for _, u := range cards {
+		if !sc.Has(u.Team) {
+			continue
+		}
 		env, err := r.cfg.Env(ctx, u.Team)
 		if err != nil {
 			continue
@@ -1084,6 +1151,9 @@ func (r *Runner) recoverLoop(ctx context.Context) {
 	}
 	rows.Close()
 	for _, p := range list {
+		if !sc.Has(p.team) {
+			continue
+		}
 		if env, err := r.cfg.Env(ctx, p.team); err == nil {
 			w, err := team.GetWork(ctx, db, p.team, p.id, env.Handoff)
 			if err == nil {

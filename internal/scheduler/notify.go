@@ -308,6 +308,10 @@ const (
 	// NoticeEvoEvent: an upgrade or going back ended; Count 1 done, 2
 	// failed, 3 gone back by itself.
 	NoticeEvoEvent = "evo_event"
+	// NoticeEvoPilot: 先给一个团队试用一天; Number the trial, Count 1
+	// started (停止试用), 2 the day is over (全部换, 再试一天), 3 stopped
+	// (交给研发修, 知道了).
+	NoticeEvoPilot = "evo_pilot"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.

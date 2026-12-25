@@ -3,7 +3,9 @@
 // (upgrade, 回到上一代), the week's signals, the improvement plan the
 // evolution team's product member writes (交给研发 / 不做), the boundaries
 // and the week's budget; 13i-replay: the exams, the next generation built
-// from main and its replay against this one (交给研发修 / 仍然升级).
+// from main and its replay against this one (交给研发修 / 仍然升级);
+// 13j-pilot: the next generation on trial for one team for a day (全部换 /
+// 停止试用 / 再试一天), the trial team, the trial's rules.
 // Clicks are data-a="ke…".
 (function () {
   const { esc } = window.ARW;
@@ -46,7 +48,9 @@
       <div class="ar-note">${prev ? esc(when(prev.at) + " 装的 · 留着，随时能回去") : "以后每次装新版，换下来的那一代都会留一份（只留最近两代）。"}</div></div>`;
     let next;
     const c = live();
-    if (!running && c) {
+    const tp = trial();
+    if (!running && tp) next = `<div class="ar-row">${pill("试用中", "blue")}</div><div class="ar-ever">${esc(tp.version)}</div><div class="ar-note">只给「${esc(tp.team_name)}」用 · 到 ${esc(when(tp.ends_at))}</div>`;
+    else if (!running && c) {
       const score = `进步 ${c.up}，持平 ${c.same}，退步 ${c.down}` + (c.skipped ? `，跳过 ${c.skipped}` : "");
       if (c.state === "building") next = `<div class="ar-row">${pill("正在打包", "warn")}</div><div class="ar-ever">${esc(c.version)}</div><div class="ar-note">交给研发的改进做完了：在 main 的副本里跑测试、打包（不装），打好了拿考题回放。</div>`;
       else if (c.state === "built" || c.state === "replaying") next = `<div class="ar-row">${pill("正在评测", "warn")}</div><div class="ar-ever">${esc(c.version)}</div><div class="ar-note">测试都过了，正在拿考题回放、和这一代比。</div>`;
@@ -59,7 +63,7 @@
     else if (!E.source) next = `<div class="ar-ever ar-mute">—</div><div class="ar-note">没有研发 AgentRelay 自己的团队（项目是 AgentRelay 的源码、有产品成员），没法升级。</div>`;
     else if (E.ahead > 0) next = `<div class="ar-ever">${esc(E.main)}</div><div class="ar-note">main 比这一代新 ${E.ahead} 个提交。升级会在 main 的副本里跑测试、打包，过了等手上的活做完再换。</div><div class="tm-row ar-left ar-gap6">${btn("keup", "升级", "pri")}${btn("kefetch", "看看有没有新的")}</div>`;
     else next = `<div class="ar-ever ar-mute">还没有</div><div class="ar-note">改进计划里交给研发的做完、合进 main 后，在这里点「升级」。</div><div class="tm-row ar-left ar-gap6">${btn("kefetch", "看看有没有新的")}</div>`;
-    const tone = c && !running ? ({ building: " warn", built: " warn", replaying: " warn", regressed: " bad", failed: c.app_kept ? " bad" : "" }[c.state] || "") : "";
+    const tone = tp && !running ? " try" : c && !running ? ({ building: " warn", built: " warn", replaying: " warn", regressed: " bad", failed: c.app_kept ? " bad" : "" }[c.state] || "") : "";
     return `<div class="ar-egens">${prevBox}${curBox}<div class="card ar-box ar-egen next${tone}"><div class="ar-note">下一代</div>${next}</div></div>`;
   }
   function signals() {
@@ -103,6 +107,47 @@
     const kind = { upgrade: "升级", rollback: "回到上一代", auto_rollback: "自动回到上一代" };
     return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("git")}<h2>换代记录</h2></div>${evs.map((e) => `<div class="ar-mr"><div class="ar-mrt"><b>${esc(kind[e.kind] + " · " + e.from + " → " + (e.to || "?"))}</b>
       <div class="ar-note">${esc(when(e.at) + (e.why ? " · " + e.why : ""))}</div>${e.problem ? `<div class="ar-note ar-cbad">${esc(e.problem)}</div>` : ""}</div><div class="ar-mra">${pill(e.state === "done" ? "换好了" : "没成功", e.state === "done" ? "ok" : "bad")}</div></div>`).join("")}</div>`;
+  }
+  // trial is the trial under way (null: none).
+  const trial = () => E.pilot && E.pilot.state === "running" ? E.pilot : null;
+  const hm = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return Math.floor(m / 60) + " 小时 " + (m % 60) + " 分"; };
+  function pilot() {
+    const p = E.pilot;
+    if (!p) return "";
+    if (p.state !== "running") {
+      if (p.state === "switched" || Date.now() - (p.ended_at || 0) > 7 * 864e5) return "";
+      const what = p.state === "stopped" ? "试用停了" : "没能试用";
+      return `<div class="card ar-box ar-mcard">${`<div class="ar-boxh">${ic("swap")}<h2>${what} · ${esc(p.version)}</h2></div>`}
+        <div class="tm-tip warn" role="alert">${esc(p.why)}</div><div class="ar-note">「${esc(p.team_name)}」回到这一代 ${esc(p.from)} 接着做。试用期间故障 ${p.failures} 次，平时每天 ${p.base.toFixed(1)} 次。</div>
+        ${p.state === "stopped" ? `<div class="tm-row ar-left ar-gap6">${btn("kepfix:" + p.id, "交给研发修", "pri")}</div>` : ""}</div>`;
+    }
+    const total = p.ends_at - p.at, done = Math.min(total, Date.now() - p.at), pct = total > 0 ? Math.round(done / total * 10) : 0;
+    const over = Date.now() >= p.ends_at;
+    const kv = (k, v) => `<div class="ar-plkv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
+    return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("swap")}<h2>试用一天 · ${over ? "满一天了" : "还剩 " + hm(p.ends_at - Date.now())}</h2></div>
+      <div class="ar-note">${esc(when(p.at))} 开始，${esc(when(p.ends_at))} 满一天。两代同时在跑，各管各的：</div>
+      <div class="ar-plsplit"><div><b>${esc(p.from)} · 这一代</b><div>连手机：卡片、按钮、手机任务</div><div>控制台、对话、发布</div><div>其他团队的派活、检查、复盘</div></div>
+      <div class="try"><b>${esc(p.version)} · 下一代</b><div>只接「${esc(p.team_name)}」</div><div>这个团队的派活、检查、复盘</div><div>要发给你的卡片交给这一代发</div></div></div>
+      <div class="ar-emeter"><i class="w${pct}"></i></div><div class="ar-note">已试 ${esc(hm(done))}${p.alive ? "" : " · 试用进程没在跑，5 分钟内会停试用"}</div>
+      ${kv("这个团队试用期间的故障", p.failures + " 次")}${kv("这个团队平时每天", p.base.toFixed(1) + " 次")}${kv("自动停试用的线", "平时 + " + E.extra + " 次（" + (p.base + E.extra).toFixed(1) + " 次）")}${kv("试用期间派活", p.runs + " 次")}
+      <div class="ar-ryverd ok">${ic("check")}<div><b>${over ? "满一天、没有超线，可以全部换。" : "满一天、没有超线，手机上问你「全部换」。"}</b><div class="ar-note">点了才把整个 AgentRelay 换成下一代（等手上的活做完）；这一代留着当上一代。</div></div>
+      ${btn("keswitch", "现在全部换", over ? "pri" : "")}${over ? btn("keagain", "再试一天") : ""}${btn("kepstop", "停止试用")}</div></div>`;
+  }
+  function pilotTeam() {
+    const ts = E.teams || [];
+    const opts = ts.map((t) => `<option value="${t.id}" ${t.id === E.pilot_team ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+    return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("users")}<h2>试用团队</h2></div>
+      <div class="ar-note">每次升级先给这个团队用一天。默认是研发 AgentRelay 自己的团队：出了问题只耽误 AgentRelay 自己的开发，不碰你别的项目。</div>
+      ${ts.length ? `<div class="ar-gap8"><select data-ke="pteam" aria-label="试用团队" ${busy || trial() ? "disabled" : ""}>${opts}</select></div>` : `<div class="ar-note ar-gap8">还没有团队。</div>`}
+      ${ts.length === 1 ? `<div class="ar-note ar-gap8">只有一个团队时，试用的就是全部团队工作；对话和手机任务仍在这一代。</div>` : ""}${trial() ? `<div class="ar-note ar-gap8">试用中，换团队要等这次试用结束。</div>` : ""}</div>`;
+  }
+  function rules() {
+    const rs = [`试用团队一天里故障比平时每天多 ${E.extra} 次以上，自动停试用：下一代停下，这个团队回到这一代接着做，手上那一步重新核对，不重派。`,
+      "你随时可以点「停止试用」，效果一样。",
+      "下一代不连手机、不开控制台：它要发给你的卡片写进本机库，由这一代发；你点的按钮由这一代收，下一代读到再接着做。",
+      "下一代先把本机库升级到它的格式。只加表和列的升级，这一代照样能用；要改已有表的，不试用，直接换。",
+      "满一天才问你全部换；全部换以后，原来的「升级后 2 小时故障变多自动回到上一代」照常管着。"];
+    return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("shield")}<h2>试用期间的规矩</h2></div>${rs.map((t, i) => `<div class="ar-ryst"><i>${i + 1}</i><span>${esc(t)}</span></div>`).join("")}</div>`;
   }
   // live is the newest next generation, unless it is the one in use.
   const live = () => E.candidate && E.candidate.version !== E.version ? E.candidate : null;
@@ -155,8 +200,8 @@
     const head = `<h1>进化</h1><div class="ar-sub">AgentRelay 用自己的研发团队研发下一代自己：攒信号、出改进计划，你点了才交给研发；做完后先拿过去的真实需求回放评测，没有退步才找你升级。升级和回到上一代都由你点。</div>`;
     if (!E) { if (!loading && !error) load(true); return head + (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
     return head + (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") + gens() +
-      `<div class="ar-egrid"><div class="ar-dcol">${exams()}${how()}${signals()}${bounds()}</div><div class="ar-dcol">${replay()}${plan()}${history()}
-      <div class="card ar-box ar-mcard ar-etodo"><div class="ar-boxh">${ic("users")}<h2>先灰度一个团队</h2></div><div class="ar-note">下一段做：升级先给一个团队用一天，没问题再全部换。</div></div></div></div>`;
+      (trial() ? `<div class="ar-egrid"><div class="ar-dcol">${pilotTeam()}${exams()}${how()}${signals()}${bounds()}</div><div class="ar-dcol">${pilot()}${rules()}${replay()}${plan()}${history()}</div></div>`
+        : `<div class="ar-egrid"><div class="ar-dcol">${exams()}${how()}${signals()}${bounds()}</div><div class="ar-dcol">${pilot()}${replay()}${pilotTeam()}${plan()}${history()}${rules()}</div></div>`);
   }
   function click(k, val) {
     if (!k.startsWith("ke")) return false;
@@ -164,6 +209,10 @@
       case "keup": { const c = live(); act(k, { action: "upgrade" }, c && c.state === "passed" ? "升级：装上评测过的下一代 " + c.version + "，等手上的活做完再换。上一代留着。" : "升级：在 main 的副本里跑测试、打包，过了就等手上的活做完，换成新的一代。这次没有回放评测。上一代留着。"); return true; }
       case "keforce": { const c = live(); act(k, { action: "force" }, "仍然升级：下一代 " + (c ? c.version : "") + (c && c.state === "regressed" ? " 回放有 " + c.down + " 处退步" : " 没有评测完") + "，确定要装上吗？等手上的活做完再换，上一代留着，出问题能回去。"); return true; }
       case "kefix": act(k + ":" + val, { action: "fix", id: Number(val) }); return true;
+      case "keswitch": act(k, { action: "switch" }, "全部换：先停下试用进程，再等手上的活做完，把整个 AgentRelay 换成下一代。这一代留着当上一代。"); return true;
+      case "kepstop": act(k, { action: "pstop" }, "停止试用：下一代停下，这个团队回到这一代接着做，手上那一步先核对、不重派。"); return true;
+      case "keagain": act(k, { action: "again" }); return true;
+      case "kepfix": act(k + ":" + val, { action: "pfix", id: Number(val) }); return true;
       case "keback": act(k, { action: "back" }, "回到上一代：等手上的活做完，换回上一代。现在这一代留着，之后还能再升级。"); return true;
       case "kefetch": E = null; load(true); return true;
       case "keplan": act(k, { action: "plan" }); return true;
@@ -172,5 +221,9 @@
     }
     return false;
   }
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.ke === "pteam") act("kepteam", { action: "pteam", id: Number(el.value) });
+  });
   window.AREvo = { init: (h) => { host = h; }, page, click, load: () => { E = null; error = note = ""; load(true); } };
 })();

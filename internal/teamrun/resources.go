@@ -42,6 +42,9 @@ type resources struct {
 	// free reports whether a port can be listened on (nothing holds it);
 	// tests replace it.
 	free func(port int) bool
+	// base is the first port (PortBase; the generation on trial, another
+	// process, hands out the bands after these).
+	base int
 }
 
 type holder struct {
@@ -50,7 +53,7 @@ type holder struct {
 }
 
 func newResources() *resources {
-	return &resources{bands: map[int]int64{}, devices: map[string]holder{}, free: portFree}
+	return &resources{bands: map[int]int64{}, devices: map[string]holder{}, free: portFree, base: PortBase}
 }
 
 // portFree reports whether nothing listens on port, on the loopback and on
@@ -75,7 +78,7 @@ func (r *resources) ports(run int64) (first int, ok bool) {
 		if _, taken := r.bands[b]; taken {
 			continue
 		}
-		start, all := PortBase+b*PortsPerRun, true
+		start, all := r.base+b*PortsPerRun, true
 		for p := start; p < start+PortsPerRun && all; p++ {
 			all = r.free(p)
 		}

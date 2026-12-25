@@ -35,7 +35,11 @@ func (r *Runner) passChecks() time.Time {
 		r.cfg.Logf("teamrun: checks due: %v", err)
 		return time.Time{}
 	}
+	sc := r.scope()
 	for _, d := range dues {
+		if !sc.Has(d.Team) {
+			continue
+		}
 		c, err := team.PrepareCheck(r.ctx, r.cfg.DB, d, dayStart(now))
 		if err != nil {
 			r.cfg.Logf("teamrun: check of team %d: %v", d.Team, err)
