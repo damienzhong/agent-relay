@@ -17,6 +17,9 @@ func retroKey(id int64) int64 { return -(1 << 40) - id }
 // passRetros starts the retros of the needs done since the last pass.
 func (r *Runner) passRetros() {
 	ids, err := team.DoneNeeds(r.ctx, r.cfg.DB)
+	if err == nil {
+		ids, err = team.InScope(r.ctx, r.cfg.DB, r.scope(), ids)
+	}
 	if err != nil {
 		r.cfg.Logf("teamrun: done needs: %v", err)
 		return

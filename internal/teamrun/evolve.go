@@ -30,6 +30,13 @@ func (r *Runner) passEvo(force bool) string {
 	if full {
 		return "现在团队都在忙，过一会儿再点。"
 	}
+	if t, _, err := team.EvoTeam(r.ctx, r.cfg.DB); err == nil && t != nil && !r.scope().Has(t.ID) {
+		// The evolution team is on trial in the next generation.
+		if force {
+			return "研发 AgentRelay 自己的团队正在试用下一代，试用完再出计划。"
+		}
+		return ""
+	}
 	j, err := team.StartEvoPlan(r.ctx, r.cfg.DB, force, used, limit, r.cfg.Now())
 	if err != nil {
 		r.cfg.Logf("teamrun: evolution plan: %v", err)
@@ -161,6 +168,9 @@ func (r *Runner) JudgeReplay(ctx context.Context, id int64, promptOf func(team.T
 	mp := team.ReplayJudge(*t)
 	if mp == nil {
 		return team.Ended{Error: "研发 AgentRelay 自己的团队里没有质量成员或产品成员来评判。"}, false
+	}
+	if !r.scope().Has(t.ID) {
+		return team.Ended{}, true // on trial in the next generation: later
 	}
 	m, prompt := *mp, promptOf(*t, *mp)
 	r.mu.Lock()

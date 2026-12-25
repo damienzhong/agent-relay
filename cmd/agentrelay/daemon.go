@@ -139,7 +139,9 @@ func (c *cli) call(dir string, req control.Request) (control.Reply, error) {
 func (c *cli) cmdServe(args []string) int {
 	var foreground, dev bool
 	var devAddr string
+	var pilot int64
 	dir, ok := c.flags("serve", args, func(fs *flag.FlagSet) {
+		fs.Int64Var(&pilot, "pilot", 0, "进化用：作为试用中的下一代，只接这次试用（编号）的团队；由正在用的这一代启动")
 		fs.BoolVar(&foreground, "foreground", false, "日志写到 stderr，不写日志文件（开发和测试用，不经 launchd）")
 		fs.BoolVar(&dev, "dev", false, "用本机模拟渠道（devchat）代替真实渠道，并由它代答选文件夹等窗口请求；只能和 --foreground 一起用")
 		fs.StringVar(&devAddr, "dev-addr", "", "模拟渠道的监听地址，默认 127.0.0.1 上系统分配的端口")
@@ -152,6 +154,18 @@ func (c *cli) cmdServe(args []string) int {
 		return 2
 	}
 	logger := log.New(c.stderr, "", log.LstdFlags)
+	if pilot > 0 {
+		// 先给一个团队试用一天: the generation in use started it, its
+		// output in the data directory's evolve/.
+		ctx, stop := c.signals()
+		defer stop()
+		if err := app.RunPilot(ctx, app.PilotOptions{DataDir: dir, Version: version, Pilot: pilot, Log: logger}); err != nil {
+			logger.Printf("serve --pilot: %v", err)
+			c.errorf("试用进程出错退出：%v\n", err)
+			return 1
+		}
+		return 0
+	}
 	if !foreground {
 		f, err := openLog(app.LogPath(dir))
 		if err != nil {

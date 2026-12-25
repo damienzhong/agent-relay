@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 
@@ -117,4 +118,16 @@ func applyMigration(ctx context.Context, db *sql.DB, version int, body string) e
 		return err
 	}
 	return tx.Commit()
+}
+
+// Migrations are the embedded migrations' file names, in order (the
+// database's user_version is how many of them it has).
+func Migrations() []string {
+	names, _ := fs.Glob(migrationFS, "migrations/*.sql")
+	sort.Strings(names)
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = path.Base(n)
+	}
+	return out
 }

@@ -526,7 +526,12 @@ func EndRetro(ctx context.Context, db *sql.DB, j *RetroJob, e Ended, handoff str
 
 // RecoverRetros ends the retros a previous process left running.
 func RecoverRetros(ctx context.Context, db *sql.DB, now time.Time) error {
-	_, err := db.ExecContext(ctx, "UPDATE team_retro SET state='failed',ended_at=?,error='AgentRelay 退出时复盘还没写完。本机算的数照样在。' WHERE state='running'", now.UnixMilli())
+	return RecoverRetrosIn(ctx, db, now, Scope{})
+}
+
+// RecoverRetrosIn is RecoverRetros for the teams of s.
+func RecoverRetrosIn(ctx context.Context, db *sql.DB, now time.Time, s Scope) error {
+	_, err := db.ExecContext(ctx, "UPDATE team_retro SET state='failed',ended_at=?,error='AgentRelay 退出时复盘还没写完。本机算的数照样在。' WHERE state='running'"+s.cond("team_id"), now.UnixMilli())
 	return err
 }
 

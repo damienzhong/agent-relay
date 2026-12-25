@@ -373,6 +373,10 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 					return "进化", "没有处理：" + why + "。请回到电脑「进化」里处理。", false
 				}
 				text, err := evoTap(ctx, d.DB, s, sys.Evolve, id, option, credits)
+				var refused evolve.Invalid
+				if errors.As(err, &refused) {
+					return "进化", string(refused), false
+				}
 				if err != nil {
 					logf("evolve %d %s: %v", id, option, err)
 					return "进化", "没能处理，请回到电脑「进化」里看。", false
@@ -775,7 +779,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	// start on; it runs in the background, the first runs may still use
 	// the PATH recorded before.
 	go setupSvc.RefreshLoginShell(context.WithoutCancel(ctx))
-	sys.TeamRun = teamrun.New(teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
+	evoCtx, evoStop := context.WithCancel(context.Background())
+	sys.closers = append(sys.closers, evoStop)
+	trc := teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
@@ -876,12 +882,37 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				return
 			}
 			sys.Ops.Titled(ctx, scheduler.NoticeTeamResult, c.Title, c.Plain, c.Body, c.Task, teamResultCount(c))
-		}, Logf: logf})
+		}, Logf: logf,
+		// 先给一个团队试用一天: the team on trial is the trial process's.
+		Scope: sys.Evolve.Scope}
+	posts := TeamPosts{Notice: trc.Notice, Progress: trc.Progress, Result: trc.Result, Check: trc.Check, Retro: trc.Retro}
+	sys.TeamRun = teamrun.New(trc)
 	sys.closers = append(sys.closers, sys.TeamRun.Close)
 	if err := sys.TeamRun.Start(ctx); err != nil {
 		return nil, fmt.Errorf("app: team runner: %w", err)
 	}
-	setupSvc.SetTeamRunner(sys.TeamRun)
+	setupSvc.SetTeamRunner(trialAware{TeamRunner: sys.TeamRun, ev: sys.Evolve, logf: logf})
+	sys.Evolve.Adopt = sys.TeamRun.Adopt
+	sys.Evolve.NotifyPilot = func(ctx context.Context, p evolve.Pilot, kind int) {
+		if sys.Ops == nil {
+			return
+		}
+		title, body := evolve.PilotText(p, kind)
+		sys.Ops.Titled(ctx, scheduler.NoticeEvoPilot, title, body, body, p.ID, kind)
+	}
+	// What the trial process has for the owner, posted from here.
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-evoCtx.Done():
+				return
+			case <-t.C:
+			}
+			DrainPilot(evoCtx, d.DB, posts, logf)
+		}
+	}()
 	// 进化: this generation recorded; the upgrades and goings back under way
 	// settled and told; every 5 minutes, going back by itself when failures
 	// clearly went up right after an upgrade, and 「下一代可以升级了」 when an
@@ -889,8 +920,6 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	if err := sys.Evolve.Start(ctx); err != nil {
 		logf("app: evolve: %v", err)
 	}
-	evoCtx, evoStop := context.WithCancel(context.Background())
-	sys.closers = append(sys.closers, evoStop)
 	// 回放评测: the exams the records can still give (needs done before
 	// retros, or cancelled); a next generation built from main when an
 	// improvement handed over is done, replayed (in its own goroutine: the
@@ -1213,7 +1242,16 @@ func evoTap(ctx context.Context, db *sql.DB, s *setup.Service, ev *evolve.Servic
 	case "evo-later":
 		return "好，先不升。要升级时在电脑「进化」里点「升级」。", nil
 	case "evo-look":
-		return "好，回电脑「进化」里看这次评测。", nil
+		return "好。详情在电脑「进化」里。", nil
+	case "evo-pstop":
+		return ev.StopPilot(ctx, "你在手机上点了停止试用")
+	case "evo-switch":
+		return ev.Switch(ctx, "phone")
+	case "evo-again":
+		return ev.Again(ctx)
+	case "evo-pfix":
+		_, limit := quota()
+		return ev.FixPilot(ctx, id, limit, s.TeamEnv)
 	case "evo-up":
 		return ev.Upgrade(ctx, "phone", false)
 	case "evo-fix":
@@ -1240,4 +1278,23 @@ func evoTap(ctx context.Context, db *sql.DB, s *setup.Service, ev *evolve.Servic
 		return "这份计划里没有还没定的了。", nil
 	}
 	return strings.Join(said, "\n"), nil
+}
+
+// trialAware is the team runner as the console uses it: 停止 and 取消 of a
+// task of the team on trial go to the trial process.
+type trialAware struct {
+	setup.TeamRunner
+	ev   *evolve.Service
+	logf func(string, ...any)
+}
+
+func (t trialAware) Stop(task int64) bool {
+	ctx := context.Background()
+	if t.ev != nil && t.ev.OnTrial(ctx, task) {
+		if err := t.ev.AskStop(ctx, task); err != nil {
+			t.logf("app: trial stop %d: %v", task, err)
+		}
+		return true
+	}
+	return t.TeamRunner.Stop(task)
 }

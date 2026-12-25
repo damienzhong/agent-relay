@@ -76,6 +76,20 @@ type Service struct {
 	// View is this generation's view of the gates (tests replace it;
 	// team.ViewGates otherwise).
 	View func(ctx context.Context, db *sql.DB, refs []team.GateRef) []team.GateView
+	// 试用 (第三段): Adopt gives the trial team back to this generation's
+	// team runner; NotifyPilot tells the phone (kind 1 started, 2 the day
+	// is over, 3 stopped). Tests replace Migrations (is main at commit
+	// additive), StartPilot (start the trial process), Alive and Kill.
+	Adopt       func(ctx context.Context, teamID int64)
+	NotifyPilot func(ctx context.Context, p Pilot, kind int)
+	Migrations  func(commit string) (bool, string)
+	StartPilot  func(bin string, id int64) (int, error)
+	Alive       func(pid int) bool
+	Kill        func(pid int)
+	// Sync makes 停止试用 and 全部换 wait for the trial process (tests).
+	Sync bool
+
+	pilot pilotState
 }
 
 func (s *Service) now() time.Time {
@@ -156,6 +170,9 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	}
 	if err := s.Recover(ctx); err != nil {
+		return err
+	}
+	if err := s.startPilots(ctx); err != nil {
 		return err
 	}
 	s.tellCandidates(ctx)
@@ -341,7 +358,27 @@ func (s *Service) Upgrade(ctx context.Context, channel string, force bool) (stri
 		case c.State == "failed" && c.App != "" && !force:
 			return "", Invalid("下一代 " + c.Version + " 没评成：" + c.Problem + " 要升级，在电脑「进化」里点「仍然升级」。")
 		case c.State == "passed" || c.App != "":
-			return s.install(ctx, *c, channel, force)
+			// 先给一个团队试用一天: not when main changes existing tables
+			// or the next generation cannot (installed as before).
+			if p, err := s.running(ctx); err != nil {
+				return "", err
+			} else if p != nil {
+				return "下一代 " + p.Version + " 正在给「" + p.TeamName + "」试用，满一天再问你全部换。", nil
+			}
+			if force && c.State != "passed" {
+				if _, err := s.DB.ExecContext(ctx, "UPDATE evo_candidate SET decided='force' WHERE id=?", c.ID); err != nil {
+					return "", err
+				}
+			}
+			text, tried, err := s.startPilot(ctx, *c, channel)
+			if err != nil || tried {
+				return text, err
+			}
+			out, err := s.install(ctx, *c, channel, force)
+			if err == nil && text != "" {
+				out = "这次不试用（" + text + "），直接换。" + out
+			}
+			return out, err
 		}
 	}
 	ahead, main, err := s.Ahead(ctx, true)
@@ -515,7 +552,7 @@ func swapScript(app, data, cur string, id int64, missing string) string {
 [ -x "$src/Contents/MacOS/agentrelay" ] || fail %s
 `, q(app), q(missing)) + `tmp=$(mktemp -d)
 ditto "$src" "$tmp/AgentRelay.app" || fail "没能复制要换上的那一代"
-` + keepScript(data, cur) + fmt.Sprintf(`rc=0
+` + keepScript(data, cur) + pilotStopScript + fmt.Sprintf(`rc=0
 %s/Contents/MacOS/agentrelay stop || rc=$?
 [ "$rc" = 130 ] && fail "停后台的时候取消了，什么都没换"
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
@@ -532,6 +569,9 @@ echo "done $(date +%%H:%%M:%%S)"
 // started, failures are Extra or more above the previous generation's
 // average over Watch. Once per generation.
 func (s *Service) Check(ctx context.Context) error {
+	if err := s.checkPilot(ctx); err != nil {
+		return err
+	}
 	gs, err := s.Gens(ctx)
 	if err != nil || len(gs) < 2 || gs[0].Version != s.Version {
 		return err
@@ -567,3 +607,10 @@ func EventText(e Event) (string, string) {
 	}
 	return "回到了上一代", "AgentRelay · " + e.From + " → " + e.To + "\n上一代留着，要再升级在「进化」里点。"
 }
+
+// pilotStopScript stops a trial process still running (先给一个团队试用一
+// 天) before the installed copy is replaced.
+const pilotStopScript = `pkill -TERM -f 'agentrelay serve --pilot' || true
+for _ in $(seq 90); do pgrep -f 'agentrelay serve --pilot' >/dev/null || break; sleep 1; done
+pkill -KILL -f 'agentrelay serve --pilot' || true
+`

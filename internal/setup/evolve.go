@@ -40,6 +40,19 @@ type EvolveView struct {
 	Total     int               `json:"exams_total"`
 	Candidate *evolve.Candidate `json:"candidate"`
 	MaxGates  int               `json:"max_gates"`
+	// 先给一个团队试用一天: the newest trial, the trial team and the teams
+	// to pick from.
+	Pilot      *evolve.Pilot `json:"pilot"`
+	PilotTeam  int64         `json:"pilot_team"`
+	PilotName  string        `json:"pilot_name"`
+	Teams      []TeamPick    `json:"teams"`
+	PilotHours int           `json:"pilot_hours"`
+}
+
+// TeamPick is a team the trial can be given to.
+type TeamPick struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +72,7 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 	case http.MethodPost:
 		var c struct {
-			Action string `json:"action"` // plan, hand, decline, upgrade, force, fix, back
+			Action string `json:"action"` // plan, hand, decline, upgrade, force, fix, back, switch, pstop, again, pfix, pteam
 			ID     int64  `json:"id"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
@@ -83,6 +96,16 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 			note, err = ev.Upgrade(ctx, "console", c.Action == "force")
 		case "fix":
 			note, err = ev.Fix(ctx, c.ID, limit, s.svc.TeamEnv)
+		case "switch":
+			note, err = ev.Switch(ctx, "console")
+		case "pstop":
+			note, err = ev.StopPilot(ctx, "你在控制台点了停止试用")
+		case "again":
+			note, err = ev.Again(ctx)
+		case "pfix":
+			note, err = ev.FixPilot(ctx, c.ID, limit, s.svc.TeamEnv)
+		case "pteam":
+			note, err = ev.SetPilotTeam(ctx, c.ID)
 		case "back":
 			note, err = ev.Back(ctx, "console", "你在控制台点的", false)
 		default:
@@ -139,5 +162,20 @@ func (s *Server) evolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.MaxGates = team.MaxGates
+	out.PilotHours = int(evolve.PilotDay / time.Hour)
+	if out.Pilot, err = ev.LatestPilot(ctx); err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	if out.PilotTeam, out.PilotName, err = ev.PilotTeam(ctx); err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	out.Teams = []TeamPick{}
+	if ts, err := team.List(ctx, s.svc.db); err == nil {
+		for _, t := range ts {
+			out.Teams = append(out.Teams, TeamPick{ID: t.ID, Name: t.Name})
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
