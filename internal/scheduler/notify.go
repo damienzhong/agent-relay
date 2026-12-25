@@ -350,8 +350,14 @@ const (
 	// the release << 32 | the first 7 hex digits of its plan digest << 4 |
 	// 8 when it cannot run (blocked) | the variant (team.Rel*). Its buttons
 	// name the release and the digest.
-	NoticeTeamRelease    = "team_release"
-	NoticeTeamReply      = "team_reply"
+	NoticeTeamRelease = "team_release"
+	NoticeTeamReply   = "team_reply"
+	// NoticeTeamMember: a member's session card (手机 ⑲～㉑); Number is the
+	// member. A reply quoting it says something to the member.
+	NoticeTeamMember = "team_member"
+	// NoticeTeamMembers: the members to choose from (㉒); Choices are
+	// "id:name", a button each.
+	NoticeTeamMembers    = "team_members"
 	NoticeTeamSupplement = "team_supplement"
 )
 

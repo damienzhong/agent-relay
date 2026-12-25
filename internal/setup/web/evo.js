@@ -91,7 +91,7 @@
     }).join("");
     const last = p && p.state !== "running" ? `上次：${when(p.at)}${p.credits ? " · 用了 " + p.credits.toFixed(1) + " 额度" : ""}` : "";
     return `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("doc")}<h2>改进计划 · 本周</h2></div>
-      <div class="ar-note">${esc(E.team || "研发 AgentRelay 自己的团队")}的产品成员按上面的信号只读地写，不改代码。你点「交给研发」才变成一个需求，照团队的关口走（方案、设计稿、发布都问你）。</div>
+      <div class="ar-note">${esc(E.team || "研发 AgentRelay 自己的团队")}的产品成员按上面的信号只读地写，不改代码。你点「交给研发」才变成一个需求，默认按「一个人干」：研发做完自测给你看，你同意了才合进 main。</div>
       ${body}<div class="tm-row ar-left ar-gap6">${E.team && !(p && p.state === "running") ? btn("keplan", "现在出计划") : ""}<span class="ar-note">${esc(last)}</span></div></div>`;
   }
   function bounds() {
@@ -191,7 +191,7 @@
     let end;
     if (c.state === "regressed") {
       const right = c.decided === "fix" ? pill("已交给研发修 · " + (c.fix_code || ""), "blue") : btn("kefix:" + c.id, "交给研发修", "pri") + btn("keforce", "仍然升级");
-      end = `<div class="ar-ryverd">${ic("x")}<div><b>有 ${c.down} 处退步，这一代先不升。</b><div class="ar-note">「交给研发修」会建一个需求，照团队的关口走，修好后再打一次下一代、再评测。「仍然升级」只在电脑上有，要你再确认一次。</div></div>${right}</div>`;
+      end = `<div class="ar-ryverd">${ic("x")}<div><b>有 ${c.down} 处退步，这一代先不升。</b><div class="ar-note">「交给研发修」会按「一个人干」建一个需求，修好后再打一次下一代、再评测。「仍然升级」只在电脑上有，要你再确认一次。</div></div>${right}</div>`;
     } else end = `<div class="ar-ryverd ok">${ic("check")}<div><b>没有退步。</b><div class="ar-note">手机上已经问你要不要升级；这里点上面的「升级」也一样，装的就是这一份。</div></div></div>`;
     return `<div class="card ar-box ar-mcard">${head}<div class="ar-note">${esc(meta)}</div>${sum}
       <table class="ar-rytb"><tr><th class="w1">关口</th><th class="w2">你当时说的</th><th>评判</th></tr>${rows}</table>${end}</div>`;

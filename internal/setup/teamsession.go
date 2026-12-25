@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -265,4 +266,76 @@ func lastMemberRun(ctx context.Context, db *sql.DB, member int64) (*MemberRun, s
 	r.Code = team.Code(r.TaskID)
 	r.Step = oneLine(redact.Screen(r.Step), 160)
 	return &r, session, nil
+}
+
+// MemberPhone is a member's session as a phone card (team-v10 ⑲): what it
+// works on, its last step and its session's latest answers, first lines
+// only; full is the latest answer whole (看全文). Read only.
+func (s *Service) MemberPhone(ctx context.Context, member int64, full bool) (title, text string, running bool, err error) {
+	v, err := s.memberSession(ctx, member)
+	if err != nil {
+		return "", "", false, err
+	}
+	m := v.Member
+	title = m.Name + " 的会话"
+	var b strings.Builder
+	state := "空闲"
+	if v.Running {
+		state = "正在做"
+	}
+	fmt.Fprintf(&b, "**%s · %s** · %s · %s\n", m.Team, m.Module, state, s.now().Format("15:04"))
+	if full {
+		for i := len(v.Turns) - 1; i >= 0; i-- {
+			if t := v.Turns[i]; t.Role == "ai" {
+				b.WriteString(clipRunes(t.Text, 3000))
+				b.WriteString("\n更早的内容回到电脑在团队「成员 → 看会话」里看。")
+				return title, b.String(), v.Running, nil
+			}
+		}
+		b.WriteString(firstNonEmpty(v.Unread, "这个会话还没有它的回复。"))
+		return title, b.String(), v.Running, nil
+	}
+	if o := v.Other; o != nil {
+		fmt.Fprintf(&b, "**最近一次%s**：%s\n", map[string]string{"check": "检查", "retro": "复盘"}[o.Kind], o.Title)
+	}
+	if r := v.Run; r != nil {
+		fmt.Fprintf(&b, "**手上的活**：%s %s（%s）\n", r.Code, r.Title, map[string]string{"recorded": "正在准备开始", "sent": "正在做", "ended": "做完了这一步", "not_sent": "没有发出去", "unclear": "结果不明", "stopped": "停下了"}[r.State])
+		if r.Step != "" {
+			fmt.Fprintf(&b, "**上一步**：%s\n", r.Step)
+		}
+	}
+	var last []string
+	for _, t := range v.Turns {
+		if t.Role == "ai" {
+			first, _, _ := strings.Cut(strings.TrimSpace(t.Text), "\n")
+			last = append(last, "· "+clipRunes(strings.TrimLeft(first, "#* "), 80))
+		}
+	}
+	if len(last) > 3 {
+		last = last[len(last)-3:]
+	}
+	switch {
+	case len(last) > 0:
+		b.WriteString("**最近几轮**\n" + strings.Join(last, "\n") + "\n")
+	case v.Unread != "":
+		b.WriteString(v.Unread + "\n")
+	default:
+		b.WriteString("它还没有开始过，派活后这里会有它的会话。\n")
+	}
+	b.WriteString("长按这张卡片回复，就是插一句话给它；「暂停」「取消」这些照常本地办。")
+	return title, b.String(), v.Running, nil
+}
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

@@ -142,7 +142,7 @@ func TestHandEvoFix(t *testing.T) {
 	}
 	envOf := func(context.Context, int64) (Env, error) { return n.env, nil }
 	out, task, err := HandEvoFix(n.ctx, n.db, "evo-fix-1", "修回放评测的退步：T-7 成品第 1 版：多问了一次", "回放评测 · 下一代 bbbbbbb", 0, envOf, time.Now())
-	if err != nil || task == 0 || !strings.Contains(out, "已交给") {
+	if err != nil || task == 0 || !strings.Contains(out, "按「一个人干」交给") {
 		t.Fatalf("%s %d %v", out, task, err)
 	}
 	var state string

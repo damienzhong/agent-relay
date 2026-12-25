@@ -3,10 +3,13 @@ package team
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"agentrelay/internal/redact"
 )
 
 // 插一句话 (v7 10-session): what the owner says to a member while watching
@@ -168,4 +171,142 @@ func AsideFollowUp(as []Aside, report string, loc *time.Location) string {
 	}
 	b.WriteString("不需要改的，也在报告里写一句你的理解。权限和写入范围不变，最后的回复照任务包的要求写。")
 	return b.String()
+}
+
+// 手机进成员会话 (team-v10 ⑲～㉒): a member's session as a phone card, a
+// reply quoting it is 插一句话, and the member reading what was said comes
+// back as a card of its own. All local: no model is called.
+
+// MemberCardBase offsets a member's session card among the team cards a
+// reply may quote (team_card_msg.task_id is -(MemberCardBase+member);
+// a long-term team's report is -check, far below it).
+const MemberCardBase int64 = 1 << 40
+
+// MemberCardID is the team card id of member's session card.
+func MemberCardID(member int64) int64 { return -(MemberCardBase + member) }
+
+// MemberOfCard is the member of a team card id, 0 when it is not a
+// member's session card.
+func MemberOfCard(id int64) int64 {
+	if id <= -MemberCardBase {
+		return -id - MemberCardBase
+	}
+	return 0
+}
+
+// MemberRef is a member as the phone lists it.
+type MemberRef struct {
+	ID    int64
+	Name  string
+	Team  string
+	Tool  string
+	State string // 在做 · T-3 标题, 空闲…
+}
+
+// Members are the members of the AI teams (not the long-term ones), with
+// what each does now.
+func Members(ctx context.Context, db *sql.DB) ([]MemberRef, error) {
+	rows, err := db.QueryContext(ctx, `SELECT m.id,m.name,t.name,m.tool,
+ COALESCE((SELECT tk.id||' '||tk.title FROM team_run r JOIN team_task tk ON tk.id=r.task_id WHERE r.member_id=m.id AND r.state IN ('recorded','sent') ORDER BY r.id DESC LIMIT 1),'')
+ FROM team_member m JOIN team_module md ON md.id=m.module_id JOIN ai_team t ON t.id=md.team_id ORDER BY t.id,md.id,m.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MemberRef
+	for rows.Next() {
+		var r MemberRef
+		var doing string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Team, &r.Tool, &doing); err != nil {
+			return nil, err
+		}
+		r.Tool, r.State = toolName(r.Tool), "空闲"
+		if id, title, ok := strings.Cut(doing, " "); ok {
+			r.State = "在做 · T-" + id + " " + clipRunes(title, 20)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// FindMember is the member named name (its name, or 团队名的名字), and the
+// members to choose from when it is not one: none, or more than one.
+func FindMember(ctx context.Context, db *sql.DB, name string) (*MemberRef, []MemberRef, error) {
+	all, err := Members(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	var hit []MemberRef
+	for _, m := range all {
+		if n := strings.ToLower(m.Name); n == name || strings.ToLower(m.Team)+n == name || strings.ToLower(m.Team)+"的"+n == name {
+			hit = append(hit, m)
+		}
+	}
+	if len(hit) == 1 {
+		return &hit[0], nil, nil
+	}
+	if len(hit) > 1 {
+		return nil, hit, nil
+	}
+	return nil, all, nil
+}
+
+// MemberOfTask is the member of task's current step (0 when none).
+func MemberOfTask(ctx context.Context, db *sql.DB, task int64) (int64, error) {
+	var m int64
+	err := db.QueryRowContext(ctx, "SELECT member_id FROM team_step WHERE id=(SELECT MAX(id) FROM team_step WHERE task_id=?)", task).Scan(&m)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return m, err
+}
+
+// AsideSaid is the reply to an aside from the phone: kept, and when the
+// member reads it.
+func AsideSaid(running bool) string {
+	if running {
+		return "已记下，不打断它手上这一步。它做完这一步就读到，读完团队才往下走。读到了会告诉你。"
+	}
+	return "已记下。它现在没在做，下次开工时先读到。读到了会告诉你。"
+}
+
+// AsidesByID are the asides of ids, oldest first.
+func AsidesByID(ctx context.Context, db *sql.DB, ids []int64) ([]Aside, error) {
+	var out []Aside
+	for _, id := range ids {
+		var a Aside
+		err := db.QueryRowContext(ctx, "SELECT id,text,created_at,run_id,delivered_at FROM team_aside WHERE id=?", id).Scan(&a.ID, &a.Text, &a.At, &a.Run, &a.Delivered)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// AsideRead is the card that the member read what was said: the words
+// and its answer (screened, short).
+func AsideRead(member, team string, w *Work, as []Aside, reply string, loc *time.Location) (string, string) {
+	if loc == nil {
+		loc = time.Local
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**%s**", team)
+	if w != nil {
+		fmt.Fprintf(&b, " · %s %s", Code(w.ID), w.Title)
+	}
+	b.WriteString("\n")
+	for _, a := range as {
+		fmt.Fprintf(&b, "> 你 %s：%s\n", time.UnixMilli(a.At).In(loc).Format("15:04"), clipRunes(oneLine(a.Text), 200))
+	}
+	if r := strings.TrimSpace(redact.Screen(reply)); r != "" {
+		fmt.Fprintf(&b, "**它的回复**：%s", clipRunes(oneLine(r), 400))
+	} else {
+		b.WriteString("它读完了，这一轮没写回复。")
+	}
+	return member + " 读到了你插的话", b.String()
 }

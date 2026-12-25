@@ -114,3 +114,34 @@ func TestSwitchFlowWord(t *testing.T) {
 		t.Fatalf("switched after delivery %q", text)
 	}
 }
+
+// 手机进成员会话（⑲～㉒）：成员会话卡片的编号和成员互相换算，和长期团队的汇报分开；
+// 按名字找成员，认不出就列全部；插一句话的回复看它在不在做；读到了的卡片带上原话
+// 和它的回复（遮掉密钥）。
+func TestMemberPhoneHelpers(t *testing.T) {
+	n := newNeedFx(t, false)
+	if id := MemberCardID(7); MemberOfCard(id) != 7 || MemberOfCard(-7) != 0 || MemberOfCard(12) != 0 {
+		t.Fatalf("card id %d", id)
+	}
+	m, list, err := FindMember(n.ctx, n.db, n.dev.Name)
+	if err != nil || m == nil || m.ID != n.dev.ID || list != nil || m.State != "空闲" {
+		t.Fatalf("find %+v %v %v", m, list, err)
+	}
+	if m, _, _ := FindMember(n.ctx, n.db, n.team.Name+"的"+n.qa.Name); m == nil || m.ID != n.qa.ID {
+		t.Fatalf("by team %+v", m)
+	}
+	if m, list, _ := FindMember(n.ctx, n.db, "不存在的人"); m != nil || len(list) != 3 {
+		t.Fatalf("unknown %+v %d", m, len(list))
+	}
+	id := n.need("加一个邀请家人的入口")
+	if got, _ := MemberOfTask(n.ctx, n.db, id); got != n.product.ID {
+		t.Fatalf("member of task %d", got)
+	}
+	if !strings.Contains(AsideSaid(true), "不打断") || !strings.Contains(AsideSaid(false), "下次开工") {
+		t.Fatal("aside said")
+	}
+	title, text := AsideRead("App", "研发", n.get(id), []Aside{{Text: "先别等我", At: 1}}, "收到 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789", nil)
+	if title != "App 读到了你插的话" || !strings.Contains(text, "先别等我") || !strings.Contains(text, Code(id)) || strings.Contains(text, "ghp_abcdefghijklmnopqrstuvwxyz0123456789") {
+		t.Fatalf("read %q %q", title, text)
+	}
+}
