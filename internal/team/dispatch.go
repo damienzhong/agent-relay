@@ -767,9 +767,16 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 		}
 	}
 	if w.SourceKind == "need" && w.Step.Kind == StepDevelop && res.Verdict == "已完成" && res.State == "pending" {
-		// 小改动、修问题: no experience gate, on to the tester.
-		if err := AutoPass(ctx, db, env, task); err != nil {
+		// 交付说明先自检: a broken note goes back once, before anyone sees it.
+		fixed, err := SelfCheck(ctx, db, env, task)
+		if err != nil {
 			return res, err
+		}
+		// 小改动、修问题: no experience gate, on to the tester.
+		if !fixed {
+			if err := AutoPass(ctx, db, env, task); err != nil {
+				return res, err
+			}
 		}
 		// Passed on to the tester: no 等你体验 card.
 		if w2, err := load(ctx, db, task); err == nil && w2.State != "pending" {
