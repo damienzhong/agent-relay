@@ -1707,6 +1707,15 @@
       case "members": reset(); section="members"; break;
       case "wbjob": startJob(false); break;
       case "bview": board.view = val; break;
+      case "fgate": { const g = { plan: team.gates?.plan !== false, design: team.gates?.design !== false, release: team.gates?.release !== false }; g[val] = !g[val];
+        const what = { plan: "方案", design: "设计稿", release: "发布前" }[val];
+        return save("fgate:" + val, { action: "edit", name: team.name, handoff: team.handoff, ide_visible: !!team.ide_visible, gates: g }, g[val] ? what + "要你看了才往下。" : what + "做完自动往下，记在交接记录里。").then(() => { section = "flow"; draw(); }); }
+      case "ruleedit": { const m = rulesOf?.list.find(x => x.id === Number(val)); rulesOf.edit = m ? m.id : 0; rulesOf.text = m ? m.text : ""; break; }
+      case "rulesave": { const m = rulesOf.list.find(x => x.id === Number(val)); return ruleChange(key, { action: "edit", id: m.id, kind: m.kind, text: rulesOf.text }, "改好了。"); }
+      case "rulegone": return ruleChange(key, { action: "forget", id: Number(val) }, "忘掉了，以后派活不再带。");
+      case "ruleok": return ruleChange(key, { action: "accept", id: Number(val) }, "同意了，以后派活都带上。");
+      case "ruleno": return ruleChange(key, { action: "reject", id: Number(val) }, "不要这一条。");
+      case "ruleadd": if (!rulesOf?.add.trim()) { error = "请写一句话。"; break; } return ruleChange(key, { action: "add", kind: "rule", text: rulesOf.add, source: "你在团队规矩页写的" }, "加上了，以后派活都带上。");
       case "wbmem": { const m = team.modules.find(x => x.members.some(y => y.id === Number(val))) || mod; pick(team.id, m.id); const a = m.members.find(y => y.id === Number(val)); startMember(a ? { ...a } : baseMember("dev", "研发", roles.dev[1])); break; }
       case "fire": fire = { id: Number(val), tool: "" }; break;
       case "firetool": if (fire) fire.tool = val || ""; break;
@@ -2016,6 +2025,8 @@
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
     if(key==="wbgoal"){ goal=el.value; return; }
+    if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
+    if(rulesOf&&key==="ruleadd"){ rulesOf.add=el.value; return; }
     if(key==="bq"){ board.q=el.value; const pos=el.selectionStart; draw(); const again=document.querySelector('.tm [data-tf="bq"]'); if(again){ again.focus(); again.setSelectionRange(pos,pos); } return; }
     if(nt&&key==="ntname"){ nt.name=el.value; nt.nameTouched=true; return; }
     if(nt&&key==="ntpath"){ nt.typing=el.value; return; }
@@ -2238,27 +2249,58 @@
   }
   // flowPage is how a task goes through this team now: the need flow, with
   // who does each step and where it waits for the owner (团队设置的开关).
+  // flowPage is how a task goes through this team: each step, who does it
+  // and whether it waits for the owner; the switches are the team's gates
+  // (团队设置 · 什么时候找你), saved at once.
   function flowPage() {
     const g = team.gates || {}, ms = allMembers(), who = r => ms.find(a => a.role === r);
+    const sw = (key, on, label) => `<button type="button" class="tm-sw ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-team="fgate:${key}" ${busy ? "disabled" : ""}><i></i></button>`;
     const node = (n, title, role, desc, gate) => { const a = who(role);
-      return `<div class="wb-fn"><div class="wb-fh"><span class="wb-k2">${n}</span><b>${title}</b></div><small>${desc}</small><div class="wb-fw">${a ? av(a) + esc(a.name) : `<span class="wb-em">接活时招</span>`}</div><span class="wb-gt ${gate ? "" : "auto"}">${gate ? "你看了才往下" : "自动往下"}</span></div>`; };
-    const nodes = [node(1, g.plan !== false ? "方案和设计稿" : "设计稿", "product", ROLE_DO.product, g.design !== false), node(2, "开发", "dev", "在独立副本里做，自测", false),
-      node(3, "验收", "qa", "跑测试、对照设计稿", false), node(4, "发布", "dev", "合进 main", g.release !== false)];
-    return benchHead("flow") + `<p class="wb-note">交给团队的活现在都走这一种流程；哪一步要你看，在「设置」里开关。按招来的人排几种流程（小改动、修问题）在下一批做。</p>
-      <div class="card wb-sec"><div class="wb-h2"><h2>新功能</h2></div><div class="wb-fl">${nodes.join(`<span class="wb-ar" aria-hidden="true">›</span>`)}</div></div>`;
+      const how = gate ? `<div class="wb-fg">${sw(gate[0], gate[1], gate[2])}<span class="wb-gt ${gate[1] ? "" : "auto"}">${gate[1] ? "你看了才往下" : "做完自动往下"}</span></div>` : `<span class="wb-gt auto">做完自动往下</span>`;
+      return `<div class="wb-fn"><div class="wb-fh"><span class="wb-k2">${n}</span><b>${title}</b></div><small>${desc}</small><div class="wb-fw">${a ? av(a) + esc(a.name) : `<span class="wb-em">交活时招</span>`}</div>${how}</div>`; };
+    const nodes = [
+      node(1, "方案", "product", "做什么、不做什么、交互流程", ["plan", g.plan !== false, "方案要我看"]),
+      node(2, "设计稿", "product", "照方案画静态稿", ["design", g.design !== false, "设计稿要我看"]),
+      node(3, "开发", "dev", "在独立副本里照设计稿做，自测", null),
+      node(4, "测试和修复", "qa", "跑测试；小问题自己修，最多两轮", null),
+      node(5, "发布", "dev", "合进 main、打 tag", ["release", g.release !== false, "发布前要我看"])];
+    const n = d => `<b>${d}</b>`;
+    const missing = NEEDED.filter(r => !who(r)).map(r => roles[r][0]);
+    return benchHead("flow") + `<p class="wb-note">交给团队的活按这个顺序做。开关管哪一步停下来等你，改了只对之后交上来的生效；红线和合进 main 的授权不受开关影响。</p>
+      <div class="card wb-sec"><div class="wb-h2"><h2>新功能</h2><span class="wb-em wb-push">${missing.length ? "还缺 " + esc(missing.join("、")) + "，交活时招" : "这 " + n(ms.length) + " 位走这一种"}</span></div><div class="wb-fl">${nodes.join(`<span class="wb-ar" aria-hidden="true">›</span>`)}</div></div>`;
   }
   async function loadRules() {
     const id = team?.id;
-    try { const v = await request("/api/console/memory"); if (team?.id === id) rulesOf = { team: id, list: (v.memories || []).filter(m => m.team === id && m.state !== "forgotten") }; }
-    catch (e) { rulesOf = { team: id, error: e.message, list: [] }; }
+    try { const v = await request("/api/console/memory"); if (team?.id === id) rulesOf = { team: id, list: (v.memories || []).filter(m => m.team === id && m.state !== "forgotten"), edit: rulesOf?.team === id ? rulesOf.edit : 0, text: rulesOf?.team === id ? rulesOf.text : "", add: rulesOf?.team === id ? rulesOf.add : "" }; }
+    catch (e) { rulesOf = { team: id, error: e.message, list: [], edit: 0, text: "", add: "" }; }
     draw();
+  }
+  // rulesPage is the team's own rules (14b-rules): add, edit, forget, and
+  // accept or turn down a proposal; everything goes with every dispatch.
+  const RULE_KIND = { rule: "规矩", pref: "偏好", pit: "踩过的坑", fact: "项目知识" };
+  async function ruleChange(id, c, done) {
+    await perform(id, async () => {
+      await request("/api/console/memory", { team: team.id, ...c });
+      note = done;
+      if (rulesOf) { rulesOf.edit = 0; rulesOf.text = ""; if (c.action === "add") rulesOf.add = ""; }
+      await loadRules();
+    });
   }
   function rulesPage() {
     const r = rulesOf && rulesOf.team === team.id ? rulesOf : null;
-    const src = m => m.state === "proposed" ? ["新提议", "new"] : m.origin === "owner" ? ["你说的", "you"] : m.kind === "fact" ? ["项目情况", ""] : ["项目里", ""];
-    const rows = !r ? `<p class="wb-em">正在读…</p>` : r.error ? tip(r.error, "warn") : r.list.map(m => { const [t, c] = src(m);
-      return `<div class="wb-rl"><div>${esc(m.text)}<small>${esc(m.source || (m.state === "proposed" ? "等你在「技能与记忆」里同意" : ""))}</small></div><span class="wb-src ${c}">${t}</span></div>`; }).join("") || `<p class="wb-em">还没有规矩。建好后成员照样会读项目里的 AGENTS.md 和 steering。</p>`;
-    return benchHead("rules") + `<p class="wb-note">每次派活都带给成员。改、删、同意新提议，在「技能与记忆」里做。 <button class="b link" data-a="ktab:mem">去技能与记忆</button></p><div class="card wb-sec">${rows}</div>`;
+    // Read from the project when the team was made: a fact, or a rule with
+    // a file as its source; confirmed otherwise is a proposal agreed to.
+    const fromProject = m => m.kind === "fact" || /^建团队|\.(md|mdc|txt)$|^\.|\//.test(m.source || "");
+    const src = m => m.state === "proposed" ? ["新提议", "new"] : m.origin === "owner" ? ["你说的", "you"] : fromProject(m) ? [m.kind === "fact" ? "项目情况" : "项目里", ""] : ["你同意的", "you"];
+    const row = m => { const [t, c] = src(m);
+      if (r.edit === m.id) return `<div class="wb-rl"><div><input data-tf="ruletext" value="${esc(r.text)}" maxlength="300" aria-label="改这一条" autocomplete="off"></div><div class="tm-row">${btn("rulesave:" + m.id, "保存", "pri")}${btn("ruleedit:0", "取消")}</div></div>`;
+      const acts = m.state === "proposed" ? btn("ruleok:" + m.id, "同意", "pri") + btn("ruleno:" + m.id, "不要") : btn("ruleedit:" + m.id, "改", "link") + btn("rulegone:" + m.id, "忘掉", "link");
+      return `<div class="wb-rl"><div>${esc(m.text)}<small>${esc([RULE_KIND[m.kind], m.source, m.state === "proposed" && m.why ? "为什么：" + m.why : ""].filter(Boolean).join(" · "))}</small></div><span class="wb-src ${c}">${t}</span><div class="tm-row wb-racts">${acts}</div></div>`; };
+    const list = !r ? `<p class="wb-em">正在读…</p>` : r.error ? tip(r.error, "warn") : [...r.list.filter(m => m.state === "proposed"), ...r.list.filter(m => m.state !== "proposed")].map(row).join("") || `<p class="wb-em">还没有规矩。建好后成员照样会读项目里的 AGENTS.md 和 steering。</p>`;
+    const add = `<div class="wb-ask wb-addrule"><input data-tf="ruleadd" value="${esc(r?.add || "")}" maxlength="300" placeholder="加一条，例如「改了金额相关的代码要补回归测试」" aria-label="加一条规矩" autocomplete="off">${btn("ruleadd", "加上", "pri", !r || !!r.error)}</div>`;
+    const props = r ? r.list.filter(m => m.state === "proposed").length : 0;
+    return benchHead("rules") + `<p class="wb-note">每次派活都带给这个团队的成员。所有团队都要守的规矩在「技能与记忆」里。 <button class="b link" data-a="ktab:mem">去技能与记忆</button></p>
+      <div class="card wb-sec"><div class="wb-h2"><h2>规矩<span class="wb-n">${r ? r.list.length : ""}</span></h2>${props ? `<span class="wb-src new wb-push">${props} 条新提议等你</span>` : ""}</div>${add}${list}</div>`;
   }
 
   // ---- 任务 (v24 14b-tasks): a board of the team's tasks in four lanes,

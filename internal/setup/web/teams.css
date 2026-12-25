@@ -426,3 +426,9 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm .wb-chip{border:1px solid var(--line3);background:var(--card);color:var(--ink2);border-radius:9px;padding:7px 12px;font:inherit;font-size:13.5px;cursor:pointer}
 .tm .wb-chip.on{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue);color:var(--blue);font-weight:700}
 @media (max-width:1100px){.wb-board{grid-template-columns:repeat(2,minmax(0,1fr))}.wb-mg{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* 团队工作台第三批：流程开关、规矩可改 */
+.wb-fg{display:flex;align-items:center;gap:8px;margin-top:4px}
+.wb-fg .wb-gt{margin-top:0}
+.wb-racts{gap:4px;flex:none}
+.wb-addrule{padding:6px 0 10px}
+.wb-rl .tm-row{flex:none}
