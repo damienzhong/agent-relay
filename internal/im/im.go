@@ -97,7 +97,7 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "chk-ev" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == "evo-fix" || o == "evo-look" || o == "evo-pstop" || o == "evo-switch" || o == "evo-again" || o == "evo-pfix" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
+	return wordOptions[o] || o == "chk-dev" || o == "chk-skip" || o == "chk-ev" || o == "m-watch" || o == "m-full" || o == "m-ok" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == "evo-fix" || o == "evo-look" || o == "evo-pstop" || o == "evo-switch" || o == "evo-again" || o == "evo-pfix" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive
@@ -118,7 +118,7 @@ var assessOptionRE = regexp.MustCompile(`^((assess|supp|todev)-v[1-9][0-9]{0,8}|
 
 // wordOptions are the buttons of an AI team progress card (需求 70): the
 // fixed words, done locally (看进度、暂停、继续、取消、先做这个).
-var wordOptions = map[string]bool{"w-progress": true, "w-pause": true, "w-resume": true, "w-cancel": true, "w-first": true}
+var wordOptions = map[string]bool{"w-progress": true, "w-pause": true, "w-resume": true, "w-cancel": true, "w-first": true, "w-watch": true}
 
 // designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,
 // 提出修改 and 批准, each naming the design version (approve-v2); and of a

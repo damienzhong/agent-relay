@@ -57,7 +57,7 @@ func TestEvoPlan(t *testing.T) {
 		t.Fatal(EvoPlanText(*p))
 	}
 	out, err := DecideEvoItem(n.ctx, n.db, p.Items[0].ID, true, 1000, func(context.Context, int64) (Env, error) { return n.env, nil }, now)
-	if err != nil || !strings.Contains(out, "已交给") {
+	if err != nil || !strings.Contains(out, "已按「一个人干」交给") {
 		t.Fatalf("%s %v", out, err)
 	}
 	p, _ = LatestEvoPlan(n.ctx, n.db)
@@ -65,8 +65,9 @@ func TestEvoPlan(t *testing.T) {
 		t.Fatalf("item %+v", p.Items[0])
 	}
 	w := n.get(p.Items[0].Task)
-	if !strings.Contains(w.Goal, "自我进化：画稿前先查三端控件") {
-		t.Fatalf("need %q", w.Goal)
+	// 默认一个人干：交给研发，不出方案和设计稿。
+	if !strings.Contains(w.Goal, "自我进化：画稿前先查三端控件") || w.NeedFlow != NeedSolo || w.Step.Kind != StepDevelop || w.Step.Member.Role != "dev" {
+		t.Fatalf("need %q %q %+v", w.Goal, w.NeedFlow, w.Step)
 	}
 	// Over the week's cap (10% of 10 = 1, the plan spent 2): not handed.
 	if out, _ := DecideEvoItem(n.ctx, n.db, p.Items[1].ID, true, 10, func(context.Context, int64) (Env, error) { return n.env, nil }, now); !strings.Contains(out, "额度用满了") {

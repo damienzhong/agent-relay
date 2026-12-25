@@ -146,6 +146,12 @@ type Config struct {
 	// TeamWord's text is the reply's words (the change of a need when the
 	// word is 「change」: a reply that is no fixed word).
 	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)
+	// TeamMember answers 进会话看 (option w-watch on task id's card), the
+	// buttons of a member's session card (m-…, id the member) and 看看 X
+	// (option look, said the name): a member's session card (member), or
+	// the members to choose from ("id:name" each, a card with a button
+	// per member). Local, no AI.
+	TeamMember func(ctx context.Context, id int64, option, request, said string) (title, text string, member int64, choices []string)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

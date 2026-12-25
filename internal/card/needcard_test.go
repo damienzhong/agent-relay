@@ -219,7 +219,7 @@ func TestTeamProgressButtons(t *testing.T) {
 	for _, b := range card.Buttons {
 		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
 	}
-	if !ok || strings.Join(opts, "|") != "看进度=12/w-progress|暂停=12/w-pause|先做这个=12/w-first" || teamOf(r) != 12 {
+	if !ok || strings.Join(opts, "|") != "看进度=12/w-progress|进会话看=12/w-watch|暂停=12/w-pause|先做这个=12/w-first" || teamOf(r) != 12 {
 		t.Fatalf("%v %v", ok, opts)
 	}
 	if teamOf(scheduler.Reply{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeStarted, Text: "AI 团队 · T-3"}) != 0 {
@@ -271,5 +271,32 @@ func TestTeamRetroCard(t *testing.T) {
 		if !ok || card.Title != "复盘 · 鸿蒙语音记账" || strings.Join(opts, "|") != c.want || teamOf(r) != 0 {
 			t.Errorf("%d: %v %q %v", c.count, ok, card.Title, opts)
 		}
+	}
+}
+
+// 手机进成员会话：会话卡片有「刷新」「看全文」，读到了的卡片有「进会话看」「好」，
+// 都指向这位成员；卡片记成成员会话的编号，长按回复能找到；列成员的卡片每人一个按钮。
+func TestTeamMemberCards(t *testing.T) {
+	for reason, want := range map[string]string{"App 的会话": "刷新=5/m-watch|看全文=5/m-full", "App 读到了你插的话": "进会话看=5/m-watch|好=5/m-ok"} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamMember, Reason: reason, Text: "**研发**", Number: 5}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var opts []string
+		for _, b := range card.Buttons {
+			opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Errorf("option %q not accepted", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != reason || strings.Join(opts, "|") != want || teamOf(r) != -(1<<40+5) {
+			t.Errorf("%s: %v %v %d", reason, ok, opts, teamOf(r))
+		}
+	}
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamMembers, Reason: "团队成员", Text: "x", Choices: []string{"5:App", "6:服务端", "bad"}}
+	card, _ := replyCard(r, func(s string) string { return s })
+	if len(card.Buttons) != 2 || card.Buttons[0].Text != "进 App" || card.Buttons[1].Callback.ID != "6" || card.Buttons[1].Callback.Option != "m-watch" {
+		t.Fatalf("members %+v", card.Buttons)
+	}
+	if !im.TeamOption("w-watch") {
+		t.Fatal("w-watch refused")
 	}
 }

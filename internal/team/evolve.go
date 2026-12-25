@@ -126,6 +126,42 @@ func EvoTeam(ctx context.Context, db *sql.DB) (*Team, *Member, error) {
 	return nil, nil, nil
 }
 
+// evoNeed hands an improvement of the evolution team t as a need: by
+// default 一个人干 to the dev member of product member m's module (the
+// first dev of the team when that module has none), so a small change does
+// not go through plan, design, test and fix; to m as 新功能 when the team
+// has no dev member. It says who took it and in what words.
+func evoNeed(ctx context.Context, db *sql.DB, env Env, t *Team, m *Member, goal, request string) (int64, string, error) {
+	mod, lead, flow := int64(0), m, NeedFeature
+	for _, md := range t.Modules {
+		for _, a := range md.Members {
+			if a.ID == m.ID {
+				mod = md.ID
+			}
+		}
+	}
+	var dev *Member
+	var devMod int64
+	for _, md := range t.Modules {
+		for j := range md.Members {
+			if a := &md.Members[j]; a.Role == "dev" && (dev == nil || md.ID == mod && devMod != mod) {
+				dev, devMod = a, md.ID
+			}
+		}
+	}
+	if dev != nil {
+		lead, mod, flow = dev, devMod, NeedSolo
+	}
+	task, _, err := CreateNeed(ctx, db, env, NeedIntake{TeamID: t.ID, ModuleID: mod, MemberID: lead.ID, Goal: cut(goal, MaxGoal-1), Flow: flow, Request: request})
+	if err != nil {
+		return 0, "", err
+	}
+	if flow == NeedSolo {
+		return task, fmt.Sprintf("按「一个人干」交给「%s」的%s：%s。它做完自测给你看结果，你同意了才合进 main。", t.Name, lead.Name, Code(task)), nil
+	}
+	return task, fmt.Sprintf("交给「%s」：%s。%s先出方案，到关口再找你。", t.Name, Code(task), lead.Name), nil
+}
+
 func agentRelaySource(dir string) bool {
 	if dir == "" {
 		return false
@@ -517,16 +553,8 @@ func DecideEvoItem(ctx context.Context, db *sql.DB, id int64, hand bool, limit f
 	if err != nil {
 		return "读不到团队「" + t.Name + "」的配置，请回到电脑处理。", nil
 	}
-	var mod int64
-	for _, md := range t.Modules {
-		for _, a := range md.Members {
-			if a.ID == m.ID {
-				mod = md.ID
-			}
-		}
-	}
-	goal := "自我进化：" + it.Title + "\n来自：" + it.Source + "\n（AgentRelay 本周改进计划里的一条，用户交给研发的。照团队的关口走。）"
-	task, _, err := CreateNeed(ctx, db, env, NeedIntake{TeamID: t.ID, ModuleID: mod, MemberID: m.ID, Goal: cut(goal, MaxGoal-1), Request: fmt.Sprintf("evo-item-%d", id)})
+	goal := "自我进化：" + it.Title + "\n来自：" + it.Source + "\n（AgentRelay 本周改进计划里的一条，用户交给研发的。改动尽量小。）"
+	task, said, err := evoNeed(ctx, db, env, t, m, goal, fmt.Sprintf("evo-item-%d", id))
 	var bad Invalid
 	if errors.As(err, &bad) {
 		return "没能交给研发：" + string(bad), nil
@@ -537,7 +565,7 @@ func DecideEvoItem(ctx context.Context, db *sql.DB, id int64, hand bool, limit f
 	if _, err := db.ExecContext(ctx, "UPDATE evo_item SET state='handed',task_id=?,decided_at=? WHERE id=? AND state='proposed'", task, now.UnixMilli(), id); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已交给「%s」：%s。%s先出方案，到关口再找你。", t.Name, Code(task), m.Name), nil
+	return "已" + said, nil
 }
 
 // EvoPlanText is a plan's phone card body.
@@ -552,7 +580,7 @@ func EvoPlanText(p EvoPlan) string {
 	for i, it := range p.Items {
 		lines = append(lines, fmt.Sprintf("%d. %s（%s）", i+1, it.Title, it.Source))
 	}
-	lines = append(lines, fmt.Sprintf("点了才交给研发，照团队的关口走。这次出计划用了 %s 额度。", credits(p.Credits)))
+	lines = append(lines, fmt.Sprintf("点了才交给研发，默认按「一个人干」：研发做完自测给你看，你同意了才合进 main。这次出计划用了 %s 额度。", credits(p.Credits)))
 	return strings.Join(lines, "\n")
 }
 

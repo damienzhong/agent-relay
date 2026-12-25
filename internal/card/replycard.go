@@ -73,6 +73,8 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeQuota:             {"额度快用完了", replyWarn},
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
+	scheduler.NoticeTeamMember:        {"成员的会话", replyInfo},
+	scheduler.NoticeTeamMembers:       {"团队成员", replyInfo},
 	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
 	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
@@ -159,7 +161,35 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				w := func(text, word string, primary bool) im.Button {
 					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
 				}
-				c.Buttons = []im.Button{w("看进度", "progress", true), w("暂停", "pause", false), w("先做这个", "first", false)}
+				c.Buttons = []im.Button{w("看进度", "progress", true), w("进会话看", "watch", false), w("暂停", "pause", false), w("先做这个", "first", false)}
+			}
+		case scheduler.NoticeTeamMember:
+			// A member's session (⑲～㉑): read only; a reply quoting it is
+			// 插一句话.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			if strings.HasSuffix(r.Reason, "读到了你插的话") {
+				c.Status = replyOK
+				c.Buttons = []im.Button{b("进会话看", "m-watch", false), b("好", "m-ok", false)}
+			} else {
+				c.Buttons = []im.Button{b("刷新", "m-watch", false), b("看全文", "m-full", false)}
+			}
+		case scheduler.NoticeTeamMembers:
+			// 看看谁 (㉒): a button per member.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			for i, ch := range r.Choices {
+				id, name, ok := strings.Cut(ch, ":")
+				if !ok || i >= 6 {
+					continue
+				}
+				c.Buttons = append(c.Buttons, im.Button{Text: "进 " + name, Primary: i == 0, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "m-watch"}})
 			}
 		case scheduler.NoticeTeamCheck:
 			// 长期团队的汇报 (⑯⑱): 交给研发 and 先不管, local, no AI.

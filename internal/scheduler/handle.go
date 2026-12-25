@@ -81,9 +81,32 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.continueTask(ctx, a.TaskID)
 	case router.ProxyModel:
 		return h.setFallback(ctx, a.Text)
-	case router.TeamTask:
+	case router.TeamTask, router.TeamLook:
 		if ok, err := h.once(ctx); !ok {
 			return err
+		}
+		if a.Kind == router.TeamLook || a.Word == "w-watch" || strings.HasPrefix(a.Word, "m-") {
+			option, id := a.Word, a.Number
+			if a.Kind == router.TeamLook {
+				option, id = "look", 0
+			}
+			r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "现在看不了，请回到电脑在团队的「成员」里看。"}
+			if f := h.s.cfg.TeamMember; f != nil {
+				title, text, member, choices := f(ctx, id, option, h.ev.DedupKey, a.Text)
+				if title != "" {
+					r.Reason = title
+				}
+				if text != "" {
+					r.Text = text
+				}
+				switch {
+				case member != 0:
+					r.Word, r.Number = NoticeTeamMember, member
+				case len(choices) > 0:
+					r.Word, r.Choices = NoticeTeamMembers, choices
+				}
+			}
+			return h.reply(ctx, r)
 		}
 		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这个按钮现在用不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
 		if f := h.s.cfg.TeamTask; f != nil {
