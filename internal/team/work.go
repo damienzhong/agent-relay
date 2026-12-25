@@ -1546,6 +1546,9 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		}
 	}
 	if a.Kind == "report" && w.SourceKind == "need" && w.Step.Kind == StepDevelop {
+		if fixed, err := SelfCheck(ctx, db, env, w.ID); err != nil || fixed {
+			return err
+		}
 		if err := AutoPass(ctx, db, env, w.ID); err != nil {
 			return err
 		}

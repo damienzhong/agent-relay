@@ -175,10 +175,12 @@ type Product struct {
 	// run, passed or failed; Untested: simulated, not verified or
 	// unknown, kept as they are), the media, the local try, the request
 	// and response samples of a backend change and how to try it.
-	Summary  []string `json:"summary"`
-	Tested   []Check  `json:"tested"`
-	Untested []Check  `json:"untested"`
-	Media    []Media  `json:"media"`
+	Summary []string `json:"summary"`
+	// Cover is its 验收要点逐条对照 (empty when the report has none).
+	Cover    []Cover `json:"cover"`
+	Tested   []Check `json:"tested"`
+	Untested []Check `json:"untested"`
+	Media    []Media `json:"media"`
 	// NoVideo says why the recording cannot be played ("" when there is
 	// one that can, or none was named).
 	NoVideo string `json:"no_video,omitempty"`
@@ -204,6 +206,34 @@ type devReport struct {
 	samples []string
 	howto   []string
 	note    string
+	cover   []Cover
+}
+
+// Cover is one line of a delivery's 验收要点逐条对照: an acceptance point
+// and the test or evidence for it ("" with Missing when not covered).
+type Cover struct {
+	Point   string `json:"point"`
+	Proof   string `json:"proof"`
+	Missing bool   `json:"missing,omitempty"`
+}
+
+// maxCover bounds the lines of 验收要点逐条对照 read.
+const maxCover = 40
+
+// coverLine reads a 验收要点逐条对照 line: 「要点：证据」; 未覆盖 (or
+// nothing after the colon) marks it missing.
+func coverLine(item string) (Cover, bool) {
+	k, v, ok := strings.Cut(item, "：")
+	if !ok {
+		k, v, ok = strings.Cut(item, ":")
+	}
+	k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+	if !ok || k == "" || strings.HasPrefix(k, "|") {
+		return Cover{}, false
+	}
+	c := Cover{Point: clipRunes(k, 200), Proof: clipRunes(v, 300)}
+	c.Missing = v == "" || strings.HasPrefix(v, "未覆盖") || strings.HasPrefix(v, "没有覆盖") || strings.HasPrefix(v, "无")
+	return c, true
 }
 
 // parseDev reads a developer's report: 改动摘要, 截图与录屏 (a table naming
@@ -228,6 +258,8 @@ func parseDev(text string) devReport {
 		if !fence && (strings.HasPrefix(line, "## ") || line == "##") {
 			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
 			switch {
+			case strings.Contains(h, "逐条对照") || strings.Contains(h, "要点对照"):
+				section = "cover"
 			case strings.Contains(h, "改动"):
 				section = "summary"
 			case strings.Contains(h, "截图") || strings.Contains(h, "录屏"):
@@ -254,6 +286,10 @@ func parseDev(text string) devReport {
 		}
 		item := clipRunes(bare(strings.TrimSpace(strings.TrimLeft(line, "-*•·"))), 300)
 		switch section {
+		case "cover":
+			if c, ok := coverLine(item); ok && len(r.cover) < maxCover {
+				r.cover = append(r.cover, c)
+			}
 		case "summary":
 			if t, ok := summaryItem(raw); ok && len(r.summary) < 20 {
 				r.summary = append(r.summary, t)
@@ -835,7 +871,10 @@ func productsOf(ctx context.Context, q querier, w *Work, handoff string) ([]Prod
 		}
 		p.Path = filepath.Join(handoff, rel)
 		r := parseDev(string(b))
-		p.Verdict, p.Summary, p.Note = r.verdict, r.summary, r.note
+		p.Verdict, p.Summary, p.Note, p.Cover = r.verdict, r.summary, r.note, r.cover
+		if p.Cover == nil {
+			p.Cover = []Cover{}
+		}
 		if p.Summary == nil {
 			p.Summary = []string{}
 		}
@@ -1291,6 +1330,9 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		answers = string(b)
 		text = fmt.Sprintf("你在%s对成品第 %d 版提出了修改（%d 条标注%s），交给「%s」出第 %d 版。只带截图、标注和文字，不带其他会话记录；新版仍由你体验。",
 			channelNames[d.Channel], round, len(drafts), map[bool]string{true: "和一段说明", false: ""}[d.Text != ""], next.Name, round+1)
+		if d.Channel == "auto" {
+			text = fmt.Sprintf("交给你之前，AgentRelay 先核对了成品第 %d 版的交付说明，发现格式问题，自动退给「%s」只改交付说明，出第 %d 版。只退这一次；代码没动。", round, next.Name, round+1)
+		}
 	case "redesign":
 		if direct(w) {
 			return Decided{}, Invalid("这件事按「" + NeedFlowNames[w.NeedFlow] + "」走，没有设计稿可改。要先出设计稿，请取消它，按「新功能」重新交；或者反馈修改，让研发按你的话缩小改动。")

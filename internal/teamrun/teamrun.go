@@ -785,6 +785,10 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		e.Kind, e.Reason = "unclear", "没能确认 "+toolName(m.Tool)+" 的进程已经停下"
 	case res.Outcome == executor.Failed:
 		e.Kind, e.Reason = "failed", failReason(res.ErrorCode, m.Tool)
+		if res.ErrorDetail != "" {
+			// An error kiro-cli did not name: what it said, to judge a retry.
+			e.Reason += "（" + toolName(m.Tool) + " 原话：" + res.ErrorDetail + "）"
+		}
 	default:
 		e.Kind, e.Reason = "unclear", "这一轮停在了等确认的状态"
 	}

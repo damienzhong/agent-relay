@@ -67,6 +67,19 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 			}
 		}
 	}
+	if len(p.Cover) > 0 {
+		var miss []string
+		for _, c := range p.Cover {
+			if c.Missing {
+				miss = append(miss, c.Point)
+			}
+		}
+		if len(miss) > 0 {
+			line("**验收要点未覆盖 %d 条**：%s", len(miss), clipRunes(strings.Join(miss, "；"), 300))
+		} else {
+			line("**验收要点**：%d 条都对上了测试或证据", len(p.Cover))
+		}
+	}
 	var untested []string
 	for _, ck := range p.Untested {
 		untested = append(untested, ck.Item+"（"+ResultNames[ck.Result]+"）")
