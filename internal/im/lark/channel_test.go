@@ -238,3 +238,49 @@ func TestUnusedEventsAreAcknowledged(t *testing.T) {
 		t.Errorf("an event without a handler: code %d, %v", code, err)
 	}
 }
+
+// The other computer taps a button for the owner by replying to the card
+// with 「点了「<按钮>」」 (两台电脑平级): it becomes that button's callback,
+// checked as a tap. A text naming no button, a disabled or an ambiguous
+// one, or no quoted card stays a message; someone else's is dropped.
+func TestTapByTextReply(t *testing.T) {
+	f := newFixture(t)
+	team := func(o string) im.Callback { return im.Callback{Object: im.CallbackTeam, ID: "13", Option: o} }
+	f.latest["om_card_9"] = im.Card{Title: "等你选做法", Buttons: []im.Button{
+		{Text: "按 A 做", Primary: true, Callback: team("bn-0")}, {Text: "按 B 做", Callback: team("bn-1")},
+		{Text: "先不汇总", Disabled: true, Callback: team("bn-2")}, {Text: "两个", Callback: team("bn-3")}},
+		Rows: []im.CardRow{{Text: "x", Button: &im.Button{Text: "两个", Callback: team("br-ok")}}}}
+	f.receive()
+	reply := func(id, parent, text string) larktest.Msg {
+		m := ownerMsg(text)
+		m.MessageID, m.ParentID = id, parent
+		return m
+	}
+	f.push(larktest.MessageEvent(reply("om_t1", "om_card_9", "点了「按 B 做」")))
+	f.push(larktest.MessageEvent(reply("om_t2", "om_card_9", "点了「按 C 做」")))
+	f.push(larktest.MessageEvent(reply("om_t3", "om_card_9", "点了「先不汇总」")))
+	f.push(larktest.MessageEvent(reply("om_t4", "om_card_9", "点了「两个」")))
+	f.push(larktest.MessageEvent(reply("om_t5", "", "点了「按 B 做」")))
+	f.push(larktest.MessageEvent(reply("om_t6", "om_unknown", "点了「按 B 做」")))
+	x := reply("om_t7", "om_card_9", "点了「按 A 做」")
+	x.OpenID = "ou_someone_else_synthetic"
+	f.push(larktest.MessageEvent(x))
+	f.waitFor("six events", func() bool { return len(f.got()) >= 6 })
+	time.Sleep(50 * time.Millisecond)
+	evs := f.got()
+	if len(evs) != 6 {
+		t.Fatalf("%d events: %+v", len(evs), evs)
+	}
+	for _, ev := range evs {
+		tap := ev.DedupKey == im.DedupKey(ID, appA, "om_t1")
+		switch {
+		case tap && (ev.Kind != im.EventCallback || ev.Callback == nil || *ev.Callback != team("bn-1") || ev.Text != "" || ev.BindingID != 7):
+			t.Errorf("tap: %+v", ev)
+		case !tap && (ev.Kind != im.EventMessage || !strings.HasPrefix(ev.Text, "点了「")):
+			t.Errorf("not a tap: %+v", ev)
+		}
+	}
+	if d := f.ch.Dropped(); d[im.DropSender] != 1 {
+		t.Errorf("dropped %v", d)
+	}
+}

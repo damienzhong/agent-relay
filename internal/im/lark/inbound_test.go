@@ -180,37 +180,6 @@ func TestInboundCallbackChecks(t *testing.T) {
 	}
 }
 
-// A button sent as text by the other computer (两台电脑平级) is that
-// button's callback, under the same checks as a tap: the owner, in the
-// bound private chat. Anything else stays a message.
-func TestInboundButtonText(t *testing.T) {
-	b := ownerBinding()
-	m := ownerMsg("点了「按 A 做」 [ar: action=bn-0 team_task=13]")
-	m.MessageID = "om_text_btn_1"
-	in := ParseMessage(decodeMessage(t, m))
-	ev := in.Event
-	if got := im.Check(b, ev); got != "" || ev.Kind != im.EventCallback || ev.Callback == nil ||
-		*ev.Callback != (im.Callback{Object: im.CallbackTeam, ID: "13", Option: "bn-0"}) ||
-		ev.Text != "" || ev.MessageID != "" || ev.DedupKey != im.DedupKey(ID, appA, "om_text_btn_1") {
-		t.Fatalf("button text: %q %+v", got, ev)
-	}
-	other := m
-	other.OpenID = "ou_someone_else_synthetic"
-	if got := im.Check(b, ParseMessage(decodeMessage(t, other)).Event); got != im.DropSender {
-		t.Errorf("someone else: %q", got)
-	}
-	group := m
-	group.ChatType, group.ChatID = "group", "oc_group_synthetic"
-	if got := im.Check(b, ParseMessage(decodeMessage(t, group)).Event); got != im.DropGroup {
-		t.Errorf("group: %q", got)
-	}
-	for _, text := range []string{"按 A 做", "点了「按 A 做」 [ar: action=nope team_task=13]"} {
-		if ev := ParseMessage(decodeMessage(t, ownerMsg(text))).Event; ev.Kind != im.EventMessage || ev.Text != text {
-			t.Errorf("%q: %+v", text, ev)
-		}
-	}
-}
-
 // Menu events carry the event_key and the operator; they have no chat.
 func TestInboundMenu(t *testing.T) {
 	var e larkapplication.P2BotMenuV6
