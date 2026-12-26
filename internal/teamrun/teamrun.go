@@ -598,9 +598,11 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 	}
 	// A need's step folder (and the developer's copy in it) is written by
 	// its commands and file tools, but is never deleted or moved away.
+	var writable []string
 	for _, d := range job.Writable {
 		if real, err := filepath.EvalSymlinks(d); err == nil {
 			pe.MoreTemp = append(pe.MoreTemp, real)
+			writable = append(writable, real)
 		}
 	}
 	pe.Kept = append(pe.Kept, job.Keep...)
@@ -650,8 +652,8 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		Inbox: inbox, SessionID: job.Session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
-		Project: job.Project,
-		Model:   m.Model, Effort: m.Effort, OwnModel: true,
+		Project: job.Project, MoreWritable: writable,
+		Model: m.Model, Effort: m.Effort, OwnModel: true,
 		// The team's own rules: never the owner's 完全权限. Kiro continues
 		// the member's session in the shared ~/.kiro, which only 「和 IDE
 		// 一样」 runs do; the judge below keeps it to the package's rules.

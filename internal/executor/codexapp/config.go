@@ -64,6 +64,7 @@ type layout struct {
 	task      int64
 	workspace string // the task's own workspace, the process's working directory
 	inbox     string
+	more      []string // Request.MoreWritable
 	home      string
 	dataDir   string
 	tmp       string
@@ -76,7 +77,7 @@ type layout struct {
 
 func newLayout(req executor.Request) (layout, error) {
 	l := layout{
-		kind: req.Kind, task: req.Task, workspace: req.Workspace, inbox: req.Inbox,
+		kind: req.Kind, task: req.Task, workspace: req.Workspace, inbox: req.Inbox, more: req.MoreWritable,
 		home: req.Env.Home, dataDir: req.Env.DataDir, tmp: req.Env.TmpDir, full: req.FullAccess,
 	}
 	need := map[string]string{"Workspace": l.workspace, "Env.Home": l.home, "Env.DataDir": l.dataDir}
@@ -88,7 +89,7 @@ func newLayout(req executor.Request) (layout, error) {
 			return layout{}, fmt.Errorf("codexapp: %s must be a clean absolute path, got %q", name, p)
 		}
 	}
-	for _, p := range []string{l.inbox, l.tmp} {
+	for _, p := range append([]string{l.inbox, l.tmp}, l.more...) {
 		if p != "" && (!filepath.IsAbs(p) || filepath.Clean(p) != p) {
 			return layout{}, fmt.Errorf("codexapp: %q must be a clean absolute path", p)
 		}
@@ -126,6 +127,9 @@ func (l layout) entries() []Entry {
 	)
 	if l.tmp != "" {
 		e = append(e, Entry{l.tmp, Write})
+	}
+	for _, p := range l.more {
+		e = append(e, Entry{p, Write})
 	}
 	return e
 }
