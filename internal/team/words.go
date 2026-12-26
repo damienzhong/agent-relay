@@ -46,12 +46,15 @@ func switchFlow(ctx context.Context, db *sql.DB, env Env, w *Work, flow, req str
 	if flow == NeedFeature {
 		role = "product"
 	}
+	if flow == NeedResearch {
+		role = "research"
+	}
 	lead, err := memberOfRole(ctx, db, w.TeamID, w.ModuleID, role)
 	if err != nil {
 		return "", err
 	}
 	if lead == nil {
-		return "这个模块还没有" + map[string]string{"dev": "研发", "product": "产品"}[role] + "成员，按「" + name + "」做要先招一位：回到电脑在团队里「交活」时招。", nil
+		return "这个模块还没有" + map[string]string{"dev": "研发", "product": "产品", "research": "调研"}[role] + "成员，按「" + name + "」做要先招一位：回到电脑在团队里「交活」时招。", nil
 	}
 	running := w.State == "running"
 	if err := Act(ctx, db, env, w.TeamID, Action{Task: w.ID, Revision: w.Revision, Kind: "cancel", Request: req + "-c"}); err != nil {
@@ -113,10 +116,11 @@ func FlowHint(ctx context.Context, q querier, w *Work) string {
 
 // flowWords say what a flow does next, in a reply.
 var flowWords = map[string]string{
-	NeedFeature: "先出方案和设计稿，到关口再找你。",
-	NeedSmall:   "研发直接改、自测，做完交给验收。",
-	NeedFix:     "研发先复现再修、补回归测试，做完交给验收复验。",
-	NeedSolo:    "研发从头做到尾、自测，做完给你看结果；没有单独验收。",
+	NeedFeature:  "先出方案和设计稿，到关口再找你。",
+	NeedSmall:    "研发直接改、自测，做完交给验收。",
+	NeedFix:      "研发先复现再修、补回归测试，做完交给验收复验。",
+	NeedSolo:     "研发从头做到尾、自测，做完给你看结果；没有单独验收。",
+	NeedResearch: "调研成员只读，交一份报告给你看结论；不测试，也不合进 main。",
 }
 
 // RecordCard notes that the platform message id is a card of task (for a

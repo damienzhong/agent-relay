@@ -215,3 +215,58 @@ func TestSecurityOverview(t *testing.T) {
 		t.Fatal("POST taken")
 	}
 }
+
+// 先认清交出来的是什么（v27 17a）：手机上「就这么办」一件调研整理，招来的调研带上管家挑的
+// 模型，这件活记下挑的模型；管家直接答的，点「就这么办」只记下，不建活。
+func TestButlerResearchAndAnswer(t *testing.T) {
+	f, p, project, _ := verifyFixture(t)
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		c := exec.Command("/usr/bin/git", a...)
+		c.Dir = project
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Skip("no git: " + string(out))
+		}
+	}
+	p.post(t, teamAPI, team.Change{Action: "create", Name: "慧赢", ModuleName: "通用", Project: project, AutoHandoff: true}, 200)
+	var ts []team.Team
+	_, b := p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	id := ts[0].ID
+	runner := &butlerFake{}
+	f.svc.SetTeamRunner(runner)
+	ctx := context.Background()
+	ask := func(goal, req, reply string) team.Rec {
+		t.Helper()
+		r, err := f.svc.butlerAsk(ctx, butlerPost{Team: id, Goal: goal, Request: req})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err = team.EndRec(ctx, f.svc.db, r.ID, team.Ended{OK: true, Reply: reply}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := ask("调研一下别的记账 App 的预算功能", "req-res-00001", `{"flow":"research","members":[{"role":"research","tool":"claude","model":"sonnet","effort":"medium","model_why":"读写文字"}]}`)
+	text, err := f.svc.AcceptRec(ctx, r.ID, "", "ev-r1")
+	if err != nil || !strings.Contains(text, "按「调研整理」交给调研") {
+		t.Fatalf("accept %q %v", text, err)
+	}
+	r, _ = team.RecByID(ctx, f.svc.db, r.ID)
+	_, b = p.do("GET", teamAPI, nil)
+	json.Unmarshal(b, &ts)
+	if ms := ts[0].Modules[0].Members; len(ms) != 1 || ms[0].Role != "research" || ms[0].Tool != "claude" || ms[0].Model != "sonnet" || ms[0].Effort != "medium" {
+		t.Fatalf("hired %+v", ms)
+	}
+	var flow, models string
+	f.svc.db.QueryRow("SELECT need_flow,member_models FROM team_task WHERE id=?", r.Task).Scan(&flow, &models)
+	if flow != team.NeedResearch || !strings.Contains(models, `"research":{"model":"sonnet","effort":"medium"}`) {
+		t.Fatalf("task %q %q", flow, models)
+	}
+	a := ask("梳理一下目录都是干嘛的", "req-res-00002", `{"flow":"answer","say":"我直接答","answer":"| 目录 | 是什么 |\n|---|---|\n| a | b |"}`)
+	if text, err := f.svc.AcceptRec(ctx, a.ID, "", "ev-r2"); err != nil || !strings.Contains(text, "没有派成员") {
+		t.Fatalf("answer %q %v", text, err)
+	}
+	if a, _ = team.RecByID(ctx, f.svc.db, a.ID); a.State != "accepted" || a.Chosen != team.FlowAnswer || a.Task != 0 {
+		t.Fatalf("answer rec %+v", a)
+	}
+}

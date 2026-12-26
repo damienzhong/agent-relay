@@ -676,5 +676,5 @@
     CH.note = "截图已附上，再说一句就能发。";
     setTimeout(() => { const ta = document.getElementById("c-text"); if (ta) ta.focus(); }, 0);
   }
-  window.ARChat = { init: (h) => { host = h; }, page, patch, click, after, load, open: (o) => { open(o); }, state: CH, place: placeName, startNew, attach, csrf: () => host.csrf() };
+  window.ARChat = { init: (h) => { host = h; }, md, page, patch, click, after, load, open: (o) => { open(o); }, state: CH, place: placeName, startNew, attach, csrf: () => host.csrf() };
 })();

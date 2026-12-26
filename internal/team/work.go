@@ -330,7 +330,7 @@ func memberIn(ctx context.Context, q querier, teamID, moduleID, id int64) (*Memb
 // drift says why the member no longer matches the snapshot ("" when the
 // role, tool, session, model and effort are the same).
 func drift(snap Member, now *Member) string {
-	who := map[string]string{"product": "产品成员", "dev": "研发成员"}[snap.Role]
+	who := map[string]string{"product": "产品成员", "dev": "研发成员", "research": "调研成员"}[snap.Role]
 	if who == "" {
 		who = "验收成员"
 	}
@@ -476,11 +476,9 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail(d, true)
 		return
 	}
-	if env.Member != nil {
-		if p := env.Member(ctx, *cur); p != "" {
-			fail(p, true)
-			return
-		}
+	if p := memberCheck(ctx, db, env, w.ID, *cur); p != "" {
+		fail(p, true)
+		return
 	}
 	// The source snapshot pins what the reviewer reads: from the original
 	// note the first time (it must still be the previewed content), from
@@ -1275,10 +1273,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		if d := drift(w.Step.Member, m); d != "" {
 			return d, nil
 		}
-		if env.Member != nil {
-			return env.Member(ctx, *m), nil
-		}
-		return "", nil
+		return memberCheck(ctx, tx, env, w.ID, *m), nil
 	}
 	again := false // publish again after the commit
 	var text, kind = "", a.Kind

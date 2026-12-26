@@ -50,10 +50,14 @@ type NeedIntake struct {
 	// (FlowPrefs). Anything but feature, small or fix is dropped.
 	Guess string `json:"guess,omitempty"`
 	// Manual: the owner starts each step in the IDE (only instructions).
-	Manual    bool       `json:"manual"`
-	Draft     bool       `json:"draft"`
-	Request   string     `json:"request"`
-	Materials []Material `json:"materials"`
+	Manual bool `json:"manual"`
+	// Models (v27 17a): the model and effort picked for this task's members,
+	// by role, as the butler recommended them or the owner changed them;
+	// only this task uses them (team_task.member_models).
+	Models    map[string]RoleModel `json:"models,omitempty"`
+	Draft     bool                 `json:"draft"`
+	Request   string               `json:"request"`
+	Materials []Material           `json:"materials"`
 }
 
 // needTitle is the first sentence of goal, short enough for a title.
@@ -97,6 +101,10 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 			return 0, false, err
 		}
 	}
+	models, err := modelsJSON(n.Models)
+	if err != nil {
+		return 0, false, err
+	}
 	in := Intake{TeamID: n.TeamID, ModuleID: n.ModuleID, MemberID: n.MemberID, Title: needTitle(n.Goal), Source: "需求",
 		Version: "sha256:" + digest([]byte(n.Goal)), Basis: clipRunes(oneLine(n.Goal), 200), Round: 1,
 		Deliverables: []string{"方案与研发验收要点", "静态设计稿"}, Draft: n.Draft, Request: n.Request, Manual: n.Manual}
@@ -108,10 +116,10 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 	}
 	switch n.Flow {
 	case "", NeedFeature:
-	case NeedSmall, NeedFix, NeedSolo:
-		return createDirect(ctx, db, env, n, in)
+	case NeedSmall, NeedFix, NeedSolo, NeedResearch:
+		return createDirect(ctx, db, env, n, in, models)
 	default:
-		return 0, false, Invalid("请选新功能、小改动、修问题或一个人干。")
+		return 0, false, Invalid("请选新功能、小改动、修问题、一个人干或调研整理。")
 	}
 	g, err := GatesOf(ctx, db, n.TeamID)
 	if err != nil {
@@ -122,7 +130,7 @@ func CreateNeed(ctx context.Context, db *sql.DB, env Env, n NeedIntake) (int64, 
 		first = "plan-v1"
 	}
 	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
-		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: first, flow: FlowNeed, needGuess: n.Guess}
+		materials: n.Materials, role: "product", stepKind: StepDesign, stepInput: first, flow: FlowNeed, needGuess: n.Guess, models: models}
 	t.sum = digest([]byte(n.Goal))
 	t.text = "提出需求「" + clipRunes(oneLine(n.Goal), 80) + "」，交给产品成员整理方案、研发验收要点和静态设计稿。批准设计之前不会开始研发"
 	if g.Plan {
@@ -137,10 +145,14 @@ const (
 	NeedSmall   = "small"
 	NeedFix     = "fix"
 	NeedSolo    = "solo"
+	// NeedResearch (调研整理, v27 17a): a research member reads and
+	// delivers a report; the owner reads its conclusion. Read-only: no
+	// tester, nothing merged into main.
+	NeedResearch = "research"
 )
 
 // NeedFlowNames are the flows in the owner's words.
-var NeedFlowNames = map[string]string{NeedFeature: "新功能", NeedSmall: "小改动", NeedFix: "修问题", NeedSolo: "一个人干"}
+var NeedFlowNames = map[string]string{NeedFeature: "新功能", NeedSmall: "小改动", NeedFix: "修问题", NeedSolo: "一个人干", NeedResearch: "调研整理", FlowAnswer: "管家直接答"}
 
 func needFlowOr(f string) string {
 	if f == "" {
@@ -163,6 +175,9 @@ func noDesign(w *Work, version int) *Design {
 	if w.NeedFlow == NeedFix {
 		check = "用户报的问题不再出现：" + oneLine(w.Goal)
 	}
+	if research(w) {
+		return &Design{Version: 0, Kind: "design", Checks: []string{"回答用户问的：" + oneLine(w.Goal), "只读：没有改项目里的任何文件"}, Screens: []Screen{}, Points: []string{}, Decision: &Decision{Kind: "approve", Channel: "auto"}}
+	}
 	return &Design{Version: 0, Kind: "design", Checks: []string{check, "原来能用的功能没有被改坏"}, Screens: []Screen{}, Points: []string{}, Decision: &Decision{Kind: "approve", Channel: "auto"}}
 }
 
@@ -177,7 +192,7 @@ func designWord(w *Work, version int) string {
 // direct: a need with no design (小改动, 修问题, 一个人干): its develop
 // steps work from design version 0.
 func direct(w *Work) bool {
-	return w.NeedFlow == NeedSmall || w.NeedFlow == NeedFix || w.NeedFlow == NeedSolo
+	return w.NeedFlow == NeedSmall || w.NeedFlow == NeedFix || w.NeedFlow == NeedSolo || w.NeedFlow == NeedResearch
 }
 
 // solo: a need the developer does alone (一个人干): no tester, the owner
@@ -187,7 +202,7 @@ func solo(w *Work) bool { return w.NeedFlow == NeedSolo }
 // createDirect records a small change or a fix for the module's dev
 // member: the first step is a develop step on the project's current
 // commit, with no design (design version 0).
-func createDirect(ctx context.Context, db *sql.DB, env Env, n NeedIntake, in Intake) (int64, bool, error) {
+func createDirect(ctx context.Context, db *sql.DB, env Env, n NeedIntake, in Intake, models string) (int64, bool, error) {
 	if env.Head == nil {
 		return 0, false, Invalid("读不到项目的 git，AgentRelay 没法为研发准备独立副本。请确认项目是 git 仓库。")
 	}
@@ -204,8 +219,12 @@ func createDirect(ctx context.Context, db *sql.DB, env Env, n NeedIntake, in Int
 	if n.Flow == NeedSolo {
 		in.Deliverables = []string{"改动和完整的自测结果"}
 	}
+	role := "dev"
+	if n.Flow == NeedResearch {
+		in.Deliverables, role = []string{"调研报告（docs/调研/）"}, "research"
+	}
 	t := newTask{in: in, kind: "digest", check: "pending", sourceKind: "need", goal: n.Goal, roundAuto: true, basisKey: n.Goal,
-		materials: n.Materials, role: "dev", stepKind: StepDevelop, stepInput: devInput(0, head, 0), flow: FlowNeed, needFlow: n.Flow, needGuess: n.Guess}
+		materials: n.Materials, role: role, stepKind: StepDevelop, stepInput: devInput(0, head, 0), flow: FlowNeed, needFlow: n.Flow, needGuess: n.Guess, models: models}
 	t.sum = digest([]byte(n.Goal))
 	t.text = "按「" + name + "」交给研发成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。不出设计稿，研发在独立副本里改、自测，做完交给验收测试"
 	if n.Flow == NeedFix {
@@ -213,6 +232,9 @@ func createDirect(ctx context.Context, db *sql.DB, env Env, n NeedIntake, in Int
 	}
 	if n.Flow == NeedSolo {
 		t.text = "按「一个人干」交给研发成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。不出设计稿，研发在独立副本里改、自测，做完给你看结果；没有单独验收，你同意了才合进 main"
+	}
+	if n.Flow == NeedResearch {
+		t.text = "按「调研整理」交给调研成员：「" + clipRunes(oneLine(n.Goal), 80) + "」。只读：调研成员读代码、文档和资料，交一份报告给你看结论；不改项目文件，不测试，也不合进 main"
 	}
 	return create(ctx, db, env, t)
 }
@@ -284,6 +306,9 @@ func needWant(w *Work) ([]struct{ key, value string }, []string) {
 		return loopWant(w)
 	case StepDevelop:
 		who, verdicts = "研发人", []string{"已完成", "未完成", "超出设计"}
+		if research(w) {
+			who, verdicts = "调研人", []string{"已完成", "未完成"}
+		}
 		version, _ = devBase(w.Step)
 	case StepTest:
 		n, _ := testOf(w.Step)
@@ -895,10 +920,8 @@ func DecideDesign(ctx context.Context, db *sql.DB, env Env, teamID int64, d Deci
 		if nextMember == nil {
 			return Decided{}, Invalid("这个模块还没有研发成员，没法交给研发。请先在「成员与会话」里添加研发成员，再批准。")
 		}
-		if env.Member != nil {
-			if p := env.Member(ctx, *nextMember); p != "" {
-				return Decided{}, Invalid("研发成员现在用不了：" + p)
-			}
+		if p := memberCheck(ctx, db, env, w.ID, *nextMember); p != "" {
+			return Decided{}, Invalid("研发成员现在用不了：" + p)
 		}
 		if env.Head == nil {
 			return Decided{}, Invalid("读不到项目的 git，AgentRelay 没法为研发准备独立副本，所以不能交给研发。请确认项目是 git 仓库。")
@@ -1188,6 +1211,9 @@ func needStateName(w *Work) string {
 		if design {
 			return "等产品开始"
 		}
+		if research(w) {
+			return "等调研开始"
+		}
 		return "等研发开始"
 	case "running", "waiting":
 		if planStep(w.Step) {
@@ -1196,6 +1222,9 @@ func needStateName(w *Work) string {
 		if design {
 			return "设计中"
 		}
+		if research(w) {
+			return "调研中"
+		}
 		return "研发中"
 	case "pending":
 		if planStep(w.Step) {
@@ -1203,6 +1232,9 @@ func needStateName(w *Work) string {
 		}
 		if design {
 			return "等你审核"
+		}
+		if research(w) {
+			return "等你看结论"
 		}
 		return "等你体验"
 	}
@@ -1246,7 +1278,16 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 		if err != nil {
 			return "", err
 		}
-		if v == 0 {
+		if research(w) {
+			p("# 调研交接 · %s · %s", w.Title, NeedFlowNames[w.NeedFlow])
+			p("")
+			p("> AgentRelay 根据用户的话生成。这件事按「调研整理」走：只读，你读代码、文档和资料，交一份报告给用户看结论。")
+			p("")
+			p("## 用户的话")
+			p("")
+			quote(w.Goal)
+			p("")
+		} else if v == 0 {
 			p("# 研发交接 · %s · %s", w.Title, NeedFlowNames[w.NeedFlow])
 			p("")
 			p("> AgentRelay 根据用户的话生成。这件事按「%s」走：不出设计稿，你直接在独立副本里改。", NeedFlowNames[w.NeedFlow])
@@ -1264,7 +1305,11 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 		}
 		p("- 项目当时的提交：%s（独立副本从这个提交导出，工作区里没提交的改动不在副本里）", base)
 		p("")
-		p("## 研发验收要点")
+		if research(w) {
+			p("## 报告要做到")
+		} else {
+			p("## 研发验收要点")
+		}
 		p("")
 		for _, c := range approved.Checks {
 			p("- %s", c)
@@ -1315,7 +1360,11 @@ func needSource(ctx context.Context, q querier, w *Work, handoff string) (string
 		p("")
 		p("## 范围")
 		p("")
-		if v == 0 {
+		if research(w) {
+			p("- 只读：读独立副本里的代码和文档、跑只读的命令（ls、du、git status、git log 这类），也可以读用户的话里提到的、项目以外的目录。不改、不挪、不删任何文件，不跑会写东西的命令。")
+			p("- 用户的话里要挪文件、改代码、删东西的部分不要做：把做法写进报告的「要你定」，每种做法写清楚后果，由用户选。")
+			p("- 不推送、不合并、不发布。")
+		} else if v == 0 {
 			if w.NeedFlow == NeedFix {
 				p("- 先按用户说的复现这个问题，复现步骤写进交付说明；复现不了就结论写「未完成」，写清楚试了什么。")
 				p("- 修好以后补一条能挡住它再出现的测试（回归测试）。")
@@ -1478,6 +1527,8 @@ func needPackage(w *Work, handoff, project string) string {
 	} else if w.Step.Kind == StepTest {
 		n, _ := testOf(w.Step)
 		p("# 测试任务包 · %s · 成品第 %d 版", Code(w.ID), n)
+	} else if w.Step.Kind == StepDevelop && research(w) {
+		p("# 调研任务包 · %s · 调研整理", Code(w.ID))
 	} else if w.Step.Kind == StepDevelop {
 		v, _ := devBase(w.Step)
 		if v == 0 {
@@ -1508,6 +1559,8 @@ func needPackage(w *Work, handoff, project string) string {
 		p("- 步骤：S-%d（复验）", w.Step.ID)
 	} else if w.Step.Kind == StepTest {
 		p("- 步骤：S-%d（独立测试）", w.Step.ID)
+	} else if w.Step.Kind == StepDevelop && research(w) {
+		p("- 步骤：S-%d（调研）", w.Step.ID)
 	} else if w.Step.Kind == StepDevelop {
 		p("- 步骤：S-%d（研发实现）", w.Step.ID)
 	} else {
@@ -1538,6 +1591,21 @@ func needPackage(w *Work, handoff, project string) string {
 		p("- 只在测试副本 %s 里读代码、跑命令。研发的副本和项目 %s 的工作区都不在这次范围：不要在那里跑命令、改文件或切换分支。", w.Snapshot, project)
 		p("- 只写这份报告和测试副本里的临时文件；不修改业务代码，不推送，不合并，不发布。")
 		p("- 体验通过不等于质量通过；报告的结论只供用户核对，不会自动推进或触发任何授权。")
+		p("")
+		p("## 报告格式")
+		p("")
+	} else if w.Step.Kind == StepDevelop && research(w) {
+		p("## 怎么做")
+		p("")
+		p("1. 先读上面的调研交接，看清楚用户要知道什么。一句话里有几件事的，分开答。")
+		p("2. 读独立副本 %s 里的代码和文档，需要时读用户提到的其他目录，只读。项目 %s 的工作区可能有用户没提交的改动：不要在那里改文件或切换分支。", w.Snapshot, project)
+		p("3. 先写结论，再写正文：能列成表的列成表（Markdown 表格），每个结论写清楚依据。")
+		p("4. 把报告写到 %s。用户收下后，AgentRelay 把它存进项目的 docs/调研/ 里。", report)
+		p("")
+		p("## 权限")
+		p("")
+		p("- 只写这份报告；不改、不挪、不删项目里和别处的任何文件。")
+		p("- 不推送、不合并、不发布。")
 		p("")
 		p("## 报告格式")
 		p("")
@@ -1629,6 +1697,30 @@ func needHeaderFormat(w *Work) string {
 		b.WriteString(evidenceFormat)
 		p("")
 		loopHeaderFormat(w, p, &b)
+		return b.String()
+	}
+	if w.Step.Kind == StepDevelop && research(w) {
+		p("然后写这几节：")
+		p("")
+		p("```")
+		p("## 结论")
+		p("- 一两句话：用户最想知道的答案")
+		p("")
+		p("## 正文")
+		p("| 列一 | 列二 | 列三 |")
+		p("|---|---|---|")
+		p("| … | … | … |")
+		p("- 每个结论的依据")
+		p("")
+		p("## 要你定")
+		p("- 做法一：做什么；后果（好撤回、要先处理什么）")
+		p("- 做法二：…")
+		p("")
+		p("## 怎么得出的")
+		p("- 读了哪些文件、跑了哪些只读命令")
+		p("```")
+		p("")
+		p("「要你定」只在用户的话里有要挪文件、改代码这类你没做的事时写，每种做法一行，最多 3 种；没有就不写这一节。没做完就把结论写「未完成」，说明卡在哪里。")
 		return b.String()
 	}
 	if w.Step.Kind == StepDevelop {
@@ -1756,6 +1848,13 @@ func needInstruction(w *Work, handoff string) string {
 			"不改业务代码，不推送、不合并、不发布。",
 			w.Step.Member.Name, Code(w.ID), n, filepath.Join(handoff, packageOf(w)), w.Snapshot, filepath.Join(handoff, reportOf(w)))
 	}
+	if w.Step.Kind == StepDevelop && research(w) {
+		return fmt.Sprintf("请以调研成员「%s」的身份，在这个会话里完成 AgentRelay 协作任务 %s 的调研：只读，交一份报告给用户看结论。\n"+
+			"先读任务包：%s\n在独立副本 %s 里读代码和文档，只跑只读的命令；不改、不挪、不删任何文件。\n"+
+			"报告写到：%s，开头按任务包里的格式填写任务、步骤、尝试、调研人、设计版本和结论，再写结论、正文和怎么得出的。\n"+
+			"不推送、不合并、不发布。",
+			w.Step.Member.Name, Code(w.ID), filepath.Join(handoff, packageOf(w)), w.Snapshot, filepath.Join(handoff, reportOf(w)))
+	}
 	if w.Step.Kind == StepDevelop && direct(w) {
 		what := "改动：按用户说的直接改，没有设计稿，改动尽量小"
 		if w.NeedFlow == NeedFix {
@@ -1800,6 +1899,9 @@ func needPrompt(w *Work, handoff, project string, m Member) string {
 	switch w.Step.Kind {
 	case StepDevelop:
 		step = "研发实现"
+		if research(w) {
+			step = "调研"
+		}
 	case StepTest:
 		step = "独立测试"
 	case StepFix:
@@ -1814,6 +1916,8 @@ func needPrompt(w *Work, handoff, project string, m Member) string {
 		fmt.Fprintf(&b, "复验副本：%s（要复验的那一版，AgentRelay 已经复制好）。先 cd 到复验副本里，在那里读代码、跑命令。项目 %s 的工作区不在范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else if w.Step.Kind == StepTest {
 		fmt.Fprintf(&b, "测试副本：%s（用户体验过的那一版成品，AgentRelay 已经复制好）。先 cd 到测试副本里，在那里读代码、跑命令。项目 %s 的工作区和研发的副本都不在这次范围：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
+	} else if w.Step.Kind == StepDevelop && research(w) {
+		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里读代码、跑只读的命令。这一步只读：不改、不挪、不删任何文件；项目 %s 的工作区不要动。\n", w.Snapshot, project)
 	} else if w.Step.Kind == StepDevelop {
 		fmt.Fprintf(&b, "独立副本：%s（AgentRelay 已经从项目导出好）。先 cd 到独立副本里，在那里改文件、跑命令。项目 %s 的工作区可能有用户没提交的改动：不要在那里改文件、跑命令或切换分支。\n", w.Snapshot, project)
 	} else {
@@ -1837,6 +1941,12 @@ func needReason(w *Work, verdict, how string) string {
 	case StepFix, StepRecheck:
 		return loopReason(w, verdict, how)
 	case StepDevelop:
+		if research(w) {
+			if verdict == "未完成" {
+				return "调研报告：未完成（" + how + "）。请看报告里卡在哪里。"
+			}
+			return fmt.Sprintf("调研成员交了报告（第 %d 版，%s），等你看结论。只读，没有改文件，也不会合进 main。", w.Step.Round, how)
+		}
 		switch verdict {
 		case "未完成":
 			return "研发交付说明：未完成（" + how + "）。请看交付说明里卡在哪里。"
@@ -1870,6 +1980,8 @@ func needReported(w *Work, verdict, cost string, executed bool) string {
 		return loopReported(w, verdict, by)
 	case w.Step.Kind == StepDevelop && verdict == "超出设计":
 		return by + "研发交付说明，结论「超出设计」：这一版不当成新版，等你决定交产品改设计还是按已批准的设计重做。没有推送或合并。"
+	case w.Step.Kind == StepDevelop && research(w):
+		return by + fmt.Sprintf("调研报告（第 %d 版），结论「%s」，已核对任务、步骤、尝试和调研人。按「调研整理」走：只读，等你看结论；不测试，也不合进 main。", w.Step.Round, verdict)
 	case w.Step.Kind == StepDevelop && solo(w):
 		return by + fmt.Sprintf("研发交付说明（成品第 %d 版），结论「%s」，已核对任务、步骤、尝试和研发人。按「一个人干」走：没有单独验收，等你看结果；你同意了才合进 main，没有推送或合并。", w.Step.Round, verdict)
 	case w.Step.Kind == StepDevelop && direct(w):

@@ -846,7 +846,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	go setupSvc.RefreshLoginShell(context.WithoutCancel(ctx))
 	evoCtx, evoStop := context.WithCancel(context.Background())
 	sys.closers = append(sys.closers, evoStop)
-	trc := teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder,
+	trc := teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder, Models: setupSvc.ButlerModels,
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
@@ -985,11 +985,16 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				logf("butler rec %d: %v", r.ID, err)
 				return
 			}
+			if p.Flow == team.FlowAnswer {
+				// 管家直接答: the answer, its options are chosen on the Mac.
+				sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 直接答你", team.RecText(name, r, p), 0, scheduler.ButlerSaid, nil)
+				return
+			}
 			ok := "就这么办"
 			var hire []string
 			for _, m := range p.Members {
 				if m.Hire {
-					hire = append(hire, map[string]string{"product": "产品", "dev": "研发", "qa": "验收"}[m.Role])
+					hire = append(hire, map[string]string{"product": "产品", "dev": "研发", "qa": "验收", "research": "调研"}[m.Role])
 				}
 			}
 			if len(hire) > 0 {

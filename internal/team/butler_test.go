@@ -65,11 +65,11 @@ func TestButlerRecommendation(t *testing.T) {
 	if _, _, err := AskButler(f.ctx, f.db, f.team.ID, "另一件", "req-butler-2", b, now); err == nil || !strings.Contains(err.Error(), "还在想") {
 		t.Fatalf("second while thinking: %v", err)
 	}
-	turn, err := PrepareRec(f.ctx, f.db, r.ID, now)
+	turn, err := PrepareRec(f.ctx, f.db, r.ID, now, nil)
 	if err != nil || turn == nil {
 		t.Fatal(turn, err)
 	}
-	for _, want := range []string{"设置页字号跟随系统", "服务端研发", "独立验收", "只能是 feature、small、fix、solo", "```json"} {
+	for _, want := range []string{"设置页字号跟随系统", "服务端研发", "独立验收", "只能是 answer、research、feature、small、fix、solo", "调研整理", "kiro：不知道有哪些", "```json"} {
 		if !strings.Contains(turn.Prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
@@ -125,7 +125,7 @@ func TestButlerRecommendation(t *testing.T) {
 	}
 	// The next prompt knows what the owner did with the last ones.
 	r3, _, _ := AskButler(f.ctx, f.db, f.team.ID, "修一下登录报错", "req-butler-4", b, now)
-	turn, _ = PrepareRec(f.ctx, f.db, r3.ID, now)
+	turn, _ = PrepareRec(f.ctx, f.db, r3.ID, now, nil)
 	if !strings.Contains(turn.Prompt, "用户自己配，最后走了「一个人干」") || !strings.Contains(turn.Prompt, "用户照办了") {
 		t.Fatalf("history missing:\n%s", turn.Prompt)
 	}

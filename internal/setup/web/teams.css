@@ -557,3 +557,26 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .bt-chips{gap:8px;flex-wrap:wrap}
 .tm .bt-chip.q{border:0;box-shadow:0 0 0 1px var(--line);background:var(--card);color:var(--ink2);border-radius:99px;padding:5px 12px;font:500 13px -apple-system,sans-serif;cursor:pointer}
 .tm .bt-chip.q:hover{background:var(--fill)}
+/* 先认清交出来的是什么 (v27 17a): the model a member runs the task with,
+   the butler's own answer with its table, and the ways to go on. */
+.bt-mdl{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:0}
+.tm .bt-chip.mdl{border:0;cursor:pointer;background:var(--blue-bg);color:var(--blue)}
+.tm .bt-chip.mdl:hover{box-shadow:0 0 0 1px var(--blue)}
+.tm .bt-mdl small{color:var(--ink3);font-size:11.5px;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.bt-mm{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end;background:var(--fill);border-radius:10px;padding:10px 12px;margin:0 0 6px 42px}
+.tm .bt-mm label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--ink2);min-width:180px}
+.tm .bt-mm small{color:var(--ink3);flex-basis:100%}
+.wb-rec.new{background:var(--blue-bg);color:var(--blue)}
+.bt-md{min-width:0}
+.bt-md>p{margin:0 0 6px}
+.bt-af{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.tm .bt-af small{color:var(--ink3)}
+.bt-opts3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bt-opt{border-radius:12px;box-shadow:0 0 0 1px var(--line);background:var(--card);padding:12px 14px;display:flex;flex-direction:column;gap:6px;align-items:flex-start;min-width:0}
+.tm .bt-opt small{color:var(--ink3);line-height:1.55}
+.bt-opt>div{margin-top:auto;padding-top:4px}
+.bt-tg{font-size:12px;font-weight:600;border-radius:6px;padding:1px 8px;background:var(--fill2);color:var(--ink2)}
+.bt-tg.ok{background:var(--ok-bg);color:var(--ok-ink)}.bt-tg.warn{background:var(--accent-bg);color:var(--accent)}
+@media (max-width:1100px){.bt-opts3{grid-template-columns:minmax(0,1fr)}}
+.tm .bt-md .ar-tbl th,.tm .bt-md .ar-tbl td{white-space:normal;min-width:72px;vertical-align:top;text-align:left}
+.bt-md .ar-tbl table{width:100%}

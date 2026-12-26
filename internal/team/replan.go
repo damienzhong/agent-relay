@@ -64,7 +64,7 @@ func ChangeCard(text string) bool { return strings.HasPrefix(text, "需求变了
 
 // newPlans are the steps of a need's flow, the owner's gates marked.
 var newPlans = map[string]string{NeedFeature: "方案（你看）› 设计稿（你看）› 开发 › 测试 › 合进 main", NeedSmall: "开发 › 测试 › 合进 main",
-	NeedFix: "复现和修 › 复验 › 合进 main", NeedSolo: "研发做完自测 › 你看结果 · 合进 main"}
+	NeedFix: "复现和修 › 复验 › 合进 main", NeedSolo: "研发做完自测 › 你看结果 · 合进 main", NeedResearch: "调研出报告 › 你看结论"}
 
 // replanText is what a change means for need w: the work done that is
 // done again, the new plan and what it costs more (多花约): the time and

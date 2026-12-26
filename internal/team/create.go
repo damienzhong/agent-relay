@@ -179,6 +179,9 @@ type newTask struct {
 	// needFlow is a need's flow (feature when empty); needGuess the flow
 	// the console picked from the words ("" when unknown).
 	needFlow, needGuess string
+	// models are the models and efforts picked for this task's members,
+	// by role (team_task.member_models; "" when none).
+	models string
 }
 
 func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, error) {
@@ -237,10 +240,21 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		if role == "dev" {
 			return 0, false, Invalid("这个模块还没有研发成员。")
 		}
+		if role == "research" {
+			return 0, false, Invalid("这个模块还没有调研成员。")
+		}
 		return 0, false, Invalid("请选择这个模块里的独立验收成员。")
 	}
 	if env.Member != nil {
-		if p := env.Member(ctx, *a); p != "" {
+		// Checked as it will run: with the model picked for this task.
+		run := *a
+		if t.models != "" {
+			var all map[string]RoleModel
+			if json.Unmarshal([]byte(t.models), &all) == nil {
+				run = withModel(run, all[a.Role])
+			}
+		}
+		if p := env.Member(ctx, run); p != "" {
 			return 0, false, Invalid(p)
 		}
 	}
@@ -268,9 +282,9 @@ func create(ctx context.Context, db *sql.DB, env Env, t newTask) (int64, bool, e
 		prev = replaces
 	}
 	r, err := tx.ExecContext(ctx, `INSERT INTO team_task(team_id,module_id,title,source,source_file,source_sha,version,version_kind,version_check,basis,round,flow,deliverables,dedupe,replaces,state,
- source_kind,need_flow,need_guess,goal,branch,commit_at,mode,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
-		string(items), key, prev, state, t.sourceKind, needFlowOr(t.needFlow), t.needGuess, t.goal, t.branch, t.commitAt, mode, now, now)
+ source_kind,need_flow,need_guess,goal,branch,commit_at,mode,member_models,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, in.TeamID, in.ModuleID, in.Title, in.Source, t.rel, t.sum, in.Version, t.kind, t.check, in.Basis, in.Round, flow,
+		string(items), key, prev, state, t.sourceKind, needFlowOr(t.needFlow), t.needGuess, t.goal, t.branch, t.commitAt, mode, t.models, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			tx.Rollback()

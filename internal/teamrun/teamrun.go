@@ -108,6 +108,10 @@ type Config struct {
 	ButlerRec   func(ctx context.Context, r team.Rec)
 	Quiet       func() bool
 	ButlerEvery time.Duration
+	// Models are the models this Mac has, by tool (kiro, claude, codex),
+	// from the lists already read: what the butler picks each member's
+	// model from (v27 17a). nil: none known.
+	Models func(ctx context.Context) map[string][]string
 }
 
 // Runner dispatches the tasks. It is safe for concurrent use.
