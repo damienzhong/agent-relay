@@ -52,8 +52,8 @@ xcrun stapler validate /Applications/AgentRelay.app
 
 | 进程 | 什么时候 |
 | --- | --- |
-| `kiro-cli`（`chat --no-interactive --output-format stream-json`、`whoami`、`login`、`chat --list-models`、`--version`） | 选用 Kiro 的线路：每一轮任务、检查登录、伪终端里运行官方登录、读模型列表、读版本 |
-| `codex`（`app-server --listen stdio://`、`login`、`login status`、`--version`；单独安装的，或 ChatGPT 自带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`） | 选用 Codex 的线路：每一轮任务、登录、检查登录、读版本、读模型列表（`model/list`，不发消息）。只用 `app-server`，不用 `codex exec` |
+| `kiro-cli`（`chat --no-interactive --output-format stream-json`、`whoami`、`login`、`chat --list-models`、`--version`） | 选用 Kiro 的线路：每一轮任务、检查登录、伪终端里运行官方登录、读模型列表、读版本；对话停下后提取长期要求（「从对话里自动记」，不给工具，可以关） |
+| `codex`（`app-server --listen stdio://`、`login`、`login status`、`--version`；单独安装的，或 ChatGPT 自带的 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`） | 选用 Codex 的线路：每一轮任务、登录、检查登录、读版本、读模型列表（`model/list`，不发消息）、对话停下后提取长期要求（「从对话里自动记」，只读沙箱，可以关）。只用 `app-server`，不用 `codex exec` |
 | 执行器运行的项目命令 | AI 在工作区里运行的构建、测试、lint、模拟器等命令（`go`、`npm`、`make`、`python`、`xcrun` 等，取决于项目）。它们是 `kiro-cli` 或 `codex` 的子孙进程。Codex 的在 macOS seatbelt 沙箱里运行（经 `/usr/bin/sandbox-exec`）；Kiro 的默认不在沙箱里（使用者选的「和 IDE 一样」，见第 6 节），选了严格模式时在 Kiro 自带的本地命令沙箱里（报告 `backend: seatbelt`） |
 | `/bin/sh -c '<安装路径>/Contents/MacOS/agentrelay guard'` | Kiro 每次执行工具前的钩子（由 `kiro-cli` 启动），以及每轮开始前 AgentRelay 用合成输入做的钩子自检 |
 | 系统的 `git`（`/usr/bin/git`，或使用者 `PATH` 里的其他 git） | 建立任务的 worktree、统计改动、自动提交到任务分支、代为推送。不随包附带 git。只有 `/usr/bin/xcode-select -p` 确认装了命令行开发者工具后才运行 `/usr/bin/git`，不会触发安装弹窗 |
@@ -126,7 +126,7 @@ GUI 进程 `AgentRelayApp` 启动的进程：
 
 | 位置 | 内容 |
 | --- | --- |
-| 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、Lark 和钉钉的应用密钥 `secrets.json`（0600）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
+| 应用数据目录 `~/Library/Application Support/AgentRelay`（权限 0700） | 数据库 `agentrelay.db`（含审计记录）、Lark 和钉钉的应用密钥 `secrets.json`（0600）、日志 `logs/serve.log`、两个 socket、Kiro 专用配置 `kiro-home/`、git 任务的 worktree `worktrees/<编号>` 和对象目录 `objects/<编号>`、普通文件夹任务的副本 `copies/<编号>/`、放回备份 `putbacks/`、附件收件目录 `inbox/<编号>/`、执行器的构建和依赖缓存 `cache/`、接手 IDE 会话的临时目录 `ide-import/`、自动记忆提取时用的空文件夹 `memory-ask/`、一键安装的执行器 `tools/`、kiro-cli 登录库的备份 `kiro-auth-backups/` |
 | `~/AgentRelay/plugins/<名字>` | 使用者在控制台「技能」里添加的 skill 和插件，移除时删掉 |
 | git 工作区的 `.git` | `.git/worktrees/<编号>` 的 worktree 记录、`refs/heads/ar/` 下的任务分支；任务的提交对象在推送和清理副本前并入 `.git/objects`；不改使用者的工作目录、当前分支和未提交的改动 |
 | 普通文件夹工作区 | 只在使用者点「放回」时由 AgentRelay 写回改过的文件（写之前备份到 `putbacks/`），7 天内可撤回 |
