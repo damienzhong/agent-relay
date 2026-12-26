@@ -1200,13 +1200,13 @@
     return box("研发自测", `<b>已实测 ${p.tested.length} 项</b><ul class="tm-points check">${p.tested.map(c => li(c, c.result === "failed")).join("") || "<li>没有</li>"}</ul>
       <b>尚未实测 ${p.untested.length} 项</b><ul class="tm-points">${p.untested.map(c => li(c, true)).join("") || "<li>没有</li>"}</ul><small>${work?.need_flow === "solo" ? "没有单独验收：尚未实测的项会在评估里列出来，不会被记成通过。" : "尚未实测的项会原样交给质量成员，不会被记成通过。"}</small>`);
   }
-  function productHead(w, p, old) {
+  function productHead(w, p, old, quiet) {
     const latest = latestProduct(w);
     return `<section class="tm-banner ${p.verdict === "已完成" && !p.changed ? "ok" : "wa"} tm-wide">${icon(p.verdict === "已完成" ? "check" : "warn")}<div><h2>${p.verdict === "超出设计" ? `成品第 ${p.n} 版超出了已批准的设计，等你决定` : p.verdict === "已完成" ? (old ? `成品第 ${p.n} 版（旧版）` : `成品第 ${p.n} 版已交付，等你体验`) : `成品第 ${p.n} 版没有做完`}</h2>
       <p>${p.design ? "按设计第 " + p.design + " 版" : "按「" + (FLOWS[work?.need_flow]?.name || "小改动") + "」，没有设计稿"}　·　交付人 ${esc(p.member)}　·　${esc(dayText(p.at))}${p.digest ? "　·　版本摘要 " + esc(dg(p.digest)) : ""}</p>
       ${p.changed ? `<div class="tm-tip warn" role="alert">研发副本在交付后改过（现在 ${esc(dg(p.now || ""))}），和你体验的不是同一版，不能按它送测。请反馈修改，让研发重新交一版。</div>` : ""}
       ${old ? `<div class="tm-tip warn">这是第 ${p.n} 版，已经有第 ${latest.n} 版。旧版的「通过体验，交给测试」已失效。 ${btn("pvview:0", "看第 " + latest.n + " 版", "link")}</div>` : ""}
-      ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
+      ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${quiet ? "" : near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
   }
   function productHistory(w) {
     const rows = [...(w.products || [])].reverse().map(p => `<div class="tm-line tm-pair"><span>成品第 ${p.n} 版<small>${esc(p.member)} · ${esc(dayText(p.at))}${p.digest ? " · " + esc(dg(p.digest)) : ""} · ${(p.marks || []).filter(k => k.sent).length} 条反馈</small></span>
@@ -1369,8 +1369,8 @@
         <section><button type="button" class="b" disabled>通过体验，交给测试（第 ${p.n} 版，已失效）</button><small>已经有第 ${latest.n} 版，旧版不能送测。</small>${btn("pvview:0", "去第 " + latest.n + " 版", "link")}</section></aside></div>` + hist;
     }
     if (p.verdict === "超出设计") {
-      return headHTML + productHead(w, p) + `<div class="tm-split"><div>${summary}${report}</div><aside>${selfBox(p)}<section><h2>交回产品改设计</h2><label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="补充说明（可选），例如：短信渠道先不做。">${esc(st.overall)}</textarea></label><small>研发不会继续；产品成员按你的意见出下一版设计，仍由你审核。</small></section></aside></div>` + hist +
-        foot("这一版不当成新版，不能送测。", btn("pvrevise", "让研发按已批准的设计重做") + btn("pvredesign", "交回产品改设计", "pri"));
+      return headHTML + productHead(w, p, false, true) + `<div class="tm-split"><div>${summary}${report}</div><aside>${selfBox(p)}<section><h2>交回产品改设计</h2><label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="补充说明（可选），例如：短信渠道先不做。">${esc(st.overall)}</textarea></label><small>上面写的话两个按钮都会带上。交回产品：研发不会继续，产品成员按你的意见出下一版设计，仍由你审核。让研发重做：研发在已批准的设计上缩小改动，出下一版。</small></section></aside></div>` + hist +
+        near() + foot("这一版不当成新版，不能送测。", btn("pvrevise", "让研发按已批准的设计重做") + btn("pvredesign", "交回产品改设计", "pri"));
     }
     const drafts = (p.marks || []).filter(k => !k.sent);
     const qa = w.tester, devA = w.next, hand = manual(w) || !!team.ide_visible;
@@ -1794,7 +1794,14 @@
       }
       case "pvsendcancel": st.send = false; return true;
       case "pvsend": return productDecide("revise", { text: st.overall });
-      case "pvrevise": st.send = true; return true;
+      case "pvrevise": {
+        const p = latestProduct(work);
+        if (p.verdict !== "超出设计") { st.send = true; return true; }
+        // 超出设计: no marks to send, the words go to the developer as they are.
+        if (!confirm(`让研发按已批准的设计重做第 ${p.n + 1} 版？研发会缩小改动、不超出设计，会用到研发成员的额度；第 ${p.n} 版的副本和说明都保留。`)) return true;
+        const more = st.overall.trim().slice(0, 900);
+        return productDecide("revise", { text: "按已批准的设计重做，改动不要超出设计。" + (more ? "\n" + more : "") });
+      }
       case "pvredesign": if (!confirm("把这一版交回产品成员改设计？研发不会继续，下一版设计仍由你审核。")) return true; return productDecide("redesign", { text: st.overall });
       case "pvpass": {
         const p = latestProduct(work), hand = manual(work) || !!team.ide_visible;

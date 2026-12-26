@@ -390,6 +390,27 @@ func TestProductPastDesign(t *testing.T) {
 	}
 }
 
+// 研发的改动超出已批准设计，你选「让研发按已批准的设计重做」：研发在原设计上出下一版，
+// 不经过产品，也不会送测。
+func TestProductPastDesignRedo(t *testing.T) {
+	n := newNeedFx(t, false)
+	id, w := n.approved("加一个邀请家人的入口")
+	os.WriteFile(filepath.Join(w.Snapshot, "src", "invite.go"), []byte("package export\n"), 0o600)
+	n.deliver(id, "结论：超出设计\n补充：要加一个短信邀请渠道，设计里没有\n\n## 改动摘要\n- 想加短信邀请\n\n## 自测检查项\n\n| 检查内容 | 结果 | 验证记录 |\n|---|---|---|\n| 成员页可以发起邀请 | 未验证 | 没做 |\n")
+	w = n.state(id, "pending")
+	if _, err := DecideProduct(n.ctx, n.db, n.env, n.team.ID, Decide{Task: id, Step: w.Step.ID, Kind: "revise", Request: n.request()}); err == nil {
+		t.Fatal("redo with nothing said")
+	}
+	r := n.decideProduct(id, Decide{Step: w.Step.ID, Kind: "revise", Text: "按已批准的设计重做，改动不要超出设计。"})
+	if !r.Done {
+		t.Fatalf("redo %+v", r)
+	}
+	w = n.state(id, "ready")
+	if w.Step.Kind != StepDevelop || w.Step.Round != 2 || w.Step.MemberID != n.dev.ID || n.steps(id, StepTest) != 0 {
+		t.Fatalf("develop v2 %+v", w.Step)
+	}
+}
+
 // 研发副本在交付后改过：不能按它通过体验。
 func TestProductCopyChangedAfterDelivery(t *testing.T) {
 	n := newNeedFx(t, false)
