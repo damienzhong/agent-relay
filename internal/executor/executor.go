@@ -18,6 +18,15 @@ import (
 	"agentrelay/internal/policy"
 )
 
+// Answer is what a tool-less turn (Ask of kiro, codexapp and claude) got
+// back. Codex and Claude Code report tokens, Kiro reports credits.
+type Answer struct {
+	Text      string
+	TokensIn  int64
+	TokensOut int64
+	Credits   float64
+}
+
 // ID identifies an executor, for example "kiro" or "codex".
 type ID string
 

@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/memory"
 	"agentrelay/internal/wt"
 	"context"
 	"encoding/csv"
@@ -662,6 +663,18 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "上下文太长时自动换新会话", map[bool]string{true: "开", false: "关"}[on]
+	case "auto_memory":
+		on := value == "1"
+		if on && s.Settings().NoAutoMemory {
+			// What was said while it was off stays unread.
+			if err := memory.SkipAll(ctx, s.db); err != nil {
+				return err
+			}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.NoAutoMemory = !on }); err != nil {
+			return err
+		}
+		target, shown = "从对话里自动记", map[bool]string{true: "开", false: "关"}[on]
 	case "full_access":
 		on := value == "1"
 		if err := s.state.update(func(p *persisted) { p.Settings.FullAccess = on }); err != nil {

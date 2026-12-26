@@ -102,10 +102,10 @@ func runSkills(ctx context.Context, db *sql.DB, exec executor.ID, req executor.R
 var _ scheduler.Asker = (*profileKiro)(nil)
 
 // Ask and ListModels are scheduler.Asker with the run's kiro-cli.
-func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (executor.Answer, error) {
 	e, err := p.executor(ctx, req)
 	if err != nil {
-		return kiro.Answer{}, err
+		return executor.Answer{}, err
 	}
 	return e.Ask(ctx, req.Env, prompt, model, effort)
 }
@@ -164,6 +164,18 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 	return e.Run(ctx, req, cb)
 }
 
+// Ask is codexapp.Executor.Ask with the CLI and CODEX_HOME of run.
+func (p *profileCodex) Ask(ctx context.Context, run int64, env executor.Env, dir, prompt, model, effort string) (executor.Answer, error) {
+	bin, codexHome, err := cliOf(ctx, p.db, codexapp.ID, run)
+	if err != nil {
+		return executor.Answer{}, err
+	}
+	if codexHome == "" {
+		codexHome = filepath.Join(p.home, ".codex")
+	}
+	return (&codexapp.Executor{Bin: bin, CodexHome: codexHome, Logf: p.logf}).Ask(ctx, env, dir, prompt, model, effort)
+}
+
 // profileClaude is the Claude Code executor of the registry: each run uses
 // the claude CLI of its profile. claude.Executor holds no state between
 // runs, so one is made per run.
@@ -181,6 +193,15 @@ func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb execut
 	}
 	req.Skills = runSkills(ctx, p.db, claude.ID, req, p.logf)
 	return (&claude.Executor{Bin: bin, Logf: p.logf}).Run(ctx, req, cb)
+}
+
+// Ask is claude.Ask with the CLI of run.
+func (p *profileClaude) Ask(ctx context.Context, run int64, env executor.Env, dir, prompt, model, effort string) (executor.Answer, error) {
+	bin, _, err := cliOf(ctx, p.db, claude.ID, run)
+	if err != nil {
+		return executor.Answer{}, err
+	}
+	return claude.Ask(ctx, bin, env, dir, prompt, model, effort)
 }
 
 // toolModels lists the models Claude Code or Codex says the owner's account

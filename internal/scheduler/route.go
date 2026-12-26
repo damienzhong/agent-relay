@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"agentrelay/internal/executor"
-	"agentrelay/internal/executor/kiro"
 	"agentrelay/internal/modelroute"
 	"agentrelay/internal/task"
 )
@@ -16,7 +15,7 @@ import (
 // req is about to start (kiro.Executor.Ask, ListModels with the run's
 // kiro-cli); the automatic model choice needs both.
 type Asker interface {
-	Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error)
+	Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (executor.Answer, error)
 	ListModels(ctx context.Context, req executor.Request) ([]string, string, error)
 }
 

@@ -54,6 +54,25 @@
     return `<div class="card ar-box ar-mcard"><div class="ar-boxh"><h2>${esc(label)}</h2><span class="ar-note">${list.length} 条${sub ? " · " + esc(sub) : ""}</span><span class="ar-push">${adding === kind ? "" : link("kmnew:" + kind, "＋ 加一条")}</span></div>
       ${add}${list.length ? list.map(row).join("") : adding === kind ? "" : `<div class="ar-note ar-gap8">${esc(empty(kind))}</div>`}</div>`;
   }
+  // 从对话里自动记: what earlier conversations left behind, by project
+  // folder; nobody confirmed these, so they stay out of the cards below.
+  const TOOL = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  const inFolder = (folder, project) => folder === project || folder.startsWith(project + "/");
+  function autoCard() {
+    const a = M.auto;
+    if (!a || scope === "global") return "";
+    const project = scope === "all" ? "" : (M.teams.find((t) => t.id === Number(scope)) || {}).project;
+    const by = new Map();
+    a.items.filter((m) => scope === "all" || (project && inFolder(m.folder, project))).forEach((m) => by.set(m.folder, [...(by.get(m.folder) || []), m]));
+    const wait = a.on && a.paused.length ? `<div class="tm-tip warn ar-gap8" role="alert">${esc(a.paused.map((t) => TOOL[t] || t).join("、"))} 刚才没有回应，它的对话先不记，过一会儿自动再试。 ${btn("ktab:conn", "看看连接")}</div>` : "";
+    const groups = [...by].map(([folder, list]) => `<div class="ar-mauto"><div class="ar-row"><b>${esc(folder.split("/").pop())}</b><span class="ar-note">${esc(folder)} · ${list.length} 条</span><span class="ar-push">${busy === "kmaclear:" + folder ? "处理中…" : link("kmaclear:" + folder, "清空")}</span></div>
+      ${list.map((m) => `<div class="ar-mr"><div class="ar-mrt"><div>${esc(m.text)}</div><div class="ar-note">${esc(`对话 #${m.number} · ${day(m.at)}`)}</div>${m.quote && m.quote !== m.text ? `<div class="ar-note">原话：「${esc(m.quote)}」</div>` : ""}</div>
+        <div class="ar-mra">${busy === "kmaforget:" + m.id ? "处理中…" : link("kmaforget:" + m.id, "删")}</div></div>`).join("")}</div>`).join("");
+    const none = a.on ? "还没有。在对话里说过的长期要求，对话停下约 10 分钟后会记到这里。" : "没有记下的内容。";
+    return `<div class="card ar-box ar-cview"><div class="ar-boxh"><h2>从对话里自动记</h2><span class="ar-push">${busy === "kmauto" ? "处理中…" : ""}<button type="button" class="tm-sw ${a.on ? "on" : ""}" role="switch" aria-checked="${a.on}" aria-label="从对话里自动记" data-a="kmauto" ${busy ? "disabled" : ""}><i></i></button></span></div>
+      <div class="ar-note">你在对话里说过的长期要求，由这个对话用的 AI 助手自己提取，记到所在的项目；这个项目的新对话会带上，用哪个助手都一样。会用一点额度。没经过你确认，所以只给对话用，不给团队，也不写进文件；该问你的操作照样会问。${a.on ? "" : "<b>现在关着：不记新的，下面的也不带。</b>"}</div>
+      ${wait}${groups || `<div class="ar-note ar-gap8">${none}</div>`}</div>`;
+  }
   const placeholder = (k) => ({ rule: "比如：不在生产上建账号、写数据；查生产只读", pref: "比如：汇报只写四件事，先写结论", pit: "比如：新 worktree 打鸿蒙包报「请配置签名」→ 先拷 .sign 配置", fact: "比如：服务端 user 8091、asset 8092" })[k];
   const empty = (k) => ({ rule: "还没有规矩。在对话里说「记住：……」，或者在这里加。", pref: "还没有记下你的偏好。", pit: "还没有踩过的坑。", fact: "还没有项目知识。建团队时读项目勾选的会出现在这里。" })[k];
 
@@ -394,7 +413,7 @@
     const add = `<div class="ar-note">新加的记到：<b>${esc(target ? teamName(target) : "全局")}</b>${target ? "" : "（要只给某个团队，先在右上角选那个团队）"}</div>`;
     return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
       (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
-      banner + add + `<div class="ar-mgrid">${cards}</div>`;
+      banner + autoCard() + add + `<div class="ar-mgrid">${cards}</div>`;
   }
   function click(k, val) {
     if (window.ARSkills.click(k, val)) return true;
@@ -414,6 +433,9 @@
       case "kmsave": change(k + ":" + val, { action: "edit", id, kind: m.kind, text: typed() }, "改好了。"); return true;
       case "kmforget": if (confirm("删掉这一条？之后派活不再带上它。")) change(k + ":" + val, { action: "forget", id }, "删掉了。"); return true;
       case "kmaccept": change(k + ":" + val, { action: "accept", id }, "采纳了，下一次派活起就带上。"); return true;
+      case "kmauto": change(k, { action: "auto", on: !M.auto.on }, M.auto.on ? "关掉了，以后的对话不再自动记，记下的也不带。" : "打开了，从现在起的对话会自动记。"); return true;
+      case "kmaforget": if (confirm("删掉这一条？之后的新对话不再带上它，删掉后找不回来。")) change(k + ":" + val, { action: "auto_forget", id }, "删掉了，新对话起不再带上。"); return true;
+      case "kmaclear": { const n = M.auto.items.filter((x) => x.folder === val).length; if (confirm(`清空「${val}」自动记下的 ${n} 条？之后的新对话不再带上，删掉后找不回来。`)) change(k + ":" + val, { action: "auto_clear", folder: val }, "清空了，新对话起不再带上。"); return true; }
       case "kmreject": change(k + ":" + val, { action: "reject", id }, "不要了。"); return true;
     }
     return false;

@@ -207,6 +207,9 @@ type Settings struct {
 	// NoHandoff turns off 「上下文太长时自动换新会话」 (Kiro, R12.1), on
 	// by default.
 	NoHandoff bool `json:"no_handoff,omitempty"`
+	// NoAutoMemory turns off 「从对话里自动记」 (技能与记忆), on by default:
+	// nothing is read and nothing recorded this way is carried.
+	NoAutoMemory bool `json:"no_auto_memory,omitempty"`
 	// NoAutoModel turns 「按任务自动选模型」 off (Kiro, R11.1): on by default,
 	// like kiro-bridge's router. The earlier auto_model key is ignored.
 	NoAutoModel bool `json:"no_auto_model,omitempty"`

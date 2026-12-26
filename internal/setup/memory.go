@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,18 +9,53 @@ import (
 	"net/http"
 	"strconv"
 
+	"agentrelay/internal/memory"
 	"agentrelay/internal/team"
 )
 
 // memoryAPI is 技能与记忆 (v7 第 8 步, 12-memory): GET lists the global and
 // the teams' memories and the proposals; POST is the owner's change (add,
-// edit, forget, accept, reject). Local, no model.
+// edit, forget, accept, reject), or of 从对话里自动记. Local, no model.
 const memoryAPI = "/api/console/memory"
 
 // MemoryView is the page's data.
 type MemoryView struct {
 	Memories []team.Rule  `json:"memories"`
 	Teams    []MemoryTeam `json:"teams"`
+	Auto     AutoMemory   `json:"auto"`
+}
+
+// AutoMemory is 从对话里自动记: what conversations left behind, by project
+// folder.
+type AutoMemory struct {
+	On     bool          `json:"on"`
+	Paused []string      `json:"paused"` // assistants that cannot be asked at the moment
+	Items  []memory.Item `json:"items"`
+}
+
+// memoryChange is a POST: the owner's change of a memory, or of 从对话里
+// 自动记 (auto: the switch, auto_forget: one item, auto_clear: a folder's).
+type memoryChange struct {
+	team.MemoryChange
+	On     bool   `json:"on"`
+	Folder string `json:"folder"`
+}
+
+func (s *Service) changeMemory(ctx context.Context, c memoryChange) error {
+	switch c.Action {
+	case "auto":
+		return s.consoleSetting(ctx, "auto_memory", map[bool]string{true: "1", false: "0"}[c.On])
+	case "auto_forget":
+		ok, err := memory.Delete(ctx, s.db, c.ID)
+		if err == nil && !ok {
+			return team.Invalid("这一条已经变了，刷新一下再试。")
+		}
+		return err
+	case "auto_clear":
+		return memory.Clear(ctx, s.db, c.Folder)
+	}
+	_, err := team.ChangeMemory(ctx, s.db, c.MemoryChange, s.now())
+	return err
 }
 
 // MemoryTeam is a team the page can filter by.
@@ -34,14 +70,14 @@ func (s *Server) memory(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 	case http.MethodPost:
-		var c team.MemoryChange
+		var c memoryChange
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
 			return
 		}
-		if _, err := team.ChangeMemory(ctx, s.svc.db, c, s.svc.now()); err != nil {
+		if err := s.svc.changeMemory(ctx, c); err != nil {
 			s.chatAnswer(w, nil, err)
 			return
 		}
@@ -59,7 +95,15 @@ func (s *Server) memory(w http.ResponseWriter, r *http.Request) {
 		s.chatAnswer(w, nil, err)
 		return
 	}
-	out := MemoryView{Memories: ms, Teams: []MemoryTeam{}}
+	auto, err := memory.All(ctx, s.svc.db)
+	if err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	out := MemoryView{Memories: ms, Teams: []MemoryTeam{}, Auto: AutoMemory{On: !s.svc.Settings().NoAutoMemory, Paused: []string{}, Items: auto}}
+	if out.Auto.On && s.svc.cfg.MemoryPaused != nil {
+		out.Auto.Paused = append(out.Auto.Paused, s.svc.cfg.MemoryPaused()...)
+	}
 	for _, t := range ts {
 		out.Teams = append(out.Teams, MemoryTeam{ID: t.ID, Name: t.Name, Project: t.Project})
 	}

@@ -115,6 +115,9 @@ type Config struct {
 	// empty uses /usr/bin/xcode-select.
 	XcodeSelect string
 
+	// MemoryPaused are the assistants 从对话里自动记 cannot ask at the
+	// moment (memory.Worker.Paused); nil: none.
+	MemoryPaused func() []string
 	// LineResumed gets the runs ResumeLine promoted when a re-check on the
 	// setup page brings a paused line back; the scheduler starts them.
 	LineResumed func(context.Context, task.Resumed)

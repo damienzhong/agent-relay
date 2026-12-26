@@ -29,6 +29,7 @@ import (
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/launchd"
 	"agentrelay/internal/machine"
+	"agentrelay/internal/memory"
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/ops"
 	"agentrelay/internal/policy"
@@ -98,6 +99,7 @@ type System struct {
 	// WT is 工作站点 (internal/wt): the work sites through the dedicated
 	// Chrome, for `agentrelay wt`.
 	WT       *wt.Service
+	Memory   *memory.Worker // 从对话里自动记
 	Setup    *setup.Service
 	Page     *setup.Server
 	Sessions *idesessions.Service
@@ -271,6 +273,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	execs := executor.NewRegistry()
 	var kiroEx *profileKiro
 	var codexEx *profileCodex
+	var claudeEx *profileClaude
 	// One syncer for every use, so syncs never overlap: before each Kiro
 	// run, before each quota read, and the setup page's check.
 	syncer := &kiroauth.Syncer{Paths: kiroauth.DefaultPaths(home, appData)}
@@ -296,7 +299,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		if err := execs.Register(codexEx); err != nil {
 			return nil, err
 		}
-		if err := execs.Register(&profileClaude{db: d.DB, logf: logf}); err != nil {
+		claudeEx = &profileClaude{db: d.DB, logf: logf}
+		if err := execs.Register(claudeEx); err != nil {
 			return nil, err
 		}
 	}
@@ -588,17 +592,29 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Memory: func(ctx context.Context, workspace string, round int64) string {
 			var tid int64
 			_ = d.DB.QueryRowContext(ctx, `SELECT id FROM ai_team WHERE ?=project OR ? LIKE project || '/%' ORDER BY length(project) DESC, id LIMIT 1`, workspace, workspace).Scan(&tid)
+			var parts []string
 			ms, err := team.CarriedMemories(ctx, d.DB, tid, team.MemoryBudget)
-			if err != nil || len(ms) == 0 {
+			if err != nil {
+				logf("memory: %v", err)
+			}
+			if len(ms) > 0 {
+				if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
+					logf("memory receipt: %v", err)
+				}
+				parts = append(parts, "以下是用户在 AgentRelay「技能与记忆」里定下、确认过的，照着做："+team.MemoryPrompt(ms))
+			}
+			// What earlier conversations in this folder left behind, after
+			// what the owner confirmed.
+			if !settings().NoAutoMemory {
+				auto, err := memory.For(ctx, d.DB, workspace)
 				if err != nil {
 					logf("memory: %v", err)
 				}
-				return ""
+				if p := memory.Prompt(auto); p != "" {
+					parts = append(parts, p)
+				}
 			}
-			if err := team.Receipt(ctx, d.DB, "round", round, ms); err != nil {
-				logf("memory receipt: %v", err)
-			}
-			return "以下是用户在 AgentRelay「技能与记忆」里定下、确认过的，照着做：" + team.MemoryPrompt(ms)
+			return strings.Join(parts, "\n\n")
 		},
 		Skill: func(ctx context.Context, word string) bool {
 			projects, err := setup.SkillProjects(ctx, d.DB)
@@ -669,6 +685,19 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	if kiroEx != nil {
 		codexEx.unjudged = sched.Unjudged
 	}
+	// 从对话里自动记: read by the conversation's own assistant.
+	asker := &memoryAsk{kiro: kiroEx, codex: codexEx, claude: claudeEx, settings: settings, dataDir: appData,
+		env: func(ctx context.Context) executor.Env {
+			env := threads.env(ctx)
+			env.DataDir = appData
+			return env
+		}}
+	sys.Memory = &memory.Worker{DB: d.DB, Ask: asker.ask,
+		Folder: func(ctx context.Context, id int64) (string, string, error) {
+			w, err := store.Workspace(ctx, id)
+			return w.RealPath, w.LoginPath, err
+		},
+		On: func() bool { return !settings().NoAutoMemory }, Secrets: sys.secrets, Logf: logf}
 
 	var gui setup.GUI = &guiBridge{q: d.GUI}
 	if _, inBundle := AppBundle(d.Executable); !inBundle {
@@ -743,13 +772,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
-		Models:      threads.toolModels,
-		IDELogin:    setup.KiroIDELogin(syncer),
-		Usage:       usage.Get,
-		Hooks:       hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},
-		WT:          sys.WT,
-		LineResumed: func(_ context.Context, r task.Resumed) { sched.StartRuns(r.Runs) },
-		Logf:        logf})
+		Models:   threads.toolModels,
+		IDELogin: setup.KiroIDELogin(syncer),
+		Usage:    usage.Get,
+		Hooks:    hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},
+		WT:       sys.WT,
+		LineResumed: func(_ context.Context, r task.Resumed) {
+			sys.Memory.Reset()
+			sched.StartRuns(r.Runs)
+		},
+		MemoryPaused: sys.Memory.Paused,
+		Logf:         logf})
 	if err != nil {
 		return nil, err
 	}

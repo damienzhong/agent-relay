@@ -475,6 +475,7 @@ svg.i.l{width:22px;height:22px}
 .ar-mrt{flex:1;min-width:0;line-height:1.55}.ar-mrt .ar-note{margin-top:2px}
 .ar-mrt textarea{width:100%;box-sizing:border-box}
 .ar-mra{display:flex;gap:6px;flex:none}
+.ar-mauto{margin-top:12px;border-top:1px solid var(--line2);padding-top:10px}
 
 /* 配置 · steering / hooks / MCP / skills（13-config） */
 .ar-ctabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
