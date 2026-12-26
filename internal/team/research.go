@@ -2,12 +2,17 @@ package team
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // 调研整理 (v27 17a, research): a research member reads the code, the
@@ -207,4 +212,345 @@ func researchDone(ctx context.Context, db *sql.DB, env Env, w *Work, d Decide, r
 		return Decided{}, err
 	}
 	return Decided{Done: true, Text: text, Latest: round}, nil
+}
+
+// EmptyChanges is the digest of a copy with no change (a version that
+// changed no file).
+var EmptyChanges = func() string { h := sha256.Sum256(nil); return "sha256:" + hex.EncodeToString(h[:]) }()
+
+// readOnly: the need's current step handed in a read-only answer: a
+// research report, or a developer's version that changed no file.
+func readOnly(w *Work) bool {
+	return w.SourceKind == "need" && w.Step != nil && w.Step.Kind == StepDevelop && (research(w) || w.prodDigest == EmptyChanges)
+}
+
+// deliveredKind is what w's current step handed in (Work.Delivered).
+func deliveredKind(w *Work) string {
+	if w.SourceKind != "need" || w.Step == nil || w.Step.State != "reported" {
+		return ""
+	}
+	switch {
+	case w.Step.Kind == StepDesign:
+		return "design"
+	case readOnly(w):
+		return "read"
+	case w.Step.Kind == StepDevelop:
+		return "code"
+	}
+	return ""
+}
+
+// keepReadOnly records the product of a version that changed no file but
+// was not recorded at delivery (a copy whose manifest was too big to read
+// then). Only an empty change is recorded this way: nothing in it can
+// have changed since.
+func keepReadOnly(ctx context.Context, db *sql.DB, w *Work) error {
+	d := w.Delivery
+	if d == nil || d.Digest != EmptyChanges || w.prodDigest != "" || w.State != "pending" || w.Step.State != "reported" || w.Step.Attempt == nil || research(w) ||
+		w.Evidence == nil || w.Evidence.Changed || parseDev(w.Evidence.Text).verdict != "已完成" {
+		return nil
+	}
+	rel, err := filepath.Rel(w.Handoff, d.Copy)
+	if err != nil {
+		return nil
+	}
+	r, err := db.ExecContext(ctx, "INSERT OR IGNORE INTO team_product(task_id,step_id,n,digest,copy,design,at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM team_artifact WHERE step_id=? AND kind='report' AND late=0)",
+		w.ID, w.Step.ID, w.Step.Round, EmptyChanges, rel, d.Version, time.Now().UnixMilli(), w.Step.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 1 {
+		w.prodDigest = EmptyChanges
+		w.Label, w.Delivered = needStateName(w), deliveredKind(w)
+		// The reason said 等你体验: say what it is.
+		w.Reason = needReason(w, "已完成", "AgentRelay 执行")
+		_, err = db.ExecContext(ctx, "UPDATE team_task SET reason=? WHERE id=? AND state='pending'", w.Reason, w.ID)
+	}
+	return err
+}
+
+// ---- 只读交付的下一步 (v27 17a ⑥⑪⑫): a read-only answer that did not do
+// everything offers its ways to go on as one of the butler's asks: the
+// detail page's 要你定, the bench's 先问你 and the phone's 选做法 all choose
+// on it. A way taken ends the need and the butler recommends who does
+// it; 就这样 ends it (a research report is kept, 收下).
+
+// ReadKey is the key of need task's ask for its version at step.
+func readKey(task, step int64) string { return fmt.Sprintf("readask-%d-%d", task, step) }
+
+// readOptions are the buttons of a read-only answer's ask: one per way it
+// offers (or 按建议做 for its advice), then 就这样.
+func readOptions(p *Product) []string {
+	var out []string
+	for _, c := range p.Choices {
+		t := c.Title
+		if utf8.RuneCountInString(t) <= 3 {
+			t = "按 " + t + " 做"
+		}
+		out = append(out, clipRunes(t, 14))
+	}
+	if len(out) == 0 && len(p.Advice) > 0 {
+		out = append(out, "按报告的建议做")
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return append(out, "就这样")
+}
+
+// ReadAsk is the open ask of need w's read-only answer, made once (nil
+// when it offers nothing, or is not a read-only answer waiting). It is
+// not posted by itself: the phone's 选做法 posts it.
+func ReadAsk(ctx context.Context, db *sql.DB, w *Work, products []Product) (*BNote, error) {
+	if !readOnly(w) || w.State != "pending" || len(products) == 0 {
+		return nil, nil
+	}
+	p := products[len(products)-1]
+	if p.Step != w.Step.ID || p.Verdict != "已完成" {
+		return nil, nil
+	}
+	opts := readOptions(&p)
+	if opts == nil {
+		return nil, nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s交上来了，只读，没改任何文件。", Code(w.ID), clipRunes(w.Title, 24))
+	for _, c := range p.Choices {
+		b.WriteString("\n" + c.Title)
+		if c.Desc != "" {
+			b.WriteString(" " + c.Desc)
+		}
+		if c.Tag != "" {
+			b.WriteString("（" + c.Tag + "）")
+		}
+	}
+	if len(p.Choices) == 0 {
+		b.WriteString("\n报告里的建议：" + clipRunes(strings.Join(p.Advice, "；"), 200))
+	}
+	b.WriteString("\n选了以后，我再推荐谁来做；动手前先把要动的清单给你看。")
+	n := BNote{Team: w.TeamID, Task: w.ID, Kind: "ask", Key: readKey(w.ID, w.Step.ID), Text: b.String(), Options: opts, At: time.Now().UnixMilli()}
+	if _, err := addNote(ctx, db, &n); err != nil {
+		return nil, err
+	}
+	// Made here, posted only when asked for (选做法).
+	if _, err := db.ExecContext(ctx, "UPDATE butler_note SET posted_at=? WHERE key=? AND posted_at=0", time.Now().UnixMilli(), n.Key); err != nil {
+		return nil, err
+	}
+	got, err := scanNote(db.QueryRowContext(ctx, "SELECT "+noteCols+" FROM butler_note WHERE key=?", n.Key))
+	if err != nil {
+		return nil, err
+	}
+	return &got, nil
+}
+
+// ReadAskOf is ReadAsk for task, as the phone's 选做法 asks for it.
+func ReadAskOf(ctx context.Context, db *sql.DB, env Env, task int64) (*BNote, error) {
+	w, err := load(ctx, db, task)
+	if err != nil {
+		return nil, err
+	}
+	products, err := productsOf(ctx, db, w, env.Handoff)
+	if err != nil {
+		return nil, err
+	}
+	return ReadAsk(ctx, db, w, products)
+}
+
+// chooseRead carries out choice on read-only answer n's ask: the need
+// ends (a research report is kept); text says what happened.
+func chooseRead(ctx context.Context, db *sql.DB, env Env, n BNote, choice int) (string, error) {
+	w, err := load(ctx, db, n.Task)
+	if err != nil {
+		return "", err
+	}
+	if w.State != "pending" {
+		return Code(w.ID) + " 已经处理过了。", nil
+	}
+	req := "butler-ask-" + strconv.FormatInt(n.ID, 10)
+	if research(w) {
+		d, err := DecideProduct(ctx, db, env, w.TeamID, Decide{Task: w.ID, Step: w.Step.ID, Kind: "approve", Request: req, Channel: "console"})
+		if err != nil {
+			return "", err
+		}
+		if n.Options[choice] == "就这样" {
+			return d.Text, nil
+		}
+	} else if err := Act(ctx, db, env, w.TeamID, Action{Task: w.ID, Revision: w.Revision, Kind: "close", Request: req}); err != nil {
+		return "", err
+	}
+	if n.Options[choice] == "就这样" {
+		return "好，就这样：" + Code(w.ID) + " 结束了，报告和记录都留着。", nil
+	}
+	return "好，" + n.Options[choice] + "：" + Code(w.ID) + " 这一步结束了。", nil
+}
+
+// ReadGoal is the sentence the butler recommends for after choice on ask
+// n of a read-only answer ("" for 就这样, or any other ask).
+func ReadGoal(ctx context.Context, db *sql.DB, env Env, n BNote, choice int) string {
+	if id := answerRec(n); id > 0 {
+		r, err := RecByID(ctx, db, id)
+		if err != nil || r.Plan == nil || choice < 0 || choice >= len(r.Plan.Options) {
+			return ""
+		}
+		return r.Plan.Options[choice].Goal
+	}
+	if !strings.HasPrefix(n.Key, "readask-") || choice < 0 || choice >= len(n.Options) || n.Options[choice] == "就这样" {
+		return ""
+	}
+	w, err := load(ctx, db, n.Task)
+	if err != nil {
+		return ""
+	}
+	products, err := productsOf(ctx, db, w, env.Handoff)
+	if err != nil || len(products) == 0 {
+		return ""
+	}
+	p := products[len(products)-1]
+	what := ""
+	if choice < len(p.Choices) {
+		c := p.Choices[choice]
+		what = "按「" + c.Title + "」做"
+		if c.Desc != "" {
+			what += "：" + c.Desc
+		}
+	} else {
+		what = "按报告里的建议做：" + strings.Join(p.Advice, "；")
+	}
+	goal := fmt.Sprintf("接着 %s（%s）%s。报告在 %s。动手前先把要动的东西列成清单给我看。", Code(w.ID), clipRunes(oneLine(w.Goal), 60), what, p.Path)
+	return clipRunes(oneLine(goal), MaxGoal)
+}
+
+// StaleReadAsks closes the asks of read-only answers whose need went on
+// some other way (ended, cancelled, sent back with feedback).
+func StaleReadAsks(ctx context.Context, db *sql.DB) error {
+	now := time.Now().UnixMilli()
+	_, err := db.ExecContext(ctx, `UPDATE butler_note SET state='closed',answer='这件已经处理过了。',ended_at=? WHERE kind='ask' AND state='open' AND key LIKE 'readask-%'
+ AND NOT EXISTS(SELECT 1 FROM team_task t WHERE t.id=butler_note.task_id AND t.state='pending' AND butler_note.key='readask-'||t.id||'-'||(SELECT MAX(id) FROM team_step WHERE task_id=t.id))`, now)
+	if err != nil {
+		return err
+	}
+	// An answer decided on the Mac (or dropped) is no longer asked.
+	_, err = db.ExecContext(ctx, `UPDATE butler_note SET state='closed',answer='这件已经处理过了。',ended_at=? WHERE kind='ask' AND state='open' AND key LIKE 'answerask-%'
+ AND NOT EXISTS(SELECT 1 FROM butler_rec r WHERE 'answerask-'||r.id=butler_note.key AND r.state='ready')`, now)
+	return err
+}
+
+// Took is who did a step, when, and what it used (谁做的).
+type Took struct {
+	Started int64   `json:"started"`
+	Ended   int64   `json:"ended"`
+	Credits float64 `json:"credits"`
+	Tool    string  `json:"tool"`
+}
+
+// tookOf is step's dispatches: the first start, the last end, the credits.
+func tookOf(ctx context.Context, q querier, step int64) (*Took, error) {
+	var t Took
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MIN(NULLIF(r.started_at,0)),0),COALESCE(MAX(r.ended_at),0),COALESCE(SUM(r.credits),0),COALESCE(MAX(r.tool),'')
+ FROM team_run r JOIN team_attempt a ON a.id=r.attempt_id WHERE a.step_id=?`, step).Scan(&n, &t.Started, &t.Ended, &t.Credits, &t.Tool)
+	if err != nil || n == 0 {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// readDone splits a read-only answer's self-test into what was done and
+// what was not (做到没有); "nothing broken" checks are left out.
+func readDone(p *Product) (done, not []string) {
+	clean := func(s string) string {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "做到用户说的："), "回答用户问的：")
+		return clipRunes(oneLine(s), 60)
+	}
+	broken := func(s string) bool { return strings.Contains(s, "改坏") || strings.Contains(s, "只读") }
+	for _, c := range p.Tested {
+		if !broken(c.Item) && c.Result == Measured {
+			done = append(done, clean(c.Item))
+		}
+	}
+	for _, c := range p.Untested {
+		if !broken(c.Item) {
+			not = append(not, clean(c.Item))
+		}
+	}
+	return done, not
+}
+
+// answerLines is a butler's answer for the phone: a Markdown table as a
+// line a row (at most 8), anything else as it is (clipped).
+func answerLines(md string) string {
+	var out []string
+	rows := 0
+	for _, l := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(l)
+		if !strings.HasPrefix(t, "|") {
+			if t != "" && rows == 0 {
+				out = append(out, t)
+			}
+			continue
+		}
+		cs := cells(t)
+		if len(cs) == 0 || strings.Trim(strings.Join(cs, ""), "-: ") == "" {
+			continue
+		}
+		if rows++; rows == 1 {
+			continue // the head
+		}
+		if rows > 9 {
+			out = append(out, "……")
+			break
+		}
+		line := "· " + strings.Trim(cs[0], "`")
+		if len(cs) > 1 {
+			line += "：" + strings.Join(cs[1:], "，")
+		}
+		out = append(out, strings.ReplaceAll(line, "`", ""))
+	}
+	return clipRunes(strings.Join(out, "\n"), 900)
+}
+
+// AnswerAsk is the ask of a butler's own answer (管家直接答) with ways to
+// go on, for the phone (⑪): made and marked posted once; nil when the
+// answer offers none or was decided.
+func AnswerAsk(ctx context.Context, db *sql.DB, r Rec) (*BNote, error) {
+	if r.Plan == nil || r.Plan.Flow != FlowAnswer || len(r.Plan.Options) == 0 || r.State != "ready" {
+		return nil, nil
+	}
+	var b strings.Builder
+	if r.Plan.Ask != "" {
+		b.WriteString(r.Plan.Ask)
+	} else {
+		b.WriteString("剩下的怎么做？")
+	}
+	var opts []string
+	for _, o := range r.Plan.Options {
+		fmt.Fprintf(&b, "\n%s", o.Title)
+		if o.Tag != "" {
+			b.WriteString("（" + o.Tag + "）")
+		}
+		if o.Desc != "" {
+			b.WriteString("：" + o.Desc)
+		}
+		opts = append(opts, o.Button)
+	}
+	b.WriteString("\n选了以后，我再推荐谁来做；动手前先把要动的清单给你看。")
+	now := time.Now().UnixMilli()
+	n := BNote{Team: r.Team, Kind: "ask", Key: fmt.Sprintf("answerask-%d", r.ID), Text: b.String(), Options: opts, At: now}
+	if _, err := addNote(ctx, db, &n); err != nil {
+		return nil, err
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE butler_note SET posted_at=? WHERE key=? AND posted_at=0", now, n.Key); err != nil {
+		return nil, err
+	}
+	got, err := scanNote(db.QueryRowContext(ctx, "SELECT "+noteCols+" FROM butler_note WHERE key=?", n.Key))
+	return &got, err
+}
+
+// answerRec is the recommendation an answer's ask is of (0 for another).
+func answerRec(n BNote) int64 {
+	id, _ := strconv.ParseInt(strings.TrimPrefix(n.Key, "answerask-"), 10, 64)
+	if !strings.HasPrefix(n.Key, "answerask-") {
+		return 0
+	}
+	return id
 }

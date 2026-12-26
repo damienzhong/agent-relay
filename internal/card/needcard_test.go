@@ -322,9 +322,40 @@ func TestButlerCards(t *testing.T) {
 	if len(card.Buttons) != 2 || card.Buttons[1].Callback.Option != "bn-1" || card.Buttons[1].Callback.ID != "9" || !im.TeamOption("bn-1") || im.TeamOption("bn-4") || teamOf(r) != 0 {
 		t.Fatalf("ask %+v", card.Buttons)
 	}
-	r.Count, r.Choices = scheduler.ButlerSaid, nil
+	r.Count, r.Choices, r.Number = scheduler.ButlerSaid, nil, 0
 	if card, _ = replyCard(r, e); len(card.Buttons) != 0 {
 		t.Fatalf("said %+v", card.Buttons)
+	}
+	// 管家直接答 (17a ⑩): 在电脑上看表.
+	r.Number = 5
+	if card, _ = replyCard(r, e); len(card.Buttons) != 1 || card.Buttons[0].Text != "在电脑上看表" || !im.TeamOption(card.Buttons[0].Callback.Option) {
+		t.Fatalf("answer %+v", card.Buttons)
+	}
+}
+
+// 只读的活交上来（17a ⑫）：不叫「请体验成品」；选做法 · 在电脑上看，调研报告是收下报告。
+func TestReadProductCard(t *testing.T) {
+	e := func(s string) string { return s }
+	for _, c := range []struct {
+		count        int
+		title, texts string
+	}{
+		{1*scheduler.TeamDesignStep | scheduler.TeamRead, "交上来了 · 只读", "选做法=pick-v1|在电脑上看=preview-v1"},
+		{1*scheduler.TeamDesignStep | scheduler.TeamRead | scheduler.TeamNoPass, "交上来了 · 只读", "在电脑上看=preview-v1"},
+		{2*scheduler.TeamDesignStep | scheduler.TeamRead | scheduler.TeamSolo, "调研报告交上来了", "收下报告=pass-v2|在电脑上看=preview-v2"},
+	} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProduct, Reason: "骑牛记 / T-13 交上来了 · 只读", Text: "做到了：梳理", Number: 13, Count: c.count}
+		card, _ := replyCard(r, e)
+		var got []string
+		for _, b := range card.Buttons {
+			got = append(got, b.Text+"="+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("option %q refused", b.Callback.Option)
+			}
+		}
+		if card.Title != c.title || strings.Join(got, "|") != c.texts {
+			t.Fatalf("%d: %q %v", c.count, card.Title, got)
+		}
 	}
 }
 

@@ -1236,6 +1236,9 @@ func needStateName(w *Work) string {
 		if research(w) {
 			return "等你看结论"
 		}
+		if readOnly(w) {
+			return "等你选下一步"
+		}
 		return "等你体验"
 	}
 	return stateNames[w.State]
@@ -1947,6 +1950,9 @@ func needReason(w *Work, verdict, how string) string {
 			}
 			return fmt.Sprintf("调研成员交了报告（第 %d 版，%s），等你看结论。只读，没有改文件，也不会合进 main。", w.Step.Round, how)
 		}
+		if readOnly(w) && verdict == "已完成" {
+			return fmt.Sprintf("研发交了第 %d 版（%s），没有改任何文件：交上来的是一份只读的回答或梳理。等你看结论、选下一步。", w.Step.Round, how)
+		}
 		switch verdict {
 		case "未完成":
 			return "研发交付说明：未完成（" + how + "）。请看交付说明里卡在哪里。"
@@ -1980,6 +1986,8 @@ func needReported(w *Work, verdict, cost string, executed bool) string {
 		return loopReported(w, verdict, by)
 	case w.Step.Kind == StepDevelop && verdict == "超出设计":
 		return by + "研发交付说明，结论「超出设计」：这一版不当成新版，等你决定交产品改设计还是按已批准的设计重做。没有推送或合并。"
+	case w.Step.Kind == StepDevelop && readOnly(w) && verdict == "已完成":
+		return by + fmt.Sprintf("研发交付说明（第 %d 版），结论「%s」，已核对任务、步骤、尝试和研发人。没有改任何文件，按只读的回答给你看：不送测，也不合进 main，等你选下一步。", w.Step.Round, verdict)
 	case w.Step.Kind == StepDevelop && research(w):
 		return by + fmt.Sprintf("调研报告（第 %d 版），结论「%s」，已核对任务、步骤、尝试和调研人。按「调研整理」走：只读，等你看结论；不测试，也不合进 main。", w.Step.Round, verdict)
 	case w.Step.Kind == StepDevelop && solo(w):

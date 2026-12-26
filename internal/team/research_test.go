@@ -69,7 +69,7 @@ func TestResearchFlow(t *testing.T) {
 		t.Fatalf("delivered %q %q", w.Label, w.Reason)
 	}
 	card, err := ProductCard(n.ctx, n.db, n.env, id)
-	if err != nil || !card.NoPass || !strings.Contains(card.Body, "调研报告") || !strings.Contains(card.Body, "worktree") || strings.Contains(card.Body, "体验") {
+	if err != nil || !card.Read || !card.Solo || card.NoPass || !strings.Contains(card.Title, "调研报告") || !strings.Contains(card.Body, "worktree") || strings.Contains(card.Body, "通过体验") {
 		t.Fatalf("card %v %+v", err, card)
 	}
 	if _, err := DecideProduct(n.ctx, n.db, n.env, n.team.ID, Decide{Task: id, Step: w.Step.ID, Kind: "redesign", Request: n.request()}); err == nil {
@@ -198,7 +198,7 @@ func TestParsePlanAnswerAndModels(t *testing.T) {
 	if r, err = EndRec(f.ctx, f.db, r.ID, Ended{OK: true, Reply: reply}, "", now); err != nil || r.Fallback || r.Plan.Flow != FlowAnswer || len(r.Plan.Options) != 3 {
 		t.Fatalf("end %+v %v", r, err)
 	}
-	if text := RecText("慧赢", r, *r.Plan); !strings.Contains(text, "回到电脑") || !strings.Contains(text, "A · 只挪产物") {
+	if text := RecText("慧赢", r, *r.Plan); !strings.Contains(text, "完整的表回电脑看") || !strings.Contains(text, "· a：b") {
 		t.Fatalf("rec text %s", text)
 	}
 	if r, err = DecideRec(f.ctx, f.db, r.ID, "accepted", FlowAnswer, 0, now); err != nil || r.Chosen != FlowAnswer {

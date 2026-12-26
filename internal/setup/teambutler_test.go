@@ -269,4 +269,18 @@ func TestButlerResearchAndAnswer(t *testing.T) {
 	if a, _ = team.RecByID(ctx, f.svc.db, a.ID); a.State != "accepted" || a.Chosen != team.FlowAnswer || a.Task != 0 {
 		t.Fatalf("answer rec %+v", a)
 	}
+	// 手机 ⑪: an answer's ways on the phone; 按 A 做 hands the sentence to the butler.
+	b2 := ask("梳理一下 logs", "req-res-00003", `{"flow":"answer","say":"我直接答","answer":"x","options":[{"title":"A","button":"按 A 做","goal":"把 logs 里骑牛记的挑出来"},{"title":"先不动","button":"就这样"}]}`)
+	n, err := team.AnswerAsk(ctx, f.svc.db, b2)
+	if err != nil || n == nil {
+		t.Fatalf("answer ask %+v %v", n, err)
+	}
+	asked := len(runner.asked)
+	if _, text := f.svc.PhoneNote(ctx, n.ID, 0, "ev-r3"); !strings.Contains(text, "想好了谁来做") || len(runner.asked) != asked+1 {
+		t.Fatalf("phone pick %q %d", text, len(runner.asked))
+	}
+	next, _ := team.RecByID(ctx, f.svc.db, runner.asked[len(runner.asked)-1])
+	if next.Goal != "把 logs 里骑牛记的挑出来" || next.Source != "phone" {
+		t.Fatalf("next rec %+v", next)
+	}
 }

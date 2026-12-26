@@ -339,6 +339,9 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 		n, text, err := team.ChooseNote(ctx, s.svc.db, env, in.Note, in.Choice, in.Request, s.svc.now())
 		if err == nil {
 			s.svc.WakeTeam()
+			if note.State == "open" {
+				text += s.svc.readNext(ctx, env, note, in.Choice, "console")
+			}
 		}
 		s.teamAnswer(w, map[string]any{"note": n, "text": text}, err)
 	case "decide":
@@ -355,4 +358,25 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
 	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// readNext is what follows a way chosen on a read-only answer's ask: the
+// butler recommends who does it (a recommendation from the phone posts its
+// card when it is ready). It says so in a sentence ("" when nothing
+// follows).
+func (s *Service) readNext(ctx context.Context, env team.Env, n team.BNote, choice int, source string) string {
+	goal := team.ReadGoal(ctx, s.db, env, n, choice)
+	if goal == "" {
+		return ""
+	}
+	if _, err := s.butlerSay(ctx, butlerPost{Team: n.Team, Goal: goal, Request: "readgo-" + strconv.FormatInt(n.ID, 10)}, source, ptr(false)); err != nil {
+		s.logf("butler read next %d: %v", n.ID, err)
+		return "\n管家没能接着推荐，回到电脑在工作台跟它说一句。"
+	}
+	if source == "phone" {
+		return "\n想好了谁来做，我发卡片给你。"
+	}
+	return "管家接着推荐谁来做，在工作台看。"
 }

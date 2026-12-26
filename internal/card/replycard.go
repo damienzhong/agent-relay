@@ -208,6 +208,10 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 					ok = r.Choices[0]
 				}
 				c.Buttons = []im.Button{b(ok, "br-ok", true), b("回电脑配", "br-pc", false)}
+			case scheduler.ButlerSaid:
+				if r.Number > 0 { // 管家直接答 (17a ⑩)
+					c.Buttons = []im.Button{b("在电脑上看表", "br-look", false)}
+				}
 			case scheduler.ButlerAsk:
 				c.Status = replyWarn
 				for i, ch := range r.Choices {
@@ -533,7 +537,21 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option + "-v" + version}}
 			}
 			c.Buttons = []im.Button{team("查看成品", "preview", false), team("反馈修改", "feedback", false)}
-			if r.Count&scheduler.TeamNoPass == 0 {
+			if r.Count&scheduler.TeamRead != 0 {
+				// 只读的活交上来 (17a ⑫): 选做法 or 收下, and 在电脑上看;
+				// never 请体验成品.
+				c.Title = "交上来了 · 只读"
+				if r.Count&scheduler.TeamSolo != 0 {
+					c.Title = "调研报告交上来了"
+				}
+				c.Buttons = []im.Button{team("在电脑上看", "preview", false)}
+				switch {
+				case r.Count&scheduler.TeamSolo != 0 && r.Count&scheduler.TeamNoPass == 0:
+					c.Buttons = append([]im.Button{team("收下报告", "pass", true)}, c.Buttons...)
+				case r.Count&scheduler.TeamNoPass == 0:
+					c.Buttons = append([]im.Button{team("选做法", "pick", true)}, c.Buttons...)
+				}
+			} else if r.Count&scheduler.TeamNoPass == 0 {
 				pass := "通过体验，交给测试 v" + version
 				if r.Count&scheduler.TeamSolo != 0 {
 					pass = "看过了，同意合进 main v" + version

@@ -648,6 +648,7 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 		if bad == "" {
 			screens = designRecords(env, w, string(report))
 			prod = productRecord(env, w, string(report))
+			w.prodDigest = prod.digest
 		}
 	}
 	tx, err := db.BeginTx(ctx, nil)

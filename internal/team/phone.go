@@ -58,6 +58,9 @@ type Card struct {
 	// of 一个人干 (passing is agreeing to merge, no tester).
 	NoPass bool
 	Solo   bool
+	// Read: a product card of a read-only answer (17a ⑫): 选做法 (NoPass:
+	// none to choose) or, for a research report, 收下; 在电脑上看.
+	Read bool
 	// File is the file of a 附件未送达 card (Kind resend), from 1.
 	File int
 	// A result card of the test loop (Kind assess, P2.3.4): the check
