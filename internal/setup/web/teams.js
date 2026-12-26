@@ -9,6 +9,7 @@
     dev: ["研发实现", "实现和自测报告", "依据已批准的任务书实现功能，提交变更和自测结果。", "独立研发副本和自测结果", "‹/›", "编写代码，交付成品"],
     qa: ["独立验收", "验收报告与复现证据", "独立核对验收标准，记录问题和复现步骤。禁止修改业务代码。", "验收报告和复现证据", "✓", "独立测试，给出验收结论"],
     research: ["调研整理", "调研报告（docs/调研/）", "读代码、文档和公开资料，整理成报告：先写结论，再写对比表和依据。只读，不改项目里的文件。", "调研报告", "◎", "只读调研，交一份报告"],
+    ops: ["运维&支持", "巡检报告与改进建议", "定期巡检运行日志、操作日志和近期代码改动，找出异常、阻断性问题和安全隐患，结合代码定位原因，按严重程度给出建议和优化方案，交给我决策。禁止修改业务代码。", "巡检报告", "⚙", "巡检日志，给出改进建议"],
     custom: ["自定义角色", "", "", "成员专属交付目录", "◇", "按职责交付"],
   };
   const api = "/api/console/teams";
@@ -2419,7 +2420,7 @@
   // ---- 团队页的概览 (v7 09-team): the project's teams, the goals with their
   // stages, the members and what each is on, the handoff record and the
   // conversations of the project.
-  const ROLE_AV = { product: ["产", "pm"], dev: ["研", "be"], qa: ["验", "qa"], research: ["调", "fe"], custom: ["成", "fe"] };
+  const ROLE_AV = { product: ["产", "pm"], dev: ["研", "be"], qa: ["验", "qa"], research: ["调", "fe"], ops: ["运", "fe"], custom: ["成", "fe"] };
   const TOOL_CHIP = { kiro: "kiro-cli", codex: "Codex", claude: "Claude Code" };
   const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
   const md = ms => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };

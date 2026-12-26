@@ -297,7 +297,7 @@
   }
   // STAGES are a need's stages in the team's flow (the gates are yours).
   const STAGES = [["方案和设计稿", 1], ["开发"], ["你体验", 1], ["测试"], ["修复"], ["上线评估"], ["发布", 1]];
-  const ROLE = { product: ["产", "pm", "出方案和设计稿"], dev: ["研", "be", "按批准的设计实现"], qa: ["验", "qa", "独立验收，不改代码"], custom: ["成", "fe", ""] };
+  const ROLE = { product: ["产", "pm", "出方案和设计稿"], dev: ["研", "be", "按批准的设计实现"], qa: ["验", "qa", "独立验收，不改代码"], ops: ["运", "fe", "巡检日志，给出改进建议"], custom: ["成", "fe", ""] };
   const TOOL = { kiro: "kiro-cli", codex: "Codex", claude: "Claude Code" };
   // panel is 「AgentRelay 的安排」 (v7 07-chat-plan).
   function panel() {

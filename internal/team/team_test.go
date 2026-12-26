@@ -19,7 +19,7 @@ func TestRoleIsolation(t *testing.T) {
 	}
 	run := filepath.Join(root, "run")
 	env := policy.Env{Home: root, AppDataDir: filepath.Join(root, "data"), Workspace: run, WorkspaceKind: policy.WorkspacePlain}
-	for _, d := range []string{"1/inputs", "1/reports", "2/inputs", "2/implementation", "3/inputs", "3/design", "4/inputs", "4/deliverables"} {
+	for _, d := range []string{"1/inputs", "1/reports", "2/inputs", "2/implementation", "3/inputs", "3/design", "4/inputs", "4/deliverables", "5/inputs", "5/reports"} {
 		if err := os.MkdirAll(filepath.Join(run, d), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestRoleIsolation(t *testing.T) {
 	if err := os.Link(spec+"-linked", filepath.Join(run, "1/reports/hard")); err != nil {
 		t.Fatal(err)
 	}
-	for i, role := range []string{"qa", "dev", "product", "custom"} {
+	for i, role := range []string{"qa", "dev", "product", "custom", "ops"} {
 		m := Member{ID: int64(i + 1), Role: role}
 		p, err := m.Permissions(env)
 		if err != nil {
