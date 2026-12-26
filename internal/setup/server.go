@@ -291,6 +291,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 		out, err := s.svc.teamDigest(ctx)
 		s.teamAnswer(w, out, err)
 		return
+	case r.URL.Path == peerAPI:
+		s.peer(w, r)
+		return
 	case r.URL.Path == teamWorkAPI:
 		s.teamWork(w, r)
 		return
