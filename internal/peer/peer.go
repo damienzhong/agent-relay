@@ -88,6 +88,10 @@ var (
 	ErrNoCLI = &Error{Kind: "nocli", Text: "这台电脑上没有 lark-cli。装好并登录（lark-cli auth login）后，AgentRelay 用它以你的身份转发消息。"}
 )
 
+// Scopes are the user scopes 另一台电脑 needs: list the owner's chats,
+// read the other bot's messages, and reply as the owner.
+const Scopes = "im:chat:read im:message im:message:readonly im:message.p2p_msg:get_as_user im:message.send_as_user"
+
 // TapText is the reply that taps a button of the other computer's card.
 func TapText(button string) string { return "点了「" + button + "」" }
 
@@ -231,7 +235,7 @@ func (c Client) call(ctx context.Context, args ...string) ([]byte, error) {
 			e := env.Error
 			switch {
 			case e.Subtype == "missing_scope" || len(e.Missing) > 0:
-				return nil, &Error{Kind: "scope", Text: "lark-cli 的登录少了权限：" + strings.Join(e.Missing, "、") + "。在终端跑 lark-cli auth login 补上。", Detail: e.Message}
+				return nil, &Error{Kind: "scope", Text: "这台电脑上 lark-cli 的登录少了权限：" + strings.Join(e.Missing, "、") + "。在终端跑：lark-cli auth login --scope \"" + Scopes + "\"，在打开的页面里点同意，再回来点一次。", Detail: e.Message}
 			case e.Type == "authorization" || e.Type == "auth":
 				return nil, &Error{Kind: "login", Text: "lark-cli 的登录过期了。在终端跑 lark-cli auth login 重新登录。", Detail: e.Message}
 			}

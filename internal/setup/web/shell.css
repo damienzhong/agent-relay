@@ -625,6 +625,6 @@ button.sk-t{cursor:pointer}.sk-t b{white-space:nowrap;font-size:14px}.sk-t .pill
 .ar-ph b{font-size:14.5px}
 .ar-pb{font-size:13.5px;line-height:1.65;color:var(--ink2);white-space:pre-wrap;max-height:9.9em;overflow:hidden}
 .ar-ps input{min-width:0}
-.ar-pn{font-size:12.5px}
+.ar-pn{font-size:12.5px;user-select:text;line-height:1.6}
 .ar-pn.ok{color:var(--ok)}
 .ar-pn.bad{color:var(--accent)}

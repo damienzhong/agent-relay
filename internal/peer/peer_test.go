@@ -150,6 +150,7 @@ func TestErrors(t *testing.T) {
 		has  string
 	}{
 		{`{"ok":false,"error":{"type":"authorization","subtype":"missing_scope","message":"missing","missing_scopes":["im:chat:read"]}}`, errors.New("exit 1"), "scope", "im:chat:read"},
+		{`{"ok":false,"error":{"type":"authorization","subtype":"missing_scope","message":"missing","missing_scopes":["im:chat:read"]}}`, errors.New("exit 1"), "scope", `lark-cli auth login --scope "` + Scopes + `"`},
 		{`{"ok":false,"error":{"type":"authorization","subtype":"token_expired","message":"expired"}}`, errors.New("exit 1"), "login", "重新登录"},
 		{`{"code":230002,"msg":"bot not in chat","data":{}}`, nil, "lark", "没有接受"},
 		{"", errors.New("boom"), "lark", "没跑成"},

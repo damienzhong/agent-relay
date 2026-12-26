@@ -161,6 +161,7 @@
     }
     h += `<div class="ar-note">另一台电脑也装了 AgentRelay、连着同一个 Lark 时，在这里选它的机器人。之后它等你处理的事会出现在这台的「等你拍板」里，在这里就能点、能回一句，不用切过去。</div>`;
     if (!p.bots) h += `<div class="row ar-gap8"><button class="b sm pri" data-a="kpeer:bots" ${busy ? "disabled" : ""}>${busy === "bots" ? "正在读你的 Lark 私聊…" : "选另一台电脑的机器人"}</button>${peerNoteAt("bots")}</div>`;
+    else if (!p.bots.length && K.peerNote && K.peerNote.at === "bots" && !K.peerNote.ok) h += `<div class="row ar-gap8">${peerNoteAt("bots")}<button class="b sm" data-a="kpeer:bots" ${busy ? "disabled" : ""}>${busy === "bots" ? "正在读你的 Lark 私聊…" : "补好了，再试一次"}</button></div>`;
     else if (!p.bots.length) h += `<div class="row ar-gap8"><span class="ar-note">你的 Lark 里没找到别的机器人私聊。先在手机 Lark 里给另一台电脑的机器人发一句话，再</span><button class="b sm" data-a="kpeer:bots" ${busy ? "disabled" : ""}>重新找</button>${peerNoteAt("bots")}</div>`;
     else h += `<div class="ar-li"><div class="grow"><b>它的机器人</b><div class="ar-note">你和它的私聊；这台电脑自己的机器人不在里面</div></div><select id="peer-bot">${p.bots.map((b) => `<option value="${esc(b.chat_id)}">${esc(b.name)}</option>`).join("")}</select></div>
       <div class="ar-li"><div class="grow"><b>叫它什么</b><div class="ar-note">写在每件事前面，例如「公司电脑」</div></div><input id="peer-name" maxlength="20" placeholder="另一台电脑"></div>
