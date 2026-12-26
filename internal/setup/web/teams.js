@@ -1898,8 +1898,13 @@
         <div class="tm-wside">${other}${hand}${last}</div></div>`;
   }
 
+  // 管家和任务页的输入框随内容长高（最多 200px）。页面重画会把它打回一行，所以每次重画后重算。
+  const fitBox = ta => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + ta.offsetHeight - ta.clientHeight, 200) + "px"; };
+  const fitBoxes = () => document.querySelectorAll('.tm [data-tf="btext"],.tm [data-tf="ttext"]').forEach(fitBox);
+  window.addEventListener("resize", fitBoxes);
   function page(v) {
     view=v;
+    setTimeout(fitBoxes, 0);
     if (mode === "need" && need && teams) return `<div class="tm">${needNew()}</div>`;
     if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : isNeed(work) ? needDetail() : workDetail()}${job && team && !job.quiet ? jobDialog() : ""}${blSee && team ? blSeeDialog() : ""}</div>`;
     if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
@@ -2337,8 +2342,8 @@
     }
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
-    if(key==="btext"){ if(bl) bl.text=el.value; return; }
-    if(key==="ttext"){ tk.text=el.value; return; }
+    if(key==="btext"){ if(bl) bl.text=el.value; fitBox(el); return; }
+    if(key==="ttext"){ tk.text=el.value; fitBox(el); return; }
     if(key==="blmodel"&&blSet){ blSet.model=el.value; return; }
     if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change&&!job.butler){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
