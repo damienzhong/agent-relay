@@ -151,6 +151,9 @@ type Rec struct {
 	// Source: console or phone (a phone one is posted when it is ready).
 	Source string `json:"source"`
 	Posted int64  `json:"-"`
+	// From is the task it was asked about (任务详情页里补的一句; 0 from
+	// the bench).
+	From int64 `json:"from,omitempty"`
 }
 
 // FlowRoles are the roles each need flow needs, in order.
@@ -165,12 +168,12 @@ var roleWhy = map[string]string{"product": "出方案和设计稿", "dev": "照�
 // efforts are the efforts a recommendation may pick.
 var efforts = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
-const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at,source,posted_at"
+const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at,source,posted_at,task_from"
 
 func scanRec(row interface{ Scan(...any) error }) (Rec, error) {
 	var r Rec
 	var plan string
-	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided, &r.Source, &r.Posted)
+	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided, &r.Source, &r.Posted, &r.From)
 	if err == nil && plan != "" {
 		var p RecPlan
 		if json.Unmarshal([]byte(plan), &p) == nil {
@@ -820,6 +823,9 @@ func PrepareRec(ctx context.Context, db *sql.DB, id int64, now time.Time, models
 	p, err := butlerPrompt(ctx, db, t, r, now, models)
 	if err != nil {
 		return nil, err
+	}
+	if r.From > 0 {
+		p += TaskContext(ctx, db, r.From)
 	}
 	return &RecTurn{Rec: r, Project: t.Project, Team: t.Name, Prompt: p}, nil
 }

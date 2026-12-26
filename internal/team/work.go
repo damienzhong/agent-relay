@@ -114,8 +114,11 @@ type Work struct {
 	// Ask is the open ask of a read-only answer (its ways to go on, 要你定;
 	// 0 when none). Took is who did the current step: when and the
 	// credits it used.
-	Ask  int64 `json:"ask,omitempty"`
-	Took *Took `json:"took,omitempty"`
+	Ask int64 `json:"ask,omitempty"`
+	// Asked is that ask as it is now (also once chosen: its options and
+	// the owner's choice, -1 none), for the task's conversation.
+	Asked *BNote `json:"asked,omitempty"`
+	Took  *Took  `json:"took,omitempty"`
 	// prodDigest is the recorded digest of the current develop step's
 	// product ("" when none).
 	prodDigest  string
@@ -1039,6 +1042,11 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 				return nil, err
 			} else if n != nil && n.State == "open" {
 				w.Ask = n.ID
+			}
+			if n, err := scanNote(db.QueryRowContext(ctx, "SELECT "+noteCols+" FROM butler_note WHERE key=?", readKey(w.ID, w.Step.ID))); err == nil {
+				w.Asked = &n
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
 			}
 		}
 		if w.Took, err = tookOf(ctx, db, w.Step.ID); err != nil {

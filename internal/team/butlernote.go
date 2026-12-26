@@ -833,6 +833,9 @@ func PrepareQA(ctx context.Context, db *sql.DB, env Env, id int64, now time.Time
 		fmt.Fprintf(&b, "- %s（%s，%s）\n", m.Name, roleNames[m.Role], toolNames[m.Tool])
 	}
 	fmt.Fprintf(&b, "\n项目目录：%s\n", t.Project)
+	if n.Task > 0 {
+		b.WriteString(TaskContext(ctx, db, n.Task))
+	}
 	return &QATurn{Note: n, Project: t.Project, Team: t.Name, Prompt: b.String()}, nil
 }
 

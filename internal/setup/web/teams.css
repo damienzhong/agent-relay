@@ -580,28 +580,40 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 @media (max-width:1100px){.bt-opts3{grid-template-columns:minmax(0,1fr)}}
 .tm .bt-md .ar-tbl th,.tm .bt-md .ar-tbl td{white-space:normal;min-width:72px;vertical-align:top;text-align:left}
 .bt-md .ar-tbl table{width:100%}
-/* 只读的回答或梳理 (v27 17a-detail): 要你定 on top, the answer, beside it
-   做到没有 · 谁做的 · 怎么得出的. */
-.rd-ask{background:var(--accent-bg);box-shadow:0 0 0 1px var(--accent-line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;margin-bottom:16px}
-.rd-h{display:flex;gap:10px;align-items:flex-start}
-.rd-h>.i{color:var(--accent);margin-top:4px;flex:none}
-.tm .rd-h h2{font-size:16px;margin:0 0 2px}
-.tm .rd-h small{color:var(--ink2)}
-.rd-lead{margin:0 0 10px;color:var(--ink2);line-height:1.6}
-.rd-main .bt-md h3{font-size:14px;margin:14px 0 6px}
-.rd-did{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.rd-did li{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.5}
-.rd-did li .i{flex:none;margin-top:3px}
-.rd-did li.ok .i{color:var(--ok)}.rd-did li.ask .i{color:var(--accent)}
-.rd-how>small{display:block;color:var(--ink3);margin:4px 0}
 .bt-more{position:relative}
 .bt-more>summary{list-style:none;cursor:pointer}
 .bt-more>summary::-webkit-details-marker{display:none}
 .bt-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;background:var(--card);border-radius:10px;box-shadow:0 0 0 1px var(--line),0 8px 24px rgba(0,0,0,.12);padding:6px;display:flex;flex-direction:column;align-items:stretch;min-width:150px}
 .tm .bt-menu .b{justify-content:flex-start;text-align:left}
-.rd-how>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
-.tm .rd-how>summary small{flex-basis:100%;color:var(--ink3)}
-.rd-how>summary::-webkit-details-marker{display:none}
-.rd-how>summary span{color:var(--ink3);transition:transform .15s}
-.rd-how[open]>summary span{transform:rotate(90deg)}
-.rd-how[open]>summary small{display:none}
+.tm /* 任务详情页做成一段对话 (v28 18a): what you asked, the conclusion, the
+   choices, the talk; one column, the composer at the bottom. */
+.tm .tk-h,.tk,.tk-back{max-width:880px;margin-left:auto;margin-right:auto;width:100%}
+.tk{display:flex;flex-direction:column;gap:14px;min-height:calc(100vh - 230px)}
+.tk-th{flex:1;display:flex;flex-direction:column;gap:16px;padding-top:4px}
+.tk-me{align-self:flex-end;max-width:74%;background:var(--blue-bg);border-radius:14px 14px 4px 14px;padding:10px 14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.tm .tk-me small{display:block;color:var(--ink3);font-size:12px;margin-top:2px}
+.tk-ms{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.tk-ms>div{flex:1;min-width:0}
+.tk-who{font-size:12.5px;color:var(--ink3);margin-bottom:4px}
+.tk-who b{color:var(--ink);font-weight:650}
+.tk-bd{font-size:15px;line-height:1.7}
+.tk-bd p{margin:0 0 6px}
+.tm .tk-bd .tk-sub{color:var(--ink2);font-size:14px}
+.tk-fls{display:flex;gap:14px;flex-wrap:wrap}
+.tm .tk-fl{border:0;background:none;color:var(--blue);font:inherit;font-size:13px;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.tm .tk-fl[aria-expanded="true"] .i{transform:rotate(180deg)}
+.tk-fb{margin-top:8px}
+.tk-chs{display:flex;flex-wrap:wrap;gap:8px;margin:-4px 0 0 34px}
+.tk-chs:empty{display:none}
+.tm .tk-ch{border:0;border-radius:99px;box-shadow:0 0 0 1px var(--line);background:var(--card);color:var(--ink);padding:7px 14px;font:inherit;font-size:14px;display:inline-flex;gap:6px;align-items:baseline;cursor:pointer;text-decoration:none}
+.tm .tk-ch small{color:var(--ink3);font-size:12px}
+.tm .tk-ch:hover:not([disabled]){background:var(--fill)}
+.tm .tk-ch.p{box-shadow:0 0 0 1.5px var(--ink);font-weight:650}
+.tm .tk-ch.done{background:var(--ink);color:var(--card);box-shadow:none;opacity:1;cursor:default}
+.tm .tk-ch.done small{color:var(--line)}
+.tm .tk-ch.off,.tm .tk-ch[disabled]:not(.done){opacity:.5;cursor:default}
+.tk-sys{align-self:center;font-size:12.5px;color:var(--ink3);background:var(--fill);border-radius:99px;padding:4px 12px}
+.tk-cmp{position:sticky;bottom:0;background:linear-gradient(transparent,var(--paper) 24%);padding:8px 0 4px;display:flex;flex-direction:column;gap:4px}
+.tk-cmp .bt-in{border-top:0;padding:0;border-radius:14px;box-shadow:0 0 0 1px var(--line);background:var(--card);padding:10px 12px}
+.tm .tk-cmp .bt-in textarea{border:0;box-shadow:none;background:transparent;outline:none}
+.tm .tk-cmp>small{color:var(--ink3);font-size:12px}
