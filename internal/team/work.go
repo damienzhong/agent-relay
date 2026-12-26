@@ -203,6 +203,9 @@ type Env struct {
 	// Post posts a phone card (a release's confirm card after 查看发布计划);
 	// nil posts nothing.
 	Post func(ctx context.Context, c Card)
+	// Quota is the month's Kiro credits (used, limit; limit 0: unknown),
+	// for 额度多约 X% of a change to a need; nil: unknown.
+	Quota func() (used, limit float64)
 }
 
 func (e Env) now() int64 {

@@ -56,3 +56,18 @@ func TestButlerSay(t *testing.T) {
 		t.Fatalf("said %v", said)
 	}
 }
+
+// 改需求：TeamWord 说这是一条等你定的变化时，回复画成带三个按钮的卡片。
+func TestTeamChangeReply(t *testing.T) {
+	f := newFixture(t, "lark", task.Codex)
+	f.s.cfg.TeamCard = func(context.Context, string) int64 { return 7 }
+	f.s.cfg.TeamWord = func(_ context.Context, id int64, word, _ string, said string) (string, string, bool) {
+		return "AI 团队 · T-7", "需求变了，计划要重排。", word == "change"
+	}
+	ev := f.text(chatA, "再加个按住说话")
+	ev.QuotedID = "om_card"
+	f.send(ev)
+	if r := f.lastReply(); r.Word != NoticeTeamChange || r.Number != 7 {
+		t.Fatalf("%+v", r)
+	}
+}

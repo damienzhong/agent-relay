@@ -73,6 +73,7 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeQuota:             {"额度快用完了", replyWarn},
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
+	scheduler.NoticeTeamChange:        {"需求变了，计划要重排", replyInfo},
 	scheduler.NoticeTeamMember:        {"成员的会话", replyInfo},
 	scheduler.NoticeTeamMembers:       {"团队成员", replyInfo},
 	scheduler.NoticeTeamButler:        {"管家", replyInfo},
@@ -179,6 +180,16 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("进会话看", "m-watch", false), b("好", "m-ok", false)}
 			} else {
 				c.Buttons = []im.Button{b("刷新", "m-watch", false), b("看全文", "m-full", false)}
+			}
+		case scheduler.NoticeTeamChange:
+			// 中途改需求 (⑪): the three answers, local (no AI).
+			c.Title = "需求变了，计划要重排"
+			c.Body = noticeBody(strings.TrimPrefix(replyText(r), "需求变了，计划要重排。\n"), e)
+			if id := r.Number; id > 0 {
+				w := func(text, word string, primary bool) im.Button {
+					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
+				}
+				c.Buttons = []im.Button{w("按新计划做", "replan", true), w("先不加", "drop", false), w("做完这个再加", "later", false)}
 			}
 		case scheduler.NoticeTeamButler:
 			// 团队管家 (16a-phone): a recommendation (就这么办 · 回电脑配), an

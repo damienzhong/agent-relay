@@ -77,6 +77,10 @@ func TestCheckDecide(t *testing.T) {
 	if err != nil || !c.Over || c.Decided || c.Title != "运维 · 每日检查" || !strings.Contains(c.Text, "闪退率 0.31%，越线") || strings.Contains(c.Text, "每日检查（") {
 		t.Fatalf("card %+v %v", c, err)
 	}
+	// 团队之间交接先问你：卡片写明交给哪个研发团队，点了才交。
+	if c.To != "合成团队" || !strings.Contains(c.Text, "要不要交给研发团队「合成团队」？") {
+		t.Fatalf("ask %+v", c)
+	}
 	title, text, err := CheckDecide(n.ctx, n.db, id, CheckToDev, "ev-1", envOf)
 	if err != nil || title != "运维 · 每日检查" || !strings.Contains(text, "已交给研发团队「合成团队」：T-") || !strings.Contains(text, "产品与设计先出方案") {
 		t.Fatalf("to dev %q %q %v", title, text, err)
@@ -105,7 +109,7 @@ func TestCheckDecide(t *testing.T) {
 	if needs != 1 {
 		t.Fatalf("%d needs", needs)
 	}
-	if c, _ := CardOf(n.ctx, n.db, id, time.Local); !c.Decided {
+	if c, _ := CardOf(n.ctx, n.db, id, time.Local); !c.Decided || strings.Contains(c.Text, "要不要交给") {
 		t.Fatal("card not decided")
 	}
 	if rs, _ := Reports(n.ctx, n.db, ops, 5); rs[0].Decision != "dev" || rs[0].NeedTask != task || rs[0].NeedTeam != n.team.ID {
@@ -129,6 +133,9 @@ func TestCheckDecideNoDevTeam(t *testing.T) {
 	_, text, err := CheckDecide(n.ctx, n.db, id, CheckToDev, "ev-1", func(context.Context, int64) (Env, error) { return n.env, nil })
 	if err != nil || !strings.Contains(text, "还没有能接需求的研发团队") {
 		t.Fatalf("%q %v", text, err)
+	}
+	if c, _ := CardOf(n.ctx, n.db, id, time.Local); c.To != "" || !strings.Contains(c.Text, "先回电脑建一个") {
+		t.Fatalf("card %+v", c)
 	}
 	var d string
 	n.db.QueryRow("SELECT decision FROM team_check WHERE id=?", id).Scan(&d)

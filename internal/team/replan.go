@@ -54,13 +54,23 @@ func proposeChange(ctx context.Context, db *sql.DB, env Env, w *Work, text, req 
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	return replanText(ctx, db, w), nil
+	return replanText(ctx, db, env, w), nil
 }
 
+// ChangeCard: the text of a reply to a need's card that is a change waits
+// for the owner's answer: the phone draws it with 按新计划做, 先不加 and 做完
+// 这个再加 (a card, not a plain reply).
+func ChangeCard(text string) bool { return strings.HasPrefix(text, "需求变了，计划要重排") }
+
+// newPlans are the steps of a need's flow, the owner's gates marked.
+var newPlans = map[string]string{NeedFeature: "方案（你看）› 设计稿（你看）› 开发 › 测试 › 合进 main", NeedSmall: "开发 › 测试 › 合进 main",
+	NeedFix: "复现和修 › 复验 › 合进 main", NeedSolo: "研发做完自测 › 你看结果 · 合进 main"}
+
 // replanText is what a change means for need w: the work done that is
-// done again, the new plan and what the steps so far took (the estimate
-// of what doing them again takes).
-func replanText(ctx context.Context, db *sql.DB, w *Work) string {
+// done again, the new plan and what it costs more (多花约): the time and
+// credits the steps to do again took, as a share of the month's credits
+// when it is known.
+func replanText(ctx context.Context, db *sql.DB, env Env, w *Work) string {
 	var b strings.Builder
 	b.WriteString("需求变了，计划要重排。\n")
 	redo := reworkOf(ctx, db, w)
@@ -72,16 +82,46 @@ func replanText(ctx context.Context, db *sql.DB, w *Work) string {
 			b.WriteString("· " + r + "\n")
 		}
 	}
-	b.WriteString("新计划：方案（你看）› 设计稿（你看）› 开发 › 测试 › …\n")
+	plan := newPlans[needFlowOr(w.NeedFlow)]
+	if len(redo) > 0 && needFlowOr(w.NeedFlow) != NeedFeature {
+		plan = newPlans[NeedFeature] // what was done is redone from the plan (replan)
+	}
+	b.WriteString("新计划：" + plan + "\n")
+	b.WriteString(extraText(ctx, db, env, w, len(redo) > 0) + "\n")
+	b.WriteString("点下面的按钮，或长按这张卡片回复：按新计划做 / 做完再加 / 先不加")
+	return b.String()
+}
+
+// extraText is 多花约 X，额度多约 Y%: what the work done so far took, which
+// a new plan does again.
+func extraText(ctx context.Context, db *sql.DB, env Env, w *Work, redo bool) string {
+	if !redo {
+		return "多花：几乎不多花，还没有要重做的。"
+	}
 	var ms int64
 	var credits float64
 	_ = db.QueryRowContext(ctx, `SELECT COALESCE(SUM(CASE WHEN ended_at>started_at AND started_at>0 THEN ended_at-started_at ELSE 0 END),0), COALESCE(SUM(credits),0)
  FROM team_run WHERE task_id=?`, w.ID).Scan(&ms, &credits)
-	if ms > 0 || credits > 0 {
-		fmt.Fprintf(&b, "前面几步实际用了 %s、%s credits，重做大约也要这么多。\n", spentText(ms), creditsText(credits))
+	if ms == 0 && credits == 0 {
+		return "多花：前面几步是在 IDE 里手动做的，AgentRelay 没有记到用时和额度，没法估。"
 	}
-	b.WriteString("长按这张卡片回复：按新计划做 / 做完再加 / 先不加")
-	return b.String()
+	out := "多花约 " + spentText(ms)
+	var limit float64
+	if env.Quota != nil {
+		_, limit = env.Quota()
+	}
+	switch {
+	case credits > 0 && limit > 0:
+		pct := credits / limit * 100
+		if pct < 0.1 {
+			out += "，额度多约不到 0.1%"
+		} else {
+			out += "，额度多约 " + strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.1f", pct), "0"), ".") + "%"
+		}
+	case credits > 0:
+		out += "，额度多约 " + creditsText(credits) + " credits"
+	}
+	return out + "（照前面几步实际用的估）。"
 }
 
 // reworkOf is the work of need w done so far that a change makes the team

@@ -68,6 +68,24 @@
       if (r.ok) { K.teams = await r.json(); K.teamsAt = Date.now(); }
     } catch (e) { /* the state request reports a lost connection */ }
   }
+  // 安全概览 (借鉴清单 48): read when the 权限 page opens.
+  async function loadSec() {
+    try { const r = await fetch("/api/console/security", { credentials: "same-origin" }); K.sec = r.ok ? await r.json() : { error: true }; }
+    catch (e) { K.sec = { error: true }; }
+  }
+  function secBox() {
+    const s = K.sec;
+    if (!s) return `<div class="card k-sec"><span class="small muted">正在读安全概览…</span></div>`;
+    if (s.error) return `<div class="card k-sec"><span class="small muted">安全概览读不到，刷新页面再试一次。</span></div>`;
+    const a = s.audit || {};
+    const chain = !a.hashed ? ["还没有带哈希的记录", "升级后写的第一条记录开始上链", ""] : a.ok ? ["审计记录完整", `${a.hashed} 条都对得上哈希链${a.rows > a.hashed ? `（另有 ${a.rows - a.hashed} 条是升级前写的，没有哈希）` : ""}`, "ok"] : ["审计记录对不上", `${a.why || "哈希链断了"}（第 ${a.broken} 条）。记录可能被人删过或改过。`, "bad"];
+    const n = (v, t, sub, cls = "") => `<div class="k-secn ${cls}"><b>${v}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    return `<div class="card k-sec"><div class="ct"><span>${ic("shield", "s")} 安全概览</span><span class="small muted">这 7 天 · 本机直接查的</span></div>
+      <div class="k-secg">${n(s.red_lines.length, "条红线", s.full_access ? "完全权限开着，现在不生效" : "不管开关怎么设都不做", s.full_access ? "warn" : "")}${n(s.denied, "次拦下", "按规矩不做的")}${n(s.asked, "次先问你", s.declined ? `你拒了 ${s.declined} 次` : "")}${n(s.files, "个文件没发出去", "被挡下，没发到手机")}</div>
+      <div class="k-secc ${chain[2]}">${ic(chain[2] === "bad" ? "alert" : chain[2] === "ok" ? "check" : "lock", "s")}<div><b>${esc(chain[0])}</b><span>${esc(chain[1])}</span></div></div>
+      <details class="k-secd"><summary>看是哪几条红线</summary><div>${s.red_lines.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div></details></div>`;
+  }
+
   async function loadAudit(more) {
     const rows = more && K.audit ? K.audit.rows : [];
     const before = more && rows.length ? rows[rows.length - 1].id : 0;
@@ -499,7 +517,7 @@
     if (!d) return `<div class="small muted">正在读取…</div>`;
     const g = d.global;
     const mode = g.full_access ? "full" : g.strict ? "strict" : "ide";
-    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。「和 IDE 一样」「严格模式」只对 Kiro 生效，Codex、Claude Code 在这两档下都在自己的沙箱里；开了完全权限，Kiro、Codex、Claude Code 都不套沙箱，和你自己在 Mac 上用 IDE 一样。</p>`;
+    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。「和 IDE 一样」「严格模式」只对 Kiro 生效，Codex、Claude Code 在这两档下都在自己的沙箱里；开了完全权限，Kiro、Codex、Claude Code 都不套沙箱，和你自己在 Mac 上用 IDE 一样。</p>` + secBox();
     const opt = (id, title, text) => `<button class="k-mode ${mode === id ? "on" : ""}" data-a="kmode:${id}"><b>${title}</b><span>${text}</span></button>`;
     h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
     if (g.managed && mode !== "strict") h += `<div class="pend"><b>这台电脑由公司管理，建议用严格模式。</b> 公司电脑上一般有工作数据和公司的安全软件；严格模式下 AI 的命令在沙箱里运行、只能改选的文件夹，要紧的事都先问你。<div class="row"><button class="b pri" data-a="kmode:strict">换成严格模式</button><span class="small muted">不换也照常能用；随时可以在这里换回来。</span></div></div>`;
@@ -1006,7 +1024,7 @@
       case "kzpal": window.ARPal.open(); return true;
       case "kzshot": shot(render); return true;
       case "kconv": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "task", id: Number(val) }); render(); return true;
-      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); if (val === "evo") window.AREvo.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "ktab": if (val === "perm") { K.sec = null; loadSec().then(render); } K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); if (val === "evo") window.AREvo.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
       case "kallow": {

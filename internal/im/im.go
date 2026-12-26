@@ -121,7 +121,8 @@ var assessOptionRE = regexp.MustCompile(`^((assess|supp|todev)-v[1-9][0-9]{0,8}|
 
 // wordOptions are the buttons of an AI team progress card (需求 70): the
 // fixed words, done locally (看进度、暂停、继续、取消、先做这个).
-var wordOptions = map[string]bool{"w-progress": true, "w-pause": true, "w-resume": true, "w-cancel": true, "w-first": true, "w-watch": true}
+var wordOptions = map[string]bool{"w-progress": true, "w-pause": true, "w-resume": true, "w-cancel": true, "w-first": true, "w-watch": true,
+	"w-replan": true, "w-later": true, "w-drop": true}
 
 // designOptionRE are the options of a need's design card (P2.3.2): 查看设计稿,
 // 提出修改 and 批准, each naming the design version (approve-v2); and of a

@@ -327,3 +327,21 @@ func TestButlerCards(t *testing.T) {
 		t.Fatalf("said %+v", card.Buttons)
 	}
 }
+
+// 改需求的卡片（⑪）：按新计划做、先不加、做完这个再加，都指向这件任务；长按回复也找得到它。
+func TestChangeCard(t *testing.T) {
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamChange, Reason: "AI 团队 · T-7",
+		Text: "需求变了，计划要重排。\n要返工：\n· 方案\n多花约 36 分钟", Number: 7}
+	card, ok := replyCard(r, func(s string) string { return s })
+	var opts []string
+	for _, b := range card.Buttons {
+		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+		if !im.TeamOption(b.Callback.Option) {
+			t.Errorf("option %q not accepted", b.Callback.Option)
+		}
+	}
+	if !ok || card.Title != "需求变了，计划要重排" || strings.Contains(card.Body, "需求变了") || !strings.Contains(card.Body, "多花约 36 分钟") ||
+		strings.Join(opts, "|") != "按新计划做=7/w-replan|先不加=7/w-drop|做完这个再加=7/w-later" || teamOf(r) != 7 {
+		t.Fatalf("%v %+v %v %d", ok, card, opts, teamOf(r))
+	}
+}

@@ -305,7 +305,7 @@ svg.i.l{width:22px;height:22px}
 .ar-req{white-space:pre-wrap;word-break:break-all;font:12.5px/1.5 var(--mono);background:var(--card);border-radius:8px;padding:8px 10px;margin:8px 0}
 .ar-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ar-comp .ar-row{flex-wrap:nowrap}
-.ar-hello{margin:auto;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;color:var(--ink2);max-width:440px}
+.ar-hello{margin:auto;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;color:var(--ink2);max-width:560px}
 .ar-hello svg{color:var(--blue);width:28px;height:28px}
 .ar-hello b{font-size:17px;color:var(--ink)}
 .ar-cmsg{margin:0 32px}
@@ -605,3 +605,17 @@ button.sk-t{cursor:pointer}.sk-t b{white-space:nowrap;font-size:14px}.sk-t .pill
 .pl-n{color:var(--ink2);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
 .pl-items{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;font-size:13px}.pl-items b{margin-right:4px}
 .pl-item{padding:2px 8px;border-radius:6px;background:var(--fill2);font:500 12.5px var(--mono)}
+/* 回复里的表格 (借鉴清单 40) and 新对话的建议 (借鉴清单 42). */
+.ar-tbl{margin:6px 0 10px;display:flex;flex-direction:column;gap:6px}
+.ar-tblw{overflow-x:auto;border-radius:8px;box-shadow:0 0 0 1px var(--line)}
+.ar-tbl table{border-collapse:collapse;font-size:13px;min-width:100%}
+.ar-tbl th,.ar-tbl td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line2);white-space:nowrap}
+.ar-tbl th{background:var(--fill);font-weight:650}
+.ar-tbl tr:last-child td{border-bottom:0}
+.ar-tblb{display:flex;gap:6px}
+.ar-sugs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;width:min(560px,100%)}
+.ar .ar-sug{width:100%;display:flex;gap:10px;align-items:flex-start;text-align:left;border:0;border-radius:12px;box-shadow:0 0 0 1px var(--line);background:var(--card);color:var(--ink);padding:12px 14px;font:inherit;cursor:pointer}
+.ar .ar-sug:hover{background:var(--fill)}
+.ar-sug svg{color:var(--blue);flex:none;margin-top:2px}
+.ar-sug b{display:block;font-size:13.5px;line-height:1.4}
+.ar-sug small{display:block;color:var(--ink3);font-size:12px;margin-top:2px}

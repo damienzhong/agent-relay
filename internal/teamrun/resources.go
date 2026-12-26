@@ -23,6 +23,11 @@ import (
 //     at a time: its first command for one holds the kind until the
 //     dispatch ends; another member's command for it is declined with who
 //     holds it.
+//   - The local database (本地库协调): the same, for the database clients,
+//     the database containers and the migration tools: one member at a
+//     time runs SQL, migrations or resets on this Mac's local databases,
+//     so one's migration or reset does not pull the data out from under
+//     another's test.
 
 // MaxRunning is how many team tasks run at once.
 const MaxRunning = 3
@@ -131,6 +136,7 @@ const (
 	DeviceIOS     = "iOS 模拟器"
 	DeviceAndroid = "安卓模拟器或真机"
 	DeviceOHOS    = "鸿蒙模拟器或真机"
+	DeviceLocalDB = "本机的数据库"
 )
 
 var (
@@ -140,6 +146,13 @@ var (
 	// flutter run / install / drive, and flutter-ohos.sh doing one: a
 	// device of the kind its target names, every kind when it names none.
 	flutterRE = regexp.MustCompile(`(^|[\s;&|(/])(flutter|flutter-ohos\.sh)\s+(run|install|drive)\b`)
+	// The local database: a client (mysql, psql, mongosh, redis-cli …), a
+	// database container started, stopped or entered, or a migration tool.
+	// Only at the start of a command (after ; && | or sudo …): 「grep mysql」
+	// is no client.
+	dbClientRE  = regexp.MustCompile(`(^|[;&|(]\s*|\s(sudo|time|exec|xargs|nohup)\s+|/bin/)(mysql|mysqladmin|mysqldump|mariadb|psql|pg_dump|pg_restore|createdb|dropdb|mongosh|mongo|mongorestore|redis-cli|clickhouse-client)(\s|$)`)
+	dbDockerRE  = regexp.MustCompile(`(^|[;&|(]\s*)docker(\s+compose|-compose)?\s+(exec|run|up|down|restart|start|stop|rm)\b[^;&|]*(mysql|maria|postgres|pg|redis|mongo|db\b|database)`)
+	dbMigrateRE = regexp.MustCompile(`(^|[;&|(]\s*)(flyway|liquibase|alembic\s+(upgrade|downgrade)|(npx\s+)?prisma\s+(migrate|db)|goose\s|dbmate|sqlx\s+migrate|(bin/)?(rails|rake)\s+db:|python3?\s+manage\.py\s+(migrate|flush|loaddata))|flyway:(migrate|clean|repair)`)
 )
 
 // deviceKinds are the kinds of device command uses, sorted.
@@ -153,6 +166,9 @@ func deviceKinds(command string) []string {
 	}
 	if ohosRE.MatchString(command) {
 		set[DeviceOHOS] = true
+	}
+	if dbClientRE.MatchString(command) || dbDockerRE.MatchString(command) || dbMigrateRE.MatchString(command) {
+		set[DeviceLocalDB] = true
 	}
 	if flutterRE.MatchString(command) {
 		low := strings.ToLower(command)
@@ -182,4 +198,4 @@ func portsPrompt(first int) string {
 }
 
 // msgDeviceBusy is the refusal of a command for a device another member holds.
-const msgDeviceBusy = "这一步没有执行：%s 正被 %s 用着，同一类设备一次只给一个成员用。先做不需要设备的部分，过几分钟再试；还是用不了，就在报告里写明哪一步要设备、没能做。"
+const msgDeviceBusy = "这一步没有执行：%s 正被 %s 用着。模拟器、真机和本机的数据库，一样一次只给一个成员用。先做用不着它的部分，过几分钟再试；还是用不了，就在报告里写明哪一步要它、没能做。"

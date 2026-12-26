@@ -111,3 +111,33 @@ func TestChangeWhileProductWrites(t *testing.T) {
 		t.Fatalf("state %s", n.get(id).State)
 	}
 }
+
+// 改需求的卡片：说明多花多少（照前面几步实际用的时间和额度，额度按本月上限折成百分比），
+// 新计划照这件事的流程写；ChangeCard 认得出这段话，手机上画成带三个按钮的卡片。
+func TestChangeEstimate(t *testing.T) {
+	n := newNeedFx(t, false)
+	id := n.need("在家庭账本里加一个邀请家人的入口。")
+	n.deliver(id, designV1, "01-members.png", "02-invite.png")
+	w := n.get(id)
+	if _, err := n.db.Exec(`INSERT INTO team_run (task_id,attempt_id,member_id,tool,session_key,write_dir,state,created_at,started_at,ended_at,credits)
+ VALUES (?,?,?,'codex','k','d','ended',1,1000,1000+36*60000+1000,20)`, id, w.Step.Attempt.ID, n.product.ID); err != nil {
+		t.Fatal(err)
+	}
+	n.env.Quota = func() (float64, float64) { return 100, 1000 }
+	_, text, err := DoWord(n.ctx, n.db, n.env, id, WordChange, "ev-e1", "再加个按住说话就开始录")
+	if err != nil || !ChangeCard(text) || !strings.Contains(text, "多花约 36 分钟，额度多约 2%") || !strings.Contains(text, "新计划：方案（你看）› 设计稿（你看）› 开发 › 测试 › 合进 main") {
+		t.Fatalf("%q %v", text, err)
+	}
+	n.env.Quota = nil
+	if _, text, _ = DoWord(n.ctx, n.db, n.env, id, WordChange, "ev-e2", "再加个松手就停"); !strings.Contains(text, "额度多约 20 credits") {
+		t.Fatalf("%q", text)
+	}
+	// Nothing done yet: nothing more to spend; a small change keeps its flow.
+	s := n.need("设置页字号跟随系统", func(in *NeedIntake) { in.Flow, in.MemberID = NeedSmall, n.dev.ID })
+	if _, text, _ = DoWord(n.ctx, n.db, n.env, s, WordChange, "ev-e3", "顺便把行距也改了"); !strings.Contains(text, "几乎不多花") || !strings.Contains(text, "新计划：开发 › 测试 › 合进 main") {
+		t.Fatalf("%q", text)
+	}
+	if ChangeCard("一次最多 2000 个字，分几次说。") {
+		t.Fatal("not a change card")
+	}
+}
