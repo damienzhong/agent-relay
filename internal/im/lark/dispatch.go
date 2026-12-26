@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
@@ -22,7 +24,58 @@ var errNotReceiving = errors.New("lark: no receiver yet")
 const notOwner = "只有绑定的本人能操作这张卡片"
 
 func (c *Channel) onMessage(ctx context.Context, e *larkim.P2MessageReceiveV1) error {
-	return c.deliver(ctx, ParseMessage(e))
+	return c.deliver(ctx, c.tapByText(ctx, ParseMessage(e)))
+}
+
+// tapRE is 「点了「<按钮>」」: the other computer taps a button for the
+// owner (两台电脑平级, v29). It cannot read a card's button values (Lark
+// hides them from other apps), so it replies to the card with the
+// button's text.
+var tapRE = regexp.MustCompile(`^点了「([^「」\n]{1,40})」$`)
+
+// tapByText turns a text reply 「点了「<按钮>」」 to one of this
+// AgentRelay's cards into that button's callback, when the card has
+// exactly one enabled button with that text now (Latest). The gate then
+// checks it as a tap: the owner, in the bound private chat. Anything else
+// stays the message it is.
+func (c *Channel) tapByText(ctx context.Context, in Inbound) Inbound {
+	ev := in.Event
+	if ev.Kind != im.EventMessage || ev.QuotedID == "" || len(ev.Attachments) > 0 || c.cfg.Latest == nil {
+		return in
+	}
+	m := tapRE.FindStringSubmatch(strings.TrimSpace(ev.Text))
+	if m == nil {
+		return in
+	}
+	lctx, cancel := context.WithTimeout(ctx, latestWait)
+	defer cancel()
+	card, err := c.cfg.Latest(lctx, ev.QuotedID)
+	if err != nil {
+		return in
+	}
+	var found []im.Callback
+	pick := func(b im.Button) {
+		if !b.Disabled && strings.TrimSpace(b.Text) == m[1] {
+			found = append(found, b.Callback)
+		}
+	}
+	for _, b := range card.Buttons {
+		pick(b)
+	}
+	for _, r := range card.Rows {
+		if r.Button != nil {
+			pick(*r.Button)
+		}
+	}
+	if len(found) != 1 {
+		return in
+	}
+	cb := found[0]
+	ev.Kind, ev.Callback = im.EventCallback, &cb
+	ev.Text, ev.MessageID = "", ""
+	in.CardMessage, ev.QuotedID = ev.QuotedID, ""
+	in.Event = ev
+	return in
 }
 
 func (c *Channel) onMenu(ctx context.Context, e *larkapplication.P2BotMenuV6) error {
