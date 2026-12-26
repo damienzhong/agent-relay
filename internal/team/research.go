@@ -554,3 +554,85 @@ func answerRec(n BNote) int64 {
 	}
 	return id
 }
+
+// ---- 任务详情页做成一段对话 (v28 18a): a sentence said on a task's page
+// goes to the butler about that task; its answers and recommendations
+// are part of the task's conversation.
+
+// TaskContext is what the butler is told about task when the owner asks
+// about it on the task's page: the words, where it is, what was handed in
+// (the report, clipped). "" when there is no such task.
+func TaskContext(ctx context.Context, db *sql.DB, task int64) string {
+	w, err := load(ctx, db, task)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## 用户是在 %s 的详情页里说的\n- 这件活：%s\n- 用户当初的话：%s\n- 走的流程：%s，现在：%s\n", Code(w.ID), w.Title, clipRunes(oneLine(w.Goal), 300), NeedFlowNames[needFlowOr(w.NeedFlow)], w.Label)
+	var path string
+	_ = db.QueryRowContext(ctx, "SELECT path FROM team_artifact WHERE task_id=? AND kind='report' AND late=0 ORDER BY id DESC LIMIT 1", task).Scan(&path)
+	var handoff string
+	_ = db.QueryRowContext(ctx, "SELECT handoff FROM ai_team WHERE id=?", w.TeamID).Scan(&handoff)
+	if path != "" && handoff != "" {
+		if _, raw, _, err := ReadFile(handoff, path); err == nil {
+			fmt.Fprintf(&b, "- 交上来的报告（%s）：\n\n%s\n", filepath.Join(handoff, path), clipRunes(reportBody(string(raw)), 4000))
+		}
+	}
+	b.WriteString("用户的话是接着这件活说的：答的时候说清和这件活的关系；要改做法、接着做的，按这件活交上来的东西推荐。\n")
+	return b.String()
+}
+
+// RecFromTask marks recommendation id as asked about task.
+func RecFromTask(ctx context.Context, db *sql.DB, id, task int64) error {
+	_, err := db.ExecContext(ctx, "UPDATE butler_rec SET task_from=? WHERE id=?", task, id)
+	return err
+}
+
+// NoteForTask marks question id as asked about task.
+func NoteForTask(ctx context.Context, db *sql.DB, id, task int64) error {
+	_, err := db.ExecContext(ctx, "UPDATE butler_note SET task_id=? WHERE id=? AND kind='qa'", task, id)
+	return err
+}
+
+// Talk is a task's conversation with the butler: the questions asked on
+// its page and the recommendations made from it, oldest first.
+type Talk struct {
+	Notes []BNote `json:"notes"`
+	Recs  []Rec   `json:"recs"`
+}
+
+// TalkOf is task's conversation (Talk).
+func TalkOf(ctx context.Context, db *sql.DB, teamID, task int64) (Talk, error) {
+	t := Talk{Notes: []BNote{}, Recs: []Rec{}}
+	ns, err := notes(ctx, db, "team_id=? AND task_id=? AND kind='qa' ORDER BY id", teamID, task)
+	if err != nil {
+		return t, err
+	}
+	t.Notes = append(t.Notes, ns...)
+	tm, err := teamByID(ctx, db, teamID)
+	if err != nil {
+		return t, err
+	}
+	rows, err := db.QueryContext(ctx, "SELECT "+recCols+" FROM butler_rec WHERE team_id=? AND task_from=? ORDER BY id", teamID, task)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r, err := scanRec(rows)
+		if err != nil {
+			return t, err
+		}
+		if r.Plan != nil && r.State == "ready" {
+			fitPlan(tm, r.Plan)
+		}
+		t.Recs = append(t.Recs, r)
+	}
+	return t, rows.Err()
+}
+
+// TaskGoal is what the owner said on w's page as a sentence the butler
+// recommends for: what it is about first.
+func TaskGoal(w *Work, said string) string {
+	return clipRunes(oneLine(fmt.Sprintf("接着 %s（%s）：%s", Code(w.ID), clipRunes(oneLine(w.Goal), 60), said)), MaxGoal)
+}

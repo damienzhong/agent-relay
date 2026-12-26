@@ -284,3 +284,67 @@ func TestButlerResearchAndAnswer(t *testing.T) {
 		t.Fatalf("next rec %+v", next)
 	}
 }
+
+// 任务详情页里补一句（v28 18a）：问题交给管家，记在这件活上；要做的事带上这件活推荐，
+// 推荐记下从哪件活来；改了代码的一版等你看时，补一句就是反馈，交回研发出下一版。
+func TestTaskSay(t *testing.T) {
+	f, p, project, _ := verifyFixture(t)
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		c := exec.Command("/usr/bin/git", a...)
+		c.Dir = project
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Skip("no git: " + string(out))
+		}
+	}
+	p.post(t, teamAPI, team.Change{Action: "create", Name: "慧赢", ModuleName: "通用", Project: project, AutoHandoff: true}, 200)
+	ctx := context.Background()
+	ts, _ := team.List(ctx, f.svc.db)
+	tm := ts[0]
+	f.svc.db.Exec("INSERT INTO team_member (module_id,name,role,deliverable,prompt,tool,model,per_task,daily) VALUES (?,?,?,?,?,?,?,0,0)", tm.Modules[0].ID, "研发", "dev", "交付", "提示", "kiro", "")
+	ts, _ = team.List(ctx, f.svc.db)
+	tm = ts[0]
+	runner := &butlerFake{}
+	f.svc.SetTeamRunner(runner)
+	env, err := f.svc.TeamEnv(ctx, tm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := team.CreateNeed(ctx, f.svc.db, env, team.NeedIntake{TeamID: tm.ID, ModuleID: tm.Modules[0].ID, MemberID: tm.Modules[0].Members[0].ID, Flow: team.NeedSolo, Goal: "梳理一下目录", Request: "req-ts-task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	say := func(text, req string) SayAnswer {
+		t.Helper()
+		var a SayAnswer
+		if err := json.Unmarshal(p.post(t, teamButlerAPI, map[string]any{"op": "tsay", "team": tm.ID, "about": task, "goal": text, "request": req}, 200), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if a := say("为什么不能直接 mv？", "req-ts-00001"); a.Kind != "qa" || a.Note.Task != task || len(runner.answered) != 1 {
+		t.Fatalf("question %+v %+v", a, a.Note)
+	}
+	turn, err := team.PrepareQA(ctx, f.svc.db, env, runner.answered[0], time.Now())
+	if err != nil || turn == nil || !strings.Contains(turn.Prompt, team.Code(task)+" 的详情页") || !strings.Contains(turn.Prompt, "梳理一下目录") {
+		t.Fatalf("qa prompt %v", err)
+	}
+	team.EndQA(ctx, f.svc.db, runner.answered[0], team.Ended{OK: true, Reply: "因为是 worktree。"}, "", time.Now())
+	a := say("logs 也挪回 agent-relay", "req-ts-00002")
+	if a.Kind != "rec" || a.Rec.From != task || !strings.HasPrefix(a.Rec.Goal, "接着 "+team.Code(task)+"（梳理一下目录）：logs") {
+		t.Fatalf("work %+v", a.Rec)
+	}
+	turn2, err := team.PrepareRec(ctx, f.svc.db, a.Rec.ID, time.Now(), nil)
+	if err != nil || !strings.Contains(turn2.Prompt, team.Code(task)+" 的详情页") {
+		t.Fatalf("rec prompt %v", err)
+	}
+	var v ButlerView
+	_, b := p.do("GET", teamButlerAPI+"?team="+strconv.FormatInt(tm.ID, 10)+"&task="+strconv.FormatInt(task, 10), nil)
+	if json.Unmarshal(b, &v) != nil || v.Talk == nil || len(v.Talk.Notes) != 1 || v.Talk.Notes[0].Answer != "因为是 worktree。" || len(v.Talk.Recs) != 1 {
+		t.Fatalf("talk %s", b)
+	}
+	// Another task's page shows none of it.
+	_, b = p.do("GET", teamButlerAPI+"?team="+strconv.FormatInt(tm.ID, 10)+"&task=999", nil)
+	if json.Unmarshal(b, &v) != nil || v.Talk == nil || len(v.Talk.Notes)+len(v.Talk.Recs) != 0 {
+		t.Fatalf("other talk %s", b)
+	}
+}

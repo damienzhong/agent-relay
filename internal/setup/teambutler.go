@@ -37,6 +37,9 @@ type ButlerView struct {
 	// Notes are what the butler did and asked in the last 18 hours (and
 	// the asks still open), with the owner's questions and its answers.
 	Notes []team.BNote `json:"notes"`
+	// Talk is the conversation of the task asked for (?task=): what was
+	// asked on its page and recommended from it.
+	Talk *team.Talk `json:"talk,omitempty"`
 }
 
 // butlerRunner is the team runner's recommendation and answer turns.
@@ -227,14 +230,18 @@ type butlerPost struct {
 	Effort  string `json:"effort"`
 	Note    int64  `json:"note"`
 	Choice  int    `json:"choice"`
+	// About is the task the sentence is said about (its page, v28 18a).
+	About int64 `json:"about"`
 }
 
 // SayAnswer is what the butler made of a sentence: a question answered
 // (Note) or work recommended (Rec).
 type SayAnswer struct {
-	Kind string      `json:"kind"` // qa, rec
+	Kind string      `json:"kind"` // qa, rec, fb
 	Note *team.BNote `json:"note,omitempty"`
 	Rec  *team.Rec   `json:"rec,omitempty"`
+	// Text: what was done (fb: the sentence went to the member as feedback).
+	Text string `json:"text,omitempty"`
 }
 
 // butlerSay is a sentence to the butler: a question is answered (from the
@@ -247,6 +254,11 @@ func (s *Service) butlerSay(ctx context.Context, in butlerPost, source string, a
 	}
 	if !q {
 		r, err := s.butlerAsk(ctx, in)
+		if err == nil && in.About > 0 && r.From == 0 {
+			if err = team.RecFromTask(ctx, s.db, r.ID, in.About); err == nil {
+				r.From = in.About
+			}
+		}
 		if err == nil && source == "phone" && r.Source != "phone" {
 			if err = team.RecFromPhone(ctx, s.db, r.ID); err == nil {
 				r.Source = "phone"
@@ -266,6 +278,11 @@ func (s *Service) butlerSay(ctx context.Context, in butlerPost, source string, a
 		return SayAnswer{}, err
 	}
 	n, existing, err := team.AskQuestion(ctx, s.db, env, in.Team, in.Goal, in.Request, source, b, s.now())
+	if err == nil && !existing && in.About > 0 {
+		if err = team.NoteForTask(ctx, s.db, n.ID, in.About); err == nil {
+			n.Task = in.About
+		}
+	}
 	if err != nil || existing || n.State != "thinking" {
 		return SayAnswer{Kind: "qa", Note: &n}, err
 	}
@@ -301,6 +318,12 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v, err := s.svc.butlerView(ctx, id)
+		if task, _ := strconv.ParseInt(r.URL.Query().Get("task"), 10, 64); err == nil && task > 0 {
+			var talk team.Talk
+			if talk, err = team.TalkOf(ctx, s.svc.db, id, task); err == nil {
+				v.Talk = &talk
+			}
+		}
 		s.teamAnswer(w, v, err)
 		return
 	}
@@ -316,6 +339,12 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 	switch in.Op {
 	case "ask":
 		v, err := s.svc.butlerAsk(ctx, in)
+		s.teamAnswer(w, v, err)
+	case "tsay":
+		// 任务详情页里补的一句 (v28 18a): a question goes to the butler about
+		// the task; anything else is feedback on a version waiting for the
+		// owner (改了代码、设计稿), else the butler recommends what to do next.
+		v, err := s.svc.taskSay(ctx, in)
 		s.teamAnswer(w, v, err)
 	case "say", "q", "work":
 		var asQ *bool
@@ -371,12 +400,53 @@ func (s *Service) readNext(ctx context.Context, env team.Env, n team.BNote, choi
 	if goal == "" {
 		return ""
 	}
-	if _, err := s.butlerSay(ctx, butlerPost{Team: n.Team, Goal: goal, Request: "readgo-" + strconv.FormatInt(n.ID, 10)}, source, ptr(false)); err != nil {
+	if _, err := s.butlerSay(ctx, butlerPost{Team: n.Team, Goal: goal, Request: "readgo-" + strconv.FormatInt(n.ID, 10), About: n.Task}, source, ptr(false)); err != nil {
 		s.logf("butler read next %d: %v", n.ID, err)
 		return "\n管家没能接着推荐，回到电脑在工作台跟它说一句。"
 	}
 	if source == "phone" {
 		return "\n想好了谁来做，我发卡片给你。"
 	}
-	return "管家接着推荐谁来做，在工作台看。"
+	return "管家接着推荐谁来做。"
+}
+
+// taskSay is a sentence said on task in.About's page (v28 18a).
+func (s *Service) taskSay(ctx context.Context, in butlerPost) (SayAnswer, error) {
+	in.Goal = strings.TrimSpace(in.Goal)
+	if in.Goal == "" {
+		return SayAnswer{}, team.Invalid("先写一句。")
+	}
+	env, err := s.TeamEnv(ctx, in.Team)
+	if err != nil {
+		return SayAnswer{}, err
+	}
+	w, err := team.GetWork(ctx, s.db, in.Team, in.About, env.Handoff)
+	if err != nil {
+		return SayAnswer{}, err
+	}
+	if !team.IsQuestion(in.Goal) && w.State == "pending" && w.Step != nil && w.Step.State == "reported" {
+		switch w.Delivered {
+		case "code":
+			if n := len(w.Products); n > 0 {
+				d, err := team.DecideProduct(ctx, s.db, env, in.Team, team.Decide{Task: w.ID, Step: w.Products[n-1].Step, Kind: "revise", Text: in.Goal, Request: in.Request, Channel: "console"})
+				if err == nil && d.Done {
+					s.WakeTeam()
+				}
+				return SayAnswer{Kind: "fb", Text: d.Text}, err
+			}
+		case "design":
+			if n := len(w.Designs); n > 0 && w.Designs[n-1].Kind != "question" {
+				d, err := team.DecideDesign(ctx, s.db, env, in.Team, team.Decide{Task: w.ID, Step: w.Designs[n-1].Step, Kind: "revise", Text: in.Goal, Request: in.Request, Channel: "console"})
+				if err == nil && d.Done {
+					s.WakeTeam()
+				}
+				return SayAnswer{Kind: "fb", Text: d.Text}, err
+			}
+		}
+	}
+	if !team.IsQuestion(in.Goal) {
+		// Work about this task: said with what it is about.
+		in.Goal = team.TaskGoal(w, in.Goal)
+	}
+	return s.butlerSay(ctx, in, "console", nil)
 }

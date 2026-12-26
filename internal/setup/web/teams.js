@@ -1031,9 +1031,10 @@
     const w = work, d = curDesign(w), hand = manual(w), dev = stepOf(w) === "dev";
     const live = !["cancelled", "closed"].includes(w.state);
     const old = viewing && d && viewing !== d.version ? (w.designs || []).find(x => x.version === viewing) : null;
-    if (w.delivered === "read" && (w.products || []).length && !pv?.view) return readDetail(w, live);
+    if (talkable(w) && !tk.full && !pv?.view && !viewing) return talkDetail(w, live);
+    if (talkable(w) && tk.full && !pv?.view) tk.back = true;
     const actions = (d && (w.designs || []).length > 1 ? btn("nhistory", history ? "收起版本记录" : "查看版本记录") : "") + (live ? btn("wact:cancel", "取消需求", "k-danger") : "") + btn("workBack", "返回任务列表");
-    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w) + needTabs(w);
+    const headHTML = (tk.back && talkable(w) ? `<div class="tm-row tk-back">${btn("tkfull:0", "‹ 回到对话", "link")}</div>` : "") + `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w) + needTabs(w);
     if (w.graph && ntab.tab === "graph") return headHTML + graphPage(w);
     if (w.graph && ntab.tab === "time") return headHTML + timelineBox(w, "时间线");
     const steps3 = (at) => `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === at ? "on" : i < at ? "done" : ""}"><i>${i < at ? "✓" : i + 1}</i>${t}</li>`).join("")}</ol>`;
@@ -1228,6 +1229,108 @@
     if (!list.length) return "";
     return box(title, `<ol class="tm-points">${list.map((k, i) => `<li>${esc(k.text || "（只有标注）")}<small>${esc(k.path.split("/").at(-1))} · ${(k.shapes || []).map(s => (s.kind === "box" ? "框选" : "箭头") + " (" + s.x1.toFixed(2) + "," + s.y1.toFixed(2) + ")→(" + s.x2.toFixed(2) + "," + s.y2.toFixed(2) + ")").join("；")} · ${k.sent ? "已发给研发" : "未发送"}</small>${!k.sent && !sentOnly ? btn("pvdel:" + k.id, "删掉", "link") : ""}</li>`).join("")}</ol>`);
   }
+  // ---- 任务详情页做成一段对话 (v28 18a): what you asked, the conclusion
+  // of what was handed in, the choices of this step, then whatever you and
+  // the butler said about it; at the bottom you add a sentence. The rest
+  // (the table, the report, the screenshots, the graph, the timeline) is
+  // folded or one click away (看改了什么 · 看稿 · 更多).
+  let tk = { task: 0, full: false, back: false, open: {}, text: "", req: "" };
+  const tkOf = w => { if (tk.task !== w.id) tk = { task: w.id, full: false, back: false, open: {}, text: "", req: rid() }; return tk; };
+  const talkable = w => { if (!w || !isNeed(w) || !w.step) return false;
+    if (w.delivered === "read" && (w.products || []).length) return w.state === "pending" || w.state === "closed";
+    if (w.state !== "pending") return false;
+    if (w.delivered === "code") return (w.products || []).length > 0 && !w.assessment;
+    if (w.delivered === "design") { const d = curDesign(w); return !!d && d.kind !== "question" && !d.decision; }
+    return false; };
+  const tkTalk = () => bl?.team === team?.id && bl.v?.talk && bl.taskFor === work?.id ? bl.v.talk : { notes: [], recs: [] };
+  const tkMe = (text, at) => `<div class="tk-me">${esc(text)}<small>你${at ? " · " + esc(clock(at)) : ""}</small></div>`;
+  const tkMsg = (av0, who, meta, body, extra = "") => `<div class="tk-ms">${av0}<div><div class="tk-who"><b>${esc(who)}</b>${meta ? " · " + esc(meta) : ""}</div><div class="tk-bd">${body}</div>${extra}</div></div>`;
+  const tkChip = (id, label, sub, cls = "", on = true) => `<button type="button" class="tk-ch ${cls}" ${on ? `data-team="${esc(id)}"` : "disabled"} ${busy && on ? "disabled" : ""}>${esc(label)}${sub ? ` <small>${esc(sub)}</small>` : ""}</button>`;
+  const tkFold = (k, label, html) => ({ head: `<button type="button" class="tk-fl" data-team="tkopen:${k}" aria-expanded="${!!tk.open[k]}">${svg("chev")} ${esc(tk.open[k] ? "收起" : label)}</button>`, body: tk.open[k] ? `<div class="tk-fb">${html}</div>` : "" });
+  // The delivery: who handed it in, its conclusion, its folds and choices.
+  function tkDelivery(w, live) {
+    const k = w.delivered, mem = w.step.member || {}, a = av({ role: mem.role || "dev" });
+    if (k === "design") {
+      const d = curDesign(w), n = (d.screens || []).length;
+      const say = d.changes ? `<p><b>${d.version > 1 ? "这一版改了" : "出好了"}</b>：${esc(d.changes)}</p>` : `<p><b>${d.kind === "plan" ? "方案写好了" : "设计稿画好了"}</b>：${esc((d.points || []).slice(0, 2).join("；"))}</p>`;
+      const meta = (d.kind === "plan" ? "方案第 " : "设计稿第 ") + d.version + " 版" + (n ? " · " + n + " 屏" : "");
+      const chips = [tkChip("napprove", d.kind === "plan" ? "批准方案" : "批准", d.kind === "plan" ? "产品接着画稿" : "交给研发做", "p"), tkChip("tkfull:1", d.kind === "plan" ? "看方案" : "看稿", "")];
+      if ((w.designs || []).length > 1) chips.push(tkChip("tkhist", "和上一版比", ""));
+      return tkMsg(a, mem.name || "产品", meta, say + (d.note ? `<p class="tk-sub">${esc(d.note)}</p>` : "")) + `<div class="tk-chs">${live ? chips.join("") : ""}</div>`;
+    }
+    const p = latestProduct(w);
+    if (k === "code") {
+      const sum = (p.summary || []).filter(t => t), done = p.verdict === "已完成", failed = (p.tested || []).some(c => c.result === "failed");
+      const files = (w.delivery?.changed || []).length + (w.delivery?.more || 0);
+      const head0 = !done ? (p.verdict === "超出设计" ? "要改的超出了批准的设计" : "这一版没做完") : sum[0] || "做好了";
+      const rest = done ? sum.slice(1, 3).join("；") : p.note || "";
+      const test = `自测 ${(p.tested || []).filter(c => c.result === "measured").length} 条实测通过` + ((p.untested || []).length ? `，${p.untested.length} 条没实测` : "") + (failed ? "，有失败的" : "");
+      const say = `<p><b>${esc(head0)}</b>${rest ? "：" + esc(rest) : ""}</p><p class="tk-sub">${esc(test)}${(p.cover || []).some(c => c.missing) ? "；验收要点有没对上的" : ""}。</p>`;
+      const one = w.need_flow === "solo", hand = manual(w) || !!team.ide_visible;
+      const chips = [];
+      if (done && p.try?.ready) chips.push(`<a class="tk-ch p" href="${esc(p.try.open)}" target="_blank" rel="noopener noreferrer">去体验 <small>打开测试实例</small></a>`);
+      if (done) chips.push(tkChip("pvpass", one ? "同意合进 main" : hand ? "通过，生成测试指令" : "通过，交给测试", one ? "没有单独验收" : "测的就是这一版", p.try?.ready ? "" : "p", !failed && !p.changed && !!p.digest));
+      chips.push(tkChip("tkfull:1", done ? "看改了什么" : "看详情", done ? "截图、文件、自测" : "继续做或交回产品"));
+      return tkMsg(a, p.member || mem.name || "研发", `成品第 ${p.n} 版${files ? " · 改了 " + files + " 个文件" : ""}`, say) + `<div class="tk-chs">${live ? chips.join("") : ""}</div>`;
+    }
+    // read: a research report, or a version that changed no file.
+    const research = w.need_flow === "research";
+    const doneL = (p.tested || []).filter(c => c.result === "measured" && !readBroken(c.item)).map(c => readClean(c.item));
+    const notL = (p.untested || []).filter(c => !readBroken(c.item)).map(c => readClean(c.item));
+    const lead = p.note || (p.summary || []).find(t => !/^没有改|^交付物/.test(t)) || "";
+    const say = research ? `<p><b>结论</b>：${esc((p.summary || []).slice(0, 2).join("；") || lead || "见报告")}</p>` :
+      `<p><b>${esc(doneL.join("、") || "交上来了")}${doneL.length ? "：做好了" : ""}</b>${lead ? "。" + esc(lead) : ""}</p>` + (notL.length ? `<p><b>${esc(notL.join("、"))}</b>：还没做，你先选一种做法。</p>` : "");
+    const body = readBody(w.evidence?.text || ""), how = [...(p.how || []), ...[...(p.tested || []), ...(p.untested || [])].map(c => c.record).filter(Boolean)];
+    const rows = (body.match(/^\s*\|/gm) || []).length;
+    const f1 = tkFold("body", rows > 2 ? `看交出来的表（${Math.max(1, rows - 2)} 行）` : "看交出来的全文", `<div class="bt-md">${blMdFull(body || "（读不到正文，打开报告文件看。）")}</div>`);
+    const f2 = how.length ? tkFold("how", "怎么得出的", `<ul class="tm-points">${how.map(t => `<li>${esc(t)}</li>`).join("")}</ul>`) : { head: "", body: "" };
+    const meta = "只读，没改任何文件" + (w.took?.ended && w.took?.started ? " · " + Math.max(1, Math.round((w.took.ended - w.took.started) / 6e4)) + " 分钟" : "") + (w.took?.credits && blCost(w.took.credits).includes("%") ? " · " + blCost(w.took.credits) + " 额度" : "");
+    const extra = `<div class="tk-fls">${f1.head}${f2.head}</div>${f1.body}${f2.body}`;
+    // The choices: the ask's (one per way, then 就这样); chosen ones stay, greyed.
+    const ask = w.asked, opts = ask?.options || [], ch = ask ? ask.choice : -1, open = live && ask?.state === "open";
+    const subs = (p.choices || []).map(c => [c.desc && c.title.length <= 3 ? c.desc.split(/[，,]/)[0] : "", c.tag].filter(Boolean).join(" · "));
+    let chips = opts.map((o, i) => { const last = i === opts.length - 1, sub = last ? (research ? "存进 docs/调研/" : "什么都不动") : subs[i] || "";
+      return tkChip("rdpick:" + ask.id + ":" + i, last && research ? "收下报告" : o, sub, ch === i ? "done" : !open ? "off" : i === 0 ? "p" : "", open); });
+    if (live && w.state === "pending" && !(p.choices || []).length) chips.push(tkChip("tkways", "让管家出几种做法", "读一遍报告，约 0.3% 额度", opts.length ? "" : "p"));
+    if (live && w.state === "pending" && !opts.length) chips.push(research ? tkChip("pvpass", "收下报告", "存进 docs/调研/") : tkChip("wact:close", "就这样", "这件活结束"));
+    const sys = w.state === "closed" ? `<div class="tk-sys">${ch >= 0 && opts[ch] ? `你选了「${esc(opts[ch])}」· ` : ""}${esc(w.code)} 这一步结束了，记录都留着</div>` : "";
+    return tkMsg(a, p.member || mem.name, meta, say, extra) + `<div class="tk-chs">${chips.join("")}</div>` + sys;
+  }
+  // What was said about the task with the butler, oldest first.
+  function tkThread() {
+    const t = tkTalk(), cur = blCur(), items = [...t.notes.map(n => ({ at: n.at, n })), ...t.recs.map(r => ({ at: r.at, r }))].sort((x, y) => x.at - y.at);
+    return items.map(({ n, r }) => {
+      if (n) return tkMe(n.text, n.at) + (n.state === "thinking" ? blMsg(`<div class="bt-think" role="status"><span class="bt-dots" aria-hidden="true"><i></i><i></i><i></i></span>管家在想…</div>`) : blMsg(`<div class="bt-ans bt-md">${blMdFull(n.answer)}</div>`));
+      const said = (r.goal || "").match(/^接着 T-\d+（[^）]*）：(.+)$/), me = said ? tkMe(said[1], r.at) : "";
+      if (cur && cur.id === r.id) return me + (r.state === "thinking" ? blThinking(r) : blRecCard(r));
+      if (r.plan?.flow === "answer") return me + blAnswer(r, false);
+      const st = { accepted: "你照办了", manual: "你自己配的", dropped: "先不办了" }[r.state] || "";
+      return me + blMsg(`<p>推荐按「${esc(FLOWS[r.chosen || r.plan?.flow]?.name || "")}」做${st ? " · " + st : ""}${r.task ? " " + btn("workOpen:" + r.task, "打开 T-" + r.task, "link") : ""}</p>`);
+    }).join("");
+  }
+  function talkDetail(w, live) {
+    tkOf(w);
+    ensureButler();
+    if (bl && bl.taskFor !== w.id) { bl.taskFor = w.id; loadButler(); }
+    const more = `<details class="bt-more"><summary class="b">更多 ▾</summary><div class="bt-menu">${btn("tkgo:graph", "任务图", "link")}${btn("tkgo:time", "时间线", "link")}${btn("tkfull:1", w.delivered === "design" ? "看稿" : w.delivered === "code" ? "看改了什么" : "看交上来的原文", "link")}${btn("workBack", "返回任务列表", "link")}${live ? btn("wact:cancel", "取消这件活", "link k-danger") : ""}</div></details>`;
+    const headHTML = `<header class="tk-h"><div><small>AI 团队　/　${esc(team.name)}　/　任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${more}</div></header>` + handoffWarn();
+    if (w.graph && ["graph", "time"].includes(ntab.tab) && ntab.task === w.id) return headHTML + `<div class="tm-row tk-back">${btn("tkgo:talk", "‹ 回到对话", "link")}</div>` + (ntab.tab === "graph" ? graphPage(w) : timelineBox(w, "时间线"));
+    const t = tkTalk(), busyTalk = t.notes.some(n => n.state === "thinking") || t.recs.some(r => r.state === "thinking");
+    const hint = w.delivered === "code" && w.state === "pending" ? "要改就直接说，交回研发出下一版；问问题（带「？」）管家来答。" : w.delivered === "design" ? "要改就直接说，交回产品出下一版；问问题（带「？」）管家来答。" : "发给管家：它接着这件活回你，要改做法就给你新的选项。";
+    const comp = `<div class="tk-cmp"><div class="bt-in"><textarea data-tf="ttext" rows="2" maxlength="2000" placeholder="补充一句，或者问问它……" aria-label="补充一句" ${busyTalk || busy ? "disabled" : ""}>${esc(tk.text)}</textarea>
+      <button type="button" class="b pri bt-send" data-team="tsay" aria-label="发出去" ${busyTalk || busy ? "disabled" : ""}>${busy === "tsay" ? "…" : svg("send")}</button></div><small>${esc(hint)}</small></div>`;
+    return headHTML + `<div class="tk">${near()}<div class="tk-th">${tkMe(w.goal || w.title, w.created)}${tkDelivery(w, live)}${tkThread()}</div>${comp}</div>`;
+  }
+  async function tkSay() {
+    const w = work, text = (tk.text || "").trim();
+    if (!text) { error = "先写一句。"; return draw(); }
+    await perform("tsay", async () => {
+      const a = await request(api + "/butler", { op: "tsay", team: team.id, about: w.id, goal: text, request: tk.req });
+      tk.text = ""; tk.req = rid();
+      if (a.kind === "fb") { note = a.text; await loadWork(w.id); return; }
+      await loadButler();
+    });
+  }
   // 只读的回答或梳理 (v27 17a-detail): what was handed in comes first. On
   // top what you decide (the ways to go on, the butler's ask), then the
   // answer itself (its table copyable), beside it what was done and not,
@@ -1249,45 +1352,6 @@
   }
   const readClean = t => String(t || "").replace(/^(做到用户说的|回答用户问的)：/, "");
   const readBroken = t => /改坏|只读/.test(t);
-  function readDetail(w, live) {
-    const p = latestProduct(w), research = w.need_flow === "research", ask = live && w.ask ? { id: w.ask } : null;
-    const done = (p.tested || []).filter(c => c.result === "measured" && !readBroken(c.item)).map(c => readClean(c.item));
-    const not = (p.untested || []).filter(c => !readBroken(c.item)).map(c => readClean(c.item));
-    if (research && !done.length) done.push(p.verdict === "已完成" ? "报告交上来了" : "报告没做完");
-    // Head: 接着问一句 and 更多 ▾ (取消 lives there).
-    const more = `<details class="bt-more"><summary class="b">更多 ▾</summary><div class="bt-menu">${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}${btn("workBack", "返回任务列表", "link")}${live ? btn("wact:cancel", "取消这件活", "link k-danger") : ""}</div></details>`;
-    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${btn("nask", "接着问一句")}${more}</div></header>` + handoffWarn() + needTabs(w);
-    if (w.graph && ntab.tab === "graph") return headHTML + graphPage(w);
-    if (w.graph && ntab.tab === "time") return headHTML + timelineBox(w, "时间线");
-    // ⑥ 要你定.
-    const headline = p.verdict !== "已完成" ? `第 ${p.n} 版没有做完` : not.length ? `${done.length ? done.join("、") + "做好了；" : ""}「${not.join("」「")}」还没做，要你选做法` : research ? "调研报告交上来了，要你看结论" : `${done.join("、") || "交上来了"}，要你看看`;
-    const choices = p.choices || [], cards = [];
-    choices.forEach((c, i) => { const short = c.title.length <= 3, [first, ...rest] = (c.desc || "").split(/[，,]/);
-      cards.push({ title: c.title + (short && first ? " · " + first : ""), tag: c.tag, tone: /撤回|不动|改动小|简单/.test(c.tag || "") ? "ok" : c.tag ? "warn" : "", desc: short ? rest.join("，") : c.desc, btn: short ? "按 " + c.title + " 做" : "按这个做", i }); });
-    if (!choices.length && (p.advice || []).length) cards.push({ title: "按报告的建议做", tag: "先给你看清单", tone: "warn", desc: p.advice.slice(0, 3).join("；"), btn: "按建议做", i: 0 });
-    const last = cards.length; // the ask's options: one per card, then 就这样
-    const keep = research ? { title: "收下报告", tag: "存进 docs/调研/", tone: "ok", desc: "这件活结束，报告存进项目的 docs/调研/（不提交）。", btn: "收下" } : { title: cards.length ? "先不做" : "就这样", tag: "什么都不动", tone: "gray", desc: "看完就够了，这件活结束，报告和记录都留着。", btn: "就这样" };
-    const card = (c, on) => `<div class="bt-opt"><b>${esc(c.title)}</b>${c.tag ? `<span class="bt-tg ${c.tone}">${esc(c.tag)}</span>` : ""}<small>${esc(c.desc || "")}</small><div>${on}</div></div>`;
-    const decide = !live || p.verdict !== "已完成" ? "" : `<section class="rd-ask"><div class="rd-h">${svg("hand")}<div><h2>${esc(headline)}</h2><small>这次只读，没改任何文件。${cards.length ? "选好做法后，管家推荐谁来做；动之前先给你看要动的清单。" : ""}</small></div></div>
-      <div class="bt-opts3">${cards.map((c, k) => card(c, ask ? btn("rdpick:" + ask.id + ":" + c.i, c.btn, k === 0 ? "pri" : "") : "")).join("")}${card(keep, ask ? btn("rdpick:" + ask.id + ":" + last, keep.btn, cards.length ? "" : "pri") : research ? btn("pvpass", keep.btn, "pri") : btn("wact:close", keep.btn, "pri"))}</div></section>`;
-    // ⑦ 交出来的.
-    const body = readBody(w.evidence?.text || "");
-    const lead = p.note || (research ? "" : (p.summary || []).find(t => !/^没有改|^交付物/.test(t))) || "";
-    const main = `<section class="rd-main"><div class="tm-line"><h2>交出来的：${esc(w.title)}</h2></div>${lead ? `<p class="rd-lead">${esc(lead)}</p>` : ""}<div class="bt-md">${blMdFull(body || "（读不到交上来的正文，打开报告文件看。）")}</div>${p.path ? `<small class="tm-muted">报告文件：${esc(tilde(p.path))}</small>` : ""}</section>`;
-    // ⑧ 做到没有 · 谁做的 · 怎么得出的.
-    const li = (ic, cls, t) => `<li class="${cls}">${svg(ic)}<span>${esc(t)}</span></li>`;
-    const did = box("做到没有", `<ul class="rd-did">${done.map(t => li("check", "ok", t + "：做到了")).join("")}${not.map(t => li("hand", "ask", t + "：没做，要你先选做法")).join("")}${li("check", "ok", "没动坏东西：只读，没改任何文件")}</ul>`);
-    const k = w.took, mins = k?.started && k?.ended ? Math.max(1, Math.round((k.ended - k.started) / 6e4)) : 0;
-    const hm2 = ms => new Date(ms).toTimeString().slice(0, 5);
-    const who = box("谁做的", pair("成员", [p.member, tools[p.tool] || p.tool, p.model ? modelShortId(p.model) : "默认模型"].filter(Boolean).join(" · ")) +
-      (k?.started ? pair("时间", `${hm2(k.started)}～${k.ended ? hm2(k.ended) : "…"}${mins ? " · " + mins + " 分钟" : ""}`) : "") + (k?.credits ? pair("额度", (Math.round(k.credits * 100) / 100) + (blCost(k.credits).includes("%") ? "（" + blCost(k.credits) + "）" : "")) : ""));
-    const how = [...(p.how || []), ...[...(p.tested || []), ...(p.untested || [])].map(c => c.record).filter(Boolean), ...(p.howto ? [p.howto] : [])];
-    const howBox = how.length ? `<section><details class="rd-how"><summary><b>怎么得出的</b><span>›</span><small>${esc(how.slice(0, 2).join("；").slice(0, 70))} · 展开</small></summary><ul class="tm-points">${how.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details></section>`: "";
-    const st = pvOf();
-    const fb = live && research ? box("反馈修改", `<label class="tm-area"><textarea data-nf="pvoverall" rows="3" maxlength="1000" placeholder="例如：logs 也按项目拆开列。">${esc(st.overall)}</textarea></label><div class="tm-row">${btn("pvsend", "交回调研成员")}</div>`) : "";
-    return headHTML + decide + `<div class="tm-split rd-split"><div>${main}</div><aside>${did}${who}${howBox}${fb}</aside></div>` + (st.hist ? productHistory(w) : "");
-  }
-  const modelShortId = id => modelShort(id);
   function productDetail(w, headHTML) {
     const st = pvOf(), latest = latestProduct(w);
     const p = st.view && st.view !== latest.n ? w.products.find(x => x.n === st.view) : latest;
@@ -1836,7 +1900,7 @@
   function page(v) {
     view=v;
     if (mode === "need" && need && teams) return `<div class="tm">${needNew()}</div>`;
-    if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : isNeed(work) ? needDetail() : workDetail()}</div>`;
+    if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : isNeed(work) ? needDetail() : workDetail()}${job && team && !job.quiet ? jobDialog() : ""}${blSee && team ? blSeeDialog() : ""}</div>`;
     if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
     if (mode === "watch" && watch) return `<div class="tm">${watchPage()}</div>`;
     // A dialog shows its own error.
@@ -1905,7 +1969,14 @@
       // 只读交付的下一步 (17a ⑥): a way taken ends the task, the butler recommends who does it.
       case "rdpick": return perform("rdpick:" + val + ":" + extra, async () => {
         const r = await request(api + "/butler", { op: "choose", team: team.id, note: Number(val), choice: Number(extra), request: rid() });
-        reset(); note = r.text; work = null; section = "bench"; bl = null; ensureButler(); loadStats(); refreshDigest(); });
+        note = r.text; await loadWork(work.id); await loadButler(); refreshDigest(); });
+      case "tsay": return tkSay();
+      case "tkopen": tk.open[val] = !tk.open[val]; break;
+      case "tkfull": tk.full = val === "1"; tk.back = tk.full; showReport = tk.full && work?.delivered === "read"; break;
+      case "tkhist": tk.full = true; tk.back = true; history = true; break;
+      case "tkgo": ntab = { task: work.id, tab: val === "talk" ? "stage" : val, node: "" }; break;
+      case "tkways": { const w = work, p = latestProduct(w);
+        return blAsk("work", `只读，你直接答我，不派成员：读 ${w.code} 交上来的报告（${p.path}），给我 2～3 种接着做的做法，每种写清后果（好不好撤回、要先处理什么），最后一种是先不做。`, w.id); }
       case "nask": { const w = work; reset(); work = null; section = "bench"; ensureButler(); if (bl && w) bl.text = `关于 ${w.code}（${w.title}）：`; loadStats(); refreshDigest(); break; }
       case "blsee": blSee = true; break;
       case "blseeclose": blSee = false; break;
@@ -2240,6 +2311,7 @@
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
     if(key==="btext"){ if(bl) bl.text=el.value; return; }
+    if(key==="ttext"){ tk.text=el.value; return; }
     if(key==="blmodel"&&blSet){ blSet.model=el.value; return; }
     if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change&&!job.butler){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
@@ -2325,6 +2397,11 @@
   // 管家在想: the recommendation is read again every 2 seconds until it is
   // ready (the seconds go on meanwhile).
   setInterval(() => {
+    if (!busy && window.ARK?.K?.tab === "teams" && !document.hidden && mode === "workView" && work && bl?.taskFor === work.id && !job && !blSee) {
+      const t = tkTalk();
+      if (t.notes.some(n => n.state === "thinking") || t.recs.some(r => r.state === "thinking")) { const a = document.activeElement; if (!(a && a.dataset?.tf === "ttext")) loadButler(); }
+      return;
+    }
     if (busy || window.ARK?.K?.tab !== "teams" || document.hidden || mode || section !== "bench" || job || blSee) return;
     if (blCur()?.state === "thinking" || (bl?.v?.notes || []).some(n => n.kind === "qa" && n.state === "thinking")) {
       const a = document.activeElement, typing = a && a.dataset?.tf === "btext";
@@ -2333,6 +2410,7 @@
   }, 2000);
   // Enter sends to the butler; Shift+Enter is a new line.
   document.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target?.dataset?.tf === "ttext" && e.target.closest(".tm")) { e.preventDefault(); tk.text = e.target.value; handle("tsay"); return; }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
     e.preventDefault();
     if (bl) bl.text = e.target.value;
@@ -2516,7 +2594,8 @@
   async function loadButler() {
     const id = team?.id;
     if (!id) return;
-    try { const v = await request(api + "/butler?team=" + id); if (bl?.team === id) { bl.v = v; bl.error = ""; bl.skew = Date.now() - (v.now || Date.now()); } }
+    const task = mode === "workView" && work && bl?.taskFor === work.id ? work.id : 0;
+    try { const v = await request(api + "/butler?team=" + id + (task ? "&task=" + task : "")); if (bl?.team === id) { bl.v = v; bl.error = ""; bl.skew = Date.now() - (v.now || Date.now()); } }
     catch (e) { if (bl?.team === id) bl.error = e.message; }
     draw();
   }
@@ -2634,9 +2713,14 @@
     const r = blCur();
     if (!r || r.id !== id) return;
     const o = (r.plan.options || [])[i];
-    await perform("blopt:" + id + ":" + i, async () => { await blDecide(r, "accepted", "answer"); await loadButler(); });
+    const about = mode === "workView" && work && r.from === work.id ? work.id : 0;
+    await perform("blopt:" + id + ":" + i, async () => {
+      await blDecide(r, "accepted", "answer");
+      // In the task's conversation: a way taken on a read-only answer still waiting ends it.
+      if (about && work.delivered === "read" && work.state === "pending") { await wpost({ op: "act", action: { task: work.id, revision: work.revision, kind: "close", request: rid() } }); await loadWork(work.id); }
+      await loadButler(); });
     if (error) return;
-    if (o?.goal) return blAsk("work", o.goal);
+    if (o?.goal) return blAsk("work", about ? `接着 ${work.code}（${(work.goal || "").slice(0, 60)}）：${o.goal}` : o.goal, about);
     note = "好，就这样。";
     draw();
   }
@@ -2661,11 +2745,12 @@
   }
   // blAsk is a sentence to the butler: the server answers a question and
   // recommends for anything else (op q or work forces one way).
-  async function blAsk(op = "say", said) {
+  async function blAsk(op = "say", said, about = 0) {
     const text = (said ?? bl?.text ?? "").trim();
     if (!text) { error = "先写一句要团队做什么，或者要问的。"; return draw(); }
     await perform("blask", async () => {
-      const a = await request(api + "/butler", { op, team: team.id, goal: text, request: bl.req });
+      const a = await request(api + "/butler", { op, team: team.id, goal: text, request: bl.req, about });
+      if (about) { bl.req = rid(); await loadButler(); return; }
       if (said === undefined) bl.text = "";
       bl.req = rid(); bl.flow = ""; bl.change = false; bl.mm = {}; bl.mmOpen = "";
       if (a.kind === "rec") bl.v = { ...bl.v, recs: [a.rec, ...(bl.v?.recs || []).filter(x => x.id !== a.rec.id)] };
