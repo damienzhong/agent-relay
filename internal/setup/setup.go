@@ -28,6 +28,7 @@ import (
 
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/netproxy"
+	"agentrelay/internal/peer"
 	"agentrelay/internal/task"
 )
 
@@ -125,6 +126,9 @@ type Config struct {
 	// decisions, stops, the round grant and notices. Nil until set
 	// (SetConsole); the console then shows its data without those actions.
 	Console ConsoleBackend
+	// Peer runs lark-cli for 另一台电脑 (peer.Exec); nil runs the lark-cli
+	// found on the login PATH.
+	Peer peer.Runner
 }
 
 // Service holds the setup state. It is safe for concurrent use.
@@ -164,6 +168,9 @@ type Service struct {
 	// picked are the folders the owner chose in the window's folder panel
 	// for 新建团队 (teampick.go), by real path, with when.
 	picked map[string]time.Time
+	// peerCache is the other computer's waiting cards, read at peerAt.
+	peerCache *PeerView
+	peerAt    time.Time
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).

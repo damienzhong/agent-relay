@@ -217,6 +217,10 @@ type Settings struct {
 	// FullAccess is 「完全权限」 (Kiro), off by default: no sandbox,
 	// nothing asked, every action done like on the owner's own terminal.
 	FullAccess bool `json:"full_access,omitempty"`
+	// Peer is 另一台电脑 (两台电脑平级, v29): the owner's private chat with
+	// the bot of the AgentRelay on the owner's other computer; nil when
+	// none is connected.
+	Peer *PeerSetting `json:"peer,omitempty"`
 	// Strict is 「严格模式」 (Kiro), off by default: the AI runs in the
 	// macOS sandbox and may only change the workspace. Off, it runs like
 	// in the IDE and only the owner's list is asked about.
@@ -283,4 +287,12 @@ func (st Settings) Daily() int {
 		return 9
 	}
 	return st.DailyHour
+}
+
+// PeerSetting is the other computer: what the owner calls it, its bot's
+// name and the owner's private chat with that bot.
+type PeerSetting struct {
+	Name   string `json:"name"`
+	Bot    string `json:"bot"`
+	ChatID string `json:"chat_id"`
 }

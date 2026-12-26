@@ -619,3 +619,12 @@ button.sk-t{cursor:pointer}.sk-t b{white-space:nowrap;font-size:14px}.sk-t .pill
 .ar-sug svg{color:var(--blue);flex:none;margin-top:2px}
 .ar-sug b{display:block;font-size:13.5px;line-height:1.4}
 .ar-sug small{display:block;color:var(--ink3);font-size:12px;margin-top:2px}
+/* 另一台电脑 (两台电脑平级): the other computer's cards on 等你拍板 */
+.ar-peer{padding:14px 16px;margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.ar-ph{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.ar-ph b{font-size:14.5px}
+.ar-pb{font-size:13.5px;line-height:1.65;color:var(--ink2);white-space:pre-wrap;max-height:9.9em;overflow:hidden}
+.ar-ps input{min-width:0}
+.ar-pn{font-size:12.5px}
+.ar-pn.ok{color:var(--ok)}
+.ar-pn.bad{color:var(--accent)}
