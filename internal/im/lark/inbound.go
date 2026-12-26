@@ -106,6 +106,14 @@ func ParseMessage(e *larkim.P2MessageReceiveV1) Inbound {
 	if ev.MessageID != "" && ev.AppID != "" {
 		ev.DedupKey = im.DedupKey(ID, ev.AppID, ev.MessageID)
 	}
+	// A button sent as text by the other computer (cardlark.ButtonText):
+	// the callback of that button, as if tapped in this chat.
+	if str(m.MessageType) == "text" && len(ev.Attachments) == 0 {
+		if cb, ok := cardlark.ParseButtonText(ev.Text); ok {
+			ev.Kind, ev.Callback = im.EventCallback, &cb
+			ev.Text, ev.MessageID, ev.QuotedID = "", "", ""
+		}
+	}
 	in.At = millis(str(m.CreateTime))
 	in.Event = ev
 	return in
