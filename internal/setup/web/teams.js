@@ -942,14 +942,14 @@
   // The design screens of a version, as on the page.
   function screensOf(w, d) {
     if (!d.screens?.length) return `<div class="tm-screens tm-empty"><small>${d.kind === "question" ? "产品成员先问了问题，还没有设计稿。" : "这一版只有文字方案，没有设计稿。"}</small></div>`;
-    return `<div class="tm-screens">${d.screens.map(s => `<figure>${s.file && !s.problem ? `<a href="${esc(fileURL(w, s.file))}" target="_blank" rel="noopener"><img src="${esc(fileURL(w, s.file))}" alt="${esc(s.n + " " + s.name)}" loading="lazy"></a>` :
+    return `<div class="tm-screens">${d.screens.map(s => `<figure>${s.file && !s.problem ? `<a data-zoom href="${esc(fileURL(w, s.file))}" target="_blank" rel="noopener"><img src="${esc(fileURL(w, s.file))}" alt="${esc(s.n + " " + s.name)}" loading="lazy"></a>` :
       `<div class="tm-missing">${!s.file ? "找不到这张设计稿的文件" : s.problem === "replaced" ? "这张图在交付后被替换了" : "这张图没有交付记录，无法核对"}</div>`}<figcaption><b>${esc(s.n)}</b>　${esc(s.name)}</figcaption></figure>`).join("")}</div>`;
   }
   function designBox(w, d, old) {
     const meta = `<span class="pill ac">第 ${d.version} 版</span><small>${esc(d.member)}　·　${esc(dayText(d.at))}</small>`;
     const first = d.screens?.find(s => s.file && !s.problem);
     const bad = (d.screens || []).filter(s => !s.file || s.problem);
-    return `<section class="tm-design"><div class="tm-line"><div class="tm-row"><h2>设计稿</h2>${meta}</div>${first ? `<a class="b link" href="${esc(fileURL(w, first.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
+    return `<section class="tm-design"><div class="tm-line"><div class="tm-row"><h2>设计稿</h2>${meta}</div>${first ? `<a class="b link" data-zoom href="${esc(fileURL(w, first.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
       ${d.changed ? tip("设计报告在交付后改过或不见了，下面是现在文件里的内容，不能按它批准。", "warn") : ""}${bad.length && !d.decision ? tip("设计稿「" + bad.map(s => s.name).join("」「") + "」和交付时不一致（被替换、不见了或没有交付记录），不能按这一版批准。请提出修改，让产品成员重新交一版。", "warn") : ""}${old ? tip("这是第 " + d.version + " 版，已经有第 " + curDesign(w).version + " 版。旧版不能再批准。", "warn") : ""}${screensOf(w, d)}</section>`;
   }
   // A plan version (方案这一关): what to do, what not, the flow.
@@ -1182,7 +1182,7 @@
     if (!(p.media || []).length) return box("截图与录屏", `<small>研发没有交截图或录屏。${p.samples ? "这一版是后端改动，看下面的请求与响应样例。" : "请看交付说明里的「怎么体验」。"}</small>`);
     const marks = cur ? (p.marks || []).filter(k => k.path === cur.file) : [];
     const tools = edit && cur ? `<div class="tm-row tm-tools" role="toolbar" aria-label="标注工具">${btn("pvtool:box", "▭ 框选", st.tool === "box" ? "pri" : "")}${btn("pvtool:arrow", "↗ 箭头", st.tool === "arrow" ? "pri" : "")}${btn("pvundo", "撤销", "", !st.pending.length)}${btn("pvclear", "清除", "", !st.pending.length && !marks.some(k => !k.sent))}<small>在图上拖动画框或箭头，标在哪，研发就看到哪。</small></div>` : "";
-    return `<section class="tm-design"><div class="tm-line"><h2>截图与录屏</h2>${cur ? `<a class="b link" href="${esc(fileURL(w, cur.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
+    return `<section class="tm-design"><div class="tm-line"><h2>截图与录屏</h2>${cur ? `<a class="b link" data-zoom href="${esc(fileURL(w, cur.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
       ${p.no_video ? `<div class="tm-tip warn" role="status">${esc(p.no_video)}</div>` : ""}${tools}
       ${cur ? `<div class="tm-stage">${markedPic(w, cur, marks, edit ? st.pending : [], edit)}<small>${esc(cur.n + " " + cur.name)} · ${esc(cur.source || "未标明来源")} · SHA-256 ${esc(dg(cur.sha256))}</small></div>` : ""}
       <div class="tm-thumbs">${thumbs}</div></section>`;
@@ -2254,7 +2254,29 @@
     }
     draw();
   }
+  // 看原图：在页面里盖一层，不另开窗口；关闭按钮、Esc、点空白处都能关。
+  function closeZoom(){
+    document.querySelector(".tm-zoom")?.remove();
+    document.removeEventListener("keydown",zoomKey);
+  }
+  function zoomKey(e){ if(e.key==="Escape") closeZoom(); }
   document.addEventListener("click",e=>{
+    const z=e.target.closest(".tm a[data-zoom]");
+    if(z){
+      e.preventDefault();
+      closeZoom();
+      const o=document.createElement("div");
+      o.className="tm-zoom";
+      o.setAttribute("role","dialog");
+      o.setAttribute("aria-label","原图");
+      o.innerHTML='<button type="button" class="b pri tm-zoom-x">关闭</button><img alt="原图">';
+      o.querySelector("img").src=z.getAttribute("href");
+      o.addEventListener("click",ev=>{ if(ev.target.tagName!=="IMG") closeZoom(); });
+      document.body.append(o);
+      o.querySelector("button").focus();
+      document.addEventListener("keydown",zoomKey);
+      return;
+    }
     const b=e.target.closest(".tm [data-team]");
     if(b && !b.disabled) handle(b.dataset.team);
   });

@@ -617,3 +617,9 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tk-cmp .bt-in{border-top:0;padding:0;border-radius:14px;box-shadow:0 0 0 1px var(--line);background:var(--card);padding:10px 12px}
 .tm .tk-cmp .bt-in textarea{border:0;box-shadow:none;background:transparent;outline:none}
 .tm .tk-cmp>small{color:var(--ink3);font-size:12px}
+
+
+/* 看原图：页面内浮层 */
+.tm-zoom{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.82);display:grid;place-items:center;padding:56px 24px 24px;overflow:auto}
+.tm-zoom img{max-width:100%;max-height:100%;object-fit:contain;background:#fff}
+.tm-zoom-x{position:fixed;top:14px;right:18px}
