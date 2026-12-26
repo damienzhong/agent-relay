@@ -1950,6 +1950,10 @@
       case "members": reset(); section="members"; break;
       case "wbjob": startJob(false); break;
       case "blask": return blAsk();
+      // 都不对，我补一句: opens the box under the options that wait.
+      case "blsay": { const r = blCur(); if (!bl || r?.state !== "ready") break; bl.say = r.id; setTimeout(() => document.querySelector('.tm [data-tf="btext"]')?.focus(), 0); break; }
+      case "blforget": return perform("blforget:" + val, async () => { await request(api + "/butler", { op: "forget", rec: Number(val), forget: extra === "1" }); await loadButler(); });
+      case "blforgetprefs": return perform("blforgetprefs", async () => { await request(api + "/butler", { op: "forgetprefs", team: team.id }); await load(team.id, mod?.id); await loadButler(); });
       case "blchip": { const c = blChips(digestOf())[Number(val)]; if (c) return blAsk("q", c); break; }
       case "blwork": { const n = (bl?.v?.notes || []).find(x => x.id === Number(val)); if (n) return blAsk("work", n.text); break; }
       case "blpick": return perform("blpick:" + val + ":" + extra, async () => { const r = await request(api + "/butler", { op: "choose", team: team.id, note: Number(val), choice: Number(extra), request: rid() }); note = r.text; await loadButler(); refreshDigest(); });
@@ -2433,8 +2437,8 @@
   }, 2000);
   // Enter sends to the butler; Shift+Enter is a new line.
   document.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target?.dataset?.tf === "ttext" && e.target.closest(".tm")) { e.preventDefault(); tk.text = e.target.value; handle("tsay"); return; }
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target?.dataset?.tf === "ttext" && e.target.closest(".tm")) { e.preventDefault(); tk.text = e.target.value; handle("tsay"); return; }
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229 || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
     e.preventDefault();
     if (bl) bl.text = e.target.value;
     handle("blask");
@@ -2613,7 +2617,7 @@
   const BL_NAME = { product: "产品", dev: "研发", qa: "验收", research: "调研" };
   // mm: the models the owner changed on the card, by role; mmOpen the
   // member whose model picker is open.
-  function ensureButler() { if (team && (!bl || bl.team !== team.id)) { bl = { team: team.id, v: null, error: "", text: "", req: rid(), flow: "", change: false, mm: {}, mmOpen: "" }; loadButler(); } }
+  function ensureButler() { if (team && (!bl || bl.team !== team.id)) { bl = { team: team.id, v: null, error: "", text: "", say: 0, req: rid(), flow: "", change: false, mm: {}, mmOpen: "" }; loadButler(); } }
   async function loadButler() {
     const id = team?.id;
     if (!id) return;
@@ -2713,7 +2717,7 @@
       <div class="bt-card">${r.fallback ? `<small class="wb-one w">管家没想出来，按字挑的${r.error ? "（" + esc(r.error) + "）" : ""}。</small>` : ""}<small class="bt-k">按这件事推荐的</small>
         <div class="bt-flow"><b>${f.name}</b>${btn("blchange", bl.change ? "收起 ▴" : "换一种 ▾", "")}</div>${opts}<p class="bt-why">${esc(why)}</p>${flowSteps(flow)}
         <div class="bt-mems">${rows}</div><div class="bt-meta">${meta}</div>
-        <div class="tm-row bt-acts">${btn("blok", go, "pri")}${btn("blmanual", "我来配")}${btn("bldrop", "先不办", "link")}<small class="wb-push">管家自己想用 ${esc(bl.v?.short || "最好的模型")}；干活的模型按活挑</small></div></div>`);
+        <div class="tm-row bt-acts">${btn("blok", go, "pri")}${btn("blmanual", "我来配")}${btn("blsay", "都不对，我补一句")}${btn("bldrop", "先不办", "link")}<small class="wb-push">管家自己想用 ${esc(bl.v?.short || "最好的模型")}；干活的模型按活挑</small></div></div>`);
   }
   // 管家直接答 (17a-answer): what it read and answered by itself, with
   // the table copyable, then the ways to do the part it did not do. live:
@@ -2725,10 +2729,10 @@
     const first = blMsg(`<p>${blMd(p.say)}</p><div class="bt-ans bt-md">${blMdFull(p.answer || "")}</div>${foot}`);
     const os = p.options || [];
     if (!live) return first + (os.length ? blMsg(`<small class="wb-em">${r.state === "accepted" ? "你选过做法了" : "这次没有往下做"}。</small>`) : "");
-    if (!os.length) return first + blMsg(`<div class="tm-row bt-acts">${btn("blopt:" + r.id + ":-1", "知道了", "pri")}${btn("blflow:research", "要一份完整报告", "link")}</div>`);
+    if (!os.length) return first + blMsg(`<div class="tm-row bt-acts">${btn("blopt:" + r.id + ":-1", "知道了", "pri")}${btn("blsay", "我补一句")}${btn("blflow:research", "要一份完整报告", "link")}</div>`);
     const card = (o, i) => `<div class="bt-opt"><b>${esc(o.title)}</b>${o.tag ? `<span class="bt-tg ${o.tone}">${esc(o.tag)}</span>` : ""}<small>${esc(o.desc || "")}</small>
       <div>${btn("blopt:" + r.id + ":" + i, o.button || (o.goal ? "按这个做" : "就这样"), i === 0 && o.goal ? "pri" : "")}</div></div>`;
-    return first + blMsg(`<p>${esc(p.ask || "剩下的怎么做？选一个，我再推荐谁来做。")}</p><div class="bt-opts3">${os.map(card).join("")}</div>`);
+    return first + blMsg(`<p>${esc(p.ask || "剩下的怎么做？选一个，我再推荐谁来做。")}</p><div class="bt-opts3">${os.map(card).join("")}<div class="bt-opt"><b>都不对</b><small>你自己说怎么做，管家按你说的再推荐。</small><div>${btn("blsay", "我补一句")}</div></div></div>`);
   }
   // blOption is a way chosen on an answer: the answer is done with; a way
   // with a sentence is recommended for next (i -1: 知道了).
@@ -2760,10 +2764,12 @@
       r ? blPast() + `<div class="bt-me">${esc(r.goal)}</div>` + (r.state === "thinking" ? blThinking(r) : blRecCard(r)) : blGreeting(d) + blPast() + blQA(bl.v.notes || []);
     const qThinking = (bl?.v?.notes || []).some(n => n.kind === "qa" && n.state === "thinking");
     const chips = !r && bl?.v && !qThinking ? `<div class="tm-row bt-chips">${blChips(d).map((c, i) => `<button type="button" class="bt-chip q" data-team="blchip:${i}" ${busy ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>` : "";
-    const off = !!r || busy || qThinking;
+    // 都不对，我补一句: the box is open for the one that waits.
+    const say = r?.state === "ready" && bl?.say === r.id;
+    const off = (!!r && !say) || busy || qThinking;
     return `<div class="card bt ${full ? "full" : ""}"><div class="bt-head">${blAv()}<div><b>管家</b><small>团队常驻 · 推荐成员和流程、帮你盯着卡住的活</small></div><span class="wb-push"></span>${blTag()}${btn("blsee", "看会话", "link")}</div>
       <div class="bt-log">${body}${chips}</div>
-      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${r ? "先处理上面这件，再说下一件" : "跟管家说要做什么，或者问问现在怎么样…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
+      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${say ? (r.plan?.flow === "answer" ? "写你想怎么做。发出后上面的选项就不用选了" : "补一句。管家连上面这件的原话一起重新推荐，这条作废") : r ? "先处理上面这件，或点「我补一句」" : "跟管家说要做什么，或者问问现在怎么样…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
         <button type="button" class="b pri bt-send" data-team="blask" aria-label="发给管家" ${off ? "disabled" : ""}>${busy === "blask" ? "…" : svg("send")}</button></div></div>`;
   }
   // blAsk is a sentence to the butler: the server answers a question and
@@ -2771,10 +2777,19 @@
   async function blAsk(op = "say", said, about = 0) {
     const text = (said ?? bl?.text ?? "").trim();
     if (!text) { error = "先写一句要团队做什么，或者要问的。"; return draw(); }
+    // 补一句 on the one that waits: an answer is taken as it is, a recommendation is dropped and asked again with the sentence.
+    const cur = said === undefined && bl?.say ? blCur() : null, rest = cur && cur.id === bl.say && cur.state === "ready" ? cur : null;
+    if (rest) about = mode === "workView" && work && rest.from === work.id ? work.id : 0;
     await perform("blask", async () => {
-      const a = await request(api + "/butler", { op, team: team.id, goal: text, request: bl.req, about });
-      if (about) { bl.req = rid(); await loadButler(); return; }
+      let goal = text;
+      if (rest) {
+        if (rest.plan?.flow === "answer") await blDecide(rest, "accepted", "answer");
+        else { await blDecide(rest, "dropped"); goal = Array.from(rest.goal).slice(0, 200).join("") + "（补充：" + text + "）"; }
+        bl.say = 0;
+      }
+      const a = await request(api + "/butler", { op, team: team.id, goal, request: bl.req, about });
       if (said === undefined) bl.text = "";
+      if (about) { bl.req = rid(); await loadButler(); return; }
       bl.req = rid(); bl.flow = ""; bl.change = false; bl.mm = {}; bl.mmOpen = "";
       if (a.kind === "rec") bl.v = { ...bl.v, recs: [a.rec, ...(bl.v?.recs || []).filter(x => x.id !== a.rec.id)] };
       else bl.v = { ...bl.v, notes: [...(bl.v?.notes || []).filter(x => x.id !== a.note.id), a.note] };
@@ -2811,10 +2826,14 @@
   function blSeeDialog() {
     const recs = (bl?.v?.recs || []).filter(r => r.state !== "thinking");
     const st = { ready: "等你定", accepted: "照办了", manual: "你自己配的", dropped: "先不办" };
-    const items = recs.map(r => `<div class="bt-see"><div class="tm-row"><b>${esc(r.goal)}</b><span class="wb-push wb-em">${esc(hm(r.at))} · ${st[r.state] || ""}</span></div>
+    const kept = r => r.state === "accepted" || r.state === "manual";
+    const items = recs.map(r => `<div class="bt-see"><div class="tm-row"><b>${esc(r.goal)}</b><span class="wb-push wb-em">${esc(hm(r.at))} · ${st[r.state] || ""}${r.forgotten ? " · 不再参考" : ""}</span></div>
+      ${kept(r) ? `<div class="tm-row">${btn("blforget:" + r.id + ":" + (r.forgotten ? "0" : "1"), r.forgotten ? "恢复参考" : "别再参考这条", "link")}<small>${r.forgotten ? "管家下次推荐不再看这一条，记录还留在这里。" : "输错了的话，点它，管家下次推荐就不会把这句当成你做过的事。"}</small></div>` : ""}
       ${r.reply ? `<pre>${esc(r.reply)}</pre>` : `<p class="wb-em">${esc(r.error || "没有回答")}${r.fallback ? "，按字挑的" : ""}</p>`}</div>`).join("");
+    const pf = Object.entries(team?.flow_prefs || {});
+    const prefs = pf.length ? `<div class="tm-tip">管家记住了你换过的流程：${esc(pf.map(([a, b]) => "按字像「" + (FLOWS[a]?.name || a) + "」的活，你都换成了「" + (FLOWS[b]?.name || b) + "」").join("；"))}。<div class="tm-row">${btn("blforgetprefs", "忘掉这些")}<small>只清掉记住的偏好，已经交出去的活不动。</small></div></div>` : "";
     return `<div class="k-modal-bg"><div class="k-modal wb-dlg bt-dlg" role="dialog" aria-label="管家的会话"><div class="wb-dh"><h4>管家的会话</h4>${btn("blseeclose", "✕", "link")}</div>
-      <p class="wb-note">每次推荐是一轮只读的对话：管家读项目、看成员和最近的活，不改任何文件。下面是它最近几次的回答。</p>${items || `<p class="wb-em">还没有推荐过。</p>`}</div></div>`;
+      ${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : ""}<p class="wb-note">每次推荐是一轮只读的对话：管家读项目、看成员和最近的活，不改任何文件。下面是它最近几次的回答。</p>${prefs}${items || `<p class="wb-em">还没有推荐过。</p>`}</div></div>`;
   }
   // 成员页的管家 (16a-member): its model, its week and what it may do.
   function butlerCard() {
@@ -2823,7 +2842,7 @@
     const since = team.created_at ? "来了 " + Math.max(0, Math.floor((Date.now() - team.created_at) / 864e5)) + " 天" : "";
     const model = v ? `<b>${esc(v.label)}</b><small>${v.auto ? "默认用这台 Mac 上最好的" : "你指定的"}（${esc(tools[v.tool] || "还没有连好的工具")}）；推荐和拿不准的事才用模型，例行的事照规矩办，不花额度</small>` : `<small>正在读…</small>`;
     const wk = w ? `<b>推荐 ${w.recs} 次</b><small>${w.credits ? "花了 " + esc(blCost(w.credits).replace("约 ", "")) + " 额度" : "还没花额度"}</small>` : "";
-    const acc = w ? w.decided ? `<b>${w.decided} 次里你接受了 ${w.accepted} 次</b><small>你改过的会记住，下次先这么推荐</small>` : `<b>还没有</b><small>跟管家说一件事，它推荐过才算</small>` : "";
+    const acc = w ? w.decided ? `<b>${w.decided} 次里你接受了 ${w.accepted} 次</b><small>你改过的会记住，下次先这么推荐；记错了，在「看会话」里清掉</small>` : `<b>还没有</b><small>跟管家说一件事，它推荐过才算</small>` : "";
     const ok = ["会话被占着：等空出来重派", "报告格式不对：让成员改了重交", "结果不明：换一次尝试", "派活卡住超过平时两倍：去看一眼，告诉你"];
     const ask = ["取消一件活、换流程", "招人、请走成员", "两件活抢同一位成员时排先后", "同一个问题重试两次还没好"];
     const no = ["写代码、替成员干活", "批设计稿、合进 main（关口还是你点）", "改红线和权限"];
