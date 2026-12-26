@@ -235,3 +235,16 @@ func TestForgetRec(t *testing.T) {
 		t.Fatal("forgot a dropped recommendation")
 	}
 }
+
+// 「运维&支持」成员（ops）能加进团队，存下来的角色还是 ops。
+func TestOpsMemberCanJoin(t *testing.T) {
+	f := newWorkFx(t)
+	ops := Member{Name: "运维与支持", Role: "ops", Tool: "kiro", Deliverable: "巡检报告", Prompt: "巡检日志", Model: "synthetic-model"}
+	if _, err := Apply(f.ctx, f.db, Change{Action: "create", Name: "运维团队", Project: f.env.Places.Project, Handoff: f.env.Handoff, ModuleName: "运维", Members: []Member{ops}}, f.ok); err != nil {
+		t.Fatalf("ops member: %v", err)
+	}
+	var n int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM team_member WHERE role='ops'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("ops members %d %v", n, err)
+	}
+}
