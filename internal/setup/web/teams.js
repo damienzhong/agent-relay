@@ -397,7 +397,7 @@
     (nextStep(w) || "").replace(/^(.{12,}?[。；]).+$/, "$1");
   const needNext = w => ({ draft: "确认草稿后交给产品成员", review: w.reason || unfinished, waiting: w.reason || "回填报告", unclear: "执行结果不明，请到 IDE 里看看再决定",
     paused: w.reason || "恢复前会重新核对", cancelled: "已取消", closed: "已结束" })[w.state] ||
-    ({ "等你审核": "审核设计稿：提出修改或批准", "等你体验": "体验研发交付的成品", "等你看结论": "看调研报告的结论：收下或反馈", "调研中": "调研成员在只读调研", "等调研开始": w.reason || "调研成员的工具和会话可用时自动开始", "待你发送": "复制交接指令，在 IDE 里发送", "设计中": "产品成员在出设计稿", "研发中": "研发成员在独立副本里实现",
+    ({ "等你审核": "审核设计稿：提出修改或批准", "等你体验": "体验研发交付的成品", "等你看结论": "看调研报告的结论：收下或反馈", "等你选下一步": "只读的回答交上来了：看结论，选下一步", "调研中": "调研成员在只读调研", "等调研开始": w.reason || "调研成员的工具和会话可用时自动开始", "待你发送": "复制交接指令，在 IDE 里发送", "设计中": "产品成员在出设计稿", "研发中": "研发成员在独立副本里实现",
       "等产品开始": w.reason || "产品成员的工具和会话可用时自动开始", "等研发开始": w.reason || "研发成员的工具和会话可用时自动开始",
       "等测试开始": w.reason || "质量成员的工具和会话可用时自动开始", "测试中": "质量成员在测试副本里测试", "测试有结论": "查看测试报告",
       "等你审核设计": "研发改动超出设计：交回产品或按设计重做",
@@ -904,7 +904,7 @@
   const productsOf = m => (m?.members || []).filter(a => a.role === "product");
   const devOf = m => (m?.members || []).find(a => a.role === "dev");
   const fileURL = (w, f) => "/api/console/teams/file?team=" + team.id + "&task=" + w.id + "&path=" + encodeURIComponent(f);
-  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "等你看结论": "wa", "调研中": "ac", "等调研开始": "ac", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "等修复开始": "ac", "修复中": "ac", "等复验开始": "ac", "复验中": "ac", "复验有结论": "wa", "暂缓上线": "bad", "需要补验": "wa", "等你决定": "wa", "需要决定": "wa", "评估完成": "ok", "复验通过": "ok", "已结束": "ok", "待你授权": "wa", "待你确认回滚": "wa", "发布中": "ac", "已暂停": "wa", "待核对": "wa", "待你重新确认": "wa", "人工接管": "wa", "转人工接管": "wa", "发布失败": "bad", "验证失败": "bad", "已上线": "ok", "已回滚": "ok", "计划已失效": "wa" })[w.label] ?? (states[w.state] || ["", ""])[1];
+  const needTone = w => ({ "等你审核": "wa", "等你体验": "wa", "等你看结论": "wa", "等你选下一步": "wa", "调研中": "ac", "等调研开始": "ac", "待你发送": "wa", "设计中": "ac", "研发中": "ac", "等产品开始": "ac", "等研发开始": "ac", "等你审核设计": "wa", "等测试开始": "ac", "测试中": "ac", "测试有结论": "wa", "等修复开始": "ac", "修复中": "ac", "等复验开始": "ac", "复验中": "ac", "复验有结论": "wa", "暂缓上线": "bad", "需要补验": "wa", "等你决定": "wa", "需要决定": "wa", "评估完成": "ok", "复验通过": "ok", "已结束": "ok", "待你授权": "wa", "待你确认回滚": "wa", "发布中": "ac", "已暂停": "wa", "待核对": "wa", "待你重新确认": "wa", "人工接管": "wa", "转人工接管": "wa", "发布失败": "bad", "验证失败": "bad", "已上线": "ok", "已回滚": "ok", "计划已失效": "wa" })[w.label] ?? (states[w.state] || ["", ""])[1];
   const needPill = w => pill(w.state === "pending" && curDesign(w)?.kind === "question" ? "等你回复" : w.label || states[w.state][0], needTone(w));
   const curDesign = w => (w.designs || []).at(-1);
   const stepOf = w => w.step.kind === "develop" ? "dev" : ["acceptance", "fix", "recheck"].includes(w.step.kind) ? "test" : "design";
@@ -999,7 +999,7 @@
   function needTabs(w) {
     if (!w.graph) return "";
     if (ntab.task !== w.id) ntab = { task: w.id, tab: "stage", node: "" };
-    return `<div class="wb-tabs gr-tabs" role="tablist">${[["stage", "阶段"], ["graph", "任务图"], ["time", "时间线"]].map(([k, t]) => `<button type="button" role="tab" aria-selected="${ntab.tab === k}" class="wb-tab ${ntab.tab === k ? "on" : ""}" data-team="ntab:${k}">${t}</button>`).join("")}</div>`;
+    return `<div class="wb-tabs gr-tabs" role="tablist">${[["stage", w.delivered === "read" ? "结果" : "阶段"], ["graph", "任务图"], ["time", "时间线"]].map(([k, t]) => `<button type="button" role="tab" aria-selected="${ntab.tab === k}" class="wb-tab ${ntab.tab === k ? "on" : ""}" data-team="ntab:${k}">${t}</button>`).join("")}</div>`;
   }
   function graphNodeHTML(n, sel) {
     return `<button type="button" class="gr-nd ${n.state} ${sel ? "sel" : ""} ${n.side ? "side" : ""}" data-team="gnode:${n.key}" aria-pressed="${sel}"><span class="gr-st"><i></i>${NODE[n.state] || ""}${n.gate ? `<em>你看</em>` : ""}<small>${esc(n.who || "")}</small></span><b>${esc(n.name)}</b><span class="gr-ln">${esc(n.line || "")}</span></button>`;
@@ -1031,6 +1031,7 @@
     const w = work, d = curDesign(w), hand = manual(w), dev = stepOf(w) === "dev";
     const live = !["cancelled", "closed"].includes(w.state);
     const old = viewing && d && viewing !== d.version ? (w.designs || []).find(x => x.version === viewing) : null;
+    if (w.delivered === "read" && (w.products || []).length && !pv?.view) return readDetail(w, live);
     const actions = (d && (w.designs || []).length > 1 ? btn("nhistory", history ? "收起版本记录" : "查看版本记录") : "") + (live ? btn("wact:cancel", "取消需求", "k-danger") : "") + btn("workBack", "返回任务列表");
     const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w) + needTabs(w);
     if (w.graph && ntab.tab === "graph") return headHTML + graphPage(w);
@@ -1227,18 +1228,66 @@
     if (!list.length) return "";
     return box(title, `<ol class="tm-points">${list.map((k, i) => `<li>${esc(k.text || "（只有标注）")}<small>${esc(k.path.split("/").at(-1))} · ${(k.shapes || []).map(s => (s.kind === "box" ? "框选" : "箭头") + " (" + s.x1.toFixed(2) + "," + s.y1.toFixed(2) + ")→(" + s.x2.toFixed(2) + "," + s.y2.toFixed(2) + ")").join("；")} · ${k.sent ? "已发给研发" : "未发送"}</small>${!k.sent && !sentOnly ? btn("pvdel:" + k.id, "删掉", "link") : ""}</li>`).join("")}</ol>`);
   }
-  // 调研整理 (v27 17a): the report to read, its conclusion, 收下 or 反馈.
-  // Nothing to try, test or merge. (第二批 redraws it as 17a-detail.)
-  function researchDetail(w, p, headHTML, live, hist) {
-    const st = pvOf(), text = w.evidence?.text || "", i = text.indexOf("\n## "), body = i >= 0 ? text.slice(i + 1) : text;
-    const done = p.verdict === "已完成";
-    const banner = `<section class="tm-banner ${done ? "ok" : "wa"} tm-wide">${icon(done ? "check" : "warn")}<div><h2>${done ? (live ? `调研报告第 ${p.n} 版交上来了，等你看结论` : `调研报告第 ${p.n} 版`) : `调研报告第 ${p.n} 版没有做完`}</h2>
-      <p>按「调研整理」　·　${esc(p.member)}　·　${esc(dayText(p.at))}　·　只读，没有改项目文件，不测试，也不合进 main</p>${near()}</div><div class="tm-row">${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
-    const sum = box("结论", `<ul class="tm-points">${(p.summary || []).map(t => `<li>${esc(t)}</li>`).join("") || "<li>报告里没有单独写结论。</li>"}</ul>`);
-    const fb = live ? box("反馈修改", `<label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="例如：logs 也按项目拆开列。">${esc(st.overall)}</textarea></label><small>交回调研成员出下一版，还是只读。</small>`) : "";
-    return headHTML + banner + `<div class="tm-split"><div>${box("交出来的报告", `<div class="bt-md">${blMdFull(body || "（读不到报告正文）")}</div>`)}</div><aside>${sum}${fb}</aside></div>` + hist +
-      (live ? foot("收下就结束这件活，报告存进项目的 docs/调研/（不提交）。", btn("pvsend", "发送反馈") + btn("pvpass", "收下报告 · 第 " + p.n + " 版", "pri", !done) + btn("wact:close", "结束需求", "link")) : "");
+  // 只读的回答或梳理 (v27 17a-detail): what was handed in comes first. On
+  // top what you decide (the ways to go on, the butler's ask), then the
+  // answer itself (its table copyable), beside it what was done and not,
+  // who did it, and how (folded). No 体验, nothing merged; empty blocks
+  // (截图与录屏) are not drawn.
+  const READ_DROP = /自测检查项|验收要点|怎么体验|如何体验|请求与响应|截图|录屏|试用|怎么得出|要你定|需要你决定/;
+  function readBody(text) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n"), out = [];
+    let skip = true, fence = false;
+    for (const l of lines) {
+      if (/^\s*```/.test(l)) fence = !fence;
+      const h = !fence && l.match(/^##\s+(.*)$/);
+      if (h) { skip = READ_DROP.test(h[1]); if (!skip && !/改动摘要|^结论$|^正文$/.test(h[1].trim())) out.push("### " + h[1]); continue; }
+      if (skip) continue;
+      if (/^\s*[-*]\s*没有改(独立副本|任何文件)|^\s*[-*]\s*交付物是/.test(l)) continue;
+      out.push(l);
+    }
+    return out.join("\n").trim();
   }
+  const readClean = t => String(t || "").replace(/^(做到用户说的|回答用户问的)：/, "");
+  const readBroken = t => /改坏|只读/.test(t);
+  function readDetail(w, live) {
+    const p = latestProduct(w), research = w.need_flow === "research", ask = live && w.ask ? { id: w.ask } : null;
+    const done = (p.tested || []).filter(c => c.result === "measured" && !readBroken(c.item)).map(c => readClean(c.item));
+    const not = (p.untested || []).filter(c => !readBroken(c.item)).map(c => readClean(c.item));
+    if (research && !done.length) done.push(p.verdict === "已完成" ? "报告交上来了" : "报告没做完");
+    // Head: 接着问一句 and 更多 ▾ (取消 lives there).
+    const more = `<details class="bt-more"><summary class="b">更多 ▾</summary><div class="bt-menu">${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}${btn("workBack", "返回任务列表", "link")}${live ? btn("wact:cancel", "取消这件活", "link k-danger") : ""}</div></details>`;
+    const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${btn("nask", "接着问一句")}${more}</div></header>` + handoffWarn() + needTabs(w);
+    if (w.graph && ntab.tab === "graph") return headHTML + graphPage(w);
+    if (w.graph && ntab.tab === "time") return headHTML + timelineBox(w, "时间线");
+    // ⑥ 要你定.
+    const headline = p.verdict !== "已完成" ? `第 ${p.n} 版没有做完` : not.length ? `${done.length ? done.join("、") + "做好了；" : ""}「${not.join("」「")}」还没做，要你选做法` : research ? "调研报告交上来了，要你看结论" : `${done.join("、") || "交上来了"}，要你看看`;
+    const choices = p.choices || [], cards = [];
+    choices.forEach((c, i) => { const short = c.title.length <= 3, [first, ...rest] = (c.desc || "").split(/[，,]/);
+      cards.push({ title: c.title + (short && first ? " · " + first : ""), tag: c.tag, tone: /撤回|不动|改动小|简单/.test(c.tag || "") ? "ok" : c.tag ? "warn" : "", desc: short ? rest.join("，") : c.desc, btn: short ? "按 " + c.title + " 做" : "按这个做", i }); });
+    if (!choices.length && (p.advice || []).length) cards.push({ title: "按报告的建议做", tag: "先给你看清单", tone: "warn", desc: p.advice.slice(0, 3).join("；"), btn: "按建议做", i: 0 });
+    const last = cards.length; // the ask's options: one per card, then 就这样
+    const keep = research ? { title: "收下报告", tag: "存进 docs/调研/", tone: "ok", desc: "这件活结束，报告存进项目的 docs/调研/（不提交）。", btn: "收下" } : { title: cards.length ? "先不做" : "就这样", tag: "什么都不动", tone: "gray", desc: "看完就够了，这件活结束，报告和记录都留着。", btn: "就这样" };
+    const card = (c, on) => `<div class="bt-opt"><b>${esc(c.title)}</b>${c.tag ? `<span class="bt-tg ${c.tone}">${esc(c.tag)}</span>` : ""}<small>${esc(c.desc || "")}</small><div>${on}</div></div>`;
+    const decide = !live || p.verdict !== "已完成" ? "" : `<section class="rd-ask"><div class="rd-h">${svg("hand")}<div><h2>${esc(headline)}</h2><small>这次只读，没改任何文件。${cards.length ? "选好做法后，管家推荐谁来做；动之前先给你看要动的清单。" : ""}</small></div></div>
+      <div class="bt-opts3">${cards.map((c, k) => card(c, ask ? btn("rdpick:" + ask.id + ":" + c.i, c.btn, k === 0 ? "pri" : "") : "")).join("")}${card(keep, ask ? btn("rdpick:" + ask.id + ":" + last, keep.btn, cards.length ? "" : "pri") : research ? btn("pvpass", keep.btn, "pri") : btn("wact:close", keep.btn, "pri"))}</div></section>`;
+    // ⑦ 交出来的.
+    const body = readBody(w.evidence?.text || "");
+    const lead = p.note || (research ? "" : (p.summary || []).find(t => !/^没有改|^交付物/.test(t))) || "";
+    const main = `<section class="rd-main"><div class="tm-line"><h2>交出来的：${esc(w.title)}</h2></div>${lead ? `<p class="rd-lead">${esc(lead)}</p>` : ""}<div class="bt-md">${blMdFull(body || "（读不到交上来的正文，打开报告文件看。）")}</div>${p.path ? `<small class="tm-muted">报告文件：${esc(tilde(p.path))}</small>` : ""}</section>`;
+    // ⑧ 做到没有 · 谁做的 · 怎么得出的.
+    const li = (ic, cls, t) => `<li class="${cls}">${svg(ic)}<span>${esc(t)}</span></li>`;
+    const did = box("做到没有", `<ul class="rd-did">${done.map(t => li("check", "ok", t + "：做到了")).join("")}${not.map(t => li("hand", "ask", t + "：没做，要你先选做法")).join("")}${li("check", "ok", "没动坏东西：只读，没改任何文件")}</ul>`);
+    const k = w.took, mins = k?.started && k?.ended ? Math.max(1, Math.round((k.ended - k.started) / 6e4)) : 0;
+    const hm2 = ms => new Date(ms).toTimeString().slice(0, 5);
+    const who = box("谁做的", pair("成员", [p.member, tools[p.tool] || p.tool, p.model ? modelShortId(p.model) : "默认模型"].filter(Boolean).join(" · ")) +
+      (k?.started ? pair("时间", `${hm2(k.started)}～${k.ended ? hm2(k.ended) : "…"}${mins ? " · " + mins + " 分钟" : ""}`) : "") + (k?.credits ? pair("额度", (Math.round(k.credits * 100) / 100) + (blCost(k.credits).includes("%") ? "（" + blCost(k.credits) + "）" : "")) : ""));
+    const how = [...(p.how || []), ...[...(p.tested || []), ...(p.untested || [])].map(c => c.record).filter(Boolean), ...(p.howto ? [p.howto] : [])];
+    const howBox = how.length ? `<section><details class="rd-how"><summary><b>怎么得出的</b><span>›</span><small>${esc(how.slice(0, 2).join("；").slice(0, 70))} · 展开</small></summary><ul class="tm-points">${how.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details></section>`: "";
+    const st = pvOf();
+    const fb = live && research ? box("反馈修改", `<label class="tm-area"><textarea data-nf="pvoverall" rows="3" maxlength="1000" placeholder="例如：logs 也按项目拆开列。">${esc(st.overall)}</textarea></label><div class="tm-row">${btn("pvsend", "交回调研成员")}</div>`) : "";
+    return headHTML + decide + `<div class="tm-split rd-split"><div>${main}</div><aside>${did}${who}${howBox}${fb}</aside></div>` + (st.hist ? productHistory(w) : "");
+  }
+  const modelShortId = id => modelShort(id);
   function productDetail(w, headHTML) {
     const st = pvOf(), latest = latestProduct(w);
     const p = st.view && st.view !== latest.n ? w.products.find(x => x.n === st.view) : latest;
@@ -1250,7 +1299,6 @@
     const orig = st.orig && prev ? feedbackList(prev, `第 ${prev.n} 版的原反馈`, true) : "";
     const cmp = prev?.decision?.kind === "revise" ? compareBox(w, prev, p) : "";
     const hist = st.hist ? productHistory(w) : "";
-    if (w.need_flow === "research" && !old) return researchDetail(w, p, headHTML, live, hist);
     if (old) {
       return headHTML + productHead(w, p, true) + `<div class="tm-split"><div>${mediaBox(w, p, false)}${cmp}</div><aside>${summary}${feedbackList(p, "这一版的反馈", false)}${selfBox(p)}
         <section><button type="button" class="b" disabled>通过体验，交给测试（第 ${p.n} 版，已失效）</button><small>已经有第 ${latest.n} 版，旧版不能送测。</small>${btn("pvview:0", "去第 " + latest.n + " 版", "link")}</section></aside></div>` + hist;
@@ -1854,6 +1902,11 @@
       }
       case "blmm": if (bl) { bl.mmOpen = bl.mmOpen === val ? "" : val; const r = blCur(), m = r?.plan && blMembers(r.plan, bl.flow || r.plan.flow).find(x => x.role === val); if (m && m.tool !== "kiro") loadModels(m.tool); } break;
       case "blopt": return blOption(Number(val), Number(extra));
+      // 只读交付的下一步 (17a ⑥): a way taken ends the task, the butler recommends who does it.
+      case "rdpick": return perform("rdpick:" + val + ":" + extra, async () => {
+        const r = await request(api + "/butler", { op: "choose", team: team.id, note: Number(val), choice: Number(extra), request: rid() });
+        reset(); note = r.text; work = null; section = "bench"; bl = null; ensureButler(); loadStats(); refreshDigest(); });
+      case "nask": { const w = work; reset(); work = null; section = "bench"; ensureButler(); if (bl && w) bl.text = `关于 ${w.code}（${w.title}）：`; loadStats(); refreshDigest(); break; }
       case "blsee": blSee = true; break;
       case "blseeclose": blSee = false; break;
       case "blset": { const v = bl?.v; blSet = { tool: v && !v.auto ? v.tool : "", model: v && !v.auto ? v.model : "" }; if (blSet.tool && blSet.tool !== "kiro") loadModels(blSet.tool); break; }
@@ -2983,7 +3036,7 @@
     if (assessLabels.includes(w.label)) return 6;
     const k = w.step?.kind;
     if (k === "design") return String(w.step.input_version || "").startsWith("plan-v") ? 0 : 1;
-    if (k === "develop") return w.label === "等你体验" ? 3 : 2;
+    if (k === "develop") return ["等你体验", "等你选下一步", "等你看结论"].includes(w.label) ? 3 : 2;
     if (k === "acceptance") return 4;
     if (k === "fix" || k === "recheck") return 5;
     return 0;

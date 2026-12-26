@@ -387,6 +387,7 @@ const (
 	TeamNoPass     = 4
 	TeamSolo       = 2 // a NoticeTeamProduct of 一个人干 (TeamQuestion's bit: design cards only)
 	TeamPlan       = 8 // a NoticeTeamDesign of a plan (方案这一关)
+	TeamRead       = 8 // a NoticeTeamProduct of a read-only answer (TeamPlan's bit: design cards only); with TeamSolo it is a research report (收下)
 	TeamDesignStep = 16
 	// A NoticeTeamAssess's Count.
 	TeamAssessStep = 64

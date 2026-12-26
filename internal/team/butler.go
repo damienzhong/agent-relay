@@ -260,22 +260,13 @@ func RecText(teamName string, r Rec, p RecPlan) string {
 		b.WriteString("。\n")
 	}
 	if p.Flow == FlowAnswer {
-		fmt.Fprintf(&b, "%s\n%s\n", teamName, p.Say)
+		// 手机 ⑩: the summary; a table as lines, the whole on the Mac. Its
+		// ways to go on are a card of their own (AnswerAsk, ⑪).
+		fmt.Fprintf(&b, "%s · 只读，没改文件\n%s\n", teamName, p.Say)
+		b.WriteString(answerLines(p.Answer))
 		if strings.Contains(p.Answer, "|") {
-			b.WriteString("答案里有一张表，回到电脑在工作台看，可以复制。\n")
-		} else {
-			b.WriteString(clipRunes(p.Answer, 600) + "\n")
+			b.WriteString("\n完整的表回电脑看，能复制。")
 		}
-		if len(p.Options) > 0 {
-			if p.Ask != "" {
-				b.WriteString(p.Ask + "\n")
-			}
-			for _, o := range p.Options {
-				fmt.Fprintf(&b, "· %s（%s）：%s\n", o.Title, o.Tag, o.Desc)
-			}
-			b.WriteString("回到电脑在工作台点一种做法。")
-		}
-		b.WriteString("\n管家自己读的，只读，没改任何文件。")
 		return strings.TrimRight(b.String(), "\n")
 	}
 	fmt.Fprintf(&b, "%s\n**%s**：%s\n", teamName, NeedFlowNames[p.Flow], p.Why)

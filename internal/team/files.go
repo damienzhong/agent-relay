@@ -218,6 +218,15 @@ func digest(b []byte) string {
 // only. The file is opened without following links and checked to be the
 // one inspected. It returns the clean relative path, content and SHA-256.
 func ReadFile(root, name string) (string, []byte, string, error) {
+	return readFileMax(root, name, MaxInput)
+}
+
+// maxManifest is how large a copy's manifest may be (a big project lists
+// tens of thousands of files).
+const maxManifest = 64 << 20
+
+// readFileMax is ReadFile with another size limit.
+func readFileMax(root, name string, max int64) (string, []byte, string, error) {
 	rel, err := local(root, name)
 	if err != nil {
 		return "", nil, "", err
@@ -253,14 +262,14 @@ func ReadFile(root, name string) (string, []byte, string, error) {
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || st.Nlink != 1 {
 		return "", nil, "", ErrFile("这个文件有硬链接，已拒绝。")
 	}
-	if fi.Size() > MaxInput {
+	if fi.Size() > max {
 		return "", nil, "", ErrFile("文件超过 512 KB，请精简后再试。")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxInput+1))
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return "", nil, "", err
 	}
-	if len(b) > MaxInput {
+	if int64(len(b)) > max {
 		return "", nil, "", ErrFile("文件超过 512 KB，请精简后再试。")
 	}
 	return rel, b, digest(b), nil

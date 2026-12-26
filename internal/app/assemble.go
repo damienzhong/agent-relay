@@ -385,6 +385,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				s.WakeTeam()
 				return "进化", text, false
 			}
+			if option == "br-look" {
+				return "管家", "好，回到电脑在团队的「工作台」里看，完整的表能复制 Markdown 或 CSV。", false
+			}
 			if option == "br-ok" || option == "br-pc" || strings.HasPrefix(option, "bn-") {
 				// 团队管家: only the owner, from the verified private chat
 				// (就这么办 hires and hands work over).
@@ -477,6 +480,21 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				}
 				s.WakeTeam()
 				return title, text, false
+			}
+			if o, _, ok := team.ParseDesignOption(option); ok && o == team.PhonePick && sys.Ops != nil {
+				// 选做法 (17a ⑫→⑪): the butler's ask with the ways to go on.
+				if tid, err := team.TeamOf(ctx, d.DB, id); err == nil {
+					if env, err := s.TeamEnv(ctx, tid); err == nil {
+						if n, err := team.ReadAskOf(ctx, d.DB, env, id); err != nil {
+							logf("read ask %s: %v", team.Code(id), err)
+						} else if n != nil && n.State == "open" {
+							var name string
+							_ = d.DB.QueryRowContext(ctx, "SELECT name FROM ai_team WHERE id=?", tid).Scan(&name)
+							sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 下一步怎么做", name+"\n"+n.Text, n.ID, scheduler.ButlerAsk, n.Options)
+							return "管家", "做法发给你了：点一种，我再推荐谁来做。", false
+						}
+					}
+				}
 			}
 			return teamPhone(ctx, d.DB, s, id, option, request, rcpt, why, post, logf)
 		},
@@ -834,6 +852,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			if c.Solo {
 				n |= scheduler.TeamSolo
 			}
+			if c.Read {
+				n |= scheduler.TeamRead
+			}
 			if sys.Ops.Titled(ctx, scheduler.NoticeTeamProduct, c.Title, c.Plain, c.Body, c.Task, n) && c.Step != 0 {
 				// Posted: a restart does not post it again.
 				_ = team.CardPosted(context.WithoutCancel(ctx), d.DB, c.Step, "product")
@@ -986,8 +1007,14 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 				return
 			}
 			if p.Flow == team.FlowAnswer {
-				// 管家直接答: the answer, its options are chosen on the Mac.
-				sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 直接答你", team.RecText(name, r, p), 0, scheduler.ButlerSaid, nil)
+				// 管家直接答 (17a ⑩): the summary (在电脑上看表); its ways
+				// to go on a card of their own (⑪), chosen with a tap.
+				sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 直接答你", team.RecText(name, r, p), r.ID, scheduler.ButlerSaid, nil)
+				if n, err := team.AnswerAsk(ctx, d.DB, r); err != nil {
+					logf("butler answer ask %d: %v", r.ID, err)
+				} else if n != nil {
+					sys.Ops.Choices(ctx, scheduler.NoticeTeamButler, "管家 · 下一步怎么做", name+"\n"+n.Text, n.ID, scheduler.ButlerAsk, n.Options)
+				}
 				return
 			}
 			ok := "就这么办"

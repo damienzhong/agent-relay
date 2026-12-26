@@ -97,7 +97,7 @@ const (
 
 // TeamOption reports whether o is an option of the team result card.
 func TeamOption(o string) bool {
-	return wordOptions[o] || o == "br-ok" || o == "br-pc" || butlerOptionRE.MatchString(o) || o == "chk-dev" || o == "chk-skip" || o == "chk-ev" || o == "m-watch" || o == "m-full" || o == "m-ok" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == "evo-fix" || o == "evo-look" || o == "evo-pstop" || o == "evo-switch" || o == "evo-again" || o == "evo-pfix" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
+	return wordOptions[o] || o == "br-ok" || o == "br-pc" || o == "br-look" || butlerOptionRE.MatchString(o) || o == "chk-dev" || o == "chk-skip" || o == "chk-ev" || o == "m-watch" || o == "m-full" || o == "m-ok" || o == "retro-ok" || o == "retro-no" || o == "cfg-ok" || o == "cfg-no" || o == "cfg-redo" || o == "cfg-undo" || delegateOptionRE.MatchString(o) || o == "mem-ok" || o == "mem-no" || o == "evo-all" || o == "evo-pick" || o == "evo-up" || o == "evo-later" || o == "evo-fix" || o == "evo-look" || o == "evo-pstop" || o == "evo-switch" || o == "evo-again" || o == "evo-pfix" || o == OptionEvidence || o == OptionSupplement || o == OptionSteps || o == OptionLater || designOptionRE.MatchString(o) || resendOptionRE.MatchString(o) || assessOptionRE.MatchString(o) || releaseOptionRE.MatchString(o)
 }
 
 // resendOptionRE is 重新发送原件 on a product file that did not arrive
@@ -128,7 +128,7 @@ var wordOptions = map[string]bool{"w-progress": true, "w-pause": true, "w-resume
 // 提出修改 and 批准, each naming the design version (approve-v2); and of a
 // product card (P2.3.3): 查看成品, 反馈修改 and 通过体验, each naming the
 // product version (pass-v2).
-var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass)-v[1-9][0-9]{0,2}$`)
+var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass|pick)-v[1-9][0-9]{0,2}$`)
 
 // Event is a normalized inbound event. The adapter fills the identity
 // fields from the platform event itself (never from text the sender

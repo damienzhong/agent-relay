@@ -35,24 +35,45 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 	where := "回到电脑在「AI 团队 → 协作任务 → " + Code(id) + "」里"
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	if research(w) {
-		// 调研整理: a report to read, nothing to try or test.
-		c.NoPass = true
-		if p.Verdict == "已完成" {
-			line("**调研报告 · 第 %d 版** · %s", p.N, p.Member)
+	if readOnly(w) {
+		// 只读的活交上来 (17a ⑫): what was done and what was not, 选做法
+		// (its ways, the butler's ask) or 收下; never 请体验成品.
+		// Solo on a read card is 收下 (a research report).
+		c.Read, c.Solo = true, research(w)
+		done, not := readDone(&p)
+		if research(w) {
+			c.Title = project + " / " + Code(id) + " 调研报告交上来了"
 		} else {
-			line("**调研报告第 %d 版没有做完** · %s", p.N, p.Member)
+			c.Title = project + " / " + Code(id) + " 交上来了 · 只读"
 		}
-		line("%s", flowLine(w))
-		if len(p.Summary) > 0 {
-			line("**结论**：%s", clipRunes(strings.Join(p.Summary, "；"), 400))
+		if p.Verdict != "已完成" {
+			c.NoPass = true
+			line("**第 %d 版没有做完** · %s", p.N, p.Member)
+		} else {
+			line("%s · %s · 只读，没改文件", p.Member, flowLine(w))
 		}
-		line("只读：没有改项目文件，不测试，也不合进 main。%s看全文、收下或反馈。", where)
+		if len(done) > 0 {
+			line("**做到了**：%s", clipRunes(strings.Join(done, "；"), 300))
+		}
+		if len(not) > 0 {
+			line("**没做**：%s，要你先选做法。", clipRunes(strings.Join(not, "；"), 200))
+		}
+		if len(done) == 0 && len(p.Summary) > 0 {
+			line("**结论**：%s", clipRunes(strings.Join(p.Summary, "；"), 300))
+		}
+		ask, err := ReadAsk(ctx, db, w, products)
+		if err != nil {
+			return Card{}, err
+		}
+		if ask == nil && !research(w) {
+			c.NoPass = true // nothing to choose: 在电脑上看 only
+		}
+		line("只读的活不发「请体验成品」：没有东西要体验，也不合进 main。")
 		body := strings.TrimRight(b.String(), "\n")
 		if redact.Screen(body) != body {
-			body = fmt.Sprintf("**调研报告 · 第 %d 版**\n报告里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
+			body = fmt.Sprintf("**第 %d 版**\n交上来的东西里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
 		}
-		c.Body, c.Plain = body, body
+		c.Body, c.Plain = body, body+"\n这个渠道用不了按钮："+where+"看。"
 		return c, nil
 	}
 	switch p.Verdict {
@@ -203,6 +224,15 @@ func productPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, opti
 		return title, fmt.Sprintf("**成品已更新**\n这张卡片对应成品第 %d 版，研发已交第 %d 版。\n第 %d 版的按钮已失效，本次没有送测也没有反馈。%s看第 %d 版。", version, latest, version, where, latest), nil
 	}
 	switch option {
+	case PhonePick:
+		n, err := ReadAsk(ctx, db, w, products)
+		if err != nil {
+			return "", "", err
+		}
+		if n == nil || n.State != "open" {
+			return title, "这次没有要你选的做法了。" + where + "看。", nil
+		}
+		return title, n.Text + "\n回到电脑在「" + Code(w.ID) + "」里点一种做法。", nil
 	case PhonePreview:
 		var sent int
 		_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_resend WHERE step_id=? AND state='sent'", p.Step).Scan(&sent)

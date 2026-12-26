@@ -104,11 +104,23 @@ type Work struct {
 	// in a detail its design versions (oldest first), what the developer
 	// left in the isolated copy, and for a design waiting for the owner
 	// the developer an approval goes to and why it could not start.
-	Label       string    `json:"label,omitempty"`
-	Designs     []Design  `json:"designs,omitempty"`
-	Delivery    *Delivery `json:"delivery,omitempty"`
-	Next        *Member   `json:"next,omitempty"`
-	NextProblem string    `json:"next_problem,omitempty"`
+	Label    string    `json:"label,omitempty"`
+	Designs  []Design  `json:"designs,omitempty"`
+	Delivery *Delivery `json:"delivery,omitempty"`
+	// Delivered (v27 17a) is what the current step handed in, as the page
+	// opens on it: code (a change), read (a read-only answer: a research
+	// report, or a version that changed no file) or design. "" before.
+	Delivered string `json:"delivered,omitempty"`
+	// Ask is the open ask of a read-only answer (its ways to go on, 要你定;
+	// 0 when none). Took is who did the current step: when and the
+	// credits it used.
+	Ask  int64 `json:"ask,omitempty"`
+	Took *Took `json:"took,omitempty"`
+	// prodDigest is the recorded digest of the current develop step's
+	// product ("" when none).
+	prodDigest  string
+	Next        *Member `json:"next,omitempty"`
+	NextProblem string  `json:"next_problem,omitempty"`
 	// Products are a need's product versions (P2.3.3, oldest first);
 	// Tester is the module's tester a passed experience goes to.
 	Products []Product `json:"products,omitempty"`
@@ -865,7 +877,8 @@ func instruction(w *Work, handoff string) string {
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
  t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.need_flow,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
- s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
+ s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,''),
+ COALESCE((SELECT p.digest FROM team_product p WHERE p.step_id=s.id),'')
  FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id) LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
 
@@ -876,7 +889,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
 		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.NeedFlow, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
-		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
+		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State, &w.prodDigest); err != nil {
 		return nil, err
 	}
 	w.Code = Code(w.ID)
@@ -888,6 +901,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	w.Step = &s
 	if w.SourceKind == "need" {
 		w.Label = needStateName(&w)
+		w.Delivered = deliveredKind(&w)
 	}
 	return &w, nil
 }
@@ -1011,10 +1025,23 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 			return nil, err
 		}
 		w.Delivery = deliveryOf(handoff, w)
+		if err := keepReadOnly(ctx, db, w); err != nil {
+			return nil, err
+		}
 		if w.Products, err = productsOf(ctx, db, w, handoff); err != nil {
 			return nil, err
 		}
 		if err := assessInto(ctx, db, w, handoff); err != nil {
+			return nil, err
+		}
+		if w.Delivered == "read" {
+			if n, err := ReadAsk(ctx, db, w, w.Products); err != nil {
+				return nil, err
+			} else if n != nil && n.State == "open" {
+				w.Ask = n.ID
+			}
+		}
+		if w.Took, err = tookOf(ctx, db, w.Step.ID); err != nil {
 			return nil, err
 		}
 		if w.Releases, err = ReleasesOf(ctx, db, w.ID); err != nil {
@@ -1234,6 +1261,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	if a.Kind == "report" {
 		screens = designRecords(env, w, string(report))
 		prod = productRecord(env, w, string(report))
+		w.prodDigest = prod.digest
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

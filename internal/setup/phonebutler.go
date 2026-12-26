@@ -241,6 +241,7 @@ func (s *Service) PhoneNote(ctx context.Context, id int64, choice int, request s
 	if err != nil {
 		return "管家", "读不到这个团队的配置，请回到电脑处理。"
 	}
+	was := n.State
 	_, text, err := team.ChooseNote(ctx, s.db, env, id, choice, request, s.now())
 	var bad team.Invalid
 	if errors.As(err, &bad) {
@@ -251,5 +252,10 @@ func (s *Service) PhoneNote(ctx context.Context, id int64, choice int, request s
 		return "管家", "没能处理，请回到电脑在团队的工作台里看。"
 	}
 	s.WakeTeam()
+	if was == "open" {
+		if r := s.readNext(ctx, env, n, choice, "phone"); r != "" {
+			text += r
+		}
+	}
 	return "管家", text
 }

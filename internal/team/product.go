@@ -187,10 +187,14 @@ type Product struct {
 	Try     *Try   `json:"try,omitempty"`
 	Samples string `json:"samples,omitempty"`
 	HowTo   string `json:"howto,omitempty"`
-	Note    string `json:"note,omitempty"`
-	Path    string `json:"path"`
-	At      int64  `json:"at"`
-	Marks   []Mark `json:"marks"`
+	// A read-only answer's ways to go on, advice and how it got there.
+	Choices []ReadChoice `json:"choices,omitempty"`
+	Advice  []string     `json:"advice,omitempty"`
+	How     []string     `json:"how,omitempty"`
+	Note    string       `json:"note,omitempty"`
+	Path    string       `json:"path"`
+	At      int64        `json:"at"`
+	Marks   []Mark       `json:"marks"`
 	// Decision is the owner's on this version (revise, approve or
 	// redesign); Pass is the record of 通过体验 (version, time, channel).
 	Decision *Decision `json:"decision,omitempty"`
@@ -207,6 +211,41 @@ type devReport struct {
 	howto   []string
 	note    string
 	cover   []Cover
+	// A read-only answer's sections (v27 17a): the ways to do what it did
+	// not do (要你定), its advice (建议) and how it got there (怎么得出的).
+	choices []ReadChoice
+	advice  []string
+	how     []string
+}
+
+// ReadChoice is one way a read-only answer offers for what it did not do:
+// 「A：只挪产物；好撤回」 is Title A, Desc 只挪产物, Tag 好撤回.
+type ReadChoice struct {
+	Title string `json:"title"`
+	Desc  string `json:"desc,omitempty"`
+	Tag   string `json:"tag,omitempty"`
+}
+
+// readChoice reads one line of 要你定.
+func readChoice(item string) ReadChoice {
+	t, d, ok := strings.Cut(item, "：")
+	if !ok {
+		t, d, ok = strings.Cut(item, ":")
+	}
+	if !ok || utf8.RuneCountInString(t) > 24 {
+		t, d = item, ""
+	}
+	c := ReadChoice{Title: clipRunes(strings.TrimSpace(t), 30), Desc: strings.TrimSpace(d)}
+	for _, sep := range []string{"；", ";"} {
+		if i := strings.LastIndex(c.Desc, sep); i >= 0 {
+			if tag := strings.TrimSpace(c.Desc[i+len(sep):]); tag != "" && utf8.RuneCountInString(tag) <= 16 {
+				c.Desc, c.Tag = strings.TrimSpace(c.Desc[:i]), strings.TrimRight(tag, "。")
+			}
+			break
+		}
+	}
+	c.Desc = clipRunes(c.Desc, 160)
+	return c
 }
 
 // Cover is one line of a delivery's 验收要点逐条对照: an acceptance point
@@ -244,10 +283,39 @@ func parseDev(text string) devReport {
 	fields := reportFields(text)
 	r.verdict, r.note = fields["结论"], clipRunes(oneLine(fields["补充"]), 200)
 	r.try = map[string]string{}
-	section := ""
+	section, extra := "", ""
 	fence := false
 	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(raw)
+		if !fence && (strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")) {
+			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			switch {
+			case strings.Contains(h, "要你定") || strings.Contains(h, "需要你决定") || h == "做法":
+				extra = "choices"
+			case strings.Contains(h, "建议"):
+				extra = "advice"
+			case strings.Contains(h, "怎么得出"):
+				extra = "how"
+			default:
+				extra = ""
+			}
+			if extra != "" {
+				section = ""
+				continue
+			}
+		} else if extra != "" && line != "" && !fence {
+			item := clipRunes(bare(strings.TrimSpace(topBulletRE.ReplaceAllString(line, ""))), 300)
+			switch {
+			case item == "" || strings.HasPrefix(line, "|"):
+			case extra == "choices" && len(r.choices) < 3:
+				r.choices = append(r.choices, readChoice(item))
+			case extra == "advice" && len(r.advice) < 8:
+				r.advice = append(r.advice, item)
+			case extra == "how" && len(r.how) < 12:
+				r.how = append(r.how, item)
+			}
+			continue
+		}
 		if strings.HasPrefix(line, "```") {
 			fence = !fence
 			if section == "samples" {
@@ -568,7 +636,7 @@ func checkTry(n int, kv map[string]string) *Try {
 // same version wherever the copy is). ok is false without a manifest.
 func changesOf(handoff, rel string) (changed []string, sum string, ok bool) {
 	var manifest map[string]string
-	if _, b, _, err := ReadFile(handoff, manifestOf(rel)); err == nil {
+	if _, b, _, err := readFileMax(handoff, manifestOf(rel), maxManifest); err == nil {
 		_ = json.Unmarshal(b, &manifest)
 	}
 	if manifest == nil {
@@ -872,6 +940,7 @@ func productsOf(ctx context.Context, q querier, w *Work, handoff string) ([]Prod
 		p.Path = filepath.Join(handoff, rel)
 		r := parseDev(string(b))
 		p.Verdict, p.Summary, p.Note, p.Cover = r.verdict, r.summary, r.note, r.cover
+		p.Choices, p.Advice, p.How = r.choices, r.advice, r.how
 		if p.Cover == nil {
 			p.Cover = []Cover{}
 		}
@@ -1137,8 +1206,8 @@ func AutoPass(ctx context.Context, db *sql.DB, env Env, task int64) error {
 	if err != nil || w.SourceKind != "need" || !direct(w) || alone(w) || w.Step == nil || w.Step.Kind != StepDevelop {
 		return err // 一个人干: the owner looks at the result
 	}
-	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil {
-		return nil
+	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil || readOnly(w) {
+		return nil // a version that changed nothing: the owner reads it
 	}
 	products, err := productsOf(ctx, db, w, env.Handoff)
 	if err != nil {
@@ -1262,6 +1331,9 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 				return Decided{}, Invalid("调研成员说这份报告没做完，不能收下。请反馈修改，让它接着做。")
 			}
 			return researchDone(ctx, db, env, w, d, round, cur)
+		}
+		if cur.Digest == EmptyChanges {
+			return Decided{}, Invalid("这一版没有改任何文件，没有可以送测或合进 main 的东西。选一种做法交给团队，或者点「就这样」结束。")
 		}
 		switch {
 		case cur.Verdict == "超出设计":

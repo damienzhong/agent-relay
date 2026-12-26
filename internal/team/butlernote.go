@@ -117,6 +117,11 @@ func NoteByID(ctx context.Context, q querier, id int64) (BNote, error) {
 // Notes are team's notes the workbench shows: what was done and asked
 // since since, the asks still open, oldest first.
 func Notes(ctx context.Context, q querier, teamID int64, since time.Time) ([]BNote, error) {
+	if db, ok := q.(*sql.DB); ok {
+		if err := StaleReadAsks(ctx, db); err != nil {
+			return nil, err
+		}
+	}
 	return notes(ctx, q, "team_id=? AND (created_at>=? OR kind='ask' AND state='open') ORDER BY id", teamID, since.UnixMilli())
 }
 
@@ -477,6 +482,29 @@ func ChooseNote(ctx context.Context, db *sql.DB, env Env, id int64, choice int, 
 	}
 	req := "butler-ask-" + strconv.FormatInt(id, 10)
 	switch {
+	case answerRec(n) > 0:
+		r, err := DecideRec(ctx, db, answerRec(n), "accepted", FlowAnswer, 0, now)
+		var bad Invalid
+		switch {
+		case errors.As(err, &bad):
+			text = string(bad)
+		case err != nil:
+			return n, "", err
+		case r.Plan != nil && choice < len(r.Plan.Options) && r.Plan.Options[choice].Goal != "":
+			text = "好，" + opt + "。"
+		default:
+			text = "好，就这样，什么都不动。"
+		}
+	case strings.HasPrefix(n.Key, "readask-"):
+		t, err := chooseRead(ctx, db, env, n, choice)
+		if err != nil {
+			var bad Invalid
+			if !errors.As(err, &bad) {
+				return n, "", err
+			}
+			t = string(bad)
+		}
+		text = t
 	case strings.HasPrefix(n.Key, "busyask-") && opt == "再试一次":
 		if err := Act(ctx, db, env, n.Team, Action{Task: n.Task, Revision: rev, Kind: "dispatch", Request: req}); err != nil {
 			var bad Invalid

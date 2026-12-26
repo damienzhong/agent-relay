@@ -2,6 +2,8 @@ package team
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,6 +68,7 @@ func TestTaskGraphSolo(t *testing.T) {
 	if graphStates(w.Graph) != "develop:run look:todo assess:todo release:todo" {
 		t.Fatalf("solo %s", graphStates(w.Graph))
 	}
+	os.WriteFile(filepath.Join(w.Snapshot, "src", "invite.go"), []byte("package export // V1\n"), 0o600)
 	n.deliver(id, devText(1, "字号跟随系统"), "01-members.png", "02-invite.png", "03-flow.avi")
 	w = n.state(id, "pending")
 	if graphStates(w.Graph) != "develop:done look:wait assess:todo release:todo" || w.Graph.Current != "look" {
