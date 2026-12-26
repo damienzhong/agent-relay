@@ -260,7 +260,7 @@ func parseDev(text string) devReport {
 			switch {
 			case strings.Contains(h, "逐条对照") || strings.Contains(h, "要点对照"):
 				section = "cover"
-			case strings.Contains(h, "改动"):
+			case strings.Contains(h, "改动") || h == "结论":
 				section = "summary"
 			case strings.Contains(h, "截图") || strings.Contains(h, "录屏"):
 				section = "media"
@@ -1134,7 +1134,7 @@ func SaveMark(ctx context.Context, db *sql.DB, env Env, teamID int64, in MarkIn)
 // the reason in the handoff log.
 func AutoPass(ctx context.Context, db *sql.DB, env Env, task int64) error {
 	w, err := load(ctx, db, task)
-	if err != nil || w.SourceKind != "need" || !direct(w) || solo(w) || w.Step == nil || w.Step.Kind != StepDevelop {
+	if err != nil || w.SourceKind != "need" || !direct(w) || alone(w) || w.Step == nil || w.Step.Kind != StepDevelop {
 		return err // 一个人干: the owner looks at the result
 	}
 	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil {
@@ -1257,6 +1257,12 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 	var drafts []Mark
 	switch d.Kind {
 	case "approve":
+		if research(w) {
+			if cur.Verdict != "已完成" {
+				return Decided{}, Invalid("调研成员说这份报告没做完，不能收下。请反馈修改，让它接着做。")
+			}
+			return researchDone(ctx, db, env, w, d, round, cur)
+		}
 		switch {
 		case cur.Verdict == "超出设计":
 			return Decided{}, Invalid("研发说这一版超出了已批准的设计，不能当成新版送测。请交产品改设计，或让研发按已批准的设计重做。")
@@ -1279,10 +1285,8 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		if p := sameSession(ctx, db, w.ID, *next, dev); p != "" {
 			return Decided{}, Invalid(p)
 		}
-		if env.Member != nil {
-			if p := env.Member(ctx, *next); p != "" {
-				return Decided{}, Invalid("质量成员现在用不了：" + p)
-			}
+		if p := memberCheck(ctx, db, env, w.ID, *next); p != "" {
+			return Decided{}, Invalid("质量成员现在用不了：" + p)
 		}
 		var n int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*)+1 FROM team_step WHERE task_id=? AND kind=?", w.ID, StepTest).Scan(&n); err != nil {
@@ -1311,8 +1315,15 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		if len(drafts) == 0 && d.Text == "" {
 			return Decided{}, Invalid("请先在截图上标注，或写清楚要改什么。")
 		}
-		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
+		lead := "dev"
+		if research(w) {
+			lead = "research"
+		}
+		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, lead); err != nil {
 			return Decided{}, err
+		}
+		if next == nil && research(w) {
+			return Decided{}, Invalid("这个模块没有调研成员了，没法出下一版。请先在「成员」里招一位调研。")
 		}
 		if next == nil {
 			return Decided{}, Invalid("这个模块没有研发成员了，没法出下一版。请先在「成员与会话」里添加研发成员。")

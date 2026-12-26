@@ -86,7 +86,7 @@ func WriteArea(role string) string {
 		return "design"
 	case "dev":
 		return "implementation"
-	case "qa":
+	case "qa", "research":
 		return "reports"
 	case "custom":
 		return "deliverables"

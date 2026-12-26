@@ -131,6 +131,13 @@ func (s *Service) AcceptRec(ctx context.Context, id int64, flow, request string)
 	if err != nil {
 		return "", err
 	}
+	if p.Flow == team.FlowAnswer {
+		// 管家直接答: nothing to hand over.
+		if _, err := team.DecideRec(ctx, s.db, id, "accepted", team.FlowAnswer, 0, s.now()); err != nil {
+			return "", err
+		}
+		return "好，就这样，没有派成员。", nil
+	}
 	ts, err := team.List(ctx, s.db)
 	if err != nil {
 		return "", err
@@ -157,6 +164,9 @@ func (s *Service) AcceptRec(ctx context.Context, id int64, flow, request string)
 	if p.Flow == team.NeedFeature {
 		lead = "product"
 	}
+	if p.Flow == team.NeedResearch {
+		lead = "research"
+	}
 	var who int64
 	var name string
 	for _, m := range p.Members {
@@ -172,7 +182,7 @@ func (s *Service) AcceptRec(ctx context.Context, id int64, flow, request string)
 		return "", err
 	}
 	task, existing, err := team.CreateNeed(ctx, s.db, env, team.NeedIntake{TeamID: t.ID, ModuleID: mod.ID, MemberID: who, Goal: r.Goal, Flow: p.Flow,
-		Manual: t.IDEVisible, Request: "rec-" + shortKey(request)})
+		Models: team.PlanModels(p), Manual: t.IDEVisible, Request: "rec-" + shortKey(request)})
 	if err != nil {
 		return "", err
 	}

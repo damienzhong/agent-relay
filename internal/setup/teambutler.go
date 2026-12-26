@@ -102,6 +102,24 @@ func (s *Service) kiroModels(ctx context.Context) []string {
 	return out
 }
 
+// ButlerModels are the models this Mac has, by tool, from the lists
+// already read (Kiro's account list and the members' own, Claude Code's
+// and Codex's last lists): what the butler picks each member's model from.
+// It never starts a CLI.
+func (s *Service) ButlerModels(ctx context.Context) map[string][]string {
+	out := map[string][]string{Kiro: s.kiroModels(ctx)}
+	s.mu.Lock()
+	for _, t := range []string{Claude, Codex} {
+		for _, m := range s.tools[t].list {
+			if m.ID != "" {
+				out[t] = append(out[t], m.ID)
+			}
+		}
+	}
+	s.mu.Unlock()
+	return out
+}
+
 // bestButler is the best model on this Mac: Claude Code's Opus, else
 // Kiro's newest Opus (its default when none is known), else Codex
 // thinking deep.

@@ -272,9 +272,15 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	if d := drift(w.Step.Member, cur); d != "" {
 		return j, d, nil
 	}
-	j.Member = *cur
+	// The model picked for this task (管家推荐的, 你改过的) runs this
+	// step; the member's own configuration is not changed.
+	rm, err := taskModel(ctx, db, w.ID, cur.Role)
+	if err != nil {
+		return nil, "", err
+	}
+	j.Member = withModel(*cur, rm)
 	if env.Member != nil {
-		if p := env.Member(ctx, *cur); p != "" {
+		if p := env.Member(ctx, j.Member); p != "" {
 			return j, p, nil
 		}
 	}

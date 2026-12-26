@@ -131,6 +131,8 @@ func GraphOf(ctx context.Context, q querier, w *Work) (*TaskGraph, error) {
 	}
 	var defs []def
 	switch flow {
+	case NeedResearch:
+		defs = []def{{"develop", "调研出报告", false}, {"look", "你看结论", true}}
 	case NeedSolo:
 		defs = []def{{"develop", "做完自测", false}, {"look", "你看结果", true}, {"assess", "评估", false}, {"release", "合进 main", g.Release}}
 	case NeedSmall, NeedFix:
@@ -257,7 +259,7 @@ func stepWords(w *Work, id int64, kind, state, decision string, issues int) (str
 		case "answer":
 			return NodeDone, "你回答了问题"
 		}
-		if current && w.State == "pending" && (kind == StepDesign || direct(w) && !solo(w)) {
+		if current && w.State == "pending" && (kind == StepDesign || direct(w) && !alone(w)) {
 			return NodeWait, "交了，等你看" // a develop step of 新功能, 一个人干: 体验, 你看结果 waits
 		}
 		return NodeDone, "交了"
@@ -296,7 +298,7 @@ func stepNode(w *Work, key, cur string, steps []GraphStep, g Gates) (string, str
 		if w.State == "pending" && (key == "plan" || key == "design") {
 			return NodeWait, round + " · 等你看"
 		}
-		if w.State == "pending" && key == "develop" && direct(w) && !solo(w) {
+		if w.State == "pending" && key == "develop" && direct(w) && !alone(w) {
 			return NodeWait, round + " · " + last.Result + "，等你处理"
 		}
 	}
@@ -315,8 +317,13 @@ func lookNode(w *Work, cur string, passed bool, flow string) (string, string) {
 	switch {
 	case passed:
 		return NodeDone, "你通过了"
+	case cur == "develop" && w.State == "pending" && flow == NeedResearch:
+		return NodeWait, "报告交了，等你看结论"
 	case cur == "develop" && w.State == "pending":
 		return NodeWait, "研发交了，等你看"
+	}
+	if flow == NeedResearch {
+		return NodeTodo, "只读，你看结论，不合进 main"
 	}
 	if flow == NeedSolo {
 		return NodeTodo, "没有单独验收，你同意了才往下"

@@ -35,6 +35,26 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 	where := "回到电脑在「AI 团队 → 协作任务 → " + Code(id) + "」里"
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	if research(w) {
+		// 调研整理: a report to read, nothing to try or test.
+		c.NoPass = true
+		if p.Verdict == "已完成" {
+			line("**调研报告 · 第 %d 版** · %s", p.N, p.Member)
+		} else {
+			line("**调研报告第 %d 版没有做完** · %s", p.N, p.Member)
+		}
+		line("%s", flowLine(w))
+		if len(p.Summary) > 0 {
+			line("**结论**：%s", clipRunes(strings.Join(p.Summary, "；"), 400))
+		}
+		line("只读：没有改项目文件，不测试，也不合进 main。%s看全文、收下或反馈。", where)
+		body := strings.TrimRight(b.String(), "\n")
+		if redact.Screen(body) != body {
+			body = fmt.Sprintf("**调研报告 · 第 %d 版**\n报告里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
+		}
+		c.Body, c.Plain = body, body
+		return c, nil
+	}
 	switch p.Verdict {
 	case "已完成":
 		if p.N > 1 {

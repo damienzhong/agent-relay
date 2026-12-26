@@ -31,8 +31,12 @@ func (r *Runner) Recommend(id int64) bool {
 
 func (r *Runner) recommend(ctx context.Context, id int64) {
 	bg := context.WithoutCancel(ctx)
+	var models map[string][]string
+	if r.cfg.Models != nil {
+		models = r.cfg.Models(ctx)
+	}
 	end := func(e team.Ended, sid string) {
-		rec, err := team.EndRec(bg, r.cfg.DB, id, e, sid, r.cfg.Now())
+		rec, err := team.EndRecWith(bg, r.cfg.DB, id, e, sid, r.cfg.Now(), models)
 		if err != nil {
 			r.cfg.Logf("teamrun: end recommendation %d: %v", id, err)
 			return
@@ -44,7 +48,7 @@ func (r *Runner) recommend(ctx context.Context, id int64) {
 			}
 		}
 	}
-	t, err := team.PrepareRec(ctx, r.cfg.DB, id, r.cfg.Now())
+	t, err := team.PrepareRec(ctx, r.cfg.DB, id, r.cfg.Now(), models)
 	if err != nil {
 		r.cfg.Logf("teamrun: recommendation %d: %v", id, err)
 		end(team.Ended{Error: "AgentRelay 没能给管家备好材料"}, "")
