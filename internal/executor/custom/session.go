@@ -65,7 +65,39 @@ func openSession(dir, id string) (*session, error) {
 		return nil, err
 	}
 	s.ID = id
+	s.answerDangling()
 	return s, nil
+}
+
+// interrupted answers a tool call the last run never got to: AgentRelay
+// quit or restarted inside a batch of calls.
+const interrupted = "没执行：上次做到这里中途停下了（AgentRelay 退出或重启）。"
+
+// answerDangling gives every tool call without a tool message one, right
+// after the batch's answered calls. The providers refuse a conversation
+// with an unanswered call (HTTP 400), so without this the session could
+// never go on.
+func (s *session) answerDangling() {
+	var out []stored
+	for i := 0; i < len(s.Messages); i++ {
+		m := s.Messages[i]
+		out = append(out, m)
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
+		}
+		answered := map[string]bool{}
+		for i+1 < len(s.Messages) && s.Messages[i+1].Role == "tool" {
+			i++
+			answered[s.Messages[i].ToolCallID] = true
+			out = append(out, s.Messages[i])
+		}
+		for _, tc := range m.ToolCalls {
+			if !answered[tc.ID] {
+				out = append(out, stored{Role: "tool", ToolCallID: tc.ID, Content: interrupted})
+			}
+		}
+	}
+	s.Messages = out
 }
 
 func (s *session) save() error {
