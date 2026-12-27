@@ -194,3 +194,17 @@ func TestMediaPathSlashes(t *testing.T) {
 		}
 	}
 }
+
+// 截图表一行的「画面」一栏里提到别的图片路径时，截图文件是单独成格的那个路径，
+// 不是描述里提到的（T-1 因此连着 3 轮被自检报「文件不见了」）。
+func TestMediaPathInDescription(t *testing.T) {
+	m, ok := mediaLine("| D1 | 控制台「连接」，docs/images/console-conn.png 现在用的图 | shots/D1-console-conn.png | 模拟 |")
+	if !ok || m.File != "shots/D1-console-conn.png" || m.Source != SourceMock || m.Problem != "" {
+		t.Fatalf("%+v %v", m, ok)
+	}
+	// Only the description names a file: it is still read as the file.
+	m, ok = mediaLine("- 01 首页 01-home.png")
+	if !ok || m.File != "01-home.png" {
+		t.Fatalf("%+v %v", m, ok)
+	}
+}
