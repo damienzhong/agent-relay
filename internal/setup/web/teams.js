@@ -274,6 +274,8 @@
     const tool = box("选择 AI 工具",`<small class="tm-gt">AI 助手</small>`+chips(Object.entries(tools).map(([k,name])=>choice("tool:"+k,name,a.tool===k)).join(""))+
       `<small class="tm-gt">你加的模型</small><div class="tm-options tm-cms">${mine}<button class="b link" data-a="kcm:add">＋ 添加自定义模型</button></div>`+
       (picked ? `<small>${esc(picked.name)}：${esc(picked.state)} · 专属会话，第一次派活时才建。要换模型就换名字。</small>` : "")+
+      // A custom model has no IDE (第 4 版 07): the conflict and its two ways out.
+      (a.tool === "custom" && team.ide_visible ? `<div class="tm-tip warn"><span>这个团队要求在 IDE 里实时看到过程，${esc(toolOf(a))}没有 IDE，这位成员接不了活。${btn("edit", "去团队设置关掉这项", "link")}或${btn("tool:kiro", "换成 Kiro", "link")}。</span></div>` : "")+
       (ready(a.tool, team.project, a.model) ? pill("已配置","ok") : tip(a.tool === "custom" ? "可以先保存，成员卡片标「待连接」。派活前要让这个模型连得上，并在「连接」里给它加上这个项目。" : "可先保存偏好。派发前需要在「连接」里配置此工具和项目。","warn")) +
       "<hr><b>会话来源</b>" + chips(choice("source:existing","绑定已有会话",source==="existing","",!kiro)+choice("source:private","创建专属会话",source==="private"))+
       (source === "private" ? tip(kiro ? "首次派发任务时创建独立会话。" : "此工具当前仅支持专属会话，首次派发时创建。") :
