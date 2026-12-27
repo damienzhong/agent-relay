@@ -29,9 +29,12 @@ const (
 	PhonePreview  = "preview"
 	PhoneFeedback = "feedback"
 	PhonePass     = "pass"
+	// PhonePick is 选做法 on a read-only answer's card (17a ⑫): the
+	// butler's ask with its ways is posted.
+	PhonePick = "pick"
 )
 
-var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass)-v([1-9][0-9]{0,2})$`)
+var designOptionRE = regexp.MustCompile(`^(design|revise|approve|preview|feedback|pass|pick)-v([1-9][0-9]{0,2})$`)
 
 // DesignOption is the option of a design card's button for version.
 func DesignOption(option string, version int) string { return option + "-v" + strconv.Itoa(version) }
@@ -127,7 +130,7 @@ func DesignCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 	_ = db.QueryRowContext(ctx, "SELECT ide_visible FROM ai_team WHERE id=?", w.TeamID).Scan(&visible)
 	manual = visible || w.Mode == "manual"
 	if dev != nil {
-		line("**%s** · %s · %s", dev.Name, Assistant(dev.Tool, dev.Model), ModelText(dev.Tool, dev.Model, ""))
+		line("**%s** · %s · %s", dev.Name, Assistant(dev.Tool, dev.Model), dev.ModelText())
 		if manual {
 			line("批准后只生成交接指令，仍需你在 IDE 发送。不会在后台启动会话。")
 		} else {
@@ -149,7 +152,7 @@ func DesignCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 
 // needPhone answers a design card's button.
 func needPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, option string, version int, request string) (string, string, error) {
-	if option == PhonePreview || option == PhoneFeedback || option == PhonePass {
+	if option == PhonePreview || option == PhoneFeedback || option == PhonePass || option == PhonePick {
 		return productPhone(ctx, db, env, w, title, option, version, request)
 	}
 	where := "回到电脑后打开 AgentRelay 控制台，在「AI 团队 → 协作任务 → " + Code(w.ID) + "」里"

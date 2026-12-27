@@ -101,3 +101,65 @@ func (s *Server) smarter(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, out)
 }
+
+// membersAPI is 成员表现 (需求 27、29、33, 13g-members): GET ?team=&days=;
+// POST is 换 / 不换 / 换回去 on a proposal. Local, no model.
+const membersAPI = "/api/console/members"
+
+func (s *Server) members(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	teamID, _ := strconv.ParseInt(r.URL.Query().Get("team"), 10, 64)
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	note := ""
+	switch r.Method {
+	case http.MethodGet:
+		if err := team.ProposeMembers(ctx, s.svc.db, s.svc.now()); err != nil {
+			s.svc.logf("member proposals: %v", err)
+		}
+	case http.MethodPost:
+		var c struct {
+			Action string `json:"action"` // accept, decline, revert
+			ID     int64  `json:"id"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求无效，请刷新页面后重试。"})
+			return
+		}
+		var err error
+		note, err = team.DecideMember(ctx, s.svc.db, c.ID, c.Action, "console", s.svc.now())
+		var bad team.Invalid
+		if errors.As(err, &bad) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": string(bad)})
+			return
+		}
+		if err != nil {
+			s.chatAnswer(w, nil, err)
+			return
+		}
+		s.svc.WakeTeam()
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "不支持这个操作。"})
+		return
+	}
+	v, err := team.MembersOf(ctx, s.svc.db, teamID, days, s.svc.now())
+	if err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	ts, err := team.List(ctx, s.svc.db)
+	if err != nil {
+		s.chatAnswer(w, nil, err)
+		return
+	}
+	teams := []team.SmartTeam{}
+	for _, t := range ts {
+		teams = append(teams, team.SmartTeam{ID: t.ID, Name: t.Name})
+	}
+	writeJSON(w, http.StatusOK, struct {
+		team.MembersView
+		Teams []team.SmartTeam `json:"teams"`
+		Note  string           `json:"note,omitempty"`
+	}{v, teams, note})
+}

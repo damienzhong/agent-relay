@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// 记忆与规矩（v7 第 8 步）: what the teams remember, global (TeamID 0) or
+// 技能与记忆（v7 第 8 步）: what the teams remember, global (TeamID 0) or
 // a team's own: rules, the owner's preferences, pitfalls and project
 // facts. Each says who taught it (Origin): the owner's own words come
 // first, then what the owner confirmed; what an AI inferred only ever
@@ -381,5 +381,5 @@ func Remember(ctx context.Context, db *sql.DB, text, quote string, now time.Time
 	if err != nil {
 		return "", err
 	}
-	return "记下了，成了一条全局规矩：所有团队、以后的对话都照着做。\n要只给某个项目、或者改写法，回电脑「记忆与规矩」里改。", nil
+	return "记下了，成了一条全局规矩：所有团队、以后的对话都照着做。\n要只给某个项目、或者改写法，回电脑「技能与记忆」里改。", nil
 }

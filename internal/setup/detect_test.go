@@ -199,10 +199,10 @@ func TestInstallChecksSHA256(t *testing.T) {
 
 func TestInstallSourceMustBePinnedAndChecked(t *testing.T) {
 	for name, src := range map[string]InstallSource{
-		"no hash":            {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", Format: "tar.gz", Member: "codex"},
-		"unverified version": {Version: "0.200.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
-		"plain http":         {Version: "0.174.0", URL: "http://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
-		"escaping member":    {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "../codex"},
+		"no hash":           {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", Format: "tar.gz", Member: "codex"},
+		"too old a version": {Version: "0.173.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
+		"plain http":        {Version: "0.174.0", URL: "http://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "codex"},
+		"escaping member":   {Version: "0.174.0", URL: "https://example.invalid/c.tar.gz", SHA256: strings.Repeat("a", 64), Format: "tar.gz", Member: "../codex"},
 	} {
 		if src.Offered(Codex) {
 			t.Errorf("%s: offered", name)

@@ -44,11 +44,12 @@ func TestProberExecutors(t *testing.T) {
 	}{
 		{"kiro ok", func() {}, task.Kiro, link, ""},
 		{"codex ok", func() {}, task.Codex, codexCLI, ""},
-		{"kiro other version", func() { script(t, kiroCLI, `echo "kiro-cli 3.7.0"`) }, task.Kiro, link, "版本 3.7.0 不在已验证的版本里"},
+		{"kiro other version", func() { script(t, kiroCLI, `echo "kiro-cli 3.7.0"`) }, task.Kiro, link, "版本 3.7.0 太旧"},
 		{"kiro no version", func() { script(t, kiroCLI, `exit 3`) }, task.Kiro, link, ProblemNoVersion},
 		{"kiro not executable", func() { os.Chmod(kiroCLI, 0o644) }, task.Kiro, link, ProblemNotExecutable},
 		{"kiro removed (quarantined)", func() { os.Remove(kiroCLI) }, task.Kiro, link, ProblemMissing},
-		{"codex other version", func() { script(t, codexCLI, `echo "codex-cli 0.175.0"`) }, task.Codex, codexCLI, "版本 0.175.0 不在已验证的版本里"},
+		{"codex newer version", func() { script(t, codexCLI, `echo "codex-cli 0.180.0-alpha.5"`) }, task.Codex, codexCLI, ""},
+		{"codex older version", func() { script(t, codexCLI, `echo "codex-cli 0.173.0"`) }, task.Codex, codexCLI, "版本 0.173.0 太旧"},
 		{"codex is a directory", func() { os.Remove(codexCLI); os.Mkdir(codexCLI, 0o755) }, task.Codex, codexCLI, ProblemMissing},
 	}
 	for _, c := range cases {
@@ -56,6 +57,38 @@ func TestProberExecutors(t *testing.T) {
 		if got := p.Executor(ctx, c.exec, c.path, filepath.Join(dir, "kiro-home")); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Claude Code updates itself and deletes old versions: a profile's deleted
+// version is checked through the installer's link, so the line goes on; an
+// update out of the accepted range is still reported.
+func TestProberClaudeUpdate(t *testing.T) {
+	home := t.TempDir()
+	versions := filepath.Join(home, ".local", "share", "claude", "versions")
+	link := filepath.Join(home, ".local", "bin", "claude")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	update := func(version string) {
+		script(t, filepath.Join(versions, version), `echo "`+version+` (Claude Code)"`)
+		os.Remove(link)
+		if err := os.Symlink(filepath.Join(versions, version), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := filepath.Join(versions, "2.1.348") // already deleted
+	for _, c := range []struct{ version, want string }{
+		{"2.1.357", ""},
+		{"2.2.0", ""},
+		{"2.1.300", "版本 2.1.300 太旧"},
+	} {
+		update(c.version)
+		if got := (Prober{Home: home}).Executor(context.Background(), task.Claude, saved, ""); got != c.want {
+			t.Errorf("updated to %s: %q, want %q", c.version, got, c.want)
+		}
+	}
+	os.Remove(link)
+	if got := (Prober{Home: home}).Executor(context.Background(), task.Claude, saved, ""); got != ProblemMissing {
+		t.Errorf("no link: %q", got)
 	}
 }
 

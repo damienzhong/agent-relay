@@ -18,6 +18,15 @@ import (
 	"agentrelay/internal/policy"
 )
 
+// Answer is what a tool-less turn (Ask of kiro, codexapp and claude) got
+// back. Codex and Claude Code report tokens, Kiro reports credits.
+type Answer struct {
+	Text      string
+	TokensIn  int64
+	TokensOut int64
+	Credits   float64
+}
+
 // ID identifies an executor, for example "kiro" or "codex".
 type ID string
 
@@ -83,10 +92,15 @@ type Request struct {
 	// Env is the base environment. The executor process gets KiroEnv or
 	// CodexEnv as its whole environment.
 	Env Env
-	// Model and Effort are Kiro's --model and --effort; empty leaves the
-	// flag out. Codex runs its default model.
+	// Model and Effort are the --model and --effort of Kiro and Claude Code
+	// and the model and effort of Codex's turn/start; empty leaves them out.
 	Model  string
 	Effort string
+	// OwnModel (AI team members, with Codex and Claude Code): Model and
+	// Effort are all there is to say, so an empty one means the CLI's
+	// default even in a resumed session. Without it a resumed session keeps
+	// the model its last turn ran with.
+	OwnModel bool
 	// TrustedConfig maps the absolute path of each Kiro hook or MCP
 	// configuration file the owner let run (setup page) to the SHA-256 of
 	// the content the owner saw. The Kiro executor starts only when every
@@ -108,6 +122,11 @@ type Request struct {
 	// Env.Loose). Off is 严格模式: the sandbox, the path rules, and the
 	// folder's hook and MCP files only once the owner let them.
 	Loose bool
+	// Project is the project the run is for when it is not Workspace (a team
+	// member whose session was opened on a folder that contains it).
+	Project string
+	// Skills is what 「技能」 gives the run; nil leaves the CLI as it is.
+	Skills *SkillSet
 	// ModelCheck (Kiro, AI team dispatches): before the session is touched,
 	// the account's model list is read with the run's environment (its
 	// proxy too) and the run does not start when Model, or a default model,
@@ -331,6 +350,10 @@ type Result struct {
 	// nothing did. Codes are defined next to the executor that reports
 	// them.
 	ErrorCode string
+	// ErrorDetail is what the tool itself said went wrong when no code
+	// names it (Kiro's kiro_error: the runError's type and message,
+	// screened for credentials and cut short); "" otherwise.
+	ErrorDetail string
 	// NeedsOwner is set, with Outcome Failed, when the owner has to fix
 	// something on the Mac first.
 	NeedsOwner OwnerReason

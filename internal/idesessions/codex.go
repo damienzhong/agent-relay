@@ -60,7 +60,7 @@ const listLimit = 50
 // nothing runs in a sandbox and no model is called.
 type AppServer struct {
 	// Bin is the configured codex CLI; every call resolves its real path
-	// and refuses a version that is not in codexapp.VerifiedVersions.
+	// and refuses a version codexapp.Accepts does not take.
 	Bin string
 	// CodexHome is the shared ~/.codex.
 	CodexHome string
@@ -142,6 +142,37 @@ func (a *AppServer) Delete(ctx context.Context, id string) error {
 	})
 }
 
+// Models lists the models the owner's account can use and the efforts each
+// takes; the owner's configured model is the default one.
+func (a *AppServer) Models(ctx context.Context) ([]executor.Model, error) {
+	var out []executor.Model
+	err := a.session(ctx, func(ctx context.Context, c *rpcConn) error {
+		var conf struct {
+			Config struct {
+				Model  *string `json:"model"`
+				Effort *string `json:"model_reasoning_effort"`
+			} `json:"config"`
+		}
+		if err := c.call(ctx, "config/read", map[string]any{"includeLayers": false}, &conf); err != nil {
+			return err
+		}
+		str := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		var err error
+		out, err = codexapp.Models(ctx, func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+			var raw json.RawMessage
+			err := c.call(ctx, method, params, &raw)
+			return raw, err
+		}, str(conf.Config.Model), str(conf.Config.Effort))
+		return err
+	})
+	return out, err
+}
+
 // Turns implements Codex.
 func (a *AppServer) Turns(ctx context.Context, id string, n int) ([]Turn, error) {
 	var res struct {
@@ -206,8 +237,8 @@ func (a *AppServer) session(ctx context.Context, fn func(ctx context.Context, c 
 	if err != nil {
 		return err
 	}
-	if !codexapp.Verified(version) {
-		return fmt.Errorf("idesessions: codex-cli %s is not verified", version)
+	if !codexapp.Accepts(version) {
+		return fmt.Errorf("idesessions: codex-cli %s is not accepted", version)
 	}
 	if a.Dir != "" {
 		if err := os.MkdirAll(a.Dir, 0o700); err != nil {

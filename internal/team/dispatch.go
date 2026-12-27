@@ -272,9 +272,15 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	if d := drift(w.Step.Member, cur); d != "" {
 		return j, d, nil
 	}
-	j.Member = *cur
+	// The model picked for this task (管家推荐的, 你改过的) runs this
+	// step; the member's own configuration is not changed.
+	rm, err := taskModel(ctx, db, w.ID, cur.Role)
+	if err != nil {
+		return nil, "", err
+	}
+	j.Member = withModel(*cur, rm)
 	if env.Member != nil {
-		if p := env.Member(ctx, *cur); p != "" {
+		if p := env.Member(ctx, j.Member); p != "" {
 			return j, p, nil
 		}
 	}
@@ -476,7 +482,7 @@ func Claim(ctx context.Context, db *sql.DB, env Env, job *Job, p Plan) (int64, s
 }
 
 func memberWho(m Member) string {
-	return "「" + m.Name + "」（" + Assistant(m.Tool, m.Model) + " · " + ModelText(m.Tool, m.Model, "") + "）"
+	return "「" + m.Name + "」（" + Assistant(m.Tool, m.Model) + " · " + m.ModelText() + "）"
 }
 
 // Sent records that the CLI exists and gets the prompt now.
@@ -659,6 +665,7 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 		if bad == "" {
 			screens = designRecords(env, w, string(report))
 			prod = productRecord(env, w, string(report))
+			w.prodDigest = prod.digest
 		}
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -783,6 +790,23 @@ func End(ctx context.Context, db *sql.DB, env Env, run int64, e Ending) (Result,
 			return res, err
 		}
 	}
+	if w.SourceKind == "need" && w.Step.Kind == StepDevelop && res.Verdict == "已完成" && res.State == "pending" {
+		// 交付说明先自检: a broken note goes back once, before anyone sees it.
+		fixed, err := SelfCheck(ctx, db, env, task)
+		if err != nil {
+			return res, err
+		}
+		// 小改动、修问题: no experience gate, on to the tester.
+		if !fixed {
+			if err := AutoPass(ctx, db, env, task); err != nil {
+				return res, err
+			}
+		}
+		// Passed on to the tester: no 等你体验 card.
+		if w2, err := load(ctx, db, task); err == nil && w2.State != "pending" {
+			res.State = w2.State
+		}
+	}
 	if w.SourceKind == "need" && w.Step.Kind == StepFix && e.Refused > 0 {
 		// Tried to write outside its copy: turned down, and automatic
 		// fixing stops here (the report, if any, is kept for the record).
@@ -902,7 +926,12 @@ func collect(w *Work, env Env, reply string) (report []byte, sum, verdict, bad s
 // but never sent goes back to 自动开始 (it is tried again); one that was
 // sent is 待核对, since what it did is unknown.
 func Recover(ctx context.Context, db *sql.DB, now time.Time) (retried, unclear int, err error) {
-	rows, err := db.QueryContext(ctx, "SELECT id,state FROM team_run WHERE state IN ('recorded','sent')")
+	return RecoverIn(ctx, db, now, Scope{})
+}
+
+// RecoverIn is Recover for the teams of s.
+func RecoverIn(ctx context.Context, db *sql.DB, now time.Time, s Scope) (retried, unclear int, err error) {
+	rows, err := db.QueryContext(ctx, "SELECT r.id,r.state FROM team_run r JOIN team_task t ON t.id=r.task_id WHERE r.state IN ('recorded','sent')"+s.cond("t.team_id"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -936,7 +965,7 @@ func Recover(ctx context.Context, db *sql.DB, now time.Time) (retried, unclear i
 	}
 	// A task left 执行中 without a live dispatch (should not happen).
 	_, err = db.ExecContext(ctx, `UPDATE team_task SET state='unclear',reason='执行状态丢失了，结果不明。请到 IDE 里看看，再决定读取报告或换一次尝试。',revision=revision+1,updated_at=?
- WHERE state='running' AND NOT EXISTS(SELECT 1 FROM team_run r WHERE r.task_id=team_task.id AND r.state IN ('recorded','sent'))`, now.UnixMilli())
+ WHERE state='running' AND NOT EXISTS(SELECT 1 FROM team_run r WHERE r.task_id=team_task.id AND r.state IN ('recorded','sent'))`+s.cond("team_id"), now.UnixMilli())
 	return retried, unclear, err
 }
 

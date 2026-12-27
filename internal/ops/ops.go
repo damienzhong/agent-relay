@@ -286,7 +286,7 @@ var (
 	lineStates    = map[string]string{"active": "可以接单", "paused": "已暂停", "draft": "配置中",
 		"waiting_for_owner": "等你确认绑定", "verifying": "验通中"}
 	pauseReasons = map[string]string{
-		task.PauseLoginExpired: "执行器登录过期", task.PauseVersionUnverified: "执行器版本未经验证",
+		task.PauseLoginExpired: "执行器登录过期", task.PauseVersionUnverified: "执行器版本太旧",
 		task.PauseGuardSelfcheckFailed: "钩子自检没通过", task.PauseConfigCheckFailed: "配置检查没通过",
 		task.PauseDependencyMissing: "依赖缺失",
 	}
@@ -727,6 +727,20 @@ func (o *Ops) Titled(ctx context.Context, kind, title, text, buttonText string, 
 	if ok {
 		o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Reason: title, Text: text, ButtonText: buttonText,
 			Number: number, Count: count})
+	}
+	return ok
+}
+
+// Choices posts a Titled notice with a button per choice (团队管家's asks
+// and recommendations); false: there is no notification chat.
+func (o *Ops) Choices(ctx context.Context, kind, title, text string, number int64, count int, choices []string) bool {
+	chat, ok, err := o.chat(ctx)
+	if err != nil {
+		o.logf("ops: notification chat: %v", err)
+	}
+	if ok {
+		o.cfg.Notifier.Notify(ctx, scheduler.Reply{Chat: chat, Kind: scheduler.ReplyNotice, Word: kind, Reason: title, Text: text,
+			Number: number, Count: count, Choices: choices})
 	}
 	return ok
 }

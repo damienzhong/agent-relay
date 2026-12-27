@@ -14,20 +14,27 @@ func TestMediaSubfolders(t *testing.T) {
 	n := newNeedFx(t, false)
 	id, w := n.approved("加一个邀请家人的入口")
 	os.WriteFile(filepath.Join(w.Snapshot, "src", "invite.go"), []byte("package export // V1\n"), 0o600)
-	dir := filepath.Join(n.env.Handoff, needDir(w))
 	outside := filepath.Join(n.env.Places.Home, "outside")
-	mkdirs(t, filepath.Join(dir, "evidence", "phone"), outside)
-	os.WriteFile(filepath.Join(dir, "evidence", "01-home.png"), []byte("PNG home"), 0o600)
-	os.WriteFile(filepath.Join(dir, "evidence", "phone", "02-card.png"), []byte("PNG card"), 0o600)
-	os.WriteFile(filepath.Join(outside, "secret.png"), []byte("PNG outside"), 0o600)
-	os.Symlink(outside, filepath.Join(dir, "linked"))
-	os.Symlink(filepath.Join(outside, "secret.png"), filepath.Join(dir, "evidence", "05-link.png"))
+	files := func(w *Work) {
+		dir := filepath.Join(n.env.Handoff, needDir(w))
+		mkdirs(t, filepath.Join(dir, "evidence", "phone"), outside)
+		os.WriteFile(filepath.Join(dir, "evidence", "01-home.png"), []byte("PNG home"), 0o600)
+		os.WriteFile(filepath.Join(dir, "evidence", "phone", "02-card.png"), []byte("PNG card"), 0o600)
+		os.WriteFile(filepath.Join(outside, "secret.png"), []byte("PNG outside"), 0o600)
+		os.Symlink(outside, filepath.Join(dir, "linked"))
+		os.Symlink(filepath.Join(outside, "secret.png"), filepath.Join(dir, "evidence", "05-link.png"))
+	}
+	files(w)
 	body := strings.Replace(devText(1, "新增邀请入口"), "| 01 | 成员页 | 01-members.png | 真实运行 |\n| 02 | 邀请权限 | 02-invite.png | 模拟 |\n| 03 | 邀请流程录屏 | 03-flow.avi | 真实运行 |\n",
 		"| 01 | 首页 | evidence/01-home.png | 真实运行 |\n| 02 | 手机卡 | `evidence/phone/02-card.png` | 模拟 |\n| 03 | 越界 | ../../outside/secret.png | 真实运行 |\n"+
 			"| 04 | 绝对路径 | "+filepath.Join(outside, "secret.png")+" | 真实运行 |\n| 05 | 文件链接 | evidence/05-link.png | 真实运行 |\n| 06 | 目录链接 | linked/secret.png | 真实运行 |\n| 07 | 家目录 | ~/outside/secret.png | 真实运行 |\n", 1)
 	n.deliver(id, body)
+	// 交付说明先自检: the refused paths send it back once; the same note
+	// again reaches the owner.
+	files(n.state(id, "ready"))
+	n.deliver(id, strings.Replace(body, "成品第 1 版", "成品第 2 版", 1))
 	w = n.state(id, "pending")
-	m := w.Products[0].Media
+	m := w.Products[1].Media
 	if len(m) != 7 {
 		t.Fatalf("media %+v", m)
 	}
@@ -55,12 +62,12 @@ func TestMediaSubfolders(t *testing.T) {
 		t.Fatal("marked a linked picture")
 	}
 	phone := &fakePhone{}
-	if r, err := SendProductFile(n.ctx, n.db, n.env, Resend{Task: id, Version: 1, Path: m[0].File, Request: n.request(), Send: func(name string, data []byte, kind string) error {
+	if r, err := SendProductFile(n.ctx, n.db, n.env, Resend{Task: id, Version: 2, Path: m[0].File, Request: n.request(), Send: func(name string, data []byte, kind string) error {
 		return phone.rcpt(0).Send(n.ctx, name, data, kind)
 	}}); err != nil || r.State != FileSent {
 		t.Fatalf("send subfolder file %+v %v", r, err)
 	}
-	if r, _ := SendProductFile(n.ctx, n.db, n.env, Resend{Task: id, Version: 1, Path: m[4].File, Request: n.request(), Send: func(string, []byte, string) error { return nil }}); r.State == FileSent {
+	if r, _ := SendProductFile(n.ctx, n.db, n.env, Resend{Task: id, Version: 2, Path: m[4].File, Request: n.request(), Send: func(string, []byte, string) error { return nil }}); r.State == FileSent {
 		t.Fatal("sent a linked file")
 	}
 }

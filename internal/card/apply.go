@@ -443,10 +443,17 @@ func (n *Notifier) applyReply(r scheduler.Reply) {
 	if r.Chat.Channel != Lark || !n.queueCard(r) {
 		n.queueText(r.Chat, r.ReplyTo, replyText(r))
 	}
-	if t := teamOf(r); t > 0 && len(n.texts) > before {
+	if t := teamOf(r); t != 0 && len(n.texts) > before {
 		n.texts[len(n.texts)-1].team = t
 	}
 }
+
+// memberCardBase starts the ids of members' session cards (team.MemberCardBase).
+const memberCardBase = 1 << 40
+
+// butlerCardBase starts the ids of the butler's recommendation cards
+// (team.ButlerCardBase).
+const butlerCardBase = 1 << 41
 
 // teamTaskRE is the collaboration task a plain team notice is about (its
 // first line names it: AI 团队 · T-12 开始了).
@@ -460,6 +467,15 @@ func teamOf(r scheduler.Reply) int64 {
 	}
 	if r.Word == scheduler.NoticeTeamCheck {
 		return -r.Number // a long-term team's report: the check, negative
+	}
+	if r.Word == scheduler.NoticeTeamMember {
+		return -(memberCardBase + r.Number) // a member's session card (team.MemberCardID)
+	}
+	if r.Word == scheduler.NoticeTeamButler {
+		if r.Count == scheduler.ButlerRec && r.Number > 0 {
+			return -(butlerCardBase + r.Number) // a recommendation (team.RecCardID)
+		}
+		return 0
 	}
 	if r.Number > 0 {
 		return r.Number

@@ -261,11 +261,38 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == smarterAPI:
 		s.smarter(w, r)
 		return
+	case r.URL.Path == membersAPI:
+		s.members(w, r)
+		return
+	case r.URL.Path == evolveAPI:
+		s.evolve(w, r)
+		return
+	case r.URL.Path == shotAPI:
+		s.shot(w, r)
+		return
+	case r.URL.Path == toolModelsAPI:
+		s.toolModels(w, r)
+		return
+	case r.URL.Path == pluginsAPI:
+		s.pluginList(w, r)
+		return
+	case r.URL.Path == skillsAPI:
+		s.skills(w, r)
+		return
 	case r.URL.Path == teamReadAPI:
 		s.teamRead(w, r)
 		return
+	case r.URL.Path == teamPickAPI:
+		s.teamPick(w, r)
+		return
 	case r.URL.Path == teamCheckAPI:
 		s.teamCheck(w, r)
+		return
+	case r.URL.Path == securityAPI:
+		s.securityView(w, r)
+		return
+	case r.URL.Path == teamButlerAPI:
+		s.teamButler(w, r)
 		return
 	case r.URL.Path == teamSessionAPI:
 		s.teamSession(w, r)
@@ -273,6 +300,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 	case r.URL.Path == teamDigestAPI && r.Method == http.MethodGet:
 		out, err := s.svc.teamDigest(ctx)
 		s.teamAnswer(w, out, err)
+		return
+	case r.URL.Path == peerAPI:
+		s.peer(w, r)
 		return
 	case r.URL.Path == teamWorkAPI:
 		s.teamWork(w, r)

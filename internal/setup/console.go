@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/memory"
 	"agentrelay/internal/wt"
 	"context"
 	"encoding/csv"
@@ -75,6 +76,18 @@ type ConsoleView struct {
 	Computer string `json:"computer,omitempty"`
 	// Today is the overview's 「今天」.
 	Today TodayView `json:"today"`
+	// Evo is the top bar's next generation (nil: nothing to say).
+	Evo *EvoBar `json:"evo,omitempty"`
+	// Shot: 截屏 works here (AgentRelay.app's window process).
+	Shot bool `json:"shot"`
+}
+
+// EvoBar is the next generation in the top bar: up (可以升级了), trial (试
+// 用中, Hours left) or switch (试用满一天，可以全部换).
+type EvoBar struct {
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	Hours int    `json:"hours,omitempty"`
 }
 
 // TodayView is the overview's 「今天」: rounds that ended today, the
@@ -288,6 +301,8 @@ func (s *Service) Console(ctx context.Context) (ConsoleView, error) {
 		}
 		v.Quota = q
 	}
+	v.Evo = s.evoBar(ctx)
+	_, v.Shot = s.cfg.GUI.(Screenshotter)
 	st := s.Settings()
 	v.Global = GlobalPerms{Managed: managed(), RoundGrant: !st.NoRoundGrant, DailyHour: st.Daily(), DailyHours: DailyHours, Quiet: st.Quiet, QuietChoices: QuietChoices,
 		Handoff: !st.NoHandoff, AutoModel: !st.NoAutoModel, ModelsAllowed: st.ModelsAllowed, FullAccess: st.FullAccess, Strict: st.Strict, Allow: allowShown(st), MaxRuns: maxRunsShown(st), MaxRunsOf: MaxRunsChoices,
@@ -648,6 +663,18 @@ func (s *Service) consoleSetting(ctx context.Context, key, value string) error {
 			return err
 		}
 		target, shown = "上下文太长时自动换新会话", map[bool]string{true: "开", false: "关"}[on]
+	case "auto_memory":
+		on := value == "1"
+		if on && s.Settings().NoAutoMemory {
+			// What was said while it was off stays unread.
+			if err := memory.SkipAll(ctx, s.db); err != nil {
+				return err
+			}
+		}
+		if err := s.state.update(func(p *persisted) { p.Settings.NoAutoMemory = !on }); err != nil {
+			return err
+		}
+		target, shown = "从对话里自动记", map[bool]string{true: "开", false: "关"}[on]
 	case "full_access":
 		on := value == "1"
 		if err := s.state.update(func(p *persisted) { p.Settings.FullAccess = on }); err != nil {
@@ -827,4 +854,28 @@ func wtShown(args map[string]string) string {
 		return "删除站点 " + args["id"]
 	}
 	return args["op"]
+}
+
+// evoBar is what the top bar says about the next generation.
+func (s *Service) evoBar(ctx context.Context) *EvoBar {
+	ev := s.cfg.Evolve
+	if ev == nil {
+		return nil
+	}
+	if p, err := ev.LatestPilot(ctx); err == nil && p != nil && p.State == "running" {
+		left := time.UnixMilli(p.Ends).Sub(s.now())
+		if s.now().UnixMilli() >= p.Ends {
+			return &EvoBar{Kind: "switch", Text: "试用满一天，可以全部换"}
+		}
+		h := int(left.Hours() + 0.5)
+		if h < 1 {
+			h = 1
+		}
+		return &EvoBar{Kind: "trial", Text: fmt.Sprintf("试用中 · 剩 %d 小时", h), Hours: h}
+	}
+	c, err := ev.Latest(ctx)
+	if err != nil || c == nil || c.State != "passed" || c.Version == strings.TrimSuffix(s.cfg.Version, "-dirty") {
+		return nil
+	}
+	return &EvoBar{Kind: "up", Text: "下一代可以升级了"}
 }

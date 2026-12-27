@@ -69,7 +69,7 @@ esac
 `, state, version)
 }
 
-// Claude Code is detected at its location, its version gated on 2.1.x
+// Claude Code is detected at its location, its version checked
 // and its login read from `claude auth status --json`.
 func TestClaudeDetectAndLogin(t *testing.T) {
 	f := newFixture(t, func(f *fixture) {

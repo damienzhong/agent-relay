@@ -22,38 +22,32 @@ const AskAgent = "agentrelay-ask"
 // AskTimeout bounds one Ask (design: the model choice gives up after 60 s).
 const AskTimeout = 60 * time.Second
 
-// Answer is what Ask got back.
-type Answer struct {
-	Text    string  // runFinished.finalText
-	Credits float64 // meteringUsage with unit credit
-}
-
 // Ask runs one tool-less kiro-cli turn (the automatic model choice, R11.1):
 // in its own temporary folder in the application data directory, with
 // the dedicated KIRO_HOME and an agent without tools, so it can only
 // answer. The session it made is deleted afterwards, so it never shows in
 // the session list. model and effort may be empty for the defaults.
-func (e *Executor) Ask(ctx context.Context, env executor.Env, prompt, model, effort string) (Answer, error) {
+func (e *Executor) Ask(ctx context.Context, env executor.Env, prompt, model, effort string) (executor.Answer, error) {
 	if !filepath.IsAbs(env.DataDir) || e.KiroHome == "" {
-		return Answer{}, errors.New("kiro: ask needs the data directory and KIRO_HOME")
+		return executor.Answer{}, errors.New("kiro: ask needs the data directory and KIRO_HOME")
 	}
 	if (model != "" && !plainValue.MatchString(model)) || (effort != "" && !effortRE.MatchString(effort)) {
-		return Answer{}, errors.New("kiro: bad model or effort")
+		return executor.Answer{}, errors.New("kiro: bad model or effort")
 	}
 	path, err := filepath.EvalSymlinks(e.Bin)
 	if err != nil {
-		return Answer{}, err
+		return executor.Answer{}, err
 	}
 	if err := writeAskAgent(e.KiroHome); err != nil {
-		return Answer{}, err
+		return executor.Answer{}, err
 	}
 	base := filepath.Join(env.DataDir, "route")
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return Answer{}, err
+		return executor.Answer{}, err
 	}
 	dir, err := os.MkdirTemp(base, "ask-")
 	if err != nil {
-		return Answer{}, err
+		return executor.Answer{}, err
 	}
 	defer os.RemoveAll(dir)
 	vars := executor.Request{Env: env}.KiroEnv(e.KiroHome, "")
@@ -97,8 +91,8 @@ func (e *Executor) Ask(ctx context.Context, env executor.Env, prompt, model, eff
 
 // readAnswer reads the final text, the credits and the session from
 // stream-json.
-func readAnswer(b []byte) (Answer, string) {
-	var a Answer
+func readAnswer(b []byte) (executor.Answer, string) {
+	var a executor.Answer
 	var session string
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)

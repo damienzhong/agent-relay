@@ -12,7 +12,7 @@
   // tabs are 通用, 权限, 连接, 通知 and 帮助 (the earlier pages, kept whole).
   const SETTINGS = [["general", "通用"], ["perm", "权限"], ["conn", "连接"], ["notify", "通知"], ["help", "帮助"]];
   const inSettings = (t) => SETTINGS.some(([k]) => k === t);
-  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "记忆与规矩", wt: "工作站点", log: "记录" };
+  const TITLES = { home: "", chat: "对话", inbox: "等你拍板", teams: "AI 团队", mem: "技能与记忆", evo: "进化", wt: "工作站点", log: "记录" };
   const ic = (n, cls) => `<svg class="i ${cls || ""}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
   // ---- formatting
@@ -51,6 +51,7 @@
       const r = await fetch("/api/console", { credentials: "same-origin" });
       if (r.ok) K.data = await r.json();
       if (Date.now() - K.teamsAt > 8000 || !K.teams) await loadTeams();
+      await loadPeer();
       // A saved form's message goes where the list is (savedNote); others up top.
       if (K.data && K.data.wt_note) { if (K.wtSaved && !K.wtSaved.note) K.wtSaved.note = K.data.wt_note; else K.toast = K.data.wt_note; }
       if (K.tab === "log" && K.filter !== "usage") await loadAudit(false);
@@ -68,6 +69,122 @@
       if (r.ok) { K.teams = await r.json(); K.teamsAt = Date.now(); }
     } catch (e) { /* the state request reports a lost connection */ }
   }
+  // loadPeer reads 另一台电脑 (两台电脑平级): the cards the owner's other
+  // computer waits on, through the owner's private chat with its bot.
+  async function loadPeer(fresh) {
+    try {
+      const r = await fetch("/api/console/peer" + (fresh ? "?fresh=1" : ""), { credentials: "same-origin" });
+      if (r.ok) K.peer = Object.assign({}, await r.json(), { bots: K.peer && K.peer.bots });
+    } catch (e) { /* the state request reports a lost connection */ }
+  }
+  async function peerPost(body) {
+    const r = await fetch("/api/console/peer", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": window.ARChat.csrf() }, body: JSON.stringify(body) });
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(v.error || "没有成功，再试一次。");
+    return v;
+  }
+  // peerClick handles 另一台电脑's buttons: the result is said next to them
+  // (K.peerNote), and a button being sent cannot be pressed again.
+  function peerClick(val, render) {
+    const [op, i, j] = val.split(":");
+    const p = K.peer || {}, item = (p.items || [])[Number(i)];
+    const run = (busy, body) => {
+      if (K.peerBusy) return;
+      K.peerBusy = busy; K.peerNote = null; render();
+      peerPost(body).then((v) => { K.peer = Object.assign({}, v, { bots: null }); K.peerNote = { at: busy, ok: true, text: v.notice || "好了。" }; })
+        .catch((e) => { K.peerNote = { at: busy, ok: false, text: e.message, keep: body.text }; })
+        .finally(() => { K.peerBusy = ""; render(); });
+    };
+    switch (op) {
+      case "tap": if (item && item.buttons[Number(j)]) run(`tap:${i}:${j}`, { op: "tap", message_id: item.message_id, button: item.buttons[Number(j)].text }); return;
+      case "say": {
+        const el = document.getElementById(item ? `peer-say-${i}` : "peer-say-new"), text = el ? el.value.trim() : "";
+        if (!text) { K.peerNote = { at: `say:${i || ""}`, ok: false, text: "先写一句话。" }; render(); return; }
+        run(`say:${i || ""}`, item ? { op: "say", message_id: item.message_id, text } : { op: "say", text });
+        return;
+      }
+      case "refresh": K.peerBusy = "refresh"; render(); loadPeer(true).finally(() => { K.peerBusy = ""; render(); }); return;
+      case "bots":
+        K.peerBusy = "bots"; K.peerNote = null; render();
+        fetch("/api/console/peer?bots=1", { credentials: "same-origin" }).then((r) => r.json()).then((v) => {
+          K.peer = Object.assign({}, K.peer, { bots: v.bots || [] });
+          if (v.error) K.peerNote = { at: "bots", ok: false, text: v.error };
+        }).catch(() => { K.peerNote = { at: "bots", ok: false, text: "连不上 AgentRelay 后台，确认它在运行后再试。" }; }).finally(() => { K.peerBusy = ""; render(); });
+        return;
+      case "connect": {
+        const chat = (document.getElementById("peer-bot") || {}).value, name = (document.getElementById("peer-name") || {}).value || "";
+        if (!chat) { K.peerNote = { at: "connect", ok: false, text: "先选一个机器人。" }; render(); return; }
+        run("connect", { op: "connect", chat_id: chat, name });
+        return;
+      }
+      case "disconnect":
+        if (confirm(`断开「${p.name || "另一台电脑"}」？这台电脑不再显示它等你处理的事；那台电脑照常干活，手机上照样能控制它。`)) run("disconnect", { op: "disconnect" });
+        return;
+    }
+  }
+  const peerNoteAt = (at) => { const n = K.peerNote; return n && n.at === at ? `<span class="ar-pn ${n.ok ? "ok" : "bad"}">${esc(n.text)}</span>` : ""; };
+  // peerItems are the other computer's cards in 等你拍板's rows.
+  function peerItems() {
+    const p = K.peer;
+    if (!p || !p.set) return [];
+    return (p.items || []).map((x) => ({ icon: "mac", title: `${p.name} · ${x.title}`, note: x.subtitle || (x.body || "").split("\n")[0], btn: "去看看", a: "ktab:inbox", full: true }));
+  }
+  // peerBox is 另一台电脑 on 等你拍板: each card it waits on with its
+  // buttons and a line to say something under it.
+  function peerBox() {
+    const p = K.peer;
+    if (!p || !p.set) return "";
+    const busy = K.peerBusy || "";
+    let h = `<div class="ar-sec"><h2>${ic("mac", "s")} ${esc(p.name)}</h2><span class="ar-note">经 Lark 转给「${esc(p.bot)}」 · 以你的身份发，手机 Lark 里也看得到</span><button class="ar-more" data-a="kpeer:refresh" ${busy ? "disabled" : ""}>${busy === "refresh" ? "正在读…" : "刷新"}</button></div>`;
+    if (p.error) h += `<div class="card ar-empty ar-warnbox">${ic("alert")}<div><b>读不到「${esc(p.name)}」的消息</b><p>${esc(p.error)}</p></div><button class="b sm" data-a="kpeer:refresh" ${busy ? "disabled" : ""}>再试一次</button></div>`;
+    else if (!(p.items || []).length) h += `<div class="card ar-empty">${ic("check", "l")}<div><b>「${esc(p.name)}」没有等你处理的事</b><p>它发来要你定的卡片会出现在这里。</p></div></div>`;
+    (p.items || []).forEach((x, i) => {
+      const btns = (x.buttons || []).map((b, j) => `<button class="b sm ${j === 0 ? "pri" : ""}" data-a="kpeer:tap:${i}:${j}" ${b.disabled || busy ? "disabled" : ""}>${busy === `tap:${i}:${j}` ? "正在发…" : esc(b.text)}</button>`).join("");
+      const tapNote = (x.buttons || []).map((b, j) => peerNoteAt(`tap:${i}:${j}`)).join("");
+      const kept = K.peerNote && K.peerNote.at === `say:${i}` && !K.peerNote.ok ? K.peerNote.keep || "" : "";
+      h += `<div class="card ar-peer"><div class="ar-ph"><b>${esc(x.title)}</b>${x.subtitle ? `<span class="ar-note">${esc(x.subtitle)}</span>` : ""}<span class="ar-note ar-push">${esc(ago(x.at))}</span></div>
+        ${x.body ? `<div class="ar-pb">${esc(x.body)}</div>` : ""}
+        <div class="row">${btns || `<span class="ar-note">这件事要在「${esc(p.name)}」上处理，也可以回一句给它</span>`}${tapNote}</div>
+        <div class="row ar-ps"><input id="peer-say-${i}" class="grow" maxlength="2000" placeholder="回一句给它……" value="${esc(kept)}"><button class="b sm" data-a="kpeer:say:${i}" ${busy ? "disabled" : ""}>${busy === `say:${i}` ? "正在发…" : "发送"}</button>${peerNoteAt(`say:${i}`)}</div></div>`;
+    });
+    return h;
+  }
+  // peerCard is 另一台电脑 in 设置 → 通用: connect the other computer by
+  // its bot, or say which one is connected.
+  function peerCard() {
+    const p = K.peer || {}, busy = K.peerBusy || "";
+    let h = `<div class="card ar-bx"><h2>${ic("link", "s")} 另一台电脑</h2>`;
+    if (p.set) {
+      h += `<div class="ar-mc">${ic("mac")}<div><b>${esc(p.name)}</b><div class="ar-note">经 Lark 转给「${esc(p.bot)}」${p.error ? " · " + esc(p.error) : ` · ${(p.items || []).length} 件等你处理`}</div></div><button class="b sm" data-a="kpeer:disconnect" ${busy ? "disabled" : ""}>${busy === "disconnect" ? "正在断开…" : "断开"}</button></div>`;
+      h += `<div class="ar-note ar-gap8">它等你处理的事在「等你拍板」里，点选项、回一句都以你的身份发到它的机器人，跟你在手机上点一样。那台电脑也要装新版 AgentRelay，才认这里点的按钮。</div>${peerNoteAt("disconnect")}${peerNoteAt("connect")}</div>`;
+      return h;
+    }
+    h += `<div class="ar-note">另一台电脑也装了 AgentRelay、连着同一个 Lark 时，在这里选它的机器人。之后它等你处理的事会出现在这台的「等你拍板」里，在这里就能点、能回一句，不用切过去。</div>`;
+    if (!p.bots) h += `<div class="row ar-gap8"><button class="b sm pri" data-a="kpeer:bots" ${busy ? "disabled" : ""}>${busy === "bots" ? "正在读你的 Lark 私聊…" : "选另一台电脑的机器人"}</button>${peerNoteAt("bots")}</div>`;
+    else if (!p.bots.length) h += `<div class="row ar-gap8"><span class="ar-note">你的 Lark 里没找到别的机器人私聊。先在手机 Lark 里给另一台电脑的机器人发一句话，再</span><button class="b sm" data-a="kpeer:bots" ${busy ? "disabled" : ""}>重新找</button>${peerNoteAt("bots")}</div>`;
+    else h += `<div class="ar-li"><div class="grow"><b>它的机器人</b><div class="ar-note">你和它的私聊；这台电脑自己的机器人不在里面</div></div><select id="peer-bot">${p.bots.map((b) => `<option value="${esc(b.chat_id)}">${esc(b.name)}</option>`).join("")}</select></div>
+      <div class="ar-li"><div class="grow"><b>叫它什么</b><div class="ar-note">写在每件事前面，例如「公司电脑」</div></div><input id="peer-name" maxlength="20" placeholder="另一台电脑"></div>
+      <div class="row ar-gap8"><button class="b sm pri" data-a="kpeer:connect" ${busy ? "disabled" : ""}>${busy === "connect" ? "正在连…" : "连上"}</button>${peerNoteAt("connect")}${peerNoteAt("bots")}</div>`;
+    return h + `</div>`;
+  }
+  // 安全概览 (借鉴清单 48): read when the 权限 page opens.
+  async function loadSec() {
+    try { const r = await fetch("/api/console/security", { credentials: "same-origin" }); K.sec = r.ok ? await r.json() : { error: true }; }
+    catch (e) { K.sec = { error: true }; }
+  }
+  function secBox() {
+    const s = K.sec;
+    if (!s) return `<div class="card k-sec"><span class="small muted">正在读安全概览…</span></div>`;
+    if (s.error) return `<div class="card k-sec"><span class="small muted">安全概览读不到，刷新页面再试一次。</span></div>`;
+    const a = s.audit || {};
+    const chain = !a.hashed ? ["还没有带哈希的记录", "升级后写的第一条记录开始上链", ""] : a.ok ? ["审计记录完整", `${a.hashed} 条都对得上哈希链${a.rows > a.hashed ? `（另有 ${a.rows - a.hashed} 条是升级前写的，没有哈希）` : ""}`, "ok"] : ["审计记录对不上", `${a.why || "哈希链断了"}（第 ${a.broken} 条）。记录可能被人删过或改过。`, "bad"];
+    const n = (v, t, sub, cls = "") => `<div class="k-secn ${cls}"><b>${v}</b><span>${t}</span>${sub ? `<small>${sub}</small>` : ""}</div>`;
+    return `<div class="card k-sec"><div class="ct"><span>${ic("shield", "s")} 安全概览</span><span class="small muted">这 7 天 · 本机直接查的</span></div>
+      <div class="k-secg">${n(s.red_lines.length, "条红线", s.full_access ? "完全权限开着，现在不生效" : "不管开关怎么设都不做", s.full_access ? "warn" : "")}${n(s.denied, "次拦下", "按规矩不做的")}${n(s.asked, "次先问你", s.declined ? `你拒了 ${s.declined} 次` : "")}${n(s.files, "个文件没发出去", "被挡下，没发到手机")}</div>
+      <div class="k-secc ${chain[2]}">${ic(chain[2] === "bad" ? "alert" : chain[2] === "ok" ? "check" : "lock", "s")}<div><b>${esc(chain[0])}</b><span>${esc(chain[1])}</span></div></div>
+      <details class="k-secd"><summary>看是哪几条红线</summary><div>${s.red_lines.map((t) => `<span class="pill">${esc(t)}</span>`).join("")}</div></details></div>`;
+  }
+
   async function loadAudit(more) {
     const rows = more && K.audit ? K.audit.rows : [];
     const before = more && rows.length ? rows[rows.length - 1].id : 0;
@@ -130,8 +247,52 @@
     const left = quotaLeft();
     // DeepSeek's balance next to the status (design 「用量和余额」).
     const bal = ((v.configured || {}).custom || {}).balance || "";
-    appTitle("AgentRelay" + (title ? " · " + title : ""), [pill, act ? act[1] : "", left == null ? "" : `额度剩 ${left}%`, bal]);
-    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}${bal ? `<span>${esc(bal)}</span>` : ""}</div></header>`;
+    // In AgentRelay's own window the title is the window's; the status stays here.
+    appTitle("AgentRelay" + (title ? " · " + title : ""), []);
+    const d = K.data || {};
+    const cmd = `<button type="button" class="ar-cmdk" data-a="kzpal" title="搜对话、团队、设置，或者直接说一句（⌘K）">${ic("eye", "s")}<span>搜对话、团队、设置，或说一句…</span><kbd>⌘K</kbd></button>`
+      + (d.shot ? `<button type="button" class="ar-shot" data-a="kzshot" ${K.shooting ? "disabled" : ""} title="拖一个框截屏，图直接附到对话的输入框">${ic("mac", "s")} ${K.shooting ? "截屏中…" : "截屏"}</button>` : "");
+    const e = d.evo;
+    const evo = e ? `<a href="#" class="ar-evop ${e.kind === "switch" ? "org" : ""}" data-a="ktab:evo" title="到「进化」页">${ic(e.kind === "up" ? "spark" : e.kind === "trial" ? "swap" : "hand", "s")}${esc(e.text)}</a>` : "";
+    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tc">${cmd}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${connChips(v)}${evo}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}${bal ? `<span>${esc(bal)}</span>` : ""}</div></header>`;
+  }
+  // shot is 截屏: the owner drags a box; the picture goes to the message
+  // box of 对话 (the open conversation, else a new one).
+  async function shot(render) {
+    if (K.shooting) return;
+    K.shooting = true; K.toast = ""; render();
+    try {
+      const r = await fetch("/api/console/screenshot", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-AgentRelay-CSRF": window.ARChat.csrf() }, body: "{}" });
+      const v = await r.json().catch(() => ({}));
+      if (!r.ok) K.toast = v.error || "没截成，再试一次。";
+      else if (!v.cancelled && v.data) {
+        if (K.tab !== "chat") { K.tab = "chat"; window.ARChat.load(); }
+        window.ARChat.attach({ name: v.name, kind: "image", data: v.data });
+      }
+    } catch (e) { K.toast = "连不上 AgentRelay 后台，确认它在运行后再试。"; }
+    K.shooting = false;
+    render();
+  }
+  // conn are the top bar's connections: each chat app of a line (手机) and
+  // each AI helper a line uses, a green dot when fine; a click goes to 设置
+  // → 连接.
+  function connChips(v) {
+    const c = (v && v.configured) || {}, lines = c.lines || [];
+    const out = [], seen = {};
+    for (const l of lines) {
+      if (seen["c" + l.channel]) continue;
+      seen["c" + l.channel] = 1;
+      const bad = l.reconfigure_text || l.offline || l.state === "paused";
+      out.push(`<a href="#" class="ar-conn" data-a="ktab:conn" title="${esc(bad ? (l.reconfigure_text || l.reason_text || "手机 " + l.channel_name + " 连不上") : "手机 " + l.channel_name + " 已连")}"><i class="${bad ? "bad" : ""}"></i><span>手机 · ${esc(l.channel_name)}</span></a>`);
+    }
+    for (const x of c.executors || []) {
+      if (!lines.some((l) => l.executor === x.executor) || seen["e" + x.executor]) continue;
+      seen["e" + x.executor] = 1;
+      const ok = x.ready;
+      const left = x.executor === "kiro" ? quotaLeft() : null;
+      out.push(`<a href="#" class="ar-conn" data-a="ktab:conn" title="${esc(ok ? x.name + " 已登录" + (left == null ? "" : " · 额度剩 " + left + "%") : x.name + " 没登录或登录过期，点了去重新登录")}"><i class="${ok ? "" : "warn"}"></i><span>${esc(x.name)}</span></a>`);
+    }
+    return out.join("");
   }
   // appTitle tells AgentRelay's own window what its title bar shows (the
   // page's top bar is hidden there): the page, and the status on the right.
@@ -158,7 +319,7 @@
     }
     h += `<button class="ar-add" data-a="kteam:new">${ic("plus")}<span>新建团队</span></button><div class="ar-grp"></div>`;
     const mp = window.ARMem.proposed();
-    h += b("mem", "book", "记忆与规矩", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
+    h += b("mem", "book", "技能与记忆", mp ? `<span class="ar-bd blue">${mp}</span>` : "") + b("evo", "spark", "进化") + b("wt", "link", "工作站点") + b("log", "doc", "记录") + b("general", "set", "设置", "", inSettings(K.tab));
     return `<nav class="ar-nav">${h}</nav>`;
   }
   function who(v) {
@@ -237,6 +398,7 @@
       if (l.state !== "paused" && !l.reconfigure_text) continue;
       out.push({ icon: "alert", title: `${l.channel_name} · ${l.executor_name || ""}`, note: l.state === "paused" ? (l.reason_text || "要回到电脑前处理") : "连不上 " + l.channel_name + "，手机上派的活先排着", btn: "去处理", a: "ktab:conn", full: true });
     }
+    out.push(...peerItems());
     for (const p of projects()) for (const t of p.teams) for (const x of t.works) {
       const r = window.ARTeams.digestRow(x);
       if (!r.owner) continue;
@@ -307,6 +469,7 @@
     const rest = items.filter((x) => !x.full);
     if (rest.length) h += `<div class="card ar-box">${rest.map(inboxRow).join("")}</div>`;
     if (!items.length) h += `<div class="card ar-empty">${ic("check", "l")}<div><b>没有要你拍板的事</b><p>有新的会推到手机，也会出现在这里。</p></div></div>`;
+    h += peerBox();
     return h + `</div>`;
   }
   // todo is 「等你处理」: what only the owner can do, in one place, each
@@ -424,7 +587,7 @@
       <div class="ar-mc">${ic("mac")}<div><b>${esc(d.computer || "这台 Mac")}</b><div class="ar-note">${s.kind === "bad" ? esc(s.title) : "在线"}${power ? " · " + esc(power.text) : ""}${busyTeams().length ? ` · ${busyTeams().length} 个团队在这台上干活` : ""}</div></div><span class="pill ${s.kind === "bad" ? "warn" : "ok"}">${s.kind === "bad" ? "要处理" : "在线"}</span></div>
       <div class="ar-li"><div class="grow"><b>接活</b><div class="ar-note">关掉后，手机上发来的新活会回一句「暂停中」，不会去做；停止和确认照常处理</div></div><input type="checkbox" class="k-sw" data-c="req" data-req="${req({ action: "settings" })}" data-arg="intake" data-on="open" data-off="paused" ${on ? "checked" : ""} aria-label="接活"></div>
       <div class="ar-hl">${health(v)}</div>
-      <div class="ar-note ar-gap8">另一台 Mac 装上 AgentRelay、连上自己的 Lark 机器人，手机上就能分别控制。</div></div>`;
+</div>`;
     const execs = (c.executors || []).filter((e) => (c.lines || []).some((l) => l.executor === e.executor) || e.ready);
     let tools = execs.map((e) => {
       const paused = (c.lines || []).some((l) => l.executor === e.executor && l.state === "paused");
@@ -443,7 +606,7 @@
       ${g.full_access ? "" : `<div class="ar-li top"><span class="ar-zone z3">先问你</span><div class="ar-tl">${esc(ask.join(" · ") || "都放开了")}<div class="ar-note">在手机上点同意才做；「权限」里可以按类放开</div></div></div>
       <div class="ar-li top"><span class="ar-zone z4">始终问你</span><div class="ar-tl">读写密码和密钥 · 删工作区或它的上级文件夹 · 改 AgentRelay 自己</div></div>`}
       <div class="ar-li"><div class="grow"><b>现在：${mode}</b><div class="ar-note">${g.strict ? "AI 在 macOS 沙箱里跑，只能改选的文件夹。适合公司电脑" : g.full_access ? "和你自己在 Mac 上用 IDE 一样，什么都直接做" : "AI 不在沙箱里跑，和你在电脑上用 Kiro IDE 一样"}</div></div><button class="b sm" data-a="ktab:perm">改权限</button></div></div>`;
-    return `<div class="ar-scols"><div class="ar-sc">${perm}${look}</div><div class="ar-sc">${ai}${mac}</div></div>`;
+    return `<div class="ar-scols"><div class="ar-sc">${perm}${look}</div><div class="ar-sc">${ai}${mac}${peerCard()}</div></div>`;
   }
   function settings(v) {
     const tab = K.tab;
@@ -457,7 +620,7 @@
     if (!d) return `<div class="small muted">正在读取…</div>`;
     const g = d.global;
     const mode = g.full_access ? "full" : g.strict ? "strict" : "ide";
-    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。「和 IDE 一样」「严格模式」只对 Kiro 生效，Codex、Claude Code 在这两档下都在自己的沙箱里；开了完全权限，Kiro、Codex、Claude Code 都不套沙箱，和你自己在 Mac 上用 IDE 一样。</p>`;
+    let h = `<h1>权限</h1><p class="lead">AI 怎么在这台 Mac 上干活，哪些事要先在手机上问你。「和 IDE 一样」「严格模式」只对 Kiro 生效，Codex、Claude Code 在这两档下都在自己的沙箱里；开了完全权限，Kiro、Codex、Claude Code 都不套沙箱，和你自己在 Mac 上用 IDE 一样。</p>` + secBox();
     const opt = (id, title, text) => `<button class="k-mode ${mode === id ? "on" : ""}" data-a="kmode:${id}"><b>${title}</b><span>${text}</span></button>`;
     h += `<div class="k-modes">${opt("ide", "和 IDE 一样（推荐）", "AI 不在沙箱里跑，模拟器、钥匙串这些都能用，和你在电脑上用 Kiro IDE 一样。下面列的事先问你，其他直接做。")}${opt("strict", "严格模式", "AI 在 macOS 的沙箱里跑，只能改选的文件夹，碰不到这台 Mac 上的其他东西（比如模拟器）。问得更多，有些事不做。适合公司电脑或有重要数据的电脑。")}${opt("full", "完全权限", "和 IDE 一样，而且所有事直接做，不再问你。AI 做过的事照样记在「记录」里。")}</div>`;
     if (g.managed && mode !== "strict") h += `<div class="pend"><b>这台电脑由公司管理，建议用严格模式。</b> 公司电脑上一般有工作数据和公司的安全软件；严格模式下 AI 的命令在沙箱里运行、只能改选的文件夹，要紧的事都先问你。<div class="row"><button class="b pri" data-a="kmode:strict">换成严格模式</button><span class="small muted">不换也照常能用；随时可以在这里换回来。</span></div></div>`;
@@ -683,7 +846,7 @@
       if (!r.ok) return;
       const d = await r.json();
       if (d.wt_note) K.toast = d.wt_note; // shown at the next drawing
-      K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt });
+      K.data = Object.assign({}, K.data, { counts: d.counts, running: d.running, pending: d.pending, wt: d.wt, evo: d.evo, shot: d.shot, global: d.global });
     } catch (e) { return; }
     const top = document.querySelector(".ar-top");
     if (top && K.view) top.outerHTML = topBar(K.view);
@@ -731,7 +894,7 @@
     K.view = v;
     if (!K.pulseTimer) K.pulseTimer = setInterval(pulse, 10000);
     if (K.tab === "tasks") K.tab = "chat";
-    const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, mem: window.ARMem.page, wt: wtPage, log }[K.tab] || home;
+    const fn = inSettings(K.tab) ? settings : { home, chat: window.ARChat.page, inbox, teams: window.ARTeams.page, mem: window.ARMem.page, evo: window.AREvo.page, wt: wtPage, log }[K.tab] || home;
     const body = fn(v);
     const chat = K.tab === "chat";
     const notes = chat ? "" : `${K.tab === "inbox" ? "" : gateBar(v)}${error ? errBox(error) : ""}${K.toast ? `<div class="good">${esc(K.toast)}</div>` : ""}`;
@@ -954,16 +1117,20 @@
   function click(k, val, act, render) {
     if (window.ARChat.click(k, val)) return true;
     if (window.ARMem.click(k, val)) return true;
+    if (window.AREvo.click(k, val)) return true;
     switch (k) {
       case "ktheme": window.ARTheme.set(val); act({ action: "console_setting", args: { key: "appearance", value: val } }); return true;
       case "knewteam": K.toast = ""; K.tab = "teams"; window.ARTeams.create(K.view, val); render(); return true;
       case "kteam": K.toast = ""; if (val === "new") { K.tab = "teams"; window.ARTeams.create(K.view); } else { K.tab = "teams"; window.ARTeams.show(Number(val)); } render(); return true;
       case "kwork": { const [t, w] = val.split(":").map(Number); K.toast = ""; K.tab = "teams"; window.ARTeams.show(t, w); render(); return true; }
       case "knew": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "new" }); render(); return true;
+      case "kzpal": window.ARPal.open(); return true;
+      case "kzshot": shot(render); return true;
       case "kconv": K.tab = "chat"; K.toast = ""; window.ARChat.open({ kind: "task", id: Number(val) }); render(); return true;
-      case "ktab": K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
+      case "ktab": if (val === "perm") { K.sec = null; loadSec().then(render); } K.tab = val; if (val === "teams") window.ARTeams.open(); if (val === "chat") window.ARChat.load(); if (val === "mem") window.ARMem.load(); if (val === "evo") window.AREvo.load(); K.toast = ""; K.wtSaved = null; if (val === "log" && K.filter !== "usage") { K.audit = null; loadAudit(false).then(render); } if (val === "wt") load(render); render(); return true;
       case "kfold": K.folder = Number(val); render(); return true;
       case "kwt": wtClick(val, act, render); return true;
+      case "kpeer": peerClick(val, render); return true;
       case "kallow": {
         const boxes = [...document.querySelectorAll(".k-allow")];
         const checked = boxes.filter((b) => b.checked).map((b) => b.value);

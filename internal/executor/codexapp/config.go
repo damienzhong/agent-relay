@@ -234,6 +234,8 @@ type configCheck struct {
 	// MCP are all MCP server names in the effective configuration;
 	// Enabled are the ones not turned off.
 	MCP, Enabled []string
+	// Model and Effort are the owner's configured ones, "" when unset.
+	Model, Effort string
 }
 
 type configRead struct {
@@ -260,6 +262,8 @@ func checkConfig(raw json.RawMessage, entries []Entry) (configCheck, error) {
 			bad(key)
 		}
 	}
+	_ = json.Unmarshal(cr.Config["model"], &c.Model)
+	_ = json.Unmarshal(cr.Config["model_reasoning_effort"], &c.Effort)
 	str("default_permissions", ProfileName)
 	str("web_search", "disabled")
 	var b *bool
@@ -403,4 +407,32 @@ func checkSandbox(ts threadStarted, l layout) []string {
 		bad = append(bad, "cwd")
 	}
 	return bad
+}
+
+// skillArgs turn off the skills Codex finds in its own folders and the
+// owner turned off in 「技能」. With none off nothing is passed, and the
+// owner's own skills.config applies.
+func skillArgs(set *executor.SkillSet) []string {
+	off := set.Off()
+	if len(off) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	for i, k := range off {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString("{path=" + tomlString(filepath.Join(k.Path, "SKILL.md")) + ",enabled=false}")
+	}
+	return []string{"--config", "skills.config=[" + b.String() + "]"}
+}
+
+// instructions are the thread's developerInstructions: Codex lists the
+// plugins' skills itself, but knows neither their agents nor 「/名字」.
+func instructions(set *executor.SkillSet) string {
+	s := executor.FileReturnInstructions
+	if set != nil && len(set.Plugins) > 0 {
+		s += "\n\n消息里写了 /名字 或 /插件:名字，就是用户点名要用那个 skill：先读它的 SKILL.md，按它做。"
+	}
+	return s + set.AgentsPrompt()
 }

@@ -175,20 +175,26 @@ type Product struct {
 	// run, passed or failed; Untested: simulated, not verified or
 	// unknown, kept as they are), the media, the local try, the request
 	// and response samples of a backend change and how to try it.
-	Summary  []string `json:"summary"`
-	Tested   []Check  `json:"tested"`
-	Untested []Check  `json:"untested"`
-	Media    []Media  `json:"media"`
+	Summary []string `json:"summary"`
+	// Cover is its 验收要点逐条对照 (empty when the report has none).
+	Cover    []Cover `json:"cover"`
+	Tested   []Check `json:"tested"`
+	Untested []Check `json:"untested"`
+	Media    []Media `json:"media"`
 	// NoVideo says why the recording cannot be played ("" when there is
 	// one that can, or none was named).
 	NoVideo string `json:"no_video,omitempty"`
 	Try     *Try   `json:"try,omitempty"`
 	Samples string `json:"samples,omitempty"`
 	HowTo   string `json:"howto,omitempty"`
-	Note    string `json:"note,omitempty"`
-	Path    string `json:"path"`
-	At      int64  `json:"at"`
-	Marks   []Mark `json:"marks"`
+	// A read-only answer's ways to go on, advice and how it got there.
+	Choices []ReadChoice `json:"choices,omitempty"`
+	Advice  []string     `json:"advice,omitempty"`
+	How     []string     `json:"how,omitempty"`
+	Note    string       `json:"note,omitempty"`
+	Path    string       `json:"path"`
+	At      int64        `json:"at"`
+	Marks   []Mark       `json:"marks"`
 	// Decision is the owner's on this version (revise, approve or
 	// redesign); Pass is the record of 通过体验 (version, time, channel).
 	Decision *Decision `json:"decision,omitempty"`
@@ -204,6 +210,69 @@ type devReport struct {
 	samples []string
 	howto   []string
 	note    string
+	cover   []Cover
+	// A read-only answer's sections (v27 17a): the ways to do what it did
+	// not do (要你定), its advice (建议) and how it got there (怎么得出的).
+	choices []ReadChoice
+	advice  []string
+	how     []string
+}
+
+// ReadChoice is one way a read-only answer offers for what it did not do:
+// 「A：只挪产物；好撤回」 is Title A, Desc 只挪产物, Tag 好撤回.
+type ReadChoice struct {
+	Title string `json:"title"`
+	Desc  string `json:"desc,omitempty"`
+	Tag   string `json:"tag,omitempty"`
+}
+
+// readChoice reads one line of 要你定.
+func readChoice(item string) ReadChoice {
+	t, d, ok := strings.Cut(item, "：")
+	if !ok {
+		t, d, ok = strings.Cut(item, ":")
+	}
+	if !ok || utf8.RuneCountInString(t) > 24 {
+		t, d = item, ""
+	}
+	c := ReadChoice{Title: clipRunes(strings.TrimSpace(t), 30), Desc: strings.TrimSpace(d)}
+	for _, sep := range []string{"；", ";"} {
+		if i := strings.LastIndex(c.Desc, sep); i >= 0 {
+			if tag := strings.TrimSpace(c.Desc[i+len(sep):]); tag != "" && utf8.RuneCountInString(tag) <= 16 {
+				c.Desc, c.Tag = strings.TrimSpace(c.Desc[:i]), strings.TrimRight(tag, "。")
+			}
+			break
+		}
+	}
+	c.Desc = clipRunes(c.Desc, 160)
+	return c
+}
+
+// Cover is one line of a delivery's 验收要点逐条对照: an acceptance point
+// and the test or evidence for it ("" with Missing when not covered).
+type Cover struct {
+	Point   string `json:"point"`
+	Proof   string `json:"proof"`
+	Missing bool   `json:"missing,omitempty"`
+}
+
+// maxCover bounds the lines of 验收要点逐条对照 read.
+const maxCover = 40
+
+// coverLine reads a 验收要点逐条对照 line: 「要点：证据」; 未覆盖 (or
+// nothing after the colon) marks it missing.
+func coverLine(item string) (Cover, bool) {
+	k, v, ok := strings.Cut(item, "：")
+	if !ok {
+		k, v, ok = strings.Cut(item, ":")
+	}
+	k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+	if !ok || k == "" || strings.HasPrefix(k, "|") {
+		return Cover{}, false
+	}
+	c := Cover{Point: clipRunes(k, 200), Proof: clipRunes(v, 300)}
+	c.Missing = v == "" || strings.HasPrefix(v, "未覆盖") || strings.HasPrefix(v, "没有覆盖") || strings.HasPrefix(v, "无")
+	return c, true
 }
 
 // parseDev reads a developer's report: 改动摘要, 截图与录屏 (a table naming
@@ -214,10 +283,39 @@ func parseDev(text string) devReport {
 	fields := reportFields(text)
 	r.verdict, r.note = fields["结论"], clipRunes(oneLine(fields["补充"]), 200)
 	r.try = map[string]string{}
-	section := ""
+	section, extra := "", ""
 	fence := false
 	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(raw)
+		if !fence && (strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ")) {
+			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			switch {
+			case strings.Contains(h, "要你定") || strings.Contains(h, "需要你决定") || h == "做法":
+				extra = "choices"
+			case strings.Contains(h, "建议"):
+				extra = "advice"
+			case strings.Contains(h, "怎么得出"):
+				extra = "how"
+			default:
+				extra = ""
+			}
+			if extra != "" {
+				section = ""
+				continue
+			}
+		} else if extra != "" && line != "" && !fence {
+			item := clipRunes(bare(strings.TrimSpace(topBulletRE.ReplaceAllString(line, ""))), 300)
+			switch {
+			case item == "" || strings.HasPrefix(line, "|"):
+			case extra == "choices" && len(r.choices) < 3:
+				r.choices = append(r.choices, readChoice(item))
+			case extra == "advice" && len(r.advice) < 8:
+				r.advice = append(r.advice, item)
+			case extra == "how" && len(r.how) < 12:
+				r.how = append(r.how, item)
+			}
+			continue
+		}
 		if strings.HasPrefix(line, "```") {
 			fence = !fence
 			if section == "samples" {
@@ -228,7 +326,9 @@ func parseDev(text string) devReport {
 		if !fence && (strings.HasPrefix(line, "## ") || line == "##") {
 			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
 			switch {
-			case strings.Contains(h, "改动"):
+			case strings.Contains(h, "逐条对照") || strings.Contains(h, "要点对照"):
+				section = "cover"
+			case strings.Contains(h, "改动") || h == "结论":
 				section = "summary"
 			case strings.Contains(h, "截图") || strings.Contains(h, "录屏"):
 				section = "media"
@@ -254,6 +354,10 @@ func parseDev(text string) devReport {
 		}
 		item := clipRunes(bare(strings.TrimSpace(strings.TrimLeft(line, "-*•·"))), 300)
 		switch section {
+		case "cover":
+			if c, ok := coverLine(item); ok && len(r.cover) < maxCover {
+				r.cover = append(r.cover, c)
+			}
 		case "summary":
 			if t, ok := summaryItem(raw); ok && len(r.summary) < 20 {
 				r.summary = append(r.summary, t)
@@ -532,7 +636,7 @@ func checkTry(n int, kv map[string]string) *Try {
 // same version wherever the copy is). ok is false without a manifest.
 func changesOf(handoff, rel string) (changed []string, sum string, ok bool) {
 	var manifest map[string]string
-	if _, b, _, err := ReadFile(handoff, manifestOf(rel)); err == nil {
+	if _, b, _, err := readFileMax(handoff, manifestOf(rel), maxManifest); err == nil {
 		_ = json.Unmarshal(b, &manifest)
 	}
 	if manifest == nil {
@@ -835,7 +939,11 @@ func productsOf(ctx context.Context, q querier, w *Work, handoff string) ([]Prod
 		}
 		p.Path = filepath.Join(handoff, rel)
 		r := parseDev(string(b))
-		p.Verdict, p.Summary, p.Note = r.verdict, r.summary, r.note
+		p.Verdict, p.Summary, p.Note, p.Cover = r.verdict, r.summary, r.note, r.cover
+		p.Choices, p.Advice, p.How = r.choices, r.advice, r.how
+		if p.Cover == nil {
+			p.Cover = []Cover{}
+		}
 		if p.Summary == nil {
 			p.Summary = []string{}
 		}
@@ -1087,6 +1195,47 @@ func SaveMark(ctx context.Context, db *sql.DB, env Env, teamID int64, in MarkIn)
 	return r.LastInsertId()
 }
 
+// AutoPass passes the experience of a product version by itself for a
+// need with no design (小改动, 修问题): a finished version (已完成) of the
+// need's current develop step goes on to the tester, once (the decision's
+// request is derived from the step). A problem that stops it (no QA
+// member, the copy changed) leaves the version waiting for the owner, with
+// the reason in the handoff log.
+func AutoPass(ctx context.Context, db *sql.DB, env Env, task int64) error {
+	w, err := load(ctx, db, task)
+	if err != nil || w.SourceKind != "need" || !direct(w) || alone(w) || w.Step == nil || w.Step.Kind != StepDevelop {
+		return err // 一个人干: the owner looks at the result
+	}
+	if w.State != "pending" || w.Step.State != "reported" || env.Folder() != nil || readOnly(w) {
+		return nil // a version that changed nothing: the owner reads it
+	}
+	products, err := productsOf(ctx, db, w, env.Handoff)
+	if err != nil {
+		return err
+	}
+	done := false
+	for _, pr := range products {
+		done = done || pr.Step == w.Step.ID && pr.Verdict == "已完成"
+	}
+	if !done {
+		return nil // 未完成 or 超出设计: the owner decides
+	}
+	_, err = DecideProduct(ctx, db, env, w.TeamID, Decide{Task: w.ID, Step: w.Step.ID, Kind: "approve", Request: fmt.Sprintf("auto-product-%d", w.Step.ID), Channel: "auto"})
+	var bad Invalid
+	if errors.As(err, &bad) {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		if e := event(ctx, tx, w.ID, w.Step.ID, 0, "auto_hold", "", "按「"+NeedFlowNames[w.NeedFlow]+"」走，这一版本该自动交给验收，但没能交："+string(bad)+"这一版等你处理。", env.now()); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	return err
+}
+
 // DecideProduct records the owner's decision on a product version and
 // starts what follows: revise (反馈修改: the developer makes the next
 // version from a copy of this one, with the marks and the words), approve
@@ -1177,6 +1326,15 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 	var drafts []Mark
 	switch d.Kind {
 	case "approve":
+		if research(w) {
+			if cur.Verdict != "已完成" {
+				return Decided{}, Invalid("调研成员说这份报告没做完，不能收下。请反馈修改，让它接着做。")
+			}
+			return researchDone(ctx, db, env, w, d, round, cur)
+		}
+		if cur.Digest == EmptyChanges {
+			return Decided{}, Invalid("这一版没有改任何文件，没有可以送测或合进 main 的东西。选一种做法交给团队，或者点「就这样」结束。")
+		}
 		switch {
 		case cur.Verdict == "超出设计":
 			return Decided{}, Invalid("研发说这一版超出了已批准的设计，不能当成新版送测。请交产品改设计，或让研发按已批准的设计重做。")
@@ -1187,6 +1345,9 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		case cur.Changed:
 			return Decided{}, Invalid(fmt.Sprintf("成品第 %d 版的研发副本在交付后改过（交付时 %s，现在 %s），送测内容和你体验的不一样了。本次没有送测；请让研发重新交一版。", round, short(cur.Digest), short(cur.Now)))
 		}
+		if solo(w) {
+			return soloPass(ctx, db, env, w, d, round, cur)
+		}
 		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa"); err != nil {
 			return Decided{}, err
 		}
@@ -1196,10 +1357,8 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		if p := sameSession(ctx, db, w.ID, *next, dev); p != "" {
 			return Decided{}, Invalid(p)
 		}
-		if env.Member != nil {
-			if p := env.Member(ctx, *next); p != "" {
-				return Decided{}, Invalid("质量成员现在用不了：" + p)
-			}
+		if p := memberCheck(ctx, db, env, w.ID, *next); p != "" {
+			return Decided{}, Invalid("质量成员现在用不了：" + p)
 		}
 		var n int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*)+1 FROM team_step WHERE task_id=? AND kind=?", w.ID, StepTest).Scan(&n); err != nil {
@@ -1208,6 +1367,10 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		stepKind, stepRound, stepInput = StepTest, n, testInput(round, cur.Digest)
 		text = fmt.Sprintf("你在%s通过了成品第 %d 版的体验（摘要 %s），交给「%s」独立测试。体验通过不等于质量通过，本次不含合并、发布或上线授权。",
 			channelNames[d.Channel], round, short(cur.Digest), next.Name)
+		if d.Channel == "auto" {
+			text = fmt.Sprintf("按「%s」走，研发交了成品第 %d 版（摘要 %s），自动交给「%s」独立测试。不含合并、发布或上线授权。",
+				NeedFlowNames[w.NeedFlow], round, short(cur.Digest), next.Name)
+		}
 	case "revise":
 		d.Text = strings.TrimSpace(d.Text)
 		if utf8.RuneCountInString(d.Text) > 1000 || !printable(strings.ReplaceAll(d.Text, "\n", " ")) {
@@ -1224,8 +1387,15 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		if len(drafts) == 0 && d.Text == "" {
 			return Decided{}, Invalid("请先在截图上标注，或写清楚要改什么。")
 		}
-		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, "dev"); err != nil {
+		lead := "dev"
+		if research(w) {
+			lead = "research"
+		}
+		if next, err = memberOfRole(ctx, db, w.TeamID, w.ModuleID, lead); err != nil {
 			return Decided{}, err
+		}
+		if next == nil && research(w) {
+			return Decided{}, Invalid("这个模块没有调研成员了，没法出下一版。请先在「成员」里招一位调研。")
 		}
 		if next == nil {
 			return Decided{}, Invalid("这个模块没有研发成员了，没法出下一版。请先在「成员与会话」里添加研发成员。")
@@ -1243,7 +1413,13 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 		answers = string(b)
 		text = fmt.Sprintf("你在%s对成品第 %d 版提出了修改（%d 条标注%s），交给「%s」出第 %d 版。只带截图、标注和文字，不带其他会话记录；新版仍由你体验。",
 			channelNames[d.Channel], round, len(drafts), map[bool]string{true: "和一段说明", false: ""}[d.Text != ""], next.Name, round+1)
+		if d.Channel == "auto" {
+			text = fmt.Sprintf("交给你之前，AgentRelay 先核对了成品第 %d 版的交付说明，发现格式问题，自动退给「%s」只改交付说明，出第 %d 版。只退这一次；代码没动。", round, next.Name, round+1)
+		}
 	case "redesign":
+		if direct(w) {
+			return Decided{}, Invalid("这件事按「" + NeedFlowNames[w.NeedFlow] + "」走，没有设计稿可改。要先出设计稿，请取消它，按「新功能」重新交；或者反馈修改，让研发按你的话缩小改动。")
+		}
 		if cur.Verdict != "超出设计" {
 			return Decided{}, Invalid("只有研发说超出了已批准设计的那一版，才交产品改设计。")
 		}
@@ -1316,6 +1492,56 @@ func DecideProduct(ctx context.Context, db *sql.DB, env Env, teamID int64, d Dec
 	return Decided{Done: true, Text: text, Latest: latest}, nil
 }
 
+// soloPass is the owner passing a version of a need done alone (一个人干):
+// there is no tester, so the decision only records that the owner looked
+// at this version (its digest locked); the need stays on the develop step
+// and its assessment is computed from the developer's self-test (Assess).
+// A version whose self-test failed is not passed. With 发布前要我看 off,
+// AutoRelease merges it by itself, as after a test loop.
+func soloPass(ctx context.Context, db *sql.DB, env Env, w *Work, d Decide, round int, cur *Product) (Decided, error) {
+	for _, c := range cur.Tested {
+		if c.Result == Failed {
+			return Decided{}, Invalid("研发自测里有失败的检查项（" + c.Item + "）。这件事没有单独验收，自测失败的一版不能合进 main：请反馈修改，让研发修好再交。")
+		}
+	}
+	text := fmt.Sprintf("你在%s看过了成品第 %d 版（摘要 %s），同意按「一个人干」合进 main。没有单独验收，研发自测就是证据；合进 main 仍按团队的发布开关来。",
+		channelNames[d.Channel], round, short(cur.Digest))
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return Decided{}, err
+	}
+	defer tx.Rollback()
+	now := env.now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO team_decision(task_id,step_id,kind,channel,request,report_sha,text,screen,answers,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+		w.ID, d.Step, "approve", d.Channel, d.Request, cur.Digest, "", "", "", now); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			tx.Rollback()
+			t, _, err := productDecided(ctx, db, d.Step, round, round)
+			return Decided{Text: t, Latest: round}, err
+		}
+		return Decided{}, err
+	}
+	r, err := tx.ExecContext(ctx, "UPDATE team_task SET reason='',hold=0,revision=revision+1,updated_at=? WHERE id=? AND state='pending'", now, w.ID)
+	if err != nil {
+		return Decided{}, err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return Decided{}, Conflict
+	}
+	if err := event(ctx, tx, w.ID, d.Step, 0, "passed", d.Request, text, now); err != nil {
+		return Decided{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Decided{}, err
+	}
+	if a, err := AutoRelease(ctx, db, env, w.ID); err != nil {
+		return Decided{}, err
+	} else if a.Text != "" {
+		text += "\n" + a.Text
+	}
+	return Decided{Done: true, Text: text, Latest: round}, nil
+}
+
 // sameSession says why the tester cannot test in its session: it is the
 // developer's (bound to the same session, or the session a develop
 // dispatch of this need used). "" when it is another one.
@@ -1354,7 +1580,7 @@ func productDecided(ctx context.Context, db *sql.DB, step int64, round, latest i
 	t := fmt.Sprintf("成品第 %d 版已经在%s%s（%s），这次没有再做。", round, channelNames[channel], word, time.UnixMilli(at).Format("01-02 15:04"))
 	switch {
 	case kind == "approve":
-		t += "测试只按那次通过开始一次。"
+		t += "只按那次通过往下走一次。"
 	case latest > round:
 		t += fmt.Sprintf("请看第 %d 版。", latest)
 	}
@@ -1605,8 +1831,10 @@ func failReason(err error, handoff string) string {
 // feedbackSource writes the owner's feedback on product version from into
 // the next develop step's source: the pictures (path and SHA-256 as
 // delivered), each mark's place as fractions of the picture and the
-// words. Nothing else of any conversation goes with it.
-func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, from int, p func(string, ...any)) error {
+// words. Nothing else of any conversation goes with it. unfinished is a
+// version the developer did not finish: it has no digest and this round's
+// copy is exported again from the design's commit, not copied from it.
+func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, from int, unfinished bool, p func(string, ...any)) error {
 	var step int64
 	var digest string
 	err := q.QueryRowContext(ctx, `SELECT s.id,COALESCE(t.digest,'') FROM team_step s LEFT JOIN team_product t ON t.step_id=s.id WHERE s.task_id=? AND s.kind='develop' AND s.round=?`, w.ID, from).Scan(&step, &digest)
@@ -1624,10 +1852,17 @@ func feedbackSource(ctx context.Context, q querier, w *Work, handoff string, fro
 	var report string
 	_ = q.QueryRowContext(ctx, "SELECT path FROM team_artifact WHERE step_id=? AND kind='report' AND late=0 ORDER BY id DESC LIMIT 1", step).Scan(&report)
 	p("")
-	p("## 用户对成品第 %d 版的反馈", from)
-	p("")
-	p("- 上一版（成品第 %d 版，摘要 %s）的交付说明：%s", from, short(digest), filepath.Join(handoff, report))
-	p("- 这次的独立副本是从成品第 %d 版的副本复制的，接着它改，不用从头做。", from)
+	if unfinished {
+		p("## 上一版（成品第 %d 版）没做完", from)
+		p("")
+		p("- 上一版的交付说明：%s。先读它的「还没做的」，这一轮接着把没做的做完。", filepath.Join(handoff, report))
+		p("- 这次的独立副本是从设计的提交重新导出的，不含上一版的改动。上一版的副本在 %s 下面，先把它的改动搬过来、核对一致，再接着做；交付说明里写明搬了什么。", filepath.Dir(filepath.Join(handoff, report)))
+	} else {
+		p("## 用户对成品第 %d 版的反馈", from)
+		p("")
+		p("- 上一版（成品第 %d 版，摘要 %s）的交付说明：%s", from, short(digest), filepath.Join(handoff, report))
+		p("- 这次的独立副本是从成品第 %d 版的副本复制的，接着它改，不用从头做。", from)
+	}
 	p("- 标注坐标按原图比例：0 是左边或上边，1 是右边或下边；box 是框选的两个对角，arrow 从 (x1,y1) 指向 (x2,y2)。")
 	n := 0
 	for _, m := range marks {
@@ -1679,9 +1914,9 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	if pr == nil {
 		return Invalid(fmt.Sprintf("找不到通过体验的成品第 %d 版。", n))
 	}
-	var approved *Design
+	approved := noDesign(w, pr.Design)
 	for i := range designs {
-		if designs[i].Version == pr.Design && designs[i].Decision != nil && designs[i].Decision.Kind == "approve" {
+		if approved == nil && designs[i].Version == pr.Design && designs[i].Decision != nil && designs[i].Decision.Kind == "approve" {
 			approved = &designs[i]
 		}
 	}
@@ -1697,7 +1932,11 @@ func testSource(ctx context.Context, q querier, w *Work, handoff string, designs
 	p("")
 	p("- 送测版本：成品第 %d 版（内容摘要 %s）：用户实际体验过的研发副本，不是项目当前的 HEAD", n, sum)
 	p("- 用户在%s通过体验：%s", channelNames[channel], time.UnixMilli(at).Format("2006-01-02 15:04"))
-	p("- 批准的设计：第 %d 版（%s，SHA-256 %s）", approved.Version, approved.Path, short(approved.SHA))
+	if approved.Version == 0 {
+		p("- 这件事按「%s」走，没有设计稿：验收依据是用户的话", NeedFlowNames[w.NeedFlow])
+	} else {
+		p("- 批准的设计：第 %d 版（%s，SHA-256 %s）", approved.Version, approved.Path, short(approved.SHA))
+	}
 	p("")
 	p("## 一、验收依据（先读，据此写检查清单）")
 	p("")

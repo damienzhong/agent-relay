@@ -31,10 +31,51 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 		return Card{}, fmt.Errorf("team: no product of %s: %v", Code(id), err)
 	}
 	p := products[len(products)-1]
-	c := Card{Task: id, Kind: "product", Version: p.N, Title: project + " / " + Code(id) + " · " + w.Title}
+	c := Card{Task: id, Kind: "product", Version: p.N, Title: project + " / " + Code(id) + " · " + w.Title, Solo: solo(w)}
 	where := "回到电脑在「AI 团队 → 协作任务 → " + Code(id) + "」里"
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	if readOnly(w) {
+		// 只读的活交上来 (17a ⑫): what was done and what was not, 选做法
+		// (its ways, the butler's ask) or 收下; never 请体验成品.
+		// Solo on a read card is 收下 (a research report).
+		c.Read, c.Solo = true, research(w)
+		done, not := readDone(&p)
+		if research(w) {
+			c.Title = project + " / " + Code(id) + " 调研报告交上来了"
+		} else {
+			c.Title = project + " / " + Code(id) + " 交上来了 · 只读"
+		}
+		if p.Verdict != "已完成" {
+			c.NoPass = true
+			line("**第 %d 版没有做完** · %s", p.N, p.Member)
+		} else {
+			line("%s · %s · 只读，没改文件", p.Member, flowLine(w))
+		}
+		if len(done) > 0 {
+			line("**做到了**：%s", clipRunes(strings.Join(done, "；"), 300))
+		}
+		if len(not) > 0 {
+			line("**没做**：%s，要你先选做法。", clipRunes(strings.Join(not, "；"), 200))
+		}
+		if len(done) == 0 && len(p.Summary) > 0 {
+			line("**结论**：%s", clipRunes(strings.Join(p.Summary, "；"), 300))
+		}
+		ask, err := ReadAsk(ctx, db, w, products)
+		if err != nil {
+			return Card{}, err
+		}
+		if ask == nil && !research(w) {
+			c.NoPass = true // nothing to choose: 在电脑上看 only
+		}
+		line("只读的活不发「请体验成品」：没有东西要体验，也不合进 main。")
+		body := strings.TrimRight(b.String(), "\n")
+		if redact.Screen(body) != body {
+			body = fmt.Sprintf("**第 %d 版**\n交上来的东西里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
+		}
+		c.Body, c.Plain = body, body+"\n这个渠道用不了按钮："+where+"看。"
+		return c, nil
+	}
 	switch p.Verdict {
 	case "已完成":
 		if p.N > 1 {
@@ -50,6 +91,7 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 		c.NoPass = true
 		line("**成品第 %d 版没有做完** · %s", p.N, p.Member)
 	}
+	line("%s", flowLine(w))
 	if len(p.Summary) > 0 {
 		label := "改动摘要"
 		if p.N > 1 {
@@ -64,6 +106,19 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 			} else {
 				line("回应你的修改意见。")
 			}
+		}
+	}
+	if len(p.Cover) > 0 {
+		var miss []string
+		for _, c := range p.Cover {
+			if c.Missing {
+				miss = append(miss, c.Point)
+			}
+		}
+		if len(miss) > 0 {
+			line("**验收要点未覆盖 %d 条**：%s", len(miss), clipRunes(strings.Join(miss, "；"), 300))
+		} else {
+			line("**验收要点**：%d 条都对上了测试或证据", len(p.Cover))
 		}
 	}
 	var untested []string
@@ -93,7 +148,9 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 			line("**本机试用**：缺%s，不能直接打开，先看截图或录屏。", strings.Join(p.Try.Missing, "、"))
 		}
 	}
-	if !c.NoPass {
+	if !c.NoPass && solo(w) {
+		line("没有单独验收：通过就是你同意把第 %d 版合进 main，研发自测就是证据。合进 main 仍按团队的发布开关，不含部署授权。", p.N)
+	} else if !c.NoPass {
 		qa, err := memberOfRole(ctx, db, w.TeamID, w.ModuleID, "qa")
 		if err != nil {
 			return Card{}, err
@@ -115,7 +172,9 @@ func ProductCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, erro
 	if redact.Screen(body) != body {
 		// Something like a credential: no details leave the Mac.
 		body = fmt.Sprintf("**成品第 %d 版**\n这一版的交付说明里有像密钥的敏感内容，为了安全没有把详情发到手机。%s查看。", p.N, where)
-		if !c.NoPass {
+		if !c.NoPass && solo(w) {
+			body += fmt.Sprintf("\n没有单独验收：通过就是同意第 %d 版合进 main，不含部署授权。", p.N)
+		} else if !c.NoPass {
 			body += fmt.Sprintf("\n仅送测第 %d 版，不含发布授权。", p.N)
 		}
 	}
@@ -165,6 +224,15 @@ func productPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, opti
 		return title, fmt.Sprintf("**成品已更新**\n这张卡片对应成品第 %d 版，研发已交第 %d 版。\n第 %d 版的按钮已失效，本次没有送测也没有反馈。%s看第 %d 版。", version, latest, version, where, latest), nil
 	}
 	switch option {
+	case PhonePick:
+		n, err := ReadAsk(ctx, db, w, products)
+		if err != nil {
+			return "", "", err
+		}
+		if n == nil || n.State != "open" {
+			return title, "这次没有要你选的做法了。" + where + "看。", nil
+		}
+		return title, n.Text + "\n回到电脑在「" + Code(w.ID) + "」里点一种做法。", nil
 	case PhonePreview:
 		var sent int
 		_ = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_resend WHERE step_id=? AND state='sent'", p.Step).Scan(&sent)

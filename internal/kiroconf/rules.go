@@ -39,7 +39,7 @@ func RulesText(rules []Rule) []byte {
 	var b strings.Builder
 	b.WriteString("# 用户在 AgentRelay 里定的全局规矩\n\n")
 	b.WriteString(RulesMark + "\n")
-	b.WriteString("这份文件由 AgentRelay 按「记忆与规矩」里的全局规矩写出，所有项目、所有会话都照着做。手改会被覆盖；要改请到 AgentRelay 的记忆页。\n\n")
+	b.WriteString("这份文件由 AgentRelay 按「技能与记忆」里的全局规矩写出，所有项目、所有会话都照着做。手改会被覆盖；要改请到 AgentRelay 的记忆页。\n\n")
 	for _, r := range rules {
 		line := "- " + strings.TrimSpace(r.Text)
 		var meta []string
@@ -110,7 +110,7 @@ func ProjectRulesText(teams []TeamRules) string {
 		if n == 0 {
 			b.WriteString("# 用户在 AgentRelay 里给这个项目定的规矩\n\n")
 			b.WriteString(RulesMark + "\n")
-			b.WriteString("这份文件由 AgentRelay 按「记忆与规矩」里这个项目团队的规矩写出，在这个项目里干活都照着做。手改会被下次写回覆盖；要改请到 AgentRelay 的记忆页。\n")
+			b.WriteString("这份文件由 AgentRelay 按「技能与记忆」里这个项目团队的规矩写出，在这个项目里干活都照着做。手改会被下次写回覆盖；要改请到 AgentRelay 的记忆页。\n")
 		}
 		n++
 		b.WriteString("\n## " + t.Team + "\n\n")

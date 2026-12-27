@@ -9,7 +9,7 @@ import (
 // 复盘 (v7 第 8 步): a need done (closed or released) gets its retro: the
 // numbers from the records at once, then one read-only turn of the team's
 // product member for where it got stuck, what went well and proposals
-// (which wait in 记忆与规矩 for the owner). Like a check it holds one of the
+// (which wait in 技能与记忆 for the owner). Like a check it holds one of the
 // MaxRunning places and never runs beside the member's own dispatch.
 
 func retroKey(id int64) int64 { return -(1 << 40) - id }
@@ -17,6 +17,9 @@ func retroKey(id int64) int64 { return -(1 << 40) - id }
 // passRetros starts the retros of the needs done since the last pass.
 func (r *Runner) passRetros() {
 	ids, err := team.DoneNeeds(r.ctx, r.cfg.DB)
+	if err == nil {
+		ids, err = team.InScope(r.ctx, r.cfg.DB, r.scope(), ids)
+	}
 	if err != nil {
 		r.cfg.Logf("teamrun: done needs: %v", err)
 		return
@@ -133,6 +136,11 @@ func (r *Runner) postRetro(ctx context.Context, id int64) {
 		r.cfg.Retro(ctx, rt)
 	} else {
 		r.progress(ctx, "复盘 · "+rt.Title+"\n"+team.RetroText(rt))
+	}
+	// A need done: the members' numbers changed; a better tool for one may
+	// be proposed (分工提议), and accepted changes waiting for it go on.
+	if err := team.ProposeMembers(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+		r.cfg.Logf("teamrun: member proposals: %v", err)
 	}
 	if _, err := r.cfg.DB.ExecContext(ctx, "UPDATE team_retro SET sent=1 WHERE id=?", id); err != nil {
 		r.cfg.Logf("teamrun: retro %d sent: %v", id, err)

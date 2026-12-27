@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,8 +89,8 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		e.logf("codexapp: %v", err)
 		return owner(executor.DependencyMissing, CodeCodexMissing), nil
 	}
-	if !Verified(version) {
-		e.logf("codexapp: codex-cli %s is not verified", version)
+	if !Accepts(version) {
+		e.logf("codexapp: codex-cli %s is not accepted (%s or newer is)", version, MinVersion)
 		return owner(executor.VersionUnverified, CodeVersion), nil
 	}
 
@@ -170,6 +171,39 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		return owner(executor.LoginExpired, CodeNotLoggedIn), nil
 	}
 
+	extra := [][]executor.Skill{r.req.Skills.Extra()}
+	if r.req.Skills != nil {
+		for _, p := range r.req.Skills.Plugins {
+			extra = append(extra, p.Skills)
+		}
+	}
+	extra = slices.DeleteFunc(extra, func(l []executor.Skill) bool { return len(l) == 0 })
+	if len(extra) > 0 {
+		// Skills from outside Codex's own folders: folders of links for this
+		// process, one per plugin (two may have a skill of one name; Codex
+		// finds the plugin's name by the real folder). Codex goes on without
+		// them when it cannot take it.
+		var roots []string
+		var err error
+		for _, list := range extra {
+			var dir string
+			if dir, err = executor.LinkSkills(r.l.tmp, "", list); err != nil {
+				break
+			}
+			defer os.RemoveAll(dir)
+			roots = append(roots, dir)
+		}
+		if err == nil {
+			_, err = r.c.call(ctx, "skills/extraRoots/set", map[string]any{"extraRoots": roots}, setupTimeout)
+		}
+		if ctx.Err() != nil {
+			return r.cancelledBeforeStart(), nil
+		}
+		if err != nil {
+			r.e.logf("codexapp: skills from %d folders not added: %v", len(extra), err)
+		}
+	}
+
 	if err := r.cb.OnStarted(r.g.Pid(), r.g.StartedAt()); err != nil {
 		r.closeProcess()
 		return executor.Result{}, err
@@ -200,8 +234,12 @@ func (r *run) run(ctx context.Context, bin string) (executor.Result, error) {
 		input = append(input, map[string]any{"type": "localImage", "path": img})
 	}
 	params := map[string]any{"threadId": r.threadID, "input": input}
-	if r.e.Effort != "" {
-		params["effort"] = r.e.Effort
+	model, effort := r.modelOf(ctx, check)
+	if model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort
 	}
 	// Not cut short by ctx: once the turn exists its ID is needed to
 	// interrupt it.
@@ -280,7 +318,7 @@ func (r *run) startThread(ctx context.Context) (string, error) {
 	method := "thread/start"
 	params := map[string]any{
 		"cwd": r.l.workspace, "approvalPolicy": "untrusted", "approvalsReviewer": "user",
-		"developerInstructions": executor.FileReturnInstructions,
+		"developerInstructions": instructions(r.req.Skills),
 	}
 	if r.l.full {
 		params["sandbox"] = "danger-full-access"
@@ -408,6 +446,8 @@ func (r *run) end(ctx context.Context, cause endCause) executor.Result {
 				res.NeedsOwner, res.ErrorCode = executor.LoginExpired, CodeUnauthorized
 			case errorKind(r.turnErr) == "usageLimitExceeded":
 				res.ErrorCode = CodeUsageLimit
+			case errorKind(r.turnErr) == "modelNotFound":
+				res.ErrorCode = CodeModel
 			}
 		}
 	case cause == endProtocol:

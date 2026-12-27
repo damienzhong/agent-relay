@@ -21,6 +21,7 @@ import (
 	"agentrelay/internal/executor"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/proc"
+	"agentrelay/internal/redact"
 )
 
 // sandboxWait is how long a hook call waits for kiro-cli's first
@@ -157,10 +158,10 @@ func (e *Executor) RunReport(ctx context.Context, req executor.Request, cb execu
 	}
 	if open && e.IDEHome != "" {
 		// Like the IDE: the owner's steering and skills themselves.
-		if err := e.shareContext(req.Env.Home, home); err != nil {
+		if err := e.shareContext(req.Env.Home, home, req.Skills); err != nil {
 			return rep, err
 		}
-	} else if rep.SyncNote, err = e.syncContext(req.Env.Home, home); err != nil {
+	} else if rep.SyncNote, err = e.syncContext(req.Env.Home, home, req.Skills); err != nil {
 		return rep, err
 	}
 	hookCmd, err := hookCommandOf(agent)
@@ -229,10 +230,18 @@ func realOr(p string) string {
 	return p
 }
 
-func (e *Executor) syncContext(home, kiroHome string) (string, error) {
+func (e *Executor) syncContext(home, kiroHome string, set *executor.SkillSet) (string, error) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	return syncContext(e.contextPairs(home, kiroHome))
+	pairs := e.contextPairs(home, kiroHome)
+	if skills, ok := homeSkills(set); ok {
+		files, err := strictSkills(set, skills)
+		if err != nil {
+			return "", err
+		}
+		pairs[1].files = files
+	}
+	return syncContext(pairs)
 }
 
 // contextPairs are the owner's steering and skills (SteeringDir and
@@ -255,11 +264,19 @@ func (e *Executor) contextPairs(home, kiroHome string) []syncPair {
 // without the sandbox, like the IDE): every rule and skill, links in them
 // followed, with no copy and no size limit. A copy an earlier sync left
 // there is AgentRelay's own and is replaced; a source the owner does not
-// have leaves none.
-func (e *Executor) shareContext(home, kiroHome string) error {
+// have leaves none. With the owner's own choice of skills (「技能」), skills
+// is a folder of links to those instead.
+func (e *Executor) shareContext(home, kiroHome string, set *executor.SkillSet) error {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
+	chosen, ok := homeSkills(set)
 	for _, p := range e.contextPairs(home, kiroHome) {
+		if p.name == "skills" && ok {
+			if err := linkSkills(p.dst, chosen); err != nil {
+				return fmt.Errorf("kiro: skills: %w", err)
+			}
+			continue
+		}
 		if fi, err := os.Lstat(p.dst); err == nil && fi.IsDir() {
 			if err := os.RemoveAll(p.dst); err != nil { // an earlier sync's copy
 				return fmt.Errorf("kiro: %s: %w", p.name, err)
@@ -435,6 +452,9 @@ func (e *Executor) launch(ctx context.Context, req executor.Request, cb executor
 		res.Outcome = executor.Cancelled
 	case st.failed != nil:
 		res.Outcome, res.ErrorCode = executor.Failed, errorCode(st.failed)
+		if res.ErrorCode == ErrKiro {
+			res.ErrorDetail = errorDetail(st.failed)
+		}
 		if st.failed.Stage == "auth" {
 			res.NeedsOwner = executor.LoginExpired
 		}
@@ -474,6 +494,22 @@ func errorCode(e *runError) string {
 	default:
 		return ErrKiro
 	}
+}
+
+// errorDetail is an unknown runError as the owner may see it: its type
+// and message on one line, credentials screened, at most 200 characters.
+func errorDetail(e *runError) string {
+	msg := strings.Join(strings.Fields(redact.Screen(e.Message)), " ")
+	if r := []rune(msg); len(r) > 200 {
+		msg = string(r[:200]) + "…"
+	}
+	switch {
+	case e.ErrorType != "" && msg != "":
+		return e.ErrorType + "：" + msg
+	case e.ErrorType != "":
+		return e.ErrorType
+	}
+	return msg
 }
 
 // resumeFailed reports a run that could not load the --resume-id session.

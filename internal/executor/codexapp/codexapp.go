@@ -43,6 +43,7 @@ const (
 	CodeUsageLimit      = "usage_limit"        // the turn failed with usageLimitExceeded
 	CodeTurnFailed      = "turn_failed"        // the turn failed for another reason
 	CodeTurnInterrupted = "turn_interrupted"   // Codex interrupted the turn without a stop from AgentRelay
+	CodeModel           = "invalid_model"      // the turn failed with modelNotFound: the account does not have Request.Model
 )
 
 // Executor runs codex app-server. One value serves every task; it is safe
@@ -59,9 +60,9 @@ type Executor struct {
 	// source executor_auto. It runs on the protocol reader and must not
 	// block.
 	Unjudged func(req executor.Request, a executor.ActionRequest)
-	// Effort, when set, is passed to turn/start. The product leaves it
-	// empty so the owner's configured model and effort apply; the real-run
-	// verification sets "low".
+	// Effort, when set, is passed to turn/start for a request without one.
+	// The product leaves it empty so the owner's configured model and
+	// effort apply; the real-run verification sets "low".
 	Effort string
 	// Logf receives diagnostics: error codes, mismatching key names and
 	// app-server's last stderr lines. Never prompts or command lines.

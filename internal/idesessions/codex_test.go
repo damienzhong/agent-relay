@@ -24,6 +24,13 @@ const fakeScript = `{
  ], "nextCursor": null, "backwardsCursor": null},
  "thread/fork": {"thread": {"id": "t-fork", "forkedFromId": "t-1"}, "cwd": "/somewhere"},
  "thread/delete": {},
+ "config/read": {"config": {"model": "gpt-b", "model_reasoning_effort": null}},
+ "model/list": {"data": [
+   {"id": "gpt-a", "model": "gpt-a", "displayName": "GPT-A", "hidden": false, "isDefault": true, "defaultReasoningEffort": "low",
+    "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}]},
+   {"id": "gpt-b", "model": "gpt-b", "displayName": "GPT-B", "hidden": false, "isDefault": false, "defaultReasoningEffort": "high",
+    "supportedReasoningEfforts": [{"reasoningEffort": "high", "description": "Deep"}]}
+ ], "nextCursor": null},
  "thread/turns/list": {"data": [
    {"items": [{"type": "userMessage", "content": [{"type": "text", "text": "新问", "text_elements": []}]},
               {"type": "commandExecution", "command": "ls", "aggregatedOutput": "TOOL-OUTPUT"},
@@ -67,6 +74,10 @@ func TestAppServerRequests(t *testing.T) {
 	}
 	if err := a.Delete(ctx, "t-fork"); err != nil {
 		t.Fatal(err)
+	}
+	models, err := a.Models(ctx)
+	if err != nil || len(models) != 2 || models[0].Default || !models[1].Default || !models[1].Takes("high") {
+		t.Fatalf("Models %+v %v: the owner's configured model is the default", models, err)
 	}
 	turns, err := a.Turns(ctx, "t-1", 3)
 	if err != nil {
@@ -113,8 +124,8 @@ func TestAppServerRequests(t *testing.T) {
 			refused++
 		}
 	}
-	if got := strings.Join(methods[:12], " "); got != "initialize initialized thread/list initialize initialized thread/fork "+
-		"initialize initialized thread/delete initialize initialized thread/turns/list" {
+	if got := strings.Join(methods[:16], " "); got != "initialize initialized thread/list initialize initialized thread/fork "+
+		"initialize initialized thread/delete initialize initialized config/read model/list initialize initialized thread/turns/list" {
 		t.Fatalf("methods: %s", got)
 	}
 	if refused != 1 {
@@ -137,16 +148,16 @@ func TestAppServerRequests(t *testing.T) {
 		"clientInfo": map[string]any{"name": "agentrelay", "title": "AgentRelay", "version": "1"}})
 }
 
-// A codex whose version is not verified is never started as app-server.
-func TestAppServerRefusesUnverifiedVersion(t *testing.T) {
+// A codex that is too old is never started as app-server.
+func TestAppServerRefusesOldVersion(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 9.9.9' && exit 0\ntouch \""+dir+"/started\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo 'codex-cli 0.173.0' && exit 0\ntouch \""+dir+"/started\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a := &AppServer{Bin: bin, CodexHome: dir, Dir: dir}
-	if _, err := a.List(context.Background(), []string{"/w"}); err == nil || !strings.Contains(err.Error(), "9.9.9") {
-		t.Fatalf("List with codex-cli 9.9.9: %v", err)
+	if _, err := a.List(context.Background(), []string{"/w"}); err == nil || !strings.Contains(err.Error(), "0.173.0") {
+		t.Fatalf("List with codex-cli 0.173.0: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
 		t.Fatal("app-server was started")

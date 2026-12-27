@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -246,6 +247,19 @@ var ruleTitles = map[string]string{
 	RuleUndecidable:       "无法判定",
 	RulePrivilege:         "提升权限",
 	RuleDefault:           "其余",
+}
+
+// RedLines are the titles of the rules that refuse (deny.*): never done,
+// whatever the switches and the per-folder permissions say (完全权限 aside).
+func RedLines() []string {
+	var out []string
+	for id, t := range ruleTitles {
+		if strings.HasPrefix(id, "deny.") {
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // RuleTitle returns the short Chinese title of a rule ID, or the ID itself

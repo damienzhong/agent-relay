@@ -3,7 +3,6 @@ package scheduler
 import (
 	"errors"
 
-	"agentrelay/internal/executor/kiro"
 	"context"
 	"database/sql"
 	"fmt"
@@ -205,16 +204,16 @@ type fakeExec struct {
 	asks    []string
 }
 
-func (f *fakeExec) Ask(_ context.Context, _ executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+func (f *fakeExec) Ask(_ context.Context, _ executor.Request, prompt, model, effort string) (executor.Answer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks = append(f.asks, model+"|"+effort+"|"+prompt)
 	if len(f.answers) == 0 {
-		return kiro.Answer{}, errors.New("no answer")
+		return executor.Answer{}, errors.New("no answer")
 	}
 	a := f.answers[0]
 	f.answers = f.answers[1:]
-	return kiro.Answer{Text: a, Credits: 0.01}, nil
+	return executor.Answer{Text: a, Credits: 0.01}, nil
 }
 
 func (f *fakeExec) ListModels(context.Context, executor.Request) ([]string, string, error) {

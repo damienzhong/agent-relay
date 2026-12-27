@@ -1,11 +1,11 @@
-// Package kiroconf is 配置 on the 记忆与规矩 page (v7 第 8 步, 需求 78、
-// 84, 13-config): the steering, hooks, MCP servers and skills Kiro and
-// Codex read, global (~/.kiro) and in each team's project, to see and to
+// Package kiroconf is 配置 on the 技能与记忆 page (v7 第 8 步, 需求 78、
+// 84, 13-config): the steering, hooks and MCP servers Kiro and Codex
+// read, global (~/.kiro) and in each team's project, to see and to
 // change. Only files a scan finds can be read or written: a client never
 // names a path. Global files are written in place (the old content kept
 // in a backup first); a project's files are only read here for now.
 //
-// It also writes the owner's global rules (记忆与规矩, kind rule, team 0)
+// It also writes the owner's global rules (技能与记忆, kind rule, team 0)
 // to ~/.kiro/steering/agentrelay-rules.md so Kiro and the backup Kiro IDE
 // read them directly.
 package kiroconf
@@ -30,7 +30,9 @@ const (
 	Steering = "steering"
 	Hooks    = "hooks"
 	MCP      = "mcp"
-	Skills   = "skills"
+	// Skills: the SKILL.md files of the 技能 tab (internal/skills), which
+	// lists them itself and opens and saves them as an Item here.
+	Skills = "skills"
 )
 
 // MaxFile is the largest file the page opens to edit.
@@ -100,6 +102,17 @@ func Scan(home string, projects []Project) []Item {
 	return out
 }
 
+// SkillItem is a skill's SKILL.md at file, shown as path. Like the other
+// files, only a global one can be saved in place.
+func SkillItem(name, file, path string, global bool) (Item, bool) {
+	st, err := os.Stat(file)
+	if err != nil || !st.Mode().IsRegular() {
+		return Item{}, false
+	}
+	return Item{ID: Skills + ":" + file, Kind: Skills, Name: name, Path: path, Global: global,
+		Edit: global && st.Size() <= MaxFile, At: st.ModTime().UnixMilli(), file: file}, true
+}
+
 // Find is the item with id, from a fresh scan.
 func Find(home string, projects []Project, id string) (Item, bool) {
 	for _, it := range Scan(home, projects) {
@@ -140,21 +153,22 @@ func scanRoot(root, project, home string, global bool, tag string) []Item {
 		}
 	}
 	out = append(out, mcpItems(filepath.Join(root, "settings", "mcp.json"), project, home, global, tag)...)
+	if global {
+		return out // on the 技能 tab, which saves them in place
+	}
+	// A project's skills can be written back into it. One linked from
+	// elsewhere is not a file of the project's own at this path.
 	skills, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
 	sort.Strings(skills)
 	for _, f := range skills {
-		st, err := os.Stat(f)
-		if err != nil || !st.Mode().IsRegular() {
+		if d, err := os.Lstat(filepath.Dir(f)); err != nil || !d.IsDir() {
 			continue
 		}
-		b, _ := readCapped(f)
-		fm := frontMatter(b)
-		name := fm["name"]
-		if name == "" {
-			name = filepath.Base(filepath.Dir(f))
+		if st, err := os.Lstat(f); err == nil && st.Mode().IsRegular() {
+			it, _ := SkillItem(filepath.Base(filepath.Dir(f)), f, show(f, project, home), false)
+			it.Tag = tag
+			out = append(out, it)
 		}
-		out = append(out, Item{ID: Skills + ":" + f, Kind: Skills, Name: name, Note: cut(fm["description"], 80), Path: show(filepath.Dir(f), project, home),
-			Global: global, Tag: tag, Edit: global && st.Size() <= MaxFile, At: st.ModTime().UnixMilli(), file: f})
 	}
 	return out
 }

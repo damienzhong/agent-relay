@@ -201,7 +201,7 @@ func withFixes(r Result, exec string) Result {
 
 // claudeReasons are the reasons whose words differ for Claude Code.
 var claudeReasons = map[string]Fix{
-	"version_unverified":  {Title: "这个版本的 Claude Code 还没经过验证", Text: "AgentRelay 需要 " + claude.MinVersion + " 或同一系列更新的版本。Claude Code 会自己升级；跨了大版本的话，等 AgentRelay 更新后再用。"},
+	"version_unverified":  {Title: "你装的 Claude Code 版本太旧", Text: "AgentRelay 需要 " + claude.MinVersion + " 或更新的版本。在终端运行 claude update，更新后点「重新检测」。"},
 	"config_mismatch":     {Title: "Claude Code 的配置没核对上", Text: "启动后的工具、沙箱或确认方式和 AgentRelay 要求的不一样，所以不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 	"no_approval_request": {Title: "AI 的动作没有先经过 AgentRelay", Text: "Claude Code 不会接任务。点「复制诊断信息」发给帮你安装的人。"},
 }

@@ -25,7 +25,9 @@
 # the new copy. That copy keeps the LaunchAgent
 # ~/Library/LaunchAgents/com.agentrelay.agent.plist pointing at
 # /Applications and starts the background; the script waits until the
-# installed agentrelay reports that program and this build's version.
+# installed agentrelay reports that program and this build's version. The
+# copy it replaces is kept in the data directory's generations/ (the
+# newest two) for 进化 「回到上一代」.
 set -euo pipefail
 install=
 case "${1:-}" in
@@ -92,12 +94,31 @@ if [ "$rc" = 130 ]; then
 	exit 1
 fi
 pkill -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' || true
+# 自我进化: a next generation on trial (a second background process for
+# one team) stops too; the new copy settles the trial when it starts.
+pkill -TERM -f 'agentrelay serve --pilot' || true
+for _ in $(seq 90); do
+	pgrep -f 'agentrelay serve --pilot' >/dev/null || break
+	sleep 1
+done
+pkill -KILL -f 'agentrelay serve --pilot' || true
 # open would hand the new copy's launch to a GUI process still quitting.
 for _ in $(seq 20); do
 	pgrep -f 'AgentRelay\.app/Contents/MacOS/AgentRelayApp' >/dev/null || break
 	sleep 0.5
 done
 if [ -e "$dest" ]; then
+	# 自我进化: the copy being replaced is kept as its generation (the
+	# newest two), so 「回到上一代」 can put it back.
+	data=${AGENTRELAY_DATA_DIR:-"$HOME/Library/Application Support/AgentRelay"}
+	old=$(/usr/libexec/PlistBuddy -c 'Print :AgentRelayVersion' "$dest/Contents/Info.plist" 2>/dev/null || true)
+	if [ -n "$old" ] && [ "$old" != "$version" ] && [ -d "$data" ]; then
+		keep="$data/generations/$(printf '%s' "$old" | tr -c 'A-Za-z0-9._-' '_')"
+		rm -rf "$keep"
+		mkdir -p "$keep"
+		ditto "$dest" "$keep/AgentRelay.app" || echo "could not keep $old" >&2
+		ls -1t "$data/generations" | tail -n +3 | while IFS= read -r gone; do rm -rf "$data/generations/$gone"; done
+	fi
 	rm -r "$dest"
 fi
 ditto "$app" "$dest"

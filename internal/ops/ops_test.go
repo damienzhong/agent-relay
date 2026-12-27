@@ -247,9 +247,9 @@ func TestMissingCombinationChanges(t *testing.T) {
 	if _, err := f.store.PauseLine(f.ctx, 2, task.PauseLoginExpired); err != nil {
 		t.Fatal(err)
 	}
-	f.probe.set(task.Kiro, "版本 3.9.0 不在已验证的版本里", "")
+	f.probe.set(task.Kiro, "版本 3.7.0 太旧", "")
 	f.check(o)
-	f.probe.set(task.Kiro, "版本 3.9.0 不在已验证的版本里", ProblemNoDevTools)
+	f.probe.set(task.Kiro, "版本 3.7.0 太旧", ProblemNoDevTools)
 	f.check(o)
 	f.check(o)
 	texts := f.rec.texts()

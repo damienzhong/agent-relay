@@ -65,6 +65,7 @@ func TestTeamProductButtons(t *testing.T) {
 		{2 * scheduler.TeamDesignStep, "查看成品|反馈修改|通过体验，交给测试 v2", "preview-v2|feedback-v2|pass-v2"},
 		{1*scheduler.TeamDesignStep | scheduler.TeamManual, "查看成品|反馈修改|通过并生成测试指令 v1", "preview-v1|feedback-v1|pass-v1"},
 		{3*scheduler.TeamDesignStep | scheduler.TeamNoPass, "查看成品|反馈修改", "preview-v3|feedback-v3"},
+		{2*scheduler.TeamDesignStep | scheduler.TeamSolo, "查看成品|反馈修改|看过了，同意合进 main v2", "preview-v2|feedback-v2|pass-v2"},
 	} {
 		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProduct, Reason: "轻舟账本 / T-19 · 邀请家人一起记账",
 			Text: "**成品第 2 版**\n仅送测第 2 版，不含发布授权。", Number: 19, Count: c.count}
@@ -218,7 +219,7 @@ func TestTeamProgressButtons(t *testing.T) {
 	for _, b := range card.Buttons {
 		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
 	}
-	if !ok || strings.Join(opts, "|") != "看进度=12/w-progress|暂停=12/w-pause|先做这个=12/w-first" || teamOf(r) != 12 {
+	if !ok || strings.Join(opts, "|") != "看进度=12/w-progress|进会话看=12/w-watch|暂停=12/w-pause|先做这个=12/w-first" || teamOf(r) != 12 {
 		t.Fatalf("%v %v", ok, opts)
 	}
 	if teamOf(scheduler.Reply{Kind: scheduler.ReplyNotice, Word: scheduler.NoticeStarted, Text: "AI 团队 · T-3"}) != 0 {
@@ -227,13 +228,13 @@ func TestTeamProgressButtons(t *testing.T) {
 }
 
 // 长期团队的汇报：越线时有「交给研发」「先不管」，每周小结有建议时是「交给研发排」
-// 「知道了」，处理过的没有按钮；卡片记成负的检查编号，长按回复能找到它。
+// 「知道了」，处理过的只剩「证据 ▾」；每张都有「证据 ▾」；卡片记成负的检查编号，长按回复能找到它。
 func TestTeamCheckCard(t *testing.T) {
 	for _, c := range []struct {
 		count int
 		want  string
-	}{{scheduler.TeamCheckOver, "交给研发=7/chk-dev|先不管=7/chk-skip"}, {scheduler.TeamCheckAdvice, "交给研发排=7/chk-dev|知道了=7/chk-skip"},
-		{scheduler.TeamCheckOver | scheduler.TeamCheckDecided, ""}, {0, ""}} {
+	}{{scheduler.TeamCheckOver, "交给研发=7/chk-dev|先不管=7/chk-skip|证据 ▾=7/chk-ev"}, {scheduler.TeamCheckAdvice, "交给研发排=7/chk-dev|知道了=7/chk-skip|证据 ▾=7/chk-ev"},
+		{scheduler.TeamCheckOver | scheduler.TeamCheckDecided, "证据 ▾=7/chk-ev"}, {0, "证据 ▾=7/chk-ev"}} {
 		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamCheck, Reason: "骑牛记运维 · 每日检查", Text: "闪退率 0.31%，越线", Number: 7, Count: c.count}
 		card, ok := replyCard(r, func(s string) string { return s })
 		var opts []string
@@ -270,5 +271,108 @@ func TestTeamRetroCard(t *testing.T) {
 		if !ok || card.Title != "复盘 · 鸿蒙语音记账" || strings.Join(opts, "|") != c.want || teamOf(r) != 0 {
 			t.Errorf("%d: %v %q %v", c.count, ok, card.Title, opts)
 		}
+	}
+}
+
+// 手机进成员会话：会话卡片有「刷新」「看全文」，读到了的卡片有「进会话看」「好」，
+// 都指向这位成员；卡片记成成员会话的编号，长按回复能找到；列成员的卡片每人一个按钮。
+func TestTeamMemberCards(t *testing.T) {
+	for reason, want := range map[string]string{"App 的会话": "刷新=5/m-watch|看全文=5/m-full", "App 读到了你插的话": "进会话看=5/m-watch|好=5/m-ok"} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamMember, Reason: reason, Text: "**研发**", Number: 5}
+		card, ok := replyCard(r, func(s string) string { return s })
+		var opts []string
+		for _, b := range card.Buttons {
+			opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Errorf("option %q not accepted", b.Callback.Option)
+			}
+		}
+		if !ok || card.Title != reason || strings.Join(opts, "|") != want || teamOf(r) != -(1<<40+5) {
+			t.Errorf("%s: %v %v %d", reason, ok, opts, teamOf(r))
+		}
+	}
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamMembers, Reason: "团队成员", Text: "x", Choices: []string{"5:App", "6:服务端", "bad"}}
+	card, _ := replyCard(r, func(s string) string { return s })
+	if len(card.Buttons) != 2 || card.Buttons[0].Text != "进 App" || card.Buttons[1].Callback.ID != "6" || card.Buttons[1].Callback.Option != "m-watch" {
+		t.Fatalf("members %+v", card.Buttons)
+	}
+	if !im.TeamOption("w-watch") {
+		t.Fatal("w-watch refused")
+	}
+}
+
+// 管家的卡片：推荐有「就这么办」「回电脑配」，记成推荐的编号（长按回复能找到）；
+// 要你定的每个选项一个按钮；回答没有按钮。
+func TestButlerCards(t *testing.T) {
+	e := func(s string) string { return s }
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamButler, Reason: "管家 · 按这件事推荐的", Text: "骑牛记", Number: 3, Count: scheduler.ButlerRec, Choices: []string{"招产品，开始"}}
+	card, ok := replyCard(r, e)
+	var opts []string
+	for _, b := range card.Buttons {
+		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+		if !im.TeamOption(b.Callback.Option) {
+			t.Errorf("option %q not accepted", b.Callback.Option)
+		}
+	}
+	if !ok || strings.Join(opts, "|") != "招产品，开始=3/br-ok|回电脑配=3/br-pc" || teamOf(r) != -(1<<41+3) {
+		t.Fatalf("rec %v %d", opts, teamOf(r))
+	}
+	r = scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamButler, Reason: "管家 · 要你定", Text: "x", Number: 9, Count: scheduler.ButlerAsk, Choices: []string{"就这样", "T-12 先做"}}
+	card, _ = replyCard(r, e)
+	if len(card.Buttons) != 2 || card.Buttons[1].Callback.Option != "bn-1" || card.Buttons[1].Callback.ID != "9" || !im.TeamOption("bn-1") || im.TeamOption("bn-4") || teamOf(r) != 0 {
+		t.Fatalf("ask %+v", card.Buttons)
+	}
+	r.Count, r.Choices, r.Number = scheduler.ButlerSaid, nil, 0
+	if card, _ = replyCard(r, e); len(card.Buttons) != 0 {
+		t.Fatalf("said %+v", card.Buttons)
+	}
+	// 管家直接答 (17a ⑩): 在电脑上看表.
+	r.Number = 5
+	if card, _ = replyCard(r, e); len(card.Buttons) != 1 || card.Buttons[0].Text != "在电脑上看表" || !im.TeamOption(card.Buttons[0].Callback.Option) {
+		t.Fatalf("answer %+v", card.Buttons)
+	}
+}
+
+// 只读的活交上来（17a ⑫）：不叫「请体验成品」；选做法 · 在电脑上看，调研报告是收下报告。
+func TestReadProductCard(t *testing.T) {
+	e := func(s string) string { return s }
+	for _, c := range []struct {
+		count        int
+		title, texts string
+	}{
+		{1*scheduler.TeamDesignStep | scheduler.TeamRead, "交上来了 · 只读", "选做法=pick-v1|在电脑上看=preview-v1"},
+		{1*scheduler.TeamDesignStep | scheduler.TeamRead | scheduler.TeamNoPass, "交上来了 · 只读", "在电脑上看=preview-v1"},
+		{2*scheduler.TeamDesignStep | scheduler.TeamRead | scheduler.TeamSolo, "调研报告交上来了", "收下报告=pass-v2|在电脑上看=preview-v2"},
+	} {
+		r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamProduct, Reason: "骑牛记 / T-13 交上来了 · 只读", Text: "做到了：梳理", Number: 13, Count: c.count}
+		card, _ := replyCard(r, e)
+		var got []string
+		for _, b := range card.Buttons {
+			got = append(got, b.Text+"="+b.Callback.Option)
+			if !im.TeamOption(b.Callback.Option) {
+				t.Fatalf("option %q refused", b.Callback.Option)
+			}
+		}
+		if card.Title != c.title || strings.Join(got, "|") != c.texts {
+			t.Fatalf("%d: %q %v", c.count, card.Title, got)
+		}
+	}
+}
+
+// 改需求的卡片（⑪）：按新计划做、先不加、做完这个再加，都指向这件任务；长按回复也找得到它。
+func TestChangeCard(t *testing.T) {
+	r := scheduler.Reply{Chat: chatFor(1), Kind: scheduler.ReplyNotice, Word: scheduler.NoticeTeamChange, Reason: "AI 团队 · T-7",
+		Text: "需求变了，计划要重排。\n要返工：\n· 方案\n多花约 36 分钟", Number: 7}
+	card, ok := replyCard(r, func(s string) string { return s })
+	var opts []string
+	for _, b := range card.Buttons {
+		opts = append(opts, b.Text+"="+b.Callback.ID+"/"+b.Callback.Option)
+		if !im.TeamOption(b.Callback.Option) {
+			t.Errorf("option %q not accepted", b.Callback.Option)
+		}
+	}
+	if !ok || card.Title != "需求变了，计划要重排" || strings.Contains(card.Body, "需求变了") || !strings.Contains(card.Body, "多花约 36 分钟") ||
+		strings.Join(opts, "|") != "按新计划做=7/w-replan|先不加=7/w-drop|做完这个再加=7/w-later" || teamOf(r) != 7 {
+		t.Fatalf("%v %+v %v %d", ok, card, opts, teamOf(r))
 	}
 }

@@ -27,7 +27,7 @@ const customPrefix = "custom:"
 
 // modelsAPI is the console's 「连接 → 自定义模型」: GET is the model list,
 // the tiers and the last check; POST is one change (ModelChange).
-const modelsAPI = "/api/console/models"
+const modelsAPI = "/api/console/custom-models"
 
 // addKey is the background check of 「检查并保存」 / 「检查并添加」.
 const addKey = "custommodel/add"

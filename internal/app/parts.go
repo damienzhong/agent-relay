@@ -21,6 +21,13 @@ func (p schedulerPart) Run(ctx context.Context) error {
 	if p.sys.WT != nil {
 		go p.sys.WT.Run(ctx) // the work sites' periodic login check
 	}
+	read := make(chan struct{})
+	go func() { p.sys.Memory.Run(ctx); close(read) }()
+	defer func() {
+		if ctx.Err() != nil {
+			<-read // a reading under way ends its process first
+		}
+	}()
 	err := p.sys.Scheduler.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil

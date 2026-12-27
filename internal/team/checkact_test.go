@@ -77,6 +77,10 @@ func TestCheckDecide(t *testing.T) {
 	if err != nil || !c.Over || c.Decided || c.Title != "运维 · 每日检查" || !strings.Contains(c.Text, "闪退率 0.31%，越线") || strings.Contains(c.Text, "每日检查（") {
 		t.Fatalf("card %+v %v", c, err)
 	}
+	// 团队之间交接先问你：卡片写明交给哪个研发团队，点了才交。
+	if c.To != "合成团队" || !strings.Contains(c.Text, "要不要交给研发团队「合成团队」？") {
+		t.Fatalf("ask %+v", c)
+	}
 	title, text, err := CheckDecide(n.ctx, n.db, id, CheckToDev, "ev-1", envOf)
 	if err != nil || title != "运维 · 每日检查" || !strings.Contains(text, "已交给研发团队「合成团队」：T-") || !strings.Contains(text, "产品与设计先出方案") {
 		t.Fatalf("to dev %q %q %v", title, text, err)
@@ -105,7 +109,7 @@ func TestCheckDecide(t *testing.T) {
 	if needs != 1 {
 		t.Fatalf("%d needs", needs)
 	}
-	if c, _ := CardOf(n.ctx, n.db, id, time.Local); !c.Decided {
+	if c, _ := CardOf(n.ctx, n.db, id, time.Local); !c.Decided || strings.Contains(c.Text, "要不要交给") {
 		t.Fatal("card not decided")
 	}
 	if rs, _ := Reports(n.ctx, n.db, ops, 5); rs[0].Decision != "dev" || rs[0].NeedTask != task || rs[0].NeedTeam != n.team.ID {
@@ -129,6 +133,9 @@ func TestCheckDecideNoDevTeam(t *testing.T) {
 	_, text, err := CheckDecide(n.ctx, n.db, id, CheckToDev, "ev-1", func(context.Context, int64) (Env, error) { return n.env, nil })
 	if err != nil || !strings.Contains(text, "还没有能接需求的研发团队") {
 		t.Fatalf("%q %v", text, err)
+	}
+	if c, _ := CardOf(n.ctx, n.db, id, time.Local); c.To != "" || !strings.Contains(c.Text, "先回电脑建一个") {
+		t.Fatalf("card %+v", c)
 	}
 	var d string
 	n.db.QueryRow("SELECT decision FROM team_check WHERE id=?", id).Scan(&d)
@@ -179,5 +186,33 @@ func TestCheckWord(t *testing.T) {
 	}
 	if _, text, _ := CheckWord(n.ctx, n.db, 999, "x"); !strings.Contains(text, "找不到这次汇报") {
 		t.Fatalf("gone %q", text)
+	}
+}
+
+// 证据 ▾（⑯）：每个读数和它怎么读的；升级前没记证据的说清楚；回复里的「## 证据」
+// 遮掉像密钥的内容后存下；检查提示词要它写证据。都不调用 AI。
+func TestCheckProof(t *testing.T) {
+	n, _, id := opsFx(t)
+	title, text, err := CheckProof(n.ctx, n.db, id)
+	if err != nil || title != "运维 · 每日检查 · 证据" || !strings.Contains(text, "**闪退率**：0.31%（鸿蒙 Mate 60）") || !strings.Contains(text, "没写每个数是从哪读的") || !strings.Contains(text, "看会话") {
+		t.Fatalf("no evidence %q %q %v", title, text, err)
+	}
+	reply := "查完了。\n\n## 读数\n- 闪退率：0.31（鸿蒙）\n\n## 结论\n越线。\n\n## 建议\n无\n\n## 证据\n- 闪退率：跑了 `crashstat --day`，输出 0.31%\n- token=sk-abcdefghijklmnopqrstuvwxyz0123456789\n"
+	ev := ReplyEvidence(reply)
+	if !strings.Contains(ev, "crashstat --day") || strings.Contains(ev, "sk-abcdefghijklmnopqrstuvwxyz0123456789") {
+		t.Fatalf("evidence %q", ev)
+	}
+	if ReplyEvidence("## 证据\n无\n") != "" || ReplyEvidence("## 读数\n- 闪退率：1\n") != "" {
+		t.Fatal("empty evidence kept")
+	}
+	n.db.Exec("UPDATE team_check SET evidence=? WHERE id=?", ev, id)
+	if _, text, _ := CheckProof(n.ctx, n.db, id); !strings.Contains(text, "**它怎么读的**") || !strings.Contains(text, "crashstat --day") {
+		t.Fatalf("evidence shown %q", text)
+	}
+	if _, text, _ := CheckProof(n.ctx, n.db, id+100); !strings.Contains(text, "找不到这次汇报") {
+		t.Fatalf("missing %q", text)
+	}
+	if p := checkPrompt(&LongCheck{Kind: "daily", At: time.Now(), Team: Team{Name: "运维"}, Member: Member{Name: "运维"}, Long: Long{Goal: "稳"}}, nil); !strings.Contains(p, "## 证据") {
+		t.Fatalf("prompt %q", p)
 	}
 }

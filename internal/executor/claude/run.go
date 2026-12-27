@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +63,9 @@ type run struct {
 	lastText  string
 	limited   bool
 	bash      map[string]string // tool_use_id → command
+	calls     map[string]string // tool_use_id → tool, not asked about yet
+	asked     map[string]bool   // tool_use_ids asked about
+	unasked   bool              // an action was done without asking
 	test      *executor.TestResult
 }
 
@@ -86,18 +90,24 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 		e.logf("claude: Claude Code %s is not in the accepted range (%s and later %s.x)", version, MinVersion, MinVersion[:strings.LastIndex(MinVersion, ".")])
 		return owner(executor.VersionUnverified, CodeVersion), nil
 	}
-	if in, known := loggedIn(ctx, bin, env, l.home); known && !in {
+	if in, known := LoggedIn(ctx, bin, env, l.home); known && !in {
 		return owner(executor.LoginExpired, CodeNotLoggedIn), nil
 	}
 	if ctx.Err() != nil {
 		return executor.Result{Outcome: executor.Cancelled}, nil
 	}
 
+	done, err := l.addSkills(req.Skills)
+	if err != nil {
+		return executor.Result{}, err
+	}
+	defer done()
+
 	jctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	r := &run{e: e, req: req, cb: cb, l: l, q: newQueue(), judgeCtx: jctx, stopJudg: stop,
 		initOK: make(chan struct{}), result: make(chan struct{}), read: make(chan struct{}),
-		fatal: make(chan string, 4), bash: map[string]string{}}
+		fatal: make(chan string, 4), bash: map[string]string{}, calls: map[string]string{}, asked: map[string]bool{}}
 	if err := r.start(bin, env); err != nil {
 		e.logf("claude: start: %v", err)
 		return owner(executor.ConfigCheckFailed, CodeStart), nil
@@ -132,9 +142,9 @@ func (e *Executor) Run(ctx context.Context, req executor.Request, cb executor.Ca
 	}
 }
 
-// loggedIn runs `claude auth status` (JSON by default). known is false when
+// LoggedIn runs `claude auth status` (JSON by default). known is false when
 // it could not be read; the run then finds out from the turn.
-func loggedIn(ctx context.Context, bin string, env []string, dir string) (in, known bool) {
+func LoggedIn(ctx context.Context, bin string, env []string, dir string) (in, known bool) {
 	ctx, cancel := context.WithTimeout(ctx, authTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "auth", "status", "--json")
@@ -220,6 +230,8 @@ type line struct {
 	Request   json.RawMessage `json:"request"`
 	Message   json.RawMessage `json:"message"`
 	SessionID string          `json:"session_id"`
+	// Parent is the Agent call a subagent's message belongs to.
+	Parent string `json:"parent_tool_use_id"`
 }
 
 type initLine struct {
@@ -297,7 +309,7 @@ func (r *run) onLine(l line, raw []byte) {
 				r.fail(CodeProtocol)
 				return
 			}
-			if bad := checkInit(in, r.l.full); len(bad) > 0 {
+			if bad := checkInit(in, r.l.full, r.l.tools()); len(bad) > 0 {
 				r.e.logf("claude: init differs from the settings: %s", strings.Join(bad, ", "))
 				r.fail(CodeConfig)
 				return
@@ -314,8 +326,31 @@ func (r *run) onLine(l line, raw []byte) {
 				"subtype": "error", "request_id": l.RequestID, "error": "AgentRelay does not handle " + cr.Subtype}})
 			return
 		}
+		r.mu.Lock()
+		r.asked[cr.ToolUseID] = true
+		r.mu.Unlock()
 		if cr.ToolName == networkTool {
 			r.allow(l.RequestID, cr.Input)
+			return
+		}
+		if cr.ToolName == SkillTool {
+			// Asked for a skill whose front matter names tools: the owner
+			// turned it on. Those tools still ask on their own.
+			if r.l.hasSkill(cr.Input) {
+				r.allow(l.RequestID, cr.Input)
+			} else {
+				r.deny(l.RequestID, denyMessage, false)
+			}
+			return
+		}
+		if cr.ToolName == AgentTool {
+			// A subagent starts without asking: a skill is on. What it does
+			// asks like everything else.
+			if in, ok := agentInput(cr.Input); ok && slices.Contains(r.l.tools(), AgentTool) {
+				r.allow(l.RequestID, in)
+			} else {
+				r.deny(l.RequestID, denyMessage, false)
+			}
 			return
 		}
 		ar := actionRequest(cr.ToolName, cr.Input, r.l.workspace, l.RequestID, cr.ToolUseID)
@@ -323,7 +358,7 @@ func (r *run) onLine(l line, raw []byte) {
 			r.deny(l.RequestID, denyMessage, true)
 		}
 	case "assistant":
-		r.onAssistant(l.Message)
+		r.onAssistant(l.Message, l.Parent != "")
 	case "user":
 		r.onToolResults(l.Message)
 	case "rate_limit_event":
@@ -350,11 +385,16 @@ func (r *run) onLine(l line, raw []byte) {
 // checkInit compares the session's init with what the settings ask for.
 // Under 完全权限 (full) the sandbox is off on purpose, so its state is
 // not checked.
-func checkInit(in initLine, full bool) []string {
+func checkInit(in initLine, full bool, want []string) []string {
 	var bad []string
 	tools := append([]string(nil), in.Tools...)
+	for i, t := range tools {
+		if t == initAgentTool {
+			tools[i] = AgentTool
+		}
+	}
 	sort.Strings(tools)
-	if strings.Join(tools, ",") != strings.Join(Tools, ",") {
+	if strings.Join(tools, ",") != strings.Join(want, ",") {
 		bad = append(bad, "tools")
 	}
 	if !full && !in.SandboxEnabled {
@@ -369,7 +409,7 @@ func checkInit(in initLine, full bool) []string {
 	return bad
 }
 
-func (r *run) onAssistant(raw json.RawMessage) {
+func (r *run) onAssistant(raw json.RawMessage, sub bool) {
 	var m message
 	var cs []content
 	if json.Unmarshal(raw, &m) != nil || json.Unmarshal(m.Content, &cs) != nil {
@@ -378,13 +418,20 @@ func (r *run) onAssistant(raw json.RawMessage) {
 	for _, c := range cs {
 		switch c.Type {
 		case "text":
-			if strings.TrimSpace(c.Text) != "" {
+			if strings.TrimSpace(c.Text) != "" && !sub {
 				r.mu.Lock()
 				r.lastText = c.Text
 				r.mu.Unlock()
 			}
 		case "tool_use":
-			r.cb.OnStep(executor.Step{Text: stepText(c.Name, c.Input)})
+			step := stepText(c.Name, c.Input)
+			if sub {
+				step = "子任务：" + step
+			}
+			r.cb.OnStep(executor.Step{Text: step})
+			r.mu.Lock()
+			r.calls[c.ID] = c.Name
+			r.mu.Unlock()
 			if c.Name == "Bash" {
 				var in struct {
 					Command string `json:"command"`
@@ -411,6 +458,14 @@ func stepText(tool string, input json.RawMessage) string {
 		return "在看文件"
 	case "Write", "Edit":
 		return "在改文件"
+	case SkillTool:
+		return "在用 skill：" + skillName(input)
+	case AgentTool:
+		var in struct {
+			Description string `json:"description"`
+		}
+		_ = json.Unmarshal(input, &in)
+		return strings.TrimSuffix("派了子任务："+strings.Join(strings.Fields(in.Description), " "), "：")
 	}
 	return "在用 " + tool
 }
@@ -431,8 +486,17 @@ func (r *run) onToolResults(raw json.RawMessage) {
 			continue
 		}
 		r.mu.Lock()
+		tool := r.calls[c.ToolUseID]
+		unasked := !c.IsError && !r.asked[c.ToolUseID] && slices.Contains(Tools, tool)
+		r.unasked = r.unasked || unasked
 		cmd, ok := r.bash[c.ToolUseID]
 		r.mu.Unlock()
+		if unasked {
+			// The settings make every call ask. One that did not means this
+			// version no longer does what they say: nothing more is done.
+			r.e.logf("claude: %s was done without asking", tool)
+			r.fail(CodeConfig)
+		}
 		if !ok {
 			continue
 		}
@@ -523,6 +587,9 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unasked {
+		cause = CodeConfig // even when the turn's result came first
+	}
 	res := executor.Result{SessionID: r.sessionID, Reply: r.res.Result, Test: r.test}
 	if res.Reply == "" {
 		res.Reply = r.lastText
@@ -546,6 +613,8 @@ func (r *run) end(ctx context.Context, cause string) executor.Result {
 			res.ErrorCode = CodeUsageLimit
 		case networkBlocked(errText):
 			res.ErrorCode = CodeNetwork
+		case strings.Contains(errText, "issue with the selected model"):
+			res.ErrorCode = CodeModel
 		}
 	case cause == CodeConfig:
 		res.Outcome, res.NeedsOwner, res.ErrorCode = executor.Failed, executor.ConfigCheckFailed, CodeConfig

@@ -29,7 +29,7 @@ func TestPlanChoice(t *testing.T) {
 func TestTeamWords(t *testing.T) {
 	q := &Quote{Kind: QuoteTeam, TeamTask: 12}
 	for text, want := range map[string]string{"暂停": "pause", "继续。": "resume", "取消": "cancel", "这个急，先做": "first", "进度？": "progress",
-		"按新计划做": "replan", "做完再加。": "later", "先不加": "drop"} {
+		"按新计划做": "replan", "做完再加。": "later", "先不加": "drop", "按新功能做": "flow-feature", "按小改动做。": "flow-small", "按修问题": "flow-fix", "一个人干": "flow-solo"} {
 		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != 12 || a.Word != want {
 			t.Errorf("%q: %+v", text, a)
 		}
@@ -83,5 +83,36 @@ func TestRememberWords(t *testing.T) {
 	}
 	if a := Parse(im.Event{Kind: im.EventMessage, Text: "记住：看图", Attachments: []im.Attachment{{Name: "a.png"}}}, nil); a.Kind == Remember {
 		t.Fatal("with a file")
+	}
+}
+
+// 手机进成员会话（⑳㉒）：长按成员会话卡片回复，固定词照常办，别的话是插一句；
+// 「看看 App 在干嘛」「看看成员」本机给会话卡片，普通的「看看」照常交给 AI。
+func TestMemberCardWords(t *testing.T) {
+	q := &Quote{Kind: QuoteTeam, TeamTask: -(1<<40 + 5)}
+	for text, want := range map[string]string{"暂停": "pause", "进度": "progress", "先别等我，识别那块留个接口": "aside", "按新计划做": "aside"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != -(1<<40+5) || a.Word != want || a.Text != text {
+			t.Errorf("%q: %+v", text, a)
+		}
+	}
+	for text, want := range map[string]string{"看看 App 在干嘛": "App", "看看服务端在做什么？": "服务端", "看看验收的会话": "验收", "看看成员": "", "看看团队": ""} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, nil); a.Kind != TeamLook || a.Text != want {
+			t.Errorf("%q: %+v", text, a)
+		}
+	}
+	for _, text := range []string{"看看这段代码", "看看", "帮我看看 App 在干嘛的日志为什么报错了好不好呀谢谢谢谢谢谢"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, nil); a.Kind == TeamLook {
+			t.Errorf("%q looked: %+v", text, a)
+		}
+	}
+}
+
+// 管家的推荐卡片（手机 ⑦）：长按回「按新功能做」就按新功能办，别的话回一句怎么换。
+func TestButlerCardWords(t *testing.T) {
+	q := &Quote{Kind: QuoteTeam, TeamTask: -(1<<41 + 3)}
+	for text, want := range map[string]string{"按新功能做": "flow-feature", "按一个人干。": "flow-solo", "暂停": "butler", "好的": "butler"} {
+		if a := Parse(im.Event{Kind: im.EventMessage, Text: text}, q); a.Kind != TeamWord || a.Number != -(1<<41+3) || a.Word != want {
+			t.Errorf("%q: %+v", text, a)
+		}
 	}
 }

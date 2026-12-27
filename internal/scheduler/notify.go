@@ -297,6 +297,23 @@ const (
 	// decision made (Count DelegateUse + 10×options + 100×chosen, the one
 	// question's) or the proposal (Count DelegateProposal).
 	NoticeDelegate = "delegate"
+	// NoticeMember: 分工提议; Reason is the title, Number the proposal.
+	// Its buttons are 换成 <tool> (Count 1 Kiro, 2 Codex, 3 Claude Code)
+	// and 不换.
+	NoticeMember = "member_proposal"
+	// NoticeEvoPlan: a week's improvement plan (进化); Number the plan,
+	// Count 1 when items wait (都交给研发 · 回电脑挑).
+	NoticeEvoPlan = "evo_plan"
+	// NoticeEvoUpgrade: a handed improvement is done, the next generation
+	// can be had (升级 · 先不升); Number the item.
+	NoticeEvoUpgrade = "evo_upgrade"
+	// NoticeEvoEvent: an upgrade or going back ended; Count 1 done, 2
+	// failed, 3 gone back by itself.
+	NoticeEvoEvent = "evo_event"
+	// NoticeEvoPilot: 先给一个团队试用一天; Number the trial, Count 1
+	// started (停止试用), 2 the day is over (全部换, 再试一天), 3 stopped
+	// (交给研发修, 知道了).
+	NoticeEvoPilot = "evo_pilot"
 	// NoticeMorning: the progress held overnight, in one (早报).
 	NoticeMorning = "morning"
 	// NoticeQuota: the month's Kiro credits left fell to 20% or 5%.
@@ -318,8 +335,9 @@ const (
 	NoticeTeamDesign = "team_design"
 	// NoticeTeamProduct: a need's product version waits for the owner's
 	// experience (P2.3.3); Count the version times TeamDesignStep plus
-	// TeamManual (passing only makes an IDE instruction) and TeamNoPass
-	// (not done or past the design: no 通过体验).
+	// TeamManual (passing only makes an IDE instruction), TeamNoPass
+	// (not done or past the design: no 通过体验) and TeamSolo (一个人干:
+	// passing is agreeing to merge it, there is no tester).
 	NoticeTeamProduct = "team_product"
 	// NoticeTeamResend: one file of a product version did not arrive on
 	// the phone (P2.3.3 04D); Count the version times TeamDesignStep plus
@@ -334,9 +352,30 @@ const (
 	// the release << 32 | the first 7 hex digits of its plan digest << 4 |
 	// 8 when it cannot run (blocked) | the variant (team.Rel*). Its buttons
 	// name the release and the digest.
-	NoticeTeamRelease    = "team_release"
-	NoticeTeamReply      = "team_reply"
+	NoticeTeamRelease = "team_release"
+	NoticeTeamReply   = "team_reply"
+	// NoticeTeamChange: a change to a need waits for the owner (需求变了，
+	// 计划要重排); Number is the task. 按新计划做 · 先不加 · 做完这个再加.
+	NoticeTeamChange = "team_change"
+	// NoticeTeamMember: a member's session card (手机 ⑲～㉑); Number is the
+	// member. A reply quoting it says something to the member.
+	NoticeTeamMember = "team_member"
+	// NoticeTeamMembers: the members to choose from (㉒); Choices are
+	// "id:name", a button each.
+	NoticeTeamMembers = "team_members"
+	// NoticeTeamButler: the team's butler (v26 16a-phone). Count
+	// ButlerRec: a recommendation (Number the rec; 就这么办 · 回电脑配, a
+	// reply 「按新功能做」 changes the flow), ButlerAsk: it asks (Number the
+	// note, Choices its options), ButlerSaid: an answer, no buttons.
+	NoticeTeamButler     = "team_butler"
 	NoticeTeamSupplement = "team_supplement"
+)
+
+// The kinds of a NoticeTeamButler (its Count).
+const (
+	ButlerRec  = 1
+	ButlerAsk  = 2
+	ButlerSaid = 3
 )
 
 // The bits of Reply.Count of a NoticeTeamResult.
@@ -348,7 +387,9 @@ const (
 	TeamManual     = 1
 	TeamQuestion   = 2
 	TeamNoPass     = 4
+	TeamSolo       = 2 // a NoticeTeamProduct of 一个人干 (TeamQuestion's bit: design cards only)
 	TeamPlan       = 8 // a NoticeTeamDesign of a plan (方案这一关)
+	TeamRead       = 8 // a NoticeTeamProduct of a read-only answer (TeamPlan's bit: design cards only); with TeamSolo it is a research report (收下)
 	TeamDesignStep = 16
 	// A NoticeTeamAssess's Count.
 	TeamAssessStep = 64

@@ -8,16 +8,25 @@ import (
 // The kinds of device a command uses.
 func TestDeviceKinds(t *testing.T) {
 	for cmd, want := range map[string]string{
-		"xcrun simctl install booted build/Runner.app":   DeviceIOS,
-		"cd app && axe tap -x 1 -y 2 --udid X":           DeviceIOS,
-		"adb -s emulator-5554 install app.apk":           DeviceAndroid,
-		"hdc -t 127.0.0.1:5555 install -r a.hap":         DeviceOHOS,
-		"flutter run -d iPhone":                          DeviceIOS,
-		"flutter install -d emulator-5554":               DeviceAndroid,
-		"tools/ohos/flutter-ohos.sh run":                 DeviceOHOS,
-		"flutter run":                                    DeviceIOS + "," + DeviceAndroid + "," + DeviceOHOS,
-		"flutter build ios --simulator && go test ./...": "",
-		"grep -r adbcode . ; echo simctl-free; ls hdcx":  "",
+		"xcrun simctl install booted build/Runner.app":             DeviceIOS,
+		"cd app && axe tap -x 1 -y 2 --udid X":                     DeviceIOS,
+		"adb -s emulator-5554 install app.apk":                     DeviceAndroid,
+		"hdc -t 127.0.0.1:5555 install -r a.hap":                   DeviceOHOS,
+		"flutter run -d iPhone":                                    DeviceIOS,
+		"flutter install -d emulator-5554":                         DeviceAndroid,
+		"tools/ohos/flutter-ohos.sh run":                           DeviceOHOS,
+		"flutter run":                                              DeviceIOS + "," + DeviceAndroid + "," + DeviceOHOS,
+		"flutter build ios --simulator && go test ./...":           "",
+		"grep -r adbcode . ; echo simctl-free; ls hdcx":            "",
+		"mysql -h127.0.0.1 -P3307 -uroot huiying -e 'select 1'":    DeviceLocalDB,
+		"docker exec huiying-mysql mysql -e 'show tables'":         DeviceLocalDB,
+		"docker compose up -d mysql":                               DeviceLocalDB,
+		"cd server && mvn -q flyway:migrate":                       DeviceLocalDB,
+		"npx prisma migrate dev":                                   DeviceLocalDB,
+		"python manage.py migrate":                                 DeviceLocalDB,
+		"psql -c 'truncate t' && adb install a.apk":                DeviceAndroid + "," + DeviceLocalDB,
+		"grep -rn mysql internal/ ; cat docs/db/migrate.md | head": "",
+		"go test ./internal/store/...":                             "",
 	} {
 		if got := strings.Join(deviceKinds(cmd), ","); got != want {
 			t.Errorf("%q: %q, want %q", cmd, got, want)

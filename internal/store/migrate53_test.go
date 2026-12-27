@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// Migrations 0035 and 0036: the executor and tool columns take custom,
+// Migrations 0053 and 0054: the executor and tool columns take custom,
 // rows stay, other values are still refused, and tasks and runs get the
 // custom model's columns.
-func TestMigration0035AcceptsCustom(t *testing.T) {
+func TestMigration0053AcceptsCustom(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.db")
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
 	if err != nil {
@@ -18,12 +18,12 @@ func TestMigration0035AcceptsCustom(t *testing.T) {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	if err := migrate(ctx, db, 34); err != nil {
+	if err := migrate(ctx, db, 50); err != nil {
 		t.Fatal(err)
 	}
 	seedTask(t, db, 1)
 	if _, err := db.Exec(`UPDATE task SET executor='custom' WHERE number=1`); err == nil {
-		t.Fatal("custom accepted before 0035")
+		t.Fatal("custom accepted before 0053")
 	}
 	if err := Migrate(ctx, db); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,8 @@ func TestMigration0035AcceptsCustom(t *testing.T) {
 	}
 	var member string
 	db2.QueryRow(`SELECT sql FROM sqlite_schema WHERE name='team_member'`).Scan(&member)
-	if !contains(member, "tool IN ('kiro', 'custom') AND model <> ''") {
+	// 0043 lets every tool but Kiro set an effort without a model.
+	if !contains(member, "CHECK(effort = '' OR tool <> 'kiro' OR model <> '')") || !contains(member, "tool IN ('kiro','codex','claude','custom')") {
 		t.Errorf("team_member effort check:\n%s", member)
 	}
 	for _, name := range []string{"session_import", "team_member", "team_run"} {

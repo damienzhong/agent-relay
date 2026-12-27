@@ -286,7 +286,7 @@ var executorNames = map[task.Executor]string{task.Kiro: "Kiro", task.Codex: "Cod
 
 var pauseReasons = map[string]string{
 	task.PauseLoginExpired:         "执行器登录过期",
-	task.PauseVersionUnverified:    "执行器版本未经验证",
+	task.PauseVersionUnverified:    "执行器版本太旧",
 	task.PauseGuardSelfcheckFailed: "钩子自检没通过",
 	task.PauseConfigCheckFailed:    "配置检查没通过",
 	task.PauseDependencyMissing:    "依赖缺失",

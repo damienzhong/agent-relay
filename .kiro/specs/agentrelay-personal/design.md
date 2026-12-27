@@ -182,7 +182,7 @@ AgentRelay 为 Apple Silicon Mac 提供包含 `AgentRelay.app` 的 ZIP。首次�
 
 参考旧桥接已在实际使用的方式：每一轮是一次 `kiro-cli chat` 无交互运行，接着做用 `--resume-id`，拦截靠 PreToolUse 钩子。在此之上加了 Kiro 自带的本地命令沙箱。与旧桥接不同的地方在下面逐条写明。
 
-- **版本。** 只接受已验证的 kiro-cli 版本，首期为 `3.8.2`。每轮启动前用解析过符号链接的真实路径读取版本；不在列表中时这一轮不启动，线路进入暂停（原因 `version_unverified`，卡片为「需要你回到电脑前」）。AgentRelay 运行 kiro-cli 时在专属 `KIRO_HOME/settings/cli.json` 设 `app.disableAutoupdates: true`，只影响专属 `KIRO_HOME`；用户自己使用时把它更新到新版本，同样停止接单，直到新版本通过契约测试加入列表。
+- **版本。** 接受 kiro-cli `3.8.2` 及更新的版本（`verification/cli-versions.md`）。每轮启动前用解析过符号链接的真实路径读取版本；更旧的或读不懂的这一轮不启动，线路进入暂停（原因 `version_unverified`，卡片为「需要你回到电脑前」）。AgentRelay 运行 kiro-cli 时在专属 `KIRO_HOME/settings/cli.json` 设 `app.disableAutoupdates: true`，只影响专属 `KIRO_HOME`；用户自己把它更新到新版本时照常接单，每轮启动前的自检（钩子、沙箱、引擎）对不上才停。
 - **启动。** 每一轮在任务所属的工作区目录中运行：
   `kiro-cli chat --no-interactive --agent agentrelay-<编号> --trust-all-tools --output-format stream-json --wrap never [--model <模型>] [--effort <effort>] [--resume-id <会话>]`
   prompt 从 stdin 传入，不进命令行参数（实测可行）。不加 `--trust-workspace`，钩子和专属 agent 不需要它。实测无交互运行不论加不加，都会加载工作区里的 `.kiro/` 配置：steering、agent、钩子和 MCP 配置，其中钩子和 MCP 服务器在沙箱外执行，`includeMcpJson: false` 挡不住工作区里的 MCP 配置（`verification/task-1-v4.md` P6）。所以每轮启动前检查工作区第一个文件夹（kiro-cli 的工作目录）里的 `.kiro/hooks/` 和 `.kiro/settings/`：每个文件（AgentRelay 自己写入的 `.kiro/hooks/agentrelay-ide-done.json` 除外，R9.3）都要是本人在引导页放行过的、内容没变的文件，否则不启动这一轮，记为「没做完」，卡片说明「这个文件夹里有还没放行的 Kiro 钩子或 MCP 配置（或者放行后改过），它们会在沙箱外运行，所以没有运行。回到电脑上打开 AgentRelay，在「已配置」的工作区里看过后放行；也可以改用 Codex」，并在 `doctor` 报告。

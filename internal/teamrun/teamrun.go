@@ -68,6 +68,9 @@ type Config struct {
 	// Progress posts a step that started or ended as it should (held for
 	// the morning at night); nil uses Notice.
 	Progress func(ctx context.Context, text string)
+	// AsideRead posts that member read what the owner said to it (手机
+	// ⑳㉑): the card a reply quoting it says more to it.
+	AsideRead func(ctx context.Context, member int64, title, text string)
 	// Result posts the card of a task whose report was accepted (the
 	// checks, the gaps and 安排补验); nil posts the plain notice instead.
 	Result func(ctx context.Context, c team.Card)
@@ -77,6 +80,10 @@ type Config struct {
 	Check func(ctx context.Context, c team.CheckCard)
 	// Retro posts a retro (全部采纳, 都不要); nil posts its text as progress.
 	Retro func(ctx context.Context, r team.Retro)
+	// Evo posts a week's improvement plan; nil posts its text as progress.
+	// Quota is the month's Kiro credits (used, limit; 0: unknown).
+	Evo   func(ctx context.Context, p team.EvoPlan)
+	Quota func() (used, limit float64)
 	Logf  func(format string, args ...any)
 	Now   func() time.Time
 	// Limit replaces the Limit; RetryAfter is the wait before an
@@ -84,6 +91,31 @@ type Config struct {
 	Limit, RetryAfter time.Duration
 	// MaxRunning is how many team tasks run at once; 0 is MaxRunning.
 	MaxRunning int
+	// 自我进化 第三段 (先给一个团队试用一天): Scope is the teams this
+	// runner looks after now (nil: every team); the generation in use
+	// leaves out the team on trial. Pilot is the generation on trial, a
+	// second process: no releases, no improvement plan, no replay judging
+	// (the generation in use does those), its own band of ports, and a
+	// look at the database every Poll (the owner's actions arrive in the
+	// other process).
+	Scope func() team.Scope
+	Pilot bool
+	Poll  time.Duration
+	// 团队管家 (v26 16a): ButlerNote posts what the butler did by the
+	// rules (done: as progress, held at night), what it asks (ask: a card
+	// with its options) and its answer to a question from the phone (qa);
+	// ButlerRec posts a recommendation asked from the phone once it is
+	// ready. Quiet says whether it is the night hours (asks wait for the
+	// morning). ButlerEvery is how often the rules are applied (0: a
+	// minute; negative: never, tests call Coordinate).
+	ButlerNote  func(ctx context.Context, n team.BNote)
+	ButlerRec   func(ctx context.Context, r team.Rec)
+	Quiet       func() bool
+	ButlerEvery time.Duration
+	// Models are the models this Mac has, by tool (kiro, claude, codex),
+	// from the lists already read: what the butler picks each member's
+	// model from (v27 17a). nil: none known.
+	Models func(ctx context.Context) map[string][]string
 }
 
 // Runner dispatches the tasks. It is safe for concurrent use.
@@ -129,13 +161,48 @@ func New(cfg Config) *Runner {
 		cfg.RetryAfter = 15 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, checking: map[int64]bool{}, dispatching: map[int64]int{}, res: newResources(), ctx: ctx, cancel: cancel}
+	res := newResources()
+	if cfg.Pilot {
+		res.base = PortBase + MaxBands*PortsPerRun
+	}
+	return &Runner{cfg: cfg, wake: make(chan struct{}, 1), running: map[int64]*live{}, releases: map[int64]bool{}, checking: map[int64]bool{}, dispatching: map[int64]int{}, res: res, ctx: ctx, cancel: cancel}
+}
+
+// scope is the teams the runner looks after now.
+func (r *Runner) scope() team.Scope {
+	if r.cfg.Scope == nil {
+		return team.Scope{}
+	}
+	return r.cfg.Scope()
+}
+
+// Adopt takes team back after the generation on trial stopped (its
+// process is gone): what it left under way is recovered like after a
+// restart (a dispatch sent becomes 待核对, never sent again).
+func (r *Runner) Adopt(ctx context.Context, teamID int64) {
+	only := team.Scope{Only: teamID}
+	if retried, unclear, err := team.RecoverIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt team %d: %v", teamID, err)
+	} else if retried+unclear > 0 {
+		r.cfg.Logf("teamrun: adopted team %d: %d not sent, %d unclear", teamID, retried, unclear)
+	}
+	if err := team.RecoverChecksIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt checks: %v", err)
+	}
+	if err := team.RecoverRetrosIn(ctx, r.cfg.DB, r.cfg.Now(), only); err != nil {
+		r.cfg.Logf("teamrun: adopt retros: %v", err)
+	}
+	if _, err := team.AdvanceAllIn(ctx, r.cfg.DB, r.cfg.Env, only); err != nil {
+		r.cfg.Logf("teamrun: adopt loops: %v", err)
+	}
+	r.Wake()
 }
 
 // Start recovers what a previous process left (a dispatch not yet sent
 // goes back to 自动开始, one sent is 待核对) and starts the event loop.
 func (r *Runner) Start(ctx context.Context) error {
-	retried, unclear, err := team.Recover(ctx, r.cfg.DB, r.cfg.Now())
+	sc := r.scope()
+	retried, unclear, err := team.RecoverIn(ctx, r.cfg.DB, r.cfg.Now(), sc)
 	if err != nil {
 		return err
 	}
@@ -143,15 +210,26 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.cfg.Logf("teamrun: recovered %d not sent, %d unclear", retried, unclear)
 	}
 	r.recoverLoop(ctx)
-	r.recoverReleases(ctx)
-	if err := team.RecoverChecks(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+	if !r.cfg.Pilot {
+		r.recoverReleases(ctx)
+	}
+	if err := team.RecoverChecksIn(ctx, r.cfg.DB, r.cfg.Now(), sc); err != nil {
 		r.cfg.Logf("teamrun: recover checks: %v", err)
 	}
-	if err := team.RecoverRetros(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+	if err := team.RecoverRetrosIn(ctx, r.cfg.DB, r.cfg.Now(), sc); err != nil {
 		r.cfg.Logf("teamrun: recover retros: %v", err)
+	}
+	if !r.cfg.Pilot {
+		if err := team.RecoverEvoPlans(ctx, r.cfg.DB, r.cfg.Now()); err != nil {
+			r.cfg.Logf("teamrun: recover plans: %v", err)
+		}
 	}
 	r.wg.Add(1)
 	go r.loop()
+	if r.cfg.ButlerEvery >= 0 {
+		r.wg.Add(1)
+		go r.butlerLoop()
+	}
 	r.Wake()
 	return nil
 }
@@ -195,6 +273,12 @@ func (r *Runner) Close() {
 func (r *Runner) loop() {
 	defer r.wg.Done()
 	var timer *time.Timer
+	var poll <-chan time.Time
+	if r.cfg.Poll > 0 {
+		t := time.NewTicker(r.cfg.Poll)
+		defer t.Stop()
+		poll = t.C
+	}
 	for {
 		var fire <-chan time.Time
 		if timer != nil {
@@ -208,6 +292,7 @@ func (r *Runner) loop() {
 			return
 		case <-r.wake:
 		case <-fire:
+		case <-poll:
 		}
 		if timer != nil {
 			timer.Stop()
@@ -215,9 +300,16 @@ func (r *Runner) loop() {
 		}
 		r.pass()
 		r.passRetros()
+		if !r.cfg.Pilot {
+			r.passEvo(false)
+		}
 		// The next long-term team check: a timer, not a poll. A saved
 		// goal wakes the loop, which sets it again.
-		if next := r.passChecks(); !next.IsZero() {
+		next := r.passChecks()
+		if e := r.nextEvo(); next.IsZero() || e.Before(next) {
+			next = e
+		}
+		if !next.IsZero() {
 			d := next.Sub(r.cfg.Now()) + time.Second
 			if d > 12*time.Hour {
 				d = 12 * time.Hour // the clock may move (sleep, time zone)
@@ -229,8 +321,13 @@ func (r *Runner) loop() {
 
 // pass starts every task that may start now, each in its own goroutine.
 func (r *Runner) pass() {
-	r.passReleases()
+	if !r.cfg.Pilot {
+		r.passReleases()
+	}
 	ids, err := team.Ready(r.ctx, r.cfg.DB)
+	if err == nil {
+		ids, err = team.InScope(r.ctx, r.cfg.DB, r.scope(), ids)
+	}
 	if err != nil {
 		r.cfg.Logf("teamrun: ready tasks: %v", err)
 		return
@@ -423,6 +520,17 @@ func (r *Runner) block(ctx context.Context, env team.Env, job *team.Job, reason 
 }
 
 // progress posts a step that went as it should.
+// asideRead tells the phone that job's member read as, with its answer.
+func (r *Runner) asideRead(ctx context.Context, job *team.Job, as []team.Aside, reply string) {
+	if r.cfg.AsideRead == nil {
+		return
+	}
+	var name string
+	_ = r.cfg.DB.QueryRowContext(ctx, "SELECT t.name FROM ai_team t WHERE t.id=?", job.Work.TeamID).Scan(&name)
+	title, text := team.AsideRead(job.Member.Name, name, job.Work, as, reply, nil)
+	r.cfg.AsideRead(context.WithoutCancel(ctx), job.Member.ID, title, text)
+}
+
 func (r *Runner) progress(ctx context.Context, text string) {
 	if r.cfg.Progress != nil {
 		r.cfg.Progress(context.WithoutCancel(ctx), text)
@@ -560,7 +668,8 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		Inbox: inbox, SessionID: job.Session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
-		Model: m.Model, Effort: m.Effort,
+		Project: job.Project,
+		Model:   m.Model, Effort: m.Effort, OwnModel: true,
 		// The team's own rules: never the owner's 完全权限. Kiro continues
 		// the member's session in the shared ~/.kiro, which only 「和 IDE
 		// 一样」 runs do; the judge below keeps it to the package's rules.
@@ -657,6 +766,12 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		return res.Credits
 	}
 	credits, tookIDE := used(res), res.TookFromIDE
+	if len(job.Asides) > 0 && runErr == nil && res.Outcome == executor.Succeeded {
+		// Carried in this dispatch's prompt: it read them.
+		if as, err := team.AsidesByID(bg, db, job.Asides); err == nil && len(as) > 0 {
+			r.asideRead(bg, job, as, res.Reply)
+		}
+	}
 	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
 		// The owner said something to the member while it worked (插一句话):
 		// the same session reads it in one more turn before the report is
@@ -675,6 +790,9 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
 			first := res
 			res, runErr = ex.Run(rctx, again, cb2)
+			if runErr == nil && res.Outcome == executor.Succeeded {
+				r.asideRead(bg, job, as, res.Reply)
+			}
 			credits += used(res)
 			tookIDE = tookIDE || res.TookFromIDE
 			_, stopNow, _ = team.Flags(bg, db, run)
@@ -697,6 +815,11 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			r.cfg.Logf("teamrun: report fix %s: %v", job.Work.Code, err)
 		}
 		if fix != "" {
+			if n, err := team.FixNote(bg, db, run, r.cfg.Now(), r.quiet()); err != nil {
+				r.cfg.Logf("teamrun: butler note of %s: %v", job.Work.Code, err)
+			} else if n != nil {
+				r.postNote(bg, *n)
+			}
 			again := req
 			again.Prompt = fix
 			if res.SessionID != "" {
@@ -735,6 +858,10 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		e.Kind, e.Reason = "unclear", "没能确认 "+toolName(m.Tool)+" 的进程已经停下"
 	case res.Outcome == executor.Failed:
 		e.Kind, e.Reason = "failed", failReason(res.ErrorCode, m.Tool)
+		if res.ErrorDetail != "" {
+			// An error kiro-cli did not name: what it said, to judge a retry.
+			e.Reason += "（" + toolName(m.Tool) + " 原话：" + res.ErrorDetail + "）"
+		}
 	default:
 		e.Kind, e.Reason = "unclear", "这一轮停在了等确认的状态"
 	}
@@ -797,9 +924,12 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 		where = "会话 " + job.Session
 	}
 	text := "AI 团队 · " + job.Work.Code + " 开始了\n" + job.Work.Title +
-		"\n**谁在做**：" + m.Name + "（" + team.Assistant(m.Tool, m.Model) + " · " + team.ModelText(m.Tool, m.Model, "") + "）" +
+		"\n**谁在做**：" + m.Name + "（" + team.Assistant(m.Tool, m.Model) + " · " + m.ModelText() + "）" +
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
+	if h := team.FlowHint(ctx, r.cfg.DB, job.Work); h != "" {
+		text += "\n" + h
+	}
 	if m.Tool == "kiro" {
 		text += "\n**到哪里找**：" + findText(folder, job.Session) +
 			"\nAI 团队正在使用这个会话，先别在 IDE 里发消息。"
@@ -970,6 +1100,8 @@ func failReason(code, tool string) string {
 		return "Codex 自己中断了这一轮"
 	case claude.CodeNetwork:
 		return "Claude Code 连不上网络"
+	case claude.CodeModel: // codexapp.CodeModel too
+		return "你的 " + toolName(tool) + " 账号用不了这位成员的模型（模型 ID 可能填错了），请在成员的「模型与强度」里换一个"
 	}
 	if code == "" {
 		return toolName(tool) + " 这一轮没有正常结束"
@@ -1049,7 +1181,8 @@ func (r *Runner) postAssess(ctx context.Context, env team.Env, task, step int64)
 // (once: a card is marked when posted).
 func (r *Runner) recoverLoop(ctx context.Context) {
 	db := r.cfg.DB
-	if _, err := team.AdvanceAll(ctx, db, r.cfg.Env); err != nil {
+	sc := r.scope()
+	if _, err := team.AdvanceAllIn(ctx, db, r.cfg.Env, sc); err != nil {
 		r.cfg.Logf("teamrun: advance at start: %v", err)
 	}
 	if r.cfg.Result == nil {
@@ -1061,6 +1194,9 @@ func (r *Runner) recoverLoop(ctx context.Context) {
 		return
 	}
 	for _, u := range cards {
+		if !sc.Has(u.Team) {
+			continue
+		}
 		env, err := r.cfg.Env(ctx, u.Team)
 		if err != nil {
 			continue
@@ -1096,6 +1232,9 @@ func (r *Runner) recoverLoop(ctx context.Context) {
 	}
 	rows.Close()
 	for _, p := range list {
+		if !sc.Has(p.team) {
+			continue
+		}
 		if env, err := r.cfg.Env(ctx, p.team); err == nil {
 			w, err := team.GetWork(ctx, db, p.team, p.id, env.Handoff)
 			if err == nil {

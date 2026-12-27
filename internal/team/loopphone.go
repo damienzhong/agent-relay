@@ -125,6 +125,7 @@ func AssessCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, bool,
 		}
 		line("每一轮的失败证据和修复副本都保留着。")
 	}
+	line("%s", flowLine(w))
 	body := strings.TrimRight(b.String(), "\n")
 	if redact.Screen(body) != body {
 		body = fmt.Sprintf("**%s**\n这一版的报告里有像密钥的敏感内容，没有把详情发到手机。回到电脑在「AI 团队 → 协作任务 → %s」里看。", a.Label, Code(id))

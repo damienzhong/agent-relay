@@ -36,7 +36,7 @@ const (
 
 var reasons = map[string]string{
 	ErrNotInstalled:      "找不到 kiro-cli，可能被删除或被安全软件隔离",
-	ErrVersionUnverified: "kiro-cli 的版本还没有经过 AgentRelay 验证",
+	ErrVersionUnverified: "kiro-cli 的版本太旧",
 	ErrLoginExpired:      "Kiro 的登录已失效",
 	ErrSelfCheck:         "Kiro 钩子自检没有通过，拦截可能失效",
 	ErrConfigChanged:     "AgentRelay 写给 Kiro 的配置被改动了",

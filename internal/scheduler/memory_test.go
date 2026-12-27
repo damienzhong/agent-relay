@@ -9,7 +9,7 @@ import (
 	"agentrelay/internal/task"
 )
 
-// 记忆与规矩：新会话的第一轮先带上记忆（回执记在这一轮上）；接着同一个会话的
+// 技能与记忆：新会话的第一轮先带上记忆（回执记在这一轮上）；接着同一个会话的
 // 下一轮不再带。「记住：……」在本机记下，不调用 AI。
 func TestMemoryInNewSession(t *testing.T) {
 	f := newFixture(t, "lark", task.Codex)

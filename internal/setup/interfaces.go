@@ -17,6 +17,12 @@ var ErrCancelled = errors.New("setup: cancelled by the owner")
 // 分发及启动」): the background has no GUI session, so the panels, the move,
 // notifications and the login item go through it. Task 14 implements it
 // over control.sock; tests use a fake.
+// Screenshotter is a GUI that can take a screenshot (截屏): the owner
+// drags a box, the PNG goes to path; ErrCancelled when he pressed esc.
+type Screenshotter interface {
+	Screenshot(ctx context.Context, path string) error
+}
+
 type GUI interface {
 	// AppStatus reports where the app runs.
 	AppStatus(ctx context.Context) (AppStatus, error)

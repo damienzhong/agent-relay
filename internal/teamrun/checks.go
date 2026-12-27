@@ -35,7 +35,11 @@ func (r *Runner) passChecks() time.Time {
 		r.cfg.Logf("teamrun: checks due: %v", err)
 		return time.Time{}
 	}
+	sc := r.scope()
 	for _, d := range dues {
+		if !sc.Has(d.Team) {
+			continue
+		}
 		c, err := team.PrepareCheck(r.ctx, r.cfg.DB, d, dayStart(now))
 		if err != nil {
 			r.cfg.Logf("teamrun: check of team %d: %v", d.Team, err)
@@ -211,7 +215,8 @@ func (r *Runner) readOnly(ctx context.Context, t readTurn) team.Ended {
 		Inbox: inbox, SessionID: t.session, Prompt: prompt,
 		Env: executor.Env{Path: ws.path, Home: r.cfg.Home, User: r.cfg.User, TmpDir: r.cfg.TmpDir, Lang: r.cfg.Lang,
 			DataDir: r.cfg.AppData, Proxy: proxy, Ports: ports},
-		Model: m.Model, Effort: m.Effort,
+		Project: t.project,
+		Model:   m.Model, Effort: m.Effort, OwnModel: true,
 		FullAccess: false, Loose: m.Tool == "kiro", ModelCheck: m.Tool == "kiro",
 	}
 	rctx, cancel := context.WithTimeout(ctx, r.cfg.Limit)

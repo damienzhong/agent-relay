@@ -51,7 +51,7 @@ func (s *Service) checkAI(ctx context.Context) Result {
 		case r.Found != nil && r.Found.Verified:
 			it.Detail = "已装好，还没登录"
 		case r.Found != nil:
-			it.Detail = "装的版本没经过验证：" + r.Found.Version
+			it.Detail = "装的版本太旧：" + r.Found.Version
 		default:
 			it.Detail = "本机没装"
 		}

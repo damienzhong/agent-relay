@@ -168,6 +168,9 @@ func approvedOfLoop(ctx context.Context, q querier, w *Work, handoff string) (*D
 	if err := q.QueryRowContext(ctx, "SELECT design FROM team_product WHERE task_id=? AND n=? AND digest=?", w.ID, n, sum).Scan(&design); err != nil {
 		return nil, nil, Invalid(fmt.Sprintf("找不到通过体验的成品第 %d 版。", n))
 	}
+	if d := noDesign(w, design); d != nil {
+		return d, &chain[0], nil
+	}
 	designs, err := designsOf(ctx, q, w, handoff)
 	if err != nil {
 		return nil, nil, err

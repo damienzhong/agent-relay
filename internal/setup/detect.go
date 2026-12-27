@@ -71,16 +71,16 @@ func displayName(exec string) string {
 	return "OpenAI Codex"
 }
 
-// verifiedVersion is the first verified version, the one one-click install
-// installs.
+// verifiedVersion is the first version that works, the one one-click
+// install installs; every newer one is accepted too (isVerified).
 func verifiedVersion(exec string) string {
 	if exec == Kiro {
-		return kiro.VerifiedVersions[0]
+		return kiro.MinVersion
 	}
 	if exec == Claude {
 		return claude.MinVersion
 	}
-	return codexapp.InstallVersion
+	return codexapp.MinVersion
 }
 
 func isVerified(exec, version string) bool {
@@ -90,7 +90,7 @@ func isVerified(exec, version string) bool {
 	case Claude:
 		return claude.Accepts(version)
 	}
-	return codexapp.Verified(version)
+	return codexapp.Accepts(version)
 }
 
 // DefaultLocations are the official install locations: kiro-cli's
@@ -227,6 +227,7 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 	}
 	args := []string{"whoami"}
 	if exec == Codex {
+		real = codexapp.Current(real)
 		args = []string{"login", "status"}
 	}
 	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, args, s.envFor(exec))
@@ -250,7 +251,7 @@ func (s *Service) CheckLogin(ctx context.Context, exec, real string) LoginStatus
 // claudeLogin reads `claude auth status --json`: loggedIn, and the email
 // and how it logged in for the page.
 func (s *Service) claudeLogin(ctx context.Context, real string) LoginStatus {
-	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, real, []string{"auth", "status", "--json"}, s.envFor(Claude))
+	res, err := s.run(ctx, 30*time.Second, s.cfg.Home, claude.Current(real), []string{"auth", "status", "--json"}, s.envFor(Claude))
 	if err != nil {
 		return LoginStatus{Code: "cli_failed"}
 	}

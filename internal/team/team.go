@@ -29,6 +29,13 @@ type Team struct {
 	// Long: the long-term goal of a long-term team (长期团队); nil for a
 	// team with none.
 	Long *Long `json:"long,omitempty"`
+	// CreatedAt: when the team was made (ms); 0 for an older team with no
+	// task to date it by.
+	CreatedAt int64 `json:"created_at,omitempty"`
+	// FlowPrefs (你换过的会记住): the flow to pick first for words the
+	// console would pick a flow for, when the owner changed that pick to
+	// the same other flow on the team's last two such needs.
+	FlowPrefs map[string]string `json:"flow_prefs,omitempty"`
 	// HandoffProblem is set by the console when a saved handoff folder no
 	// longer qualifies.
 	HandoffProblem string `json:"handoff_problem,omitempty"`
@@ -82,7 +89,7 @@ func WriteArea(role string) string {
 		return "design"
 	case "dev":
 		return "implementation"
-	case "qa":
+	case "qa", "research", "ops":
 		return "reports"
 	case "custom":
 		return "deliverables"
@@ -143,7 +150,7 @@ const Conflict Invalid = "配置已变化，请重新加载团队后再试。"
 type CheckBinding func(context.Context, *sql.Tx, string, Member) error
 
 func List(ctx context.Context, db *sql.DB) ([]Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,t.gate_release,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.revision,t.name,t.project,t.handoff,t.ide_visible,t.gate_plan,t.gate_design,t.gate_release,t.created_at,
  COALESCE(m.id,0),COALESCE(m.name,''),COALESCE(a.id,0),COALESCE(a.name,''),
  COALESCE(a.role,''),COALESCE(a.deliverable,''),COALESCE(a.prompt,''),COALESCE(a.tool,''),
  COALESCE(a.session_id,''),COALESCE(a.model,''),COALESCE(a.effort,''),COALESCE(a.per_task,0),COALESCE(a.daily,0)
@@ -158,7 +165,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 		var t Team
 		var m Module
 		var a Member
-		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &t.Gates.Release, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Name, &t.Project, &t.Handoff, &t.IDEVisible, &t.Gates.Plan, &t.Gates.Design, &t.Gates.Release, &t.CreatedAt, &m.ID, &m.Name, &a.ID, &a.Name, &a.Role, &a.Deliverable, &a.Prompt, &a.Tool, &a.Session, &a.Model, &a.Effort, &a.PerTask, &a.Daily); err != nil {
 			return nil, err
 		}
 		if len(result) == 0 || result[len(result)-1].ID != t.ID {
@@ -185,10 +192,54 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 	if err != nil {
 		return nil, err
 	}
+	prefs, err := flowPrefs(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	for i := range result {
 		result[i].Long = ls[result[i].ID]
+		result[i].FlowPrefs = prefs[result[i].ID]
 	}
 	return result, nil
+}
+
+// flowPrefs are every team's FlowPrefs: for each flow the console picked
+// from the words, the flow the owner changed it to on both of the last two
+// needs it picked that flow for.
+func flowPrefs(ctx context.Context, db *sql.DB) (map[int64]map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT team_id,need_guess,need_flow FROM team_task WHERE source_kind='need' AND need_guess<>'' ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type key struct {
+		team  int64
+		guess string
+	}
+	last := map[key][]string{}
+	for rows.Next() {
+		var k key
+		var flow string
+		if err := rows.Scan(&k.team, &k.guess, &flow); err != nil {
+			return nil, err
+		}
+		if len(last[k]) < 2 {
+			last[k] = append(last[k], flow)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[int64]map[string]string{}
+	for k, fs := range last {
+		if len(fs) == 2 && fs[0] == fs[1] && fs[0] != k.guess {
+			if out[k.team] == nil {
+				out[k.team] = map[string]string{}
+			}
+			out[k.team][k.guess] = fs[0]
+		}
+	}
+	return out, nil
 }
 
 func label(s string) bool {
@@ -242,7 +293,7 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		if err != nil {
 			return err
 		}
-		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible) VALUES(?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible)
+		r, err := tx.ExecContext(ctx, "INSERT INTO ai_team(name,project,handoff,ide_visible,created_at) VALUES(?,?,?,?,?)", c.Name, c.Project, c.Handoff, c.IDEVisible, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -313,6 +364,28 @@ func apply(ctx context.Context, tx *sql.Tx, c *Change, check CheckBinding) error
 		}
 		return exec(`DELETE FROM team_module WHERE id=? AND team_id=? AND
    EXISTS(SELECT 1 FROM team_module WHERE team_id=? AND id<>?)`, c.ModuleID, c.TeamID, c.TeamID, c.ModuleID)
+	case "hire":
+		// 招人 (v22 13p-team): the members a task needs, hired together
+		// into the module; each gets its own session at its first task.
+		var found bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_module WHERE id=? AND team_id=?)", c.ModuleID, c.TeamID).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			return Conflict
+		}
+		if len(c.Members) == 0 || len(c.Members) > 8 {
+			return Invalid("一次招 1 到 8 位成员。")
+		}
+		for _, a := range c.Members {
+			if a.ID != 0 || a.Session != "" {
+				return Invalid("招来的成员只能用新的专属会话。")
+			}
+			if err := save(ctx, tx, c.Project, c.ModuleID, a, check); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "save", "remove":
 		var found bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM team_module WHERE id=? AND team_id=?)", c.ModuleID, c.TeamID).Scan(&found); err != nil {
@@ -388,9 +461,14 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 	if clash != "" {
 		return Invalid("这个模块里已有成员「" + clash + "」，去掉两端的 _、* 等符号后和「" + a.Name + "」同名，报告里分不清是谁。请换一个名字。")
 	}
-	if a.Tool != "kiro" && a.Session != "" || a.Tool != "kiro" && a.Tool != "custom" && a.Effort != "" ||
-		a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
-		return Invalid("所选工具不支持这项会话或模型设置。")
+	if a.Tool != "kiro" && a.Session != "" {
+		return Invalid("只有 Kiro 能绑定已有会话，请改用专属会话。")
+	}
+	if a.Tool == "kiro" && a.Model == "" && a.Effort != "" {
+		return Invalid("Kiro 要先指定模型，才能选思考强度。")
+	}
+	if a.Tool == "custom" && a.Model == "" {
+		return Invalid("先在「你加的模型」里选一个名字。")
 	}
 	if a.Session != "" && a.ID > 0 {
 		var changed bool

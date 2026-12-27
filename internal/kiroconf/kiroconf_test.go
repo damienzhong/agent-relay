@@ -29,7 +29,7 @@ func byName(items []Item, kind, name string) Item {
 	return Item{}
 }
 
-// 扫全局和项目的 steering、hooks、MCP、skills：标题、说明、路径、能不能改都对；项目里的只能看。
+// 扫全局和项目的 steering、hooks、MCP（skill 在「技能」标签里另列）：标题、说明、路径、能不能改都对；项目里的只能看。
 func TestScan(t *testing.T) {
 	home := t.TempDir()
 	proj := filepath.Join(home, "workspace", "huiying")
@@ -53,9 +53,6 @@ func TestScan(t *testing.T) {
 	if p.On == nil || !*p.On || p.Note != "mcp-server --app" || old.On == nil || *old.On {
 		t.Fatalf("mcp %+v %+v", p, old)
 	}
-	if k := byName(items, Skills, "lark-doc"); k.Note != "飞书云文档" || k.Path != "~/.kiro/skills/lark-doc" {
-		t.Fatalf("skill %+v", k)
-	}
 	o := byName(items, Steering, "打鸿蒙包前先拷签名配置")
 	if o.Global || o.Edit || o.Path != "huiying/.kiro/steering/ohos-sign.md" || o.Tag != "骑牛记账本、骑牛记运维" || len(o.Teams) != 2 {
 		t.Fatalf("project steering %+v", o)
@@ -66,7 +63,7 @@ func TestScan(t *testing.T) {
 	if a := byName(items, Steering, "骑牛记"); a.Path != "huiying/AGENTS.md" || a.Edit {
 		t.Fatalf("AGENTS.md %+v", a)
 	}
-	if len(items) != 8 {
+	if len(items) != 7 {
 		t.Fatalf("a project listed twice? %d items", len(items))
 	}
 	if _, ok := Find(home, nil, Steering+":"+filepath.Join(home, ".bashrc")); ok {

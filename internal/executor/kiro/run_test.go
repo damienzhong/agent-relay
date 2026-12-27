@@ -149,6 +149,10 @@ func TestRunErrors(t *testing.T) {
 			if Reason(r.ErrorCode) == "" {
 				t.Fatalf("no reason text for %s", r.ErrorCode)
 			}
+			// kiro_error keeps what kiro-cli said (Kiro 未知错误留原因).
+			if (r.ErrorCode == ErrKiro) != (r.ErrorDetail != "") || r.ErrorCode == ErrKiro && !strings.Contains(r.ErrorDetail, "not found") {
+				t.Fatalf("detail %q for %s", r.ErrorDetail, r.ErrorCode)
+			}
 		})
 	}
 }
@@ -219,5 +223,16 @@ func TestRunCancel(t *testing.T) {
 	}
 	if d := time.Since(start); d > 30*time.Second {
 		t.Fatalf("cancel took %v", d)
+	}
+}
+
+// errorDetail：类型和原话一行，遮掉像密钥的内容，最多 200 字。
+func TestErrorDetail(t *testing.T) {
+	d := errorDetail(&runError{ErrorType: "WeirdError", Message: "boom\n token=ghp_abcdefghijklmnopqrstuvwxyz0123456789 " + strings.Repeat("长", 300)})
+	if !strings.HasPrefix(d, "WeirdError：boom ") || strings.Contains(d, "ghp_abcdefghijklmnopqrstuvwxyz0123456789") || strings.Contains(d, "\n") || !strings.HasSuffix(d, "…") {
+		t.Fatalf("detail %q", d)
+	}
+	if errorDetail(&runError{Message: "只有原话"}) != "只有原话" || errorDetail(&runError{ErrorType: "X"}) != "X" {
+		t.Fatal("partial detail")
 	}
 }

@@ -28,7 +28,11 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 	if err != nil {
 		return err
 	}
-	a := router.Parse(ev, s.quote(ctx, chat, ev))
+	q := s.quote(ctx, chat, ev)
+	a := router.Parse(ev, q)
+	if a.Kind == router.Unknown && s.cfg.Skill != nil && s.cfg.Skill(ctx, a.Word) {
+		a = router.AsMessage(strings.TrimSpace(ev.Text), q)
+	}
 	h := handler{s: s, chat: chat, ev: ev}
 	switch a.Kind {
 	case router.Message:
@@ -40,6 +44,15 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		}
 		if done, err := h.looseDecide(ctx, a); done || err != nil {
 			return err
+		}
+		// 跟管家说一句 (v26 16a-phone): 「团队名：…」 goes to its butler.
+		if f := h.s.cfg.Butler; f != nil && q == nil && a.TaskID == 0 && a.Number == 0 && len(h.ev.Attachments) == 0 {
+			if title, text, ok := f(ctx, a.Text, h.ev.DedupKey); ok {
+				if ok, err := h.once(ctx); !ok {
+					return err
+				}
+				return h.reply(ctx, Reply{Kind: ReplyNotice, Word: NoticeTeamButler, Reason: title, Text: text, Count: ButlerSaid})
+			}
 		}
 		return h.message(ctx, a, false)
 	case router.NewTask:
@@ -81,9 +94,32 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		return h.continueTask(ctx, a.TaskID)
 	case router.ProxyModel:
 		return h.setFallback(ctx, a.Text)
-	case router.TeamTask:
+	case router.TeamTask, router.TeamLook:
 		if ok, err := h.once(ctx); !ok {
 			return err
+		}
+		if a.Kind == router.TeamLook || a.Word == "w-watch" || strings.HasPrefix(a.Word, "m-") {
+			option, id := a.Word, a.Number
+			if a.Kind == router.TeamLook {
+				option, id = "look", 0
+			}
+			r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "现在看不了，请回到电脑在团队的「成员」里看。"}
+			if f := h.s.cfg.TeamMember; f != nil {
+				title, text, member, choices := f(ctx, id, option, h.ev.DedupKey, a.Text)
+				if title != "" {
+					r.Reason = title
+				}
+				if text != "" {
+					r.Text = text
+				}
+				switch {
+				case member != 0:
+					r.Word, r.Number = NoticeTeamMember, member
+				case len(choices) > 0:
+					r.Word, r.Choices = NoticeTeamMembers, choices
+				}
+			}
+			return h.reply(ctx, r)
 		}
 		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这个按钮现在用不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
 		if f := h.s.cfg.TeamTask; f != nil {
@@ -103,7 +139,7 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		if ok, err := h.once(ctx); !ok {
 			return err
 		}
-		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "记忆与规矩", Text: "现在记不了，请回电脑「记忆与规矩」里加。"}
+		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "技能与记忆", Text: "现在记不了，请回电脑「技能与记忆」里加。"}
 		if f := h.s.cfg.Remember; f != nil {
 			if text := f(ctx, a.Text, strings.TrimSpace(h.ev.Text)); text != "" {
 				r.Text = text
@@ -128,12 +164,16 @@ func (s *Scheduler) Handle(ctx context.Context, ev im.Event) error {
 		}
 		r := Reply{Kind: ReplyNotice, Word: NoticeTeamReply, Reason: "AI 团队", Text: "这句现在办不了，请回到电脑在「AI 团队 → 协作任务」里处理。", Number: a.Number}
 		if f := h.s.cfg.TeamWord; f != nil {
-			title, text := f(ctx, a.Number, a.Word, h.ev.DedupKey, a.Text)
+			title, text, change := f(ctx, a.Number, a.Word, h.ev.DedupKey, a.Text)
 			if title != "" {
 				r.Reason = title
 			}
 			if text != "" {
 				r.Text = text
+			}
+			if change && a.Number > 0 {
+				// 中途改需求: the card with 按新计划做 · 先不加 · 做完这个再加.
+				r.Word = NoticeTeamChange
 			}
 		}
 		return h.reply(ctx, r)

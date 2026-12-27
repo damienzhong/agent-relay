@@ -118,7 +118,7 @@ type Config struct {
 	Notifier  Notifier
 	PushProxy PushProxy // nil: approved pushes are reported as not performed
 	Sessions  Sessions  // nil until task 18: /list, /use answer ReplyUnavailable
-	// Memory is what a new session carries from 记忆与规矩 (the global
+	// Memory is what a new session carries from 技能与记忆 (the global
 	// rules, and the team's when the workspace is a team's project), with
 	// its receipt kept for round; "" when there is nothing. Nil: none.
 	Memory func(ctx context.Context, workspace string, round int64) string
@@ -143,9 +143,23 @@ type Config struct {
 	// Remember records 「记住：…」 (text, the owner's whole message quote)
 	// as a global rule and says what it did; nil answers that it cannot.
 	Remember func(ctx context.Context, text, quote string) string
+	// Skill reports whether a "/" word that is no command (「/architect」)
+	// names a skill the owner turned on: the message then goes to the AI.
+	// Nil: every such word gets the help.
+	Skill func(ctx context.Context, word string) bool
 	// TeamWord's text is the reply's words (the change of a need when the
 	// word is 「change」: a reply that is no fixed word).
-	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string)
+	TeamWord func(ctx context.Context, id int64, word, request, said string) (title, text string, change bool)
+	// TeamMember answers 进会话看 (option w-watch on task id's card), the
+	// buttons of a member's session card (m-…, id the member) and 看看 X
+	// (option look, said the name): a member's session card (member), or
+	// the members to choose from ("id:name" each, a card with a button
+	// per member). Local, no AI.
+	TeamMember func(ctx context.Context, id int64, option, request, said string) (title, text string, member int64, choices []string)
+	// Butler answers a message for a team's butler (「骑牛记：…」, 手机 ⑦⑨):
+	// ok false when the message is not one (it goes on as a message).
+	// request is the event's dedup key (a redelivery does nothing again).
+	Butler func(ctx context.Context, text, request string) (title, reply string, ok bool)
 	// WorkSiteCodeWanted reports whether the owner's message is the
 	// one-time code a work site login waits for; WorkSiteCode gives it
 	// there and says what happened. Nil: no login ever waits for one.

@@ -24,10 +24,13 @@ const (
 type syncPair struct {
 	name     string // "steering" or "skills"
 	src, dst string
+	// files, when set, replace what is in src (「技能」: strictSkills).
+	files []syncFile
 }
 
 type syncFile struct {
 	rel  string
+	src  string // absolute; "" is rel below the pair's src
 	size int64
 }
 
@@ -44,6 +47,14 @@ func syncContext(pairs []syncPair) (note string, err error) {
 	var files int
 	var bytes int64
 	for i, p := range pairs {
+		if p.files != nil {
+			plans[i] = p.files
+			for _, f := range p.files {
+				files++
+				bytes += f.size
+			}
+			continue
+		}
 		fi, err := os.Lstat(p.src)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -72,7 +83,7 @@ func syncContext(pairs []syncPair) (note string, err error) {
 			files, bytes, SyncMaxFiles), nil
 	}
 	for i, p := range pairs {
-		if fi, err := os.Lstat(p.src); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if fi, err := os.Lstat(p.src); p.files == nil && err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 			continue // keep the previous copy; the note says why
 		}
 		if err := replaceTree(p.dst, p.src, plans[i]); err != nil {
@@ -143,7 +154,11 @@ func replaceTree(dst, src string, files []syncFile) error {
 		return err
 	}
 	for _, f := range files {
-		if err := copyRegular(filepath.Join(src, f.rel), filepath.Join(tmp, f.rel), f.size); err != nil {
+		from := f.src
+		if from == "" {
+			from = filepath.Join(src, f.rel)
+		}
+		if err := copyRegular(from, filepath.Join(tmp, f.rel), f.size); err != nil {
 			if errors.Is(err, errNotRegular) {
 				continue // changed into a symlink or the like since the walk
 			}

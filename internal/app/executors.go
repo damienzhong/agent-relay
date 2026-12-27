@@ -21,6 +21,7 @@ import (
 	"agentrelay/internal/netproxy"
 	"agentrelay/internal/scheduler"
 	"agentrelay/internal/setup"
+	"agentrelay/internal/skills"
 	"agentrelay/internal/team"
 )
 
@@ -77,16 +78,34 @@ func (p *profileKiro) Run(ctx context.Context, req executor.Request, cb executor
 	if err != nil {
 		return executor.Result{}, err
 	}
+	req.Skills = runSkills(ctx, p.db, kiro.ID, req, p.logf)
 	return e.Run(ctx, req, cb)
+}
+
+// runSkills is what 「技能」 gives a run of exec. When it cannot be read the
+// run goes on as without the page.
+func runSkills(ctx context.Context, db *sql.DB, exec executor.ID, req executor.Request, logf func(string, ...any)) *executor.SkillSet {
+	project := req.Project
+	if project == "" {
+		project = req.Workspace
+	}
+	set, err := skills.ForRun(ctx, db, req.Env.Home, project, req.Workspace, string(exec))
+	if err != nil {
+		if logf != nil {
+			logf("app: skills of a %s run: %v", exec, err)
+		}
+		return nil
+	}
+	return set
 }
 
 var _ scheduler.Asker = (*profileKiro)(nil)
 
 // Ask and ListModels are scheduler.Asker with the run's kiro-cli.
-func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (kiro.Answer, error) {
+func (p *profileKiro) Ask(ctx context.Context, req executor.Request, prompt, model, effort string) (executor.Answer, error) {
 	e, err := p.executor(ctx, req)
 	if err != nil {
-		return kiro.Answer{}, err
+		return executor.Answer{}, err
 	}
 	return e.Ask(ctx, req.Env, prompt, model, effort)
 }
@@ -141,7 +160,20 @@ func (p *profileCodex) Run(ctx context.Context, req executor.Request, cb executo
 	}
 	e := &codexapp.Executor{Bin: bin, CodexHome: codexHome,
 		Unjudged: p.unjudged, Effort: p.effort, Logf: p.logf}
+	req.Skills = runSkills(ctx, p.db, codexapp.ID, req, p.logf)
 	return e.Run(ctx, req, cb)
+}
+
+// Ask is codexapp.Executor.Ask with the CLI and CODEX_HOME of run.
+func (p *profileCodex) Ask(ctx context.Context, run int64, env executor.Env, dir, prompt, model, effort string) (executor.Answer, error) {
+	bin, codexHome, err := cliOf(ctx, p.db, codexapp.ID, run)
+	if err != nil {
+		return executor.Answer{}, err
+	}
+	if codexHome == "" {
+		codexHome = filepath.Join(p.home, ".codex")
+	}
+	return (&codexapp.Executor{Bin: bin, CodexHome: codexHome, Logf: p.logf}).Ask(ctx, env, dir, prompt, model, effort)
 }
 
 // profileClaude is the Claude Code executor of the registry: each run uses
@@ -159,7 +191,38 @@ func (p *profileClaude) Run(ctx context.Context, req executor.Request, cb execut
 	if err != nil {
 		return executor.Result{}, err
 	}
+	req.Skills = runSkills(ctx, p.db, claude.ID, req, p.logf)
 	return (&claude.Executor{Bin: bin, Logf: p.logf}).Run(ctx, req, cb)
+}
+
+// Ask is claude.Ask with the CLI of run.
+func (p *profileClaude) Ask(ctx context.Context, run int64, env executor.Env, dir, prompt, model, effort string) (executor.Answer, error) {
+	bin, _, err := cliOf(ctx, p.db, claude.ID, run)
+	if err != nil {
+		return executor.Answer{}, err
+	}
+	return claude.Ask(ctx, bin, env, dir, prompt, model, effort)
+}
+
+// toolModels lists the models Claude Code or Codex says the owner's account
+// can use, with the CLI an AI team dispatch would use and the environment
+// of the moment (setup.Config.Models).
+func (c *codexThreads) toolModels(ctx context.Context, tool string) ([]executor.Model, error) {
+	bin, home, err := cliOf(ctx, c.db, executor.ID(tool), team.RunBase)
+	if err != nil {
+		return nil, err
+	}
+	env := c.env(ctx)
+	switch executor.ID(tool) {
+	case claude.ID:
+		return claude.Models(ctx, bin, executor.Request{Env: env}.ClaudeEnv(), c.dir)
+	case codexapp.ID:
+		if home == "" {
+			home = filepath.Join(c.home, ".codex")
+		}
+		return (&idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}).Models(ctx)
+	}
+	return nil, fmt.Errorf("app: no model list for %s", tool)
 }
 
 // codexThreads is idesessions.Codex over the Codex CLI of the newest Codex
@@ -187,12 +250,16 @@ func (c *codexThreads) server(ctx context.Context) (*idesessions.AppServer, erro
 	if home == "" {
 		home = filepath.Join(c.home, ".codex")
 	}
+	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: c.env(ctx)}, nil
+}
+
+func (c *codexThreads) env(ctx context.Context) executor.Env {
 	st := c.settings()
 	env := executor.Env{Path: st.LoginPath, Home: c.home, User: c.user, TmpDir: c.tmp, Lang: st.Lang}
 	if c.proxy != nil {
 		env.Proxy = c.proxy(ctx)
 	}
-	return &idesessions.AppServer{Bin: bin, CodexHome: home, Dir: c.dir, Env: env}, nil
+	return env
 }
 
 func (c *codexThreads) List(ctx context.Context, cwds []string) ([]idesessions.Thread, error) {

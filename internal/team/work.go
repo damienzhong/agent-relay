@@ -62,9 +62,12 @@ type Work struct {
 	// the owner picked, P2.3.1). Goal is what the owner wants checked;
 	// Branch and CommitAt describe the commit.
 	SourceKind string `json:"source_kind"`
-	Goal       string `json:"goal"`
-	Branch     string `json:"branch"`
-	CommitAt   int64  `json:"commit_at"`
+	// NeedFlow is the flow a need goes through (feature, small, fix,
+	// solo); "feature" for everything else.
+	NeedFlow string `json:"need_flow"`
+	Goal     string `json:"goal"`
+	Branch   string `json:"branch"`
+	CommitAt int64  `json:"commit_at"`
 	// Mode is how the task's attempts are carried: auto (AgentRelay
 	// dispatches them) or manual (the owner starts them in the IDE).
 	Mode       string `json:"mode"`
@@ -101,11 +104,26 @@ type Work struct {
 	// in a detail its design versions (oldest first), what the developer
 	// left in the isolated copy, and for a design waiting for the owner
 	// the developer an approval goes to and why it could not start.
-	Label       string    `json:"label,omitempty"`
-	Designs     []Design  `json:"designs,omitempty"`
-	Delivery    *Delivery `json:"delivery,omitempty"`
-	Next        *Member   `json:"next,omitempty"`
-	NextProblem string    `json:"next_problem,omitempty"`
+	Label    string    `json:"label,omitempty"`
+	Designs  []Design  `json:"designs,omitempty"`
+	Delivery *Delivery `json:"delivery,omitempty"`
+	// Delivered (v27 17a) is what the current step handed in, as the page
+	// opens on it: code (a change), read (a read-only answer: a research
+	// report, or a version that changed no file) or design. "" before.
+	Delivered string `json:"delivered,omitempty"`
+	// Ask is the open ask of a read-only answer (its ways to go on, 要你定;
+	// 0 when none). Took is who did the current step: when and the
+	// credits it used.
+	Ask int64 `json:"ask,omitempty"`
+	// Asked is that ask as it is now (also once chosen: its options and
+	// the owner's choice, -1 none), for the task's conversation.
+	Asked *BNote `json:"asked,omitempty"`
+	Took  *Took  `json:"took,omitempty"`
+	// prodDigest is the recorded digest of the current develop step's
+	// product ("" when none).
+	prodDigest  string
+	Next        *Member `json:"next,omitempty"`
+	NextProblem string  `json:"next_problem,omitempty"`
 	// Products are a need's product versions (P2.3.3, oldest first);
 	// Tester is the module's tester a passed experience goes to.
 	Products []Product `json:"products,omitempty"`
@@ -122,6 +140,8 @@ type Work struct {
 	// when it is not), for the list's 下一步.
 	ReleaseVoid string  `json:"release_void,omitempty"`
 	Tester      *Member `json:"tester,omitempty"`
+	// Graph is a need's 任务图 (detail only).
+	Graph *TaskGraph `json:"graph,omitempty"`
 }
 
 type Step struct {
@@ -198,6 +218,9 @@ type Env struct {
 	// Post posts a phone card (a release's confirm card after 查看发布计划);
 	// nil posts nothing.
 	Post func(ctx context.Context, c Card)
+	// Quota is the month's Kiro credits (used, limit; limit 0: unknown),
+	// for 额度多约 X% of a change to a need; nil: unknown.
+	Quota func() (used, limit float64)
 }
 
 func (e Env) now() int64 {
@@ -322,7 +345,7 @@ func memberIn(ctx context.Context, q querier, teamID, moduleID, id int64) (*Memb
 // drift says why the member no longer matches the snapshot ("" when the
 // role, tool, session, model and effort are the same).
 func drift(snap Member, now *Member) string {
-	who := map[string]string{"product": "产品成员", "dev": "研发成员"}[snap.Role]
+	who := map[string]string{"product": "产品成员", "dev": "研发成员", "research": "调研成员"}[snap.Role]
 	if who == "" {
 		who = "验收成员"
 	}
@@ -468,11 +491,9 @@ func prepare(ctx context.Context, db *sql.DB, env Env, id int64) {
 		fail(d, true)
 		return
 	}
-	if env.Member != nil {
-		if p := env.Member(ctx, *cur); p != "" {
-			fail(p, true)
-			return
-		}
+	if p := memberCheck(ctx, db, env, w.ID, *cur); p != "" {
+		fail(p, true)
+		return
 	}
 	// The source snapshot pins what the reviewer reads: from the original
 	// note the first time (it must still be the previewed content), from
@@ -665,13 +686,17 @@ func toolName(t string) string {
 	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code", "custom": "你加的模型"}[t]
 }
 
+// ModelText is the member's model and effort as the cards and records say
+// them: 「默认模型」, 「opus · high」; for a custom model 「沿用 名字 的设置」
+// or 「强度 high」 (ModelText).
+func (a Member) ModelText() string { return ModelText(a.Tool, a.Model, a.Effort) }
+
 func memberLine(a Member) string {
-	model := ModelText(a.Tool, a.Model, a.Effort)
 	session := "专属会话"
 	if a.Session != "" {
 		session = "会话 " + a.Session
 	}
-	return Assistant(a.Tool, a.Model) + " · " + model + " · " + session
+	return Assistant(a.Tool, a.Model) + " · " + a.ModelText() + " · " + session
 }
 
 // packageText is the acceptance package. project (an AgentRelay attempt)
@@ -846,8 +871,9 @@ func instruction(w *Work, handoff string) string {
 }
 
 const workSelect = `SELECT t.id,t.team_id,t.module_id,COALESCE(m.name,''),t.title,t.source,t.source_file,t.source_sha,t.version,t.version_kind,t.version_check,
- t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
- s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,'')
+ t.basis,t.round,t.flow,t.deliverables,t.source_kind,t.need_flow,t.goal,t.branch,t.commit_at,t.mode,t.state,t.paused_from,t.reason,t.hold,t.revision,t.created_at,t.updated_at,COALESCE(t.replaces,0),
+ s.id,s.kind,s.member_id,s.member,s.round,s.input_version,s.state,COALESCE(a.id,0),COALESCE(a.n,0),COALESCE(a.mode,''),COALESCE(a.state,''),
+ COALESCE((SELECT p.digest FROM team_product p WHERE p.step_id=s.id),'')
  FROM team_task t JOIN team_step s ON s.id=(SELECT MAX(id) FROM team_step WHERE task_id=t.id) LEFT JOIN team_module m ON m.id=t.module_id
  LEFT JOIN team_attempt a ON a.id=(SELECT MAX(id) FROM team_attempt WHERE step_id=s.id)`
 
@@ -857,8 +883,8 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	var a Attempt
 	var items, snap string
 	if err := rows.Scan(&w.ID, &w.TeamID, &w.ModuleID, &w.Module, &w.Title, &w.Source, &w.SourceFile, &w.SourceSHA, &w.Version, &w.VersionKind, &w.VersionCheck,
-		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
-		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State); err != nil {
+		&w.Basis, &w.Round, &w.Flow, &items, &w.SourceKind, &w.NeedFlow, &w.Goal, &w.Branch, &w.CommitAt, &w.Mode, &w.State, &w.PausedFrom, &w.Reason, &w.Hold, &w.Revision, &w.Created, &w.Updated, &w.Replaces,
+		&s.ID, &s.Kind, &s.MemberID, &snap, &s.Round, &s.Input, &s.State, &a.ID, &a.N, &a.Mode, &a.State, &w.prodDigest); err != nil {
 		return nil, err
 	}
 	w.Code = Code(w.ID)
@@ -870,6 +896,7 @@ func scanWork(rows interface{ Scan(...any) error }) (*Work, error) {
 	w.Step = &s
 	if w.SourceKind == "need" {
 		w.Label = needStateName(&w)
+		w.Delivered = deliveredKind(&w)
 	}
 	return &w, nil
 }
@@ -993,16 +1020,37 @@ func GetWork(ctx context.Context, db *sql.DB, teamID, id int64, handoff string) 
 			return nil, err
 		}
 		w.Delivery = deliveryOf(handoff, w)
+		if err := keepReadOnly(ctx, db, w); err != nil {
+			return nil, err
+		}
 		if w.Products, err = productsOf(ctx, db, w, handoff); err != nil {
 			return nil, err
 		}
 		if err := assessInto(ctx, db, w, handoff); err != nil {
 			return nil, err
 		}
+		if w.Delivered == "read" {
+			if n, err := ReadAsk(ctx, db, w, w.Products); err != nil {
+				return nil, err
+			} else if n != nil && n.State == "open" {
+				w.Ask = n.ID
+			}
+			if n, err := scanNote(db.QueryRowContext(ctx, "SELECT "+noteCols+" FROM butler_note WHERE key=?", readKey(w.ID, w.Step.ID))); err == nil {
+				w.Asked = &n
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+		}
+		if w.Took, err = tookOf(ctx, db, w.Step.ID); err != nil {
+			return nil, err
+		}
 		if w.Releases, err = ReleasesOf(ctx, db, w.ID); err != nil {
 			return nil, err
 		}
 		labelByRelease(w, w.Releases)
+		if w.Graph, err = GraphOf(ctx, db, w); err != nil {
+			return nil, err
+		}
 		if w.Assessment != nil && w.Assessment.Verdict == "release" || len(w.Releases) > 0 {
 			w.ReleaseProblem = ReleaseReady(ctx, db, w, w.Assessment)
 			if c, err := ReleaseConfigOf(ctx, db, w.TeamID); err == nil && c != nil {
@@ -1213,6 +1261,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 	if a.Kind == "report" {
 		screens = designRecords(env, w, string(report))
 		prod = productRecord(env, w, string(report))
+		w.prodDigest = prod.digest
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1252,10 +1301,7 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 		if d := drift(w.Step.Member, m); d != "" {
 			return d, nil
 		}
-		if env.Member != nil {
-			return env.Member(ctx, *m), nil
-		}
-		return "", nil
+		return memberCheck(ctx, tx, env, w.ID, *m), nil
 	}
 	again := false // publish again after the commit
 	var text, kind = "", a.Kind
@@ -1333,6 +1379,37 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 		text = "换一次尝试：原尝试 A-" + fmt.Sprint(attempt) + " 作废，它之后送回的报告不再计入。"
+		again = true
+	case "continue":
+		// 让研发继续做: the developer said the round is unfinished, so the next
+		// round starts from the same approved design in a new copy. The
+		// unfinished round's copy and report stay where they are.
+		if w.SourceKind != "need" || w.Step.Kind != StepDevelop || w.Step.State != "reported" || !strings.HasPrefix(w.Reason, "研发交付说明：未完成") {
+			return Invalid("只有研发说没做完的需求，才能让研发继续做。")
+		}
+		dev, err := memberOfRole(ctx, tx, w.TeamID, w.ModuleID, "dev")
+		if err != nil {
+			return err
+		}
+		if dev == nil {
+			return Invalid("这个模块没有研发成员了，没法继续做。请先在「成员与会话」里添加研发成员。")
+		}
+		if err := move([]string{"pending"}, "review", ""); err != nil {
+			return err
+		}
+		design, commit := devBase(w.Step)
+		snapDev, _ := json.Marshal(dev)
+		res, err := tx.ExecContext(ctx, `INSERT INTO team_step(task_id,kind,member_id,member,round,input_version,state) VALUES(?,?,?,?,?,?,'waiting_start')`,
+			w.ID, StepDevelop, dev.ID, string(snapDev), w.Step.Round+1, devInput(design, commit, 0))
+		if err != nil {
+			return err
+		}
+		next, _ := res.LastInsertId()
+		if err := newAttempt(ctx, tx, w.ID, next, now); err != nil {
+			return err
+		}
+		text = fmt.Sprintf("你让研发继续做：第 %d 轮没做完，从设计第 %d 版重新开第 %d 轮，在新副本里做。第 %d 轮的副本和交付说明都保留。",
+			w.Step.Round, design, w.Step.Round+1, w.Step.Round)
 		again = true
 	case "pause":
 		if w.State == "running" {
@@ -1494,6 +1571,14 @@ func Act(ctx context.Context, db *sql.DB, env Env, teamID int64, a Action) error
 			return err
 		}
 	}
+	if a.Kind == "report" && w.SourceKind == "need" && w.Step.Kind == StepDevelop {
+		if fixed, err := SelfCheck(ctx, db, env, w.ID); err != nil || fixed {
+			return err
+		}
+		if err := AutoPass(ctx, db, env, w.ID); err != nil {
+			return err
+		}
+	}
 	if a.Kind == "report" && w.SourceKind == "need" && (checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
 		// A report handed in by hand moves the loop on like one collected.
 		if _, err := Advance(ctx, db, env, w.ID); err != nil {
@@ -1609,7 +1694,7 @@ func labelByRelease(w *Work, rs []Release) {
 // assessInto sets w's assessment and names its state by it while the need
 // is in its test loop.
 func assessInto(ctx context.Context, q querier, w *Work, handoff string) error {
-	if w.Step == nil || !(checkKind(w.Step.Kind) || w.Step.Kind == StepFix) {
+	if w.Step == nil || !(checkKind(w.Step.Kind) || w.Step.Kind == StepFix || solo(w) && w.Step.Kind == StepDevelop) {
 		return nil
 	}
 	a, err := Assess(ctx, q, w, handoff)

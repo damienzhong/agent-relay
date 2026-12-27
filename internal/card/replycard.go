@@ -73,10 +73,19 @@ var noticeTitles = map[string][2]string{
 	scheduler.NoticeQuota:             {"额度快用完了", replyWarn},
 	scheduler.NoticeTeamResult:        {"AI 团队", replyOK},
 	scheduler.NoticeTeamReply:         {"AI 团队", replyInfo},
+	scheduler.NoticeTeamChange:        {"需求变了，计划要重排", replyInfo},
+	scheduler.NoticeTeamMember:        {"成员的会话", replyInfo},
+	scheduler.NoticeTeamMembers:       {"团队成员", replyInfo},
+	scheduler.NoticeTeamButler:        {"管家", replyInfo},
 	scheduler.NoticeTeamCheck:         {"长期团队", replyInfo},
 	scheduler.NoticeTeamRetro:         {"复盘", replyOK},
 	scheduler.NoticeConfig:            {"配置改动", replyInfo},
 	scheduler.NoticeDelegate:          {"交给它定的事", replyOK},
+	scheduler.NoticeMember:            {"分工提议", replyWarn},
+	scheduler.NoticeEvoPlan:           {"下一代要改的", replyInfo},
+	scheduler.NoticeEvoUpgrade:        {"下一代可以升级了", replyWarn},
+	scheduler.NoticeEvoEvent:          {"进化", replyOK},
+	scheduler.NoticeEvoPilot:          {"试用", replyInfo},
 	scheduler.NoticeTeamSupplement:    {"安排补验", replyWarn},
 	scheduler.NoticeTeamDesign:        {"请审核设计稿", replyInfo},
 	scheduler.NoticeTeamProduct:       {"请体验成品", replyInfo},
@@ -154,7 +163,75 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				w := func(text, word string, primary bool) im.Button {
 					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
 				}
-				c.Buttons = []im.Button{w("看进度", "progress", true), w("暂停", "pause", false), w("先做这个", "first", false)}
+				c.Buttons = []im.Button{w("看进度", "progress", true), w("进会话看", "watch", false), w("暂停", "pause", false), w("先做这个", "first", false)}
+			}
+		case scheduler.NoticeTeamMember:
+			// A member's session (⑲～㉑): read only; a reply quoting it is
+			// 插一句话.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			if strings.HasSuffix(r.Reason, "读到了你插的话") {
+				c.Status = replyOK
+				c.Buttons = []im.Button{b("进会话看", "m-watch", false), b("好", "m-ok", false)}
+			} else {
+				c.Buttons = []im.Button{b("刷新", "m-watch", false), b("看全文", "m-full", false)}
+			}
+		case scheduler.NoticeTeamChange:
+			// 中途改需求 (⑪): the three answers, local (no AI).
+			c.Title = "需求变了，计划要重排"
+			c.Body = noticeBody(strings.TrimPrefix(replyText(r), "需求变了，计划要重排。\n"), e)
+			if id := r.Number; id > 0 {
+				w := func(text, word string, primary bool) im.Button {
+					return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: strconv.FormatInt(id, 10), Option: "w-" + word}}
+				}
+				c.Buttons = []im.Button{w("按新计划做", "replan", true), w("先不加", "drop", false), w("做完这个再加", "later", false)}
+			}
+		case scheduler.NoticeTeamButler:
+			// 团队管家 (16a-phone): a recommendation (就这么办 · 回电脑配), an
+			// ask (its options), an answer (no buttons). Local taps.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch r.Count {
+			case scheduler.ButlerRec:
+				ok := "就这么办"
+				if len(r.Choices) > 0 && r.Choices[0] != "" {
+					ok = r.Choices[0]
+				}
+				c.Buttons = []im.Button{b(ok, "br-ok", true), b("回电脑配", "br-pc", false)}
+			case scheduler.ButlerSaid:
+				if r.Number > 0 { // 管家直接答 (17a ⑩)
+					c.Buttons = []im.Button{b("在电脑上看表", "br-look", false)}
+				}
+			case scheduler.ButlerAsk:
+				c.Status = replyWarn
+				for i, ch := range r.Choices {
+					if i > 3 {
+						break
+					}
+					c.Buttons = append(c.Buttons, b(ch, "bn-"+strconv.Itoa(i), i == 0))
+				}
+			}
+		case scheduler.NoticeTeamMembers:
+			// 看看谁 (㉒): a button per member.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			for i, ch := range r.Choices {
+				id, name, ok := strings.Cut(ch, ":")
+				if !ok || i >= 6 {
+					continue
+				}
+				c.Buttons = append(c.Buttons, im.Button{Text: "进 " + name, Primary: i == 0, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "m-watch"}})
 			}
 		case scheduler.NoticeTeamCheck:
 			// 长期团队的汇报 (⑯⑱): 交给研发 and 先不管, local, no AI.
@@ -173,6 +250,8 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 			case r.Count&scheduler.TeamCheckAdvice != 0:
 				c.Buttons = []im.Button{b("交给研发排", "chk-dev", false), b("知道了", "chk-skip", false)}
 			}
+			// 证据 ▾ (⑯): where each number was read, on every report.
+			c.Buttons = append(c.Buttons, b("证据 ▾", "chk-ev", false))
 		case scheduler.NoticeConfig:
 			// 写回项目文件 (㉓～㉖): approve or not, redo, undo.
 			if r.Reason != "" {
@@ -194,6 +273,54 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				c.Buttons = []im.Button{b("撤回", "cfg-undo", false)}
 			default:
 				c.Status = replyOK
+			}
+		case scheduler.NoticeEvoPlan, scheduler.NoticeEvoUpgrade, scheduler.NoticeEvoEvent, scheduler.NoticeEvoPilot:
+			// 进化 (㉞～㊱).
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			id := strconv.FormatInt(r.Number, 10)
+			b := func(text, option string, primary bool) im.Button {
+				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option}}
+			}
+			switch {
+			case r.Word == scheduler.NoticeEvoPlan && r.Count == 1:
+				c.Buttons = []im.Button{b("都交给研发", "evo-all", true), b("回电脑挑", "evo-pick", false)}
+			case r.Word == scheduler.NoticeEvoUpgrade && r.Count == 1:
+				// ㊲ 评测有退步: not asked to upgrade.
+				c.Status = replyError
+				c.Buttons = []im.Button{b("交给研发修", "evo-fix", true), b("回电脑看", "evo-look", false)}
+			case r.Word == scheduler.NoticeEvoUpgrade && r.Count == 2:
+				c.Status = replyError
+			case r.Word == scheduler.NoticeEvoUpgrade:
+				c.Buttons = []im.Button{b("升级", "evo-up", true), b("先不升", "evo-later", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 1:
+				// ㊳ 开始试用.
+				c.Buttons = []im.Button{b("停止试用", "evo-pstop", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 2:
+				// ㊴ 可以全部换.
+				c.Status = replyWarn
+				c.Buttons = []im.Button{b("全部换", "evo-switch", true), b("再试一天", "evo-again", false)}
+			case r.Word == scheduler.NoticeEvoPilot && r.Count == 3:
+				// ㊵ 试用停了.
+				c.Status = replyError
+				c.Buttons = []im.Button{b("交给研发修", "evo-pfix", true), b("知道了", "evo-look", false)}
+			case r.Word == scheduler.NoticeEvoEvent && r.Count == 2:
+				c.Status = replyError
+			case r.Word == scheduler.NoticeEvoEvent && r.Count == 3:
+				c.Status = replyWarn
+			}
+		case scheduler.NoticeMember:
+			// 分工提议 (㉛): 换 or 不换.
+			if r.Reason != "" {
+				c.Title = r.Reason
+			}
+			if to := map[int]string{1: "Kiro", 2: "Codex", 3: "Claude Code"}[r.Count]; to != "" {
+				id := strconv.FormatInt(r.Number, 10)
+				c.Buttons = []im.Button{
+					{Text: "换成 " + to, Primary: true, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "mem-ok"}},
+					{Text: "不换", Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: "mem-no"}},
+				}
 			}
 		case scheduler.NoticeDelegate:
 			// 交给它定的事 (㉗㉘): 改选 or 收回 a decision made; a proposal.
@@ -410,9 +537,25 @@ func replyCard(r scheduler.Reply, screen func(string) string) (im.Card, bool) {
 				return im.Button{Text: text, Primary: primary, Callback: im.Callback{Object: im.CallbackTeam, ID: id, Option: option + "-v" + version}}
 			}
 			c.Buttons = []im.Button{team("查看成品", "preview", false), team("反馈修改", "feedback", false)}
-			if r.Count&scheduler.TeamNoPass == 0 {
+			if r.Count&scheduler.TeamRead != 0 {
+				// 只读的活交上来 (17a ⑫): 选做法 or 收下, and 在电脑上看;
+				// never 请体验成品.
+				c.Title = "交上来了 · 只读"
+				if r.Count&scheduler.TeamSolo != 0 {
+					c.Title = "调研报告交上来了"
+				}
+				c.Buttons = []im.Button{team("在电脑上看", "preview", false)}
+				switch {
+				case r.Count&scheduler.TeamSolo != 0 && r.Count&scheduler.TeamNoPass == 0:
+					c.Buttons = append([]im.Button{team("收下报告", "pass", true)}, c.Buttons...)
+				case r.Count&scheduler.TeamNoPass == 0:
+					c.Buttons = append([]im.Button{team("选做法", "pick", true)}, c.Buttons...)
+				}
+			} else if r.Count&scheduler.TeamNoPass == 0 {
 				pass := "通过体验，交给测试 v" + version
-				if r.Count&scheduler.TeamManual != 0 {
+				if r.Count&scheduler.TeamSolo != 0 {
+					pass = "看过了，同意合进 main v" + version
+				} else if r.Count&scheduler.TeamManual != 0 {
 					pass = "通过并生成测试指令 v" + version
 				}
 				c.Buttons = append(c.Buttons, team(pass, "pass", true))

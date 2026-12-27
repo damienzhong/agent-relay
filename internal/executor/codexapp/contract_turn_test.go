@@ -175,6 +175,7 @@ func TestTurnOutcomes(t *testing.T) {
 		`"failed","error":{"message":"x","codexErrorInfo":"usageLimitExceeded"}`:                                  CodeUsageLimit,
 		`"failed","error":{"message":"x","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":500}}}`: CodeTurnFailed,
 		`"failed","error":{"message":"x","codexErrorInfo":"unauthorized"}`:                                        CodeUnauthorized,
+		`"failed","error":{"message":"x","codexErrorInfo":"modelNotFound"}`:                                       CodeModel,
 	} {
 		h := newHarness(t, executor.WorkspaceGit)
 		h.start("")

@@ -240,7 +240,7 @@ func (s *Service) places(project string) team.Places {
 
 func (s *Service) workEnv(t teamRow) team.Env {
 	return team.Env{Handoff: t.Handoff, Places: s.places(t.Project), Now: s.now, Member: s.memberProblem, Export: s.exporter(t.Project), Head: s.head(t.Project), Heads: s.heads(t.Project),
-		Isolation: s.isolation}
+		Isolation: s.isolation, Quota: s.cfg.Quota}
 }
 
 // isolation says why a member's tool cannot be trusted to keep a fix to
@@ -271,7 +271,7 @@ func (s *Service) memberProblem(ctx context.Context, m team.Member) string {
 	models := s.models[strconv.FormatInt(profile, 10)]
 	s.mu.Unlock()
 	if len(models) > 0 && !slices.ContainsFunc(models, func(v Model) bool { return v.ID == m.Model }) {
-		return "验收成员的模型「" + m.Model + "」不在当前 Kiro 模型列表里，请在成员配置里重选模型。"
+		return "「" + m.Name + "」要用的模型「" + m.Model + "」不在当前 Kiro 模型列表里，请在成员配置里重选模型，或交活时换一个。"
 	}
 	return ""
 }

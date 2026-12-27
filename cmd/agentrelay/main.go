@@ -19,6 +19,7 @@ import (
 
 	"agentrelay/internal/app"
 	"agentrelay/internal/executor/codex"
+	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/guard"
 	"agentrelay/internal/im/dingtalk"
 	"agentrelay/internal/relay"
@@ -105,6 +106,8 @@ func main() {
 		err = codexLogin(os.Args[2:])
 	case "run":
 		err = run(os.Args[2:])
+	case "replay":
+		err = replayCmd(os.Args[2:])
 	default:
 		usage()
 	}
@@ -141,6 +144,8 @@ func usage() {
                               --private 改用 AgentRelay 专属的登录位置
   agentrelay run --accept-codex-subagent-risk
                               连接钉钉 Stream，把本人单聊交给 Codex 只读执行
+  agentrelay replay --db <数据库副本> --in <关口.json> --out <结果.json>
+                              进化的回放评测用：下一代读一份数据库副本，写回它会怎样交出这些关口
   agentrelay version`)
 	os.Exit(2)
 }
@@ -340,8 +345,8 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !codex.VerifiedVersions[ver] {
-		return fmt.Errorf("Codex %s 未通过只读验证，当前只支持 0.174.0 和 ChatGPT 自带的 0.178.0-alpha.5", ver)
+	if !codexapp.Accepts(ver) {
+		return fmt.Errorf("Codex %s 太旧，需要 %s 或更新的版本", ver, codexapp.MinVersion)
 	}
 	if err := codexStatus(real, codexHome(c)); err != nil {
 		return err

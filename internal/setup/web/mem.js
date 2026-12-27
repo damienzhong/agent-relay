@@ -1,5 +1,5 @@
 "use strict";
-// 记忆与规矩 (v7 第 8 步, 12-memory): what the teams remember, global or a
+// 技能与记忆 (v7 第 8 步, 12-memory): what the teams remember, global or a
 // team's own — rules, preferences, pitfalls, project facts — to see, edit
 // and forget; the proposals waiting for the owner. Clicks are data-a="km…".
 (function () {
@@ -9,7 +9,7 @@
   const ORIGIN = { owner: "你定的", confirmed: "你确认过的", inferred: "AI 提议" };
   let host, M = null, error = "", note = "", busy = "", scope = "all", edit = 0, text = "", adding = null;
   // 配置 (13-config): tab, the list, the file open, and which cards show all.
-  let tab = "mem", C = null, cerr = "", open = null, otext = "", more = {}, shown = {};
+  let tab = "skills", C = null, cerr = "", open = null, otext = "", more = {}, shown = {};
   const ic = (n) => `<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const day = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
   async function request(payload, url = api) {
@@ -54,12 +54,31 @@
     return `<div class="card ar-box ar-mcard"><div class="ar-boxh"><h2>${esc(label)}</h2><span class="ar-note">${list.length} 条${sub ? " · " + esc(sub) : ""}</span><span class="ar-push">${adding === kind ? "" : link("kmnew:" + kind, "＋ 加一条")}</span></div>
       ${add}${list.length ? list.map(row).join("") : adding === kind ? "" : `<div class="ar-note ar-gap8">${esc(empty(kind))}</div>`}</div>`;
   }
+  // 从对话里自动记: what earlier conversations left behind, by project
+  // folder; nobody confirmed these, so they stay out of the cards below.
+  const TOOL = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  const inFolder = (folder, project) => folder === project || folder.startsWith(project + "/");
+  function autoCard() {
+    const a = M.auto;
+    if (!a || scope === "global") return "";
+    const project = scope === "all" ? "" : (M.teams.find((t) => t.id === Number(scope)) || {}).project;
+    const by = new Map();
+    a.items.filter((m) => scope === "all" || (project && inFolder(m.folder, project))).forEach((m) => by.set(m.folder, [...(by.get(m.folder) || []), m]));
+    const wait = a.on && a.paused.length ? `<div class="tm-tip warn ar-gap8" role="alert">${esc(a.paused.map((t) => TOOL[t] || t).join("、"))} 刚才没有回应，它的对话先不记，过一会儿自动再试。 ${btn("ktab:conn", "看看连接")}</div>` : "";
+    const groups = [...by].map(([folder, list]) => `<div class="ar-mauto"><div class="ar-row"><b>${esc(folder.split("/").pop())}</b><span class="ar-note">${esc(folder)} · ${list.length} 条</span><span class="ar-push">${busy === "kmaclear:" + folder ? "处理中…" : link("kmaclear:" + folder, "清空")}</span></div>
+      ${list.map((m) => `<div class="ar-mr"><div class="ar-mrt"><div>${esc(m.text)}</div><div class="ar-note">${esc(`对话 #${m.number} · ${day(m.at)}`)}</div>${m.quote && m.quote !== m.text ? `<div class="ar-note">原话：「${esc(m.quote)}」</div>` : ""}</div>
+        <div class="ar-mra">${busy === "kmaforget:" + m.id ? "处理中…" : link("kmaforget:" + m.id, "删")}</div></div>`).join("")}</div>`).join("");
+    const none = a.on ? "还没有。在对话里说过的长期要求，对话停下约 10 分钟后会记到这里。" : "没有记下的内容。";
+    return `<div class="card ar-box ar-cview"><div class="ar-boxh"><h2>从对话里自动记</h2><span class="ar-push">${busy === "kmauto" ? "处理中…" : ""}<button type="button" class="tm-sw ${a.on ? "on" : ""}" role="switch" aria-checked="${a.on}" aria-label="从对话里自动记" data-a="kmauto" ${busy ? "disabled" : ""}><i></i></button></span></div>
+      <div class="ar-note">你在对话里说过的长期要求，由这个对话用的 AI 助手自己提取，记到所在的项目；这个项目的新对话会带上，用哪个助手都一样。会用一点额度。没经过你确认，所以只给对话用，不给团队，也不写进文件；该问你的操作照样会问。${a.on ? "" : "<b>现在关着：不记新的，下面的也不带。</b>"}</div>
+      ${wait}${groups || `<div class="ar-note ar-gap8">${none}</div>`}</div>`;
+  }
   const placeholder = (k) => ({ rule: "比如：不在生产上建账号、写数据；查生产只读", pref: "比如：汇报只写四件事，先写结论", pit: "比如：新 worktree 打鸿蒙包报「请配置签名」→ 先拷 .sign 配置", fact: "比如：服务端 user 8091、asset 8092" })[k];
   const empty = (k) => ({ rule: "还没有规矩。在对话里说「记住：……」，或者在这里加。", pref: "还没有记下你的偏好。", pit: "还没有踩过的坑。", fact: "还没有项目知识。建团队时读项目勾选的会出现在这里。" })[k];
 
-  // ---- 配置 · steering / hooks / MCP / skills (需求 78、84, 13-config) ----
+  // ---- 配置 · steering / hooks / MCP (需求 78、84, 13-config) ----
   const capi = "/api/console/config";
-  const CK = [["steering", "steering · 规矩", "book", "个文件"], ["hooks", "hooks · 自动触发", "bolt", "个"], ["mcp", "MCP · 外接工具", "plug", "个"], ["skills", "skills · 技能", "spark", "个"]];
+  const CK = [["steering", "steering · 规矩", "book", "个文件"], ["hooks", "hooks · 自动触发", "bolt", "个"], ["mcp", "MCP · 外接工具", "plug", "个"]];
   const SHOW = 5;
   let cloading = false;
   async function cload() {
@@ -278,7 +297,7 @@
     const opts = [["0", "全部团队"], ...((S && S.teams) || []).map((t) => [String(t.id), t.name])];
     const filter = `<label class="ar-note ar-mscope">看：<select data-ks="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === steam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       <select data-ks="weeks" aria-label="看几周">${[["4", "最近 4 周"], ["8", "最近 8 周"], ["12", "最近 12 周"]].map(([v, t]) => `<option value="${v}" ${v === sweeks ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-    const head = `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    const head = `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
     if (!S) { if (!serr) sload(); return head + (serr ? `<div class="tm-tip warn" role="alert">${esc(serr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
     const m = S.memory;
     const mem = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("book")}<h2>这 ${S.half} 周记住了什么</h2></div>
@@ -306,20 +325,77 @@
     return head + sum + `<div class="ar-sgrid">${sTrend(true, "每个需求返工几轮", "rework", "轮", "b")}${sTrend(false, "每个需求找你几次", "asked", "次", "a")}${sTrend(false, "每个需求用时", "hours", "小时", "p")}${sTrend(false, "每个需求额度", "credits", "额度", "g", 2)}</div>` +
       `<div class="ar-mgrid">${mem}${rules}</div>` + how;
   }
+
+  // ---- 成员表现 (需求 27、29、33, 13g-members) ----
+  let P = null, perr = "", ploading = false, pteam = "0", pdays = "30";
+  const TOOLS = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  const KIND = { design: "方案和设计稿", develop: "开发", fix: "修复", acceptance: "测试", recheck: "复验" };
+  const ROLE = { product: "产品", dev: "研发", qa: "质量", custom: "自定义" };
+  async function mload(payload) {
+    if (ploading) return;
+    ploading = true;
+    try { P = await request(payload, `/api/console/members?team=${encodeURIComponent(pteam)}&days=${encodeURIComponent(pdays)}`); perr = ""; if (payload) note = P.note || "好了。"; } catch (e) { perr = e.message; }
+    ploading = false; busy = "";
+    host.render();
+  }
+  const unitOf = (k) => k === "design" ? "版" : "轮";
+  function mpage(tabs) {
+    const opts = [["0", "全部团队"], ...((P && P.teams) || []).map((t) => [String(t.id), t.name])];
+    const filter = `<label class="ar-note ar-mscope">看：<select data-kp="team" aria-label="看哪个团队">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === pteam ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <select data-kp="days" aria-label="看多久">${[["7", "近 7 天"], ["30", "近 30 天"], ["90", "近 90 天"]].map(([v, t]) => `<option value="${v}" ${v === pdays ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+    const head = `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs;
+    if (!P) { if (!perr) mload(); return head + (perr ? `<div class="tm-tip warn" role="alert">${esc(perr)}</div>` : `<div class="ar-sub">正在读取…</div>`); }
+    const props = P.proposals.map((p) => {
+      const unit = unitOf(p.kind), where = p.to_team === p.team_name ? "同一团队" : p.to_team;
+      const body = `近 30 天「${p.member_name}」用 ${TOOLS[p.from_tool]} 做了 ${p.from_n} 个需求的${KIND[p.kind]}，平均 ${p.from_v} ${unit}；${where}用 ${TOOLS[p.to_tool]} 做了 ${p.to_n} 个，平均 ${p.to_v} ${unit}。`;
+      if (p.state === "proposed") return `<div class="ar-cbar">${ic("hand")}<div><b>分工提议：${esc(p.team_name)}的「${esc(p.member_name)}」做${esc(KIND[p.kind])}，换成 ${esc(TOOLS[p.to_tool])}？</b><div class="ar-note">${esc(body)}换了以后在 ${esc(TOOLS[p.to_tool])} 里开新会话，交接包照旧带上记忆和规矩；原来的会话留着不删。</div></div>
+        <span class="ar-push tm-row ar-left ar-nowrap">${btn("kpok:" + p.id, "换成 " + TOOLS[p.to_tool], "pri")}${btn("kpno:" + p.id, "不换")}</span></div>`;
+      if (p.state === "accepted") return `<div class="ar-cbar">${ic("swap")}<div><b>「${esc(p.member_name)}」手上的活做完就换成 ${esc(TOOLS[p.to_tool])}</b><div class="ar-note">${esc(p.team_name)} · 你点了换，不打断它手上的。</div></div></div>`;
+      if (p.state === "applied") return `<div class="ar-ssum">${ic("check")}<div><b>「${esc(p.member_name)}」已换成 ${esc(TOOLS[p.to_tool])}</b><div class="ar-note">${esc(p.team_name)} · ${esc(day(p.decided_at))}你点的。原来 ${esc(TOOLS[p.from_tool])} 的会话留着。</div></div><span class="ar-push">${btn("kprev:" + p.id, "换回去")}</span></div>`;
+      return "";
+    }).join("");
+    const rows = P.members.map((m) => `<tr class="${m.worse ? "ar-pw" : ""}"><td><b>${esc(m.name)}</b><div class="ar-note">${esc(m.team_name + " · " + (ROLE[m.role] || m.role))}</div></td>
+      <td class="ar-pnw"><span class="pill">${esc(TOOLS[m.tool] || m.tool)}</span> <span class="ar-note">${esc(m.model || "默认")}</span></td>
+      <td class="ar-pm">${m.steps}</td><td class="ar-pm">${m.rework === null || m.rework === undefined ? "—" : esc(m.rework + " " + unitOf(m.kind))}${m.kind ? `<div class="ar-note">${esc(KIND[m.kind] || m.kind)}</div>` : ""}</td><td class="ar-pm">${m.failures}</td>
+      <td class="ar-pm">${m.steps ? esc(m.minutes + " 分") : "—"}</td><td class="ar-pm">${m.credits === null || m.credits === undefined ? "—" : esc(m.credits)}</td></tr>`).join("");
+    const table = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("users")}<h2>每个成员 · 近 ${P.days} 天</h2></div>
+      ${P.members.length ? `<div class="ar-ptw"><table class="ar-pt"><tr><th>成员</th><th>工具 · 模型</th><th>步数</th><th>返工</th><th>出问题</th><th>每步</th><th>额度</th></tr>${rows}</table></div>` : `<div class="ar-note ar-gap8">还没有成员。</div>`}
+      <div class="ar-note ar-gap8">返工：设计稿是每个需求交了几版才通过；开发是交出去后回头修了几轮；修复是每个需求修了几轮。出问题：没正常结束、没能开始、结果不明的次数（你停下的不算）。Codex、Claude Code 的额度 AgentRelay 统计不到，写「—」。</div></div>`;
+    const kinds = ["design", "develop", "fix"].map((k) => {
+      const list = P.kinds.filter((x) => x.kind === k);
+      if (!list.length) return "";
+      return `<div class="ar-pk"><b>${esc(KIND[k])}</b><div class="ar-pkc">${list.map((x) => `<div class="ar-pcd ${x.best ? "best" : ""}"><div class="ar-row"><span class="pill">${esc(TOOLS[x.tool] || x.tool)}</span><span class="ar-note">${esc(x.team_name)}</span></div>
+        <div class="ar-sbig"><span>${esc(x.rework)}</span> <small class="ar-note">${esc(unitOf(k))}</small></div><div class="ar-note">${x.steps} 步 · ${x.needs} 个需求${x.needs < P.min ? " · 太少不比" : ""}</div></div>`).join("")}</div></div>`;
+    }).join("");
+    const cmp = `<div class="card ar-box ar-mcard"><div class="ar-boxh">${ic("swap")}<h2>同一类活，不同工具</h2></div>
+      ${kinds || `<div class="ar-note ar-gap8">近 ${P.days} 天还没有做完的方案、开发或修复。</div>`}
+      <div class="ar-note ar-gap8">一类活两边各有 ${P.min} 个需求以上才比。差距不到 1 轮或不到一半时不提议。只提议，你点了才换；换了也能换回去。</div></div>`;
+    return head + (perr ? `<div class="tm-tip warn" role="alert">${esc(perr)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") + props + `<div class="ar-pgrid">${table}${cmp}</div>`;
+  }
+  function pclick(k, val) {
+    const act = { kpok: "accept", kpno: "decline", kprev: "revert" }[k];
+    if (!act || busy) return !!act;
+    if (act === "revert" && !confirm("换回去：这个成员又用原来的工具和会话。")) return true;
+    busy = k + ":" + val; note = perr = ""; host.render();
+    mload({ action: act, id: Number(val) });
+    return true;
+  }
   function page() {
-    const tabs = `<div class="ar-ctabs" role="tablist">${[["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP / skills"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
+    const tabs = `<div class="ar-ctabs" role="tablist">${[["skills", "技能 · skills"], ["mem", "规矩与记忆"], ["conf", "配置 · steering / hooks / MCP"], ["dlg", "交给它定的事"], ["smt", "变聪明了吗"], ["mbr", "成员表现"]].map(([v, t]) => `<button type="button" role="tab" class="ar-ctab ${tab === v ? "on" : ""}" aria-selected="${tab === v}" data-a="kmtab:${v}">${esc(t)}</button>`).join("")}</div>`;
     if (tab === "smt") return spage(tabs);
-    if (tab === "dlg") return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
+    if (tab === "mbr") return mpage(tabs);
+    if (tab === "dlg") return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div></div>` + tabs + dpage();
+    if (tab === "skills") return `<div><h1>技能与记忆</h1><div class="ar-sub">每个 AI 助手能用哪些 skill，在这里开关。</div></div>` + tabs + window.ARSkills.page();
     if (tab === "conf") {
       const opts = [["all", "全部"], ["global", "只看全局"], ...(M ? M.teams.map((t) => [String(t.id), t.name]) : [])];
       if (!M && !loading && !error) load();
       const filter = `<label class="ar-note ar-mscope">看：<select data-km="scope" aria-label="看哪个范围">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === scope ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
-      return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs + cpage();
+      return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西，和 Kiro、Codex 用的配置，都在这里看、在这里改。</div></div>${filter}</div>` + tabs + cpage();
     }
     return memPage(tabs);
   }
   function memPage(tabs) {
-    if (!M) { if (!busy && !error) load(); return `<h1>记忆与规矩</h1>${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`}`; }
+    if (!M) { if (!busy && !error) load(); return `<h1>技能与记忆</h1>${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : `<div class="ar-sub">正在读取…</div>`}`; }
     const live = M.memories.filter((m) => m.state === "active");
     const props = M.memories.filter((m) => m.state === "proposed");
     const inScope = (m) => scope === "all" || (scope === "global" ? m.team === 0 : m.team === Number(scope) || m.team === 0);
@@ -335,13 +411,15 @@
     const cards = card("rule", target ? "规矩 · 全局和 " + teamName(target) : scope === "global" ? "全局规矩" : "规矩", rules, "全局的所有团队、对话都遵守") +
       card("pref", "你的偏好", by("pref")) + card("pit", "踩过的坑", by("pit")) + card("fact", "项目知识", by("fact"), target ? teamName(target) : "");
     const add = `<div class="ar-note">新加的记到：<b>${esc(target ? teamName(target) : "全局")}</b>${target ? "" : "（要只给某个团队，先在右上角选那个团队）"}</div>`;
-    return `<div class="ar-mhd"><div><h1>记忆与规矩</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
+    return `<div class="ar-mhd"><div><h1>技能与记忆</h1><div class="ar-sub">团队记住的东西都在这里，都能看、能改、能删。派活、长期团队检查、对话的新会话都会带上；你定的排在最前面。全局规矩也会写到 ~/.kiro/steering，Kiro 直接读到。</div></div>${filter}</div>` + tabs +
       (error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : "") + (note ? `<div class="good" role="status">${esc(note)}</div>` : "") +
-      banner + add + `<div class="ar-mgrid">${cards}</div>`;
+      banner + autoCard() + add + `<div class="ar-mgrid">${cards}</div>`;
   }
   function click(k, val) {
+    if (window.ARSkills.click(k, val)) return true;
     if (k.startsWith("kc")) return cclick(k, val);
-    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } host.render(); return true; }
+    if (k === "kmtab") { tab = val; open = null; note = error = cerr = derr = ""; if (val === "conf") { C = null; cload(); } if (val === "dlg") { D = null; dload(); } if (val === "smt") { S = null; sload(); } if (val === "mbr") { P = null; mload(); } if (val === "skills") window.ARSkills.load(); host.render(); return true; }
+    if (k.startsWith("kp")) return pclick(k, val);
     if (k.startsWith("kd")) return dclick(k, val);
     if (!k.startsWith("km")) return false;
     const id = Number(val), m = M && M.memories.find((x) => x.id === id);
@@ -355,6 +433,9 @@
       case "kmsave": change(k + ":" + val, { action: "edit", id, kind: m.kind, text: typed() }, "改好了。"); return true;
       case "kmforget": if (confirm("删掉这一条？之后派活不再带上它。")) change(k + ":" + val, { action: "forget", id }, "删掉了。"); return true;
       case "kmaccept": change(k + ":" + val, { action: "accept", id }, "采纳了，下一次派活起就带上。"); return true;
+      case "kmauto": change(k, { action: "auto", on: !M.auto.on }, M.auto.on ? "关掉了，以后的对话不再自动记，记下的也不带。" : "打开了，从现在起的对话会自动记。"); return true;
+      case "kmaforget": if (confirm("删掉这一条？之后的新对话不再带上它，删掉后找不回来。")) change(k + ":" + val, { action: "auto_forget", id }, "删掉了，新对话起不再带上。"); return true;
+      case "kmaclear": { const n = M.auto.items.filter((x) => x.folder === val).length; if (confirm(`清空「${val}」自动记下的 ${n} 条？之后的新对话不再带上，删掉后找不回来。`)) change(k + ":" + val, { action: "auto_clear", folder: val }, "清空了，新对话起不再带上。"); return true; }
       case "kmreject": change(k + ":" + val, { action: "reject", id }, "不要了。"); return true;
     }
     return false;
@@ -365,8 +446,9 @@
   });
   document.addEventListener("change", (e) => {
     const el = e.target;
+    if (el.dataset && el.dataset.kp) { if (el.dataset.kp === "team") pteam = el.value; else pdays = el.value; P = null; mload(); host.render(); }
     if (el.dataset && el.dataset.ks) { if (el.dataset.ks === "team") steam = el.value; else sweeks = el.value; S = null; sload(); host.render(); }
   });
   document.addEventListener("input", (e) => { if (e.target.id === "km-text") text = e.target.value; if (e.target.id === "kc-text") otext = e.target.value; });
-  window.ARMem = { init: (h) => { host = h; }, page, click, load: () => { M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); if (tab === "conf") cload(); if (tab === "dlg") dload(); if (tab === "smt") { S = null; sload(); } }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
+  window.ARMem = { init: (h) => { host = h; window.ARSkills.init({ request, render: () => host.render() }); }, page, click, load: () => { tab = window.ARMem.proposed() ? "mem" : "skills"; if (tab === "skills") window.ARSkills.load(); M = null; C = null; D = null; open = null; error = cerr = derr = note = ""; load(); }, proposed: () => { if (!M && !loading && !error && host) setTimeout(load, 0); return M ? M.memories.filter((m) => m.state === "proposed").length : 0; } };
 })();

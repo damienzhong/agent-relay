@@ -13,6 +13,8 @@ package setup
 
 import (
 	"agentrelay/internal/confchange"
+	"agentrelay/internal/evolve"
+	"agentrelay/internal/executor"
 	"context"
 	"database/sql"
 	"errors"
@@ -26,6 +28,7 @@ import (
 
 	"agentrelay/internal/kirousage"
 	"agentrelay/internal/netproxy"
+	"agentrelay/internal/peer"
 	"agentrelay/internal/task"
 )
 
@@ -80,6 +83,10 @@ type Config struct {
 	// Models are the owner's custom models (「连接 → 自定义模型」); nil
 	// hides them.
 	Models *Models
+	// ListModels asks Claude Code or Codex which models the owner's account
+	// can use and the efforts each takes; it sends no message. Nil: the
+	// member page takes a typed model ID.
+	ListModels func(ctx context.Context, tool string) ([]executor.Model, error)
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
 	// Usage is the Kiro account's credits for the console's overview
@@ -93,6 +100,12 @@ type Config struct {
 	// Conf writes a project's configuration back into the project
 	// (写回项目文件); nil leaves project files read-only on the page.
 	Conf *confchange.Service
+	// Evolve is 进化 (generations, upgrade, going back); PlanNow starts this
+	// week's improvement plan now; Quota is the month's Kiro credits (used,
+	// limit). Nil: the page says there is none.
+	Evolve  *evolve.Service
+	PlanNow func() string
+	Quota   func() (used, limit float64)
 
 	// Locations are the official install locations per executor; nil uses
 	// DefaultLocations(Home).
@@ -105,6 +118,9 @@ type Config struct {
 	// empty uses /usr/bin/xcode-select.
 	XcodeSelect string
 
+	// MemoryPaused are the assistants 从对话里自动记 cannot ask at the
+	// moment (memory.Worker.Paused); nil: none.
+	MemoryPaused func() []string
 	// LineResumed gets the runs ResumeLine promoted when a re-check on the
 	// setup page brings a paused line back; the scheduler starts them.
 	LineResumed func(context.Context, task.Resumed)
@@ -116,25 +132,30 @@ type Config struct {
 	// decisions, stops, the round grant and notices. Nil until set
 	// (SetConsole); the console then shows its data without those actions.
 	Console ConsoleBackend
+	// Peer runs lark-cli for 另一台电脑 (peer.Exec); nil runs the lark-cli
+	// found on the login PATH.
+	Peer peer.Runner
 }
 
 // Service holds the setup state. It is safe for concurrent use.
 type Service struct {
-	bridge bridgeCache // the earlier bridge on this Mac (conflict.go)
-	cfg    Config
-	db     *sql.DB
-	tasks  *task.Store
-	now    func() time.Time
-	state  *stateFile
-	chans  map[string]ChannelProvider
-	order  []string // channel IDs in registration order
+	bridge  bridgeCache // the earlier bridge on this Mac (conflict.go)
+	cfg     Config
+	db      *sql.DB
+	tasks   *task.Store
+	now     func() time.Time
+	state   *stateFile
+	plugins pluginWork // adding and updating plugins (plugins.go)
+	chans   map[string]ChannelProvider
+	order   []string // channel IDs in registration order
 
 	mu      sync.Mutex
 	running map[string]bool // step keys whose check is running
 	offers  modelOffers     // the custom models the last add check read
 	ide     ConsoleIDE      // the IDE sessions 对话 lists (SetIDE)
 	logins  map[string]*loginProc
-	models  map[string][]Model // executor profile ID key → cached model list
+	models  map[string][]Model    // executor profile ID key → cached model list
+	tools   map[string]toolModels // Claude Code's and Codex's lists (toolmodels.go)
 	// direct are the Kiro models without a proxy (DirectModels), read at
 	// directAt.
 	direct   []string
@@ -151,6 +172,12 @@ type Service struct {
 	doctor *DoctorView      // the console's last 「一键体检」
 	// teamRunner starts AI team collaboration tasks (SetTeamRunner).
 	teamRunner TeamRunner
+	// picked are the folders the owner chose in the window's folder panel
+	// for 新建团队 (teampick.go), by real path, with when.
+	picked map[string]time.Time
+	// peerCache is the other computer's waiting cards, read at peerAt.
+	peerCache *PeerView
+	peerAt    time.Time
 
 	wg sync.WaitGroup // checks running in the background
 	// observe sees every program setup starts for its own checks (tests).
@@ -199,7 +226,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, db: cfg.DB, tasks: cfg.Tasks, now: cfg.Now, state: st,
 		chans: map[string]ChannelProvider{}, running: map[string]bool{}, logins: map[string]*loginProc{},
-		models: map[string][]Model{}, detect: map[string]Detection{}, trials: map[int64]*trial{}}
+		models: map[string][]Model{}, tools: map[string]toolModels{}, detect: map[string]Detection{}, trials: map[int64]*trial{}}
 	for _, c := range cfg.Channels {
 		id := c.ID()
 		if id != "lark" && id != "dingtalk" {

@@ -169,6 +169,18 @@
       .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>").replace(/~~([^~]+)~~/g, "<s>$1</s>")
       .split(/(<code>.*?<\/code>)/).map((seg, i) => (i % 2 ? seg : seg.replace(LINK, link))).join("");
     const indent = (l) => l.replace(/\t/g, "    ").match(/^ */)[0].length;
+    const TSEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+    const cells = (l) => { const t = l.trim().replace(/^\|/, "").replace(/\|$/, ""); return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")); };
+    const table = (rows) => {
+      const [head, ...body] = rows.map(cells), n = head.length;
+      const fit = (r) => { const x = r.slice(0, n); while (x.length < n) x.push(""); return x; };
+      const mdText = [head, head.map(() => "---"), ...body.map(fit)].map((r) => "| " + r.map((c) => c.replace(/\|/g, "\\|")).join(" | ") + " |").join("\n");
+      const plain = (c) => c.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+      const csvCell = (c) => { const t = plain(c); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+      const csvText = [head, ...body.map(fit)].map((r) => r.map(csvCell).join(",")).join("\n");
+      return `<div class="ar-tbl"><div class="ar-tblw"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${fit(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        <div class="ar-tblb"><button type="button" class="b sm" data-a="copy" data-text="${esc(mdText)}">复制 Markdown</button><button type="button" class="b sm" data-a="copy" data-text="${esc(csvText)}">复制 CSV</button></div></div>`;
+    };
     const ITEM = /^(\s*)([-*•+]|(\d+)[.)、])\s+(.*)$/;
     const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
     let out = "", para = [];
@@ -194,6 +206,17 @@
         continue;
       }
       if (!line.trim()) { blank = true; flushPara(); continue; }
+      // A pipe table (| a | b | over | --- | --- |): drawn as a table with
+      // 复制 Markdown and 复制 CSV (借鉴清单 40).
+      if (/^\s*\|.*\|\s*$/.test(line) && k + 1 < lines.length && TSEP.test(lines[k + 1])) {
+        const rows = [line];
+        for (k += 2; k < lines.length && /^\s*\|.*\|\s*$/.test(lines[k]); k++) rows.push(lines[k]);
+        k--;
+        flushPara(); closeAll();
+        out += table(rows);
+        blank = false;
+        continue;
+      }
       const m = line.match(ITEM);
       if (m) {
         flushPara();
@@ -274,7 +297,7 @@
   }
   // STAGES are a need's stages in the team's flow (the gates are yours).
   const STAGES = [["方案和设计稿", 1], ["开发"], ["你体验", 1], ["测试"], ["修复"], ["上线评估"], ["发布", 1]];
-  const ROLE = { product: ["产", "pm", "出方案和设计稿"], dev: ["研", "be", "按批准的设计实现"], qa: ["验", "qa", "独立验收，不改代码"], custom: ["成", "fe", ""] };
+  const ROLE = { product: ["产", "pm", "出方案和设计稿"], dev: ["研", "be", "按批准的设计实现"], qa: ["验", "qa", "独立验收，不改代码"], ops: ["运", "fe", "巡检日志，给出改进建议"], custom: ["成", "fe", ""] };
   const TOOL = { kiro: "kiro-cli", codex: "Codex", claude: "Claude Code" };
   // panel is 「AgentRelay 的安排」 (v7 07-chat-plan).
   function panel() {
@@ -354,7 +377,7 @@
     const auto = "";
     if (CH.open.kind === "new") {
       return `<div class="ar-chd"><div><b>新对话</b><div class="ar-note">说一句要做什么；选好项目，AI 在那个文件夹里做</div></div>${auto}</div>
-        <div class="ar-thread ar-keep" id="c-thread"><div class="ar-hello">${ic("msg", "l")}<b>想让 AI 做什么？</b><span class="ar-note">查问题、改代码、整理文件都行。做完它把结论发回来，细节在「证据」里。<br>手机上也会收到这条对话的卡片，长按卡片回复就能接着聊。</span></div></div>`;
+        <div class="ar-thread ar-keep" id="c-thread"><div class="ar-hello">${ic("msg", "l")}<b>想让 AI 做什么？</b><span class="ar-note">查问题、改代码、整理文件都行。做完它把结论发回来，细节在「证据」里。<br>手机上也会收到这条对话的卡片，长按卡片回复就能接着聊。</span>${suggestBox()}</div></div>`;
     }
     if (!v) return `<div class="ar-chd"><div><b>正在读取…</b></div>${auto}</div><div class="ar-thread" id="c-thread"></div>`;
     if (CH.open.kind === "ide") {
@@ -377,6 +400,31 @@
     return `<div class="ar-chd"><div><b>${esc(c.title || "（没有标题）")}</b><div class="ar-note">${esc(c.workspace)} · ${esc(when(c.started, true))} 开始${c.imported ? " · 从 Kiro IDE 接过来的" : ""}</div></div>${auto}</div>
       <div class="ar-thread ar-keep" id="c-thread">${h}</div>`;
   }
+  // suggestions (借鉴清单 42): a few things to start with, from the recent
+  // conversations and the project picked; a tap puts the words in the box
+  // (nothing is sent until the owner sends it). A conversation waiting for
+  // the owner opens instead.
+  function suggestions() {
+    const L = CH.list || { chats: [], places: [] }, out = [];
+    const ws = CH.ws || L.current || ((L.places || [])[0] || {}).id || 0;
+    const place = (L.places || []).find((p) => p.id === ws);
+    const recent = [...(L.chats || [])].sort((a, b) => b.last - a.last);
+    const wait = recent.find((c) => tag(c)[0] === "等你");
+    if (wait) out.push({ icon: "hand", title: "接着「" + (wait.title || "没有标题的对话") + "」", note: "它在等你" + (wait.wait ? "：" + wait.wait : ""), open: wait.task_id });
+    const done = recent.find((c) => tag(c)[0] === "做完了" && c.title);
+    if (done) out.push({ icon: "doc", title: "总结「" + done.title + "」的结果", note: "改了什么、还剩什么，列成几条", text: "总结一下「" + done.title + "」那次做的结果：改了什么、怎么验证的、还剩什么没做，列成几条。" });
+    if (place) {
+      out.push({ icon: "git", title: "看看 " + place.name + " 有哪些没提交的改动", note: "只看不改", text: "看看 " + place.name + " 现在有哪些没提交的改动，按文件说明各改了什么，先不要提交。" });
+      out.push({ icon: "check", title: "跑一遍 " + place.name + " 的测试", note: "把没过的列出来，说说原因", text: "在 " + place.name + " 里跑一遍测试，把没过的列出来，说明原因和建议怎么修，先不要改代码。" });
+    }
+    return out.slice(0, 4);
+  }
+  function suggestBox() {
+    const xs = suggestions();
+    if (!xs.length) return "";
+    CH.sugs = xs;
+    return `<div class="ar-sugs">${xs.map((x, i) => `<button type="button" class="ar-sug" data-a="${x.open ? "ctask:" + x.open : "csug:" + i}">${ic(x.icon, "s")}<span><b>${esc(x.title)}</b><small>${esc(x.note)}</small></span></button>`).join("")}</div>`;
+  }
   // askCard is the action the round waits on, above the message box: what
   // it wants to do, the request word for word, 允许这一次 or 拒绝.
   function askCard() {
@@ -389,8 +437,26 @@
   }
   // sbar is the line under the message box: the project, the branch and the
   // context the conversation's session has used, and the automatic model.
+  const TOOLS = { kiro: "Kiro", codex: "Codex", claude: "Claude Code" };
+  // tool is the AI helper the open conversation uses (借鉴 Kiro Crew ⑥).
+  function tool() {
+    const L = CH.list || {}, v = CH.view;
+    if (CH.open.kind === "task" && v) return v.chat.executor;
+    if (CH.open.kind === "ide") return "kiro";
+    const ws = CH.ws || L.current || ((L.places || [])[0] || {}).id || 0;
+    return ((L.places || []).find((p) => p.id === ws) || {}).executor || "";
+  }
+  // level is the permission level in the message box (⑤): the global one
+  // only; a click goes to 设置 → 权限.
+  function level() {
+    const g = (window.ARK.K.data && window.ARK.K.data.global) || {};
+    const [t, cls, why] = g.full_access ? ["完全权限", "full", "什么都直接做；红线照样问你"] : g.strict ? ["严格", "strict", "改文件、跑命令都先问你"] : ["和 IDE 一样", "", "平时不问，红线才问你"];
+    return `<button type="button" class="ar-perm ${cls}" data-a="ktab:perm" title="${esc(why)}。点了去「设置 · 权限」改，对所有对话都生效">${ic("shield", "s")} ${t}</button>`;
+  }
   function sbar() {
     const L = CH.list || {}, v = CH.view, bits = [];
+    const tl = TOOLS[tool()];
+    if (tl) bits.push(`<span title="这个对话用的 AI 助手">${ic("bolt", "s")} ${esc(tl)}</span>`);
     if (CH.open.kind === "task" && v) {
       bits.push(`<span>${ic("folder", "s")} ${esc(v.chat.workspace)}</span>`);
       const evs = (v.messages || []).filter((m) => m.role === "ai" && m.evidence).map((m) => m.evidence);
@@ -420,7 +486,7 @@
     const can = CH.list && CH.list.can_send;
     return `<div class="ar-cmsg">${askCard()}${CH.error ? `<div class="ar-cerr" role="alert">${esc(CH.error)}</div>` : CH.note ? `<div class="ar-cnote" role="status">${esc(CH.note)}</div>` : CH.good ? `<div class="ar-cgood" role="status">${esc(CH.good)}</div>` : ""}</div>
       <div class="card ar-comp"><div class="ar-files">${files}</div><div class="ar-row"><textarea id="c-text" rows="1" placeholder="${ph}" aria-label="消息"></textarea>
-      <button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
+      ${level()}<button class="chip" data-a="cfile" title="选文件或截图；也可以直接把截图粘贴进来，链接写在话里">${ic("clip", "s")}<span class="ar-cliptext"> 文件 / 截图 / 链接</span></button><span class="ar-place">${place}</span>
       <button class="b pri sm ar-send" data-a="csend" ${CH.sending || !can ? "disabled" : ""} aria-label="发送" title="${can ? "发送（回车）" : "后台还没准备好"}">${CH.sending ? `<span class="spin"></span>` : ic("send", "s")}</button></div>
       <input type="file" id="c-file" class="hidden" multiple></div>${sbar()}`;
   }
@@ -440,7 +506,7 @@
     if (!app.querySelector("#c-text") || !tmp.querySelector("#c-text")) return false;
     const swap = (sel) => { const a = app.querySelector(sel), b = tmp.querySelector(sel); if (a && b) a.replaceWith(b); };
     const listTop = (app.querySelector("#c-list") || {}).scrollTop || 0;
-    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-send", ".ar-sbar"].forEach(swap);
+    [".ar-top", ".ar-side", ".ar-cl", ".ar-chd", ".ar-cmsg", ".ar-files", ".ar-place", ".ar-perm", ".ar-send", ".ar-sbar"].forEach(swap);
     const l = app.querySelector("#c-list");
     if (l) l.scrollTop = listTop;
     const t = app.querySelector("#c-thread"), nt = tmp.querySelector("#c-thread");
@@ -551,6 +617,7 @@
       case "cfile": { const f = document.getElementById("c-file"); if (f) f.click(); return true; }
       case "cunfile": CH.files.splice(Number(val), 1); host.render(); return true;
       case "csend": send(); return true;
+      case "csug": { const x = (CH.sugs || [])[Number(val)], t = document.getElementById("c-text"); if (x && t) { t.value = x.text; t.focus(); size(); } return true; }
       case "copt": { const t = CH.opts[Number(val)]; if (t) send(t); return true; }
       case "cstp": CH.stp[val] = !CH.stp[val]; CH.stick = false; host.render(); return true;
       case "cplan": CH.pan = Number(val); host.render(); return true;
@@ -584,5 +651,30 @@
     CH.stick = t.scrollHeight - t.scrollTop - t.clientHeight < 40;
   }, true);
 
-  window.ARChat = { init: (h) => { host = h; }, page, patch, click, after, load, open: (o) => { open(o); }, state: CH };
+  // place is the project a new conversation starts in (the picker's).
+  function placeName() {
+    const L = CH.list;
+    if (!L) return "";
+    const ws = CH.ws || L.current || (L.places[0] || {}).id || 0;
+    return ((L.places || []).find((p) => p.id === ws) || {}).name || "";
+  }
+  // startNew sends text as a new conversation in the picked project (命令框
+  // 的「新对话」).
+  async function startNew(text) {
+    const K = window.ARK.K;
+    K.tab = "chat"; K.toast = "";
+    if (!CH.list) await load();
+    CH.files = [];
+    open({ kind: "new" });
+    host.render();
+    if (text) send(text);
+  }
+  // attach adds a file (a screenshot) to the message box.
+  function attach(f) {
+    if (CH.files.length >= 9) { CH.error = "一次最多发 9 个文件。"; return; }
+    CH.files.push(f);
+    CH.note = "截图已附上，再说一句就能发。";
+    setTimeout(() => { const ta = document.getElementById("c-text"); if (ta) ta.focus(); }, 0);
+  }
+  window.ARChat = { init: (h) => { host = h; }, md, page, patch, click, after, load, open: (o) => { open(o); }, state: CH, place: placeName, startNew, attach, csrf: () => host.csrf() };
 })();
