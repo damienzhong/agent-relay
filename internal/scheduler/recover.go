@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"os"
 	"syscall"
 	"time"
 
@@ -90,6 +91,11 @@ func (s *Scheduler) Recover(ctx context.Context) (Recovery, error) {
 // when pid still has the recorded start time; a reused PID is left alone.
 // Detached descendants of that process are not known after a restart.
 func reapLeftover(pid int, started time.Time) error {
+	if pid == os.Getpid() {
+		// A custom model's run has no process of its own and records this
+		// one: never stop AgentRelay itself.
+		return nil
+	}
 	now, err := proc.StartTime(pid)
 	if err != nil || !now.Equal(started) {
 		return nil // gone, or another process now has that PID
