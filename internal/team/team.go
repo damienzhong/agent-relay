@@ -68,6 +68,9 @@ type Member struct {
 	// Whole Kiro credits or tokens for other tools. Zero means unset.
 	PerTask int `json:"per_task"`
 	Daily   int `json:"daily"`
+	// Today is what a custom model member used today, in tokens (shown on
+	// its card, 第 6 版 03); read for the page only, never saved.
+	Today int64 `json:"today,omitempty"`
 }
 
 // WriteArea is a logical destination inside an isolated workspace. Callers
@@ -353,8 +356,13 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 	if a.PerTask < 0 || a.Daily < 0 || a.PerTask > 1000000000 || a.Daily > 1000000000 || (a.Daily > 0 && a.PerTask > a.Daily) {
 		return Invalid("预算请填非负整数，单任务上限不能超过每日上限。")
 	}
-	if a.Tool != "kiro" && a.Tool != "codex" && a.Tool != "claude" {
+	if a.Tool != "kiro" && a.Tool != "codex" && a.Tool != "claude" && a.Tool != "custom" {
 		return Invalid("请重新选择 AI 工具。")
+	}
+	// A custom model member stores the model's internal ID (第 6 版: 保存后
+	// 存的是内部编号); its effort follows the model's unless set here.
+	if a.Tool == "custom" && a.Model == "" {
+		return Invalid("请在「你加的模型」里选一个名字。")
 	}
 	// A report names its reviewer with the marks around it taken off
 	// (bare): 「_qa_」 and 「qa」 in one module could not be told apart.
@@ -380,7 +388,8 @@ func save(ctx context.Context, tx *sql.Tx, project string, module int64, a Membe
 	if clash != "" {
 		return Invalid("这个模块里已有成员「" + clash + "」，去掉两端的 _、* 等符号后和「" + a.Name + "」同名，报告里分不清是谁。请换一个名字。")
 	}
-	if a.Tool != "kiro" && (a.Session != "" || a.Effort != "") || a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
+	if a.Tool != "kiro" && a.Session != "" || a.Tool != "kiro" && a.Tool != "custom" && a.Effort != "" ||
+		a.Tool == "codex" && a.Model != "" || a.Model == "" && a.Effort != "" {
 		return Invalid("所选工具不支持这项会话或模型设置。")
 	}
 	if a.Session != "" && a.ID > 0 {

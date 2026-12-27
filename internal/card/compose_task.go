@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,27 @@ import (
 type pen struct {
 	d   dialect
 	loc *time.Location
+	// name is the name of a custom model by its internal ID (Config.ModelName);
+	// nil shows none.
+	name func(id string) string
+}
+
+// customExecutor is the executor of custom models: their cards show the
+// model's name, never 「自定义模型」 or the provider's model ID (第 6 版).
+const customExecutor = "custom"
+
+// assistant is the AI assistant a card names: the custom model's name,
+// else the CLI's.
+func (p pen) assistant(exec, model string) string {
+	if exec != customExecutor {
+		return execName(exec)
+	}
+	if p.name != nil {
+		if n := p.name(model); n != "" {
+			return n
+		}
+	}
+	return "已删除的 AI 助手"
 }
 
 // task draws a round's task card in one of the five states (R5.8). The
@@ -207,8 +229,8 @@ func (p pen) running(v *taskView) im.Card {
 // not repeated here: the card's title shows it.
 func (p pen) footer(v *taskView) string {
 	var parts []string
-	if name := execName(v.Executor); name != "" {
-		parts = append(parts, name)
+	if name := p.assistant(v.Executor, v.Model); name != "" {
+		parts = append(parts, p.d.esc(name))
 	}
 	if v.Full {
 		parts = append(parts, "完全权限")
@@ -221,6 +243,9 @@ func (p pen) footer(v *taskView) string {
 	}
 	model := v.Model
 	switch {
+	case v.Executor == customExecutor:
+		// The name above is the model; its ID shows in the console only.
+		model = ""
 	case model == "" && !v.ended():
 		// Not known yet: the automatic choice runs, or kiro-cli's default
 		// model is being read. Said once the round shows it.
@@ -232,7 +257,10 @@ func (p pen) footer(v *taskView) string {
 		model = "模型 Auto（Kiro 每次自动挑，不告诉具体是哪个）"
 	}
 	if v.Effort != "" {
-		model += " · 强度 " + v.Effort
+		if model != "" {
+			model += " · "
+		}
+		model += "强度 " + v.Effort
 	}
 	if v.Route != "" {
 		model += "（" + p.d.esc(v.Route) + "）"
@@ -242,6 +270,9 @@ func (p pen) footer(v *taskView) string {
 	}
 	if v.Executor == string(task.Kiro) {
 		parts = append(parts, fmt.Sprintf("花费 %.2f credits", v.Credits))
+	}
+	if v.Executor == customExecutor && (v.TokensIn > 0 || v.TokensOut > 0) {
+		parts = append(parts, "输入 "+tokens(v.TokensIn)+" / 输出 "+tokens(v.TokensOut)+" token")
 	}
 	if v.CtxPct != nil {
 		parts = append(parts, contextText(*v.CtxPct))
@@ -439,6 +470,9 @@ func (p pen) notDone(v *taskView) im.Card {
 		head = d.lines(notDoneReason(v.Reason, v.ErrorCode),
 			"回到电脑上"+d.bold(appmode.Open())+"，看一下这些命令，没问题就点「允许」；不确定的话，换一个文件夹。",
 			"允许以后，长按这张卡片回复，再发一次"+d.fallback("#%d 内容", v.Number)+"。")
+	case v.Executor == customExecutor && strings.HasPrefix(v.ErrorCode, "custom_"):
+		head = d.lines(d.esc(customReason(v.ErrorCode, p.assistant(v.Executor, v.Model))), p.kept(v),
+			"长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	default:
 		head = d.lines(notDoneReason(v.Reason, v.ErrorCode), p.kept(v), "长按这张卡片回复，可以接着做"+d.fallback("#%d 内容", v.Number)+"。")
 	}
@@ -465,7 +499,11 @@ func (p pen) notDone(v *taskView) im.Card {
 
 func (p pen) needsOwner(v *taskView) im.Card {
 	d := p.d
-	ls := []string{d.esc(ownerReason(v.Reason, v.ErrorCode, v.Executor)) + "，这一轮没能做。",
+	why := ownerReason(v.Reason, v.ErrorCode, v.Executor)
+	if v.Executor == customExecutor {
+		why = customOwnerReason(v.Reason, v.ErrorCode, p.assistant(v.Executor, v.Model))
+	}
+	ls := []string{d.esc(why) + "，这一轮没能做。",
 		"回到电脑后，" + d.bold(appmode.Open()) + "，" + ownerAction(v.Reason) + "，然后再发一次。"}
 	if v.Reason == task.PauseDependencyMissing {
 		ls = append(ls, isolation)
@@ -502,4 +540,21 @@ func (p pen) planHint(v *taskView) string {
 		return p.d.grey(p.d.esc("长按这张卡片回复「交给团队」或「就在这里做」。"))
 	}
 	return p.d.grey(p.d.esc("长按这张卡片回复「就在这里做」；要建团队，回到电脑上的「对话」里建。"))
+}
+
+// tokens writes a token count short: 980, 9.4k, 210k, 1.2M.
+func tokens(n int64) string {
+	trim := func(f float64, unit string) string {
+		s := strconv.FormatFloat(f, 'f', 1, 64)
+		return strings.TrimSuffix(s, ".0") + unit
+	}
+	switch {
+	case n >= 1_000_000:
+		return trim(float64(n)/1_000_000, "M")
+	case n >= 100_000:
+		return strconv.FormatInt((n+500)/1000, 10) + "k"
+	case n >= 1000:
+		return trim(float64(n)/1000, "k")
+	}
+	return strconv.FormatInt(n, 10)
 }

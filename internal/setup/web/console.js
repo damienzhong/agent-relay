@@ -128,8 +128,10 @@
     else pill = `<span class="pill ok"><span class="dot"></span>正在运行</span>`;
     const act = activity().find((a) => a[2] && a[0] === "wt");
     const left = quotaLeft();
-    appTitle("AgentRelay" + (title ? " · " + title : ""), [pill, act ? act[1] : "", left == null ? "" : `额度剩 ${left}%`]);
-    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}</div></header>`;
+    // DeepSeek's balance next to the status (design 「用量和余额」).
+    const bal = ((v.configured || {}).custom || {}).balance || "";
+    appTitle("AgentRelay" + (title ? " · " + title : ""), [pill, act ? act[1] : "", left == null ? "" : `额度剩 ${left}%`, bal]);
+    return `<header class="ar-top"><div class="ar-tt">AgentRelay${title ? " · " + esc(title) : ""}</div><div class="ar-tr">${act ? `<a href="#" data-a="ktab:wt"><span class="spin"></span> ${esc(act[1])}</a>` : ""}${pill}${left == null ? "" : `<span>额度剩 ${left}%</span>`}${bal ? `<span>${esc(bal)}</span>` : ""}</div></header>`;
   }
   // appTitle tells AgentRelay's own window what its title bar shows (the
   // page's top bar is hidden there): the page, and the status on the right.
@@ -510,8 +512,8 @@
   function conn(v) {
     const c = v.configured;
     let h = `<h1>连接</h1><p class="lead">通过哪个聊天工具接活、用哪个 AI 干活、在哪些文件夹里干活。</p>`;
-    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.othersCard(c) + C.missingCards(c) + proxyCard() + modelChoice(c);
-    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code");
+    h += `<h3>聊天工具和 AI 助手</h3>` + (c.lines || []).map((l) => C.line(l, c)).join("") + C.othersCard(c) + C.missingCards(c) + proxyCard() + modelChoice(c) + window.ARCM.card(c);
+    h += `<h3>文件夹</h3>` + C.workspaces(c, "kiro", "Kiro") + C.workspaces(c, "codex", "Codex") + C.workspaces(c, "claude", "Claude Code") + (c.custom && (c.custom.models || []).length ? C.workspaces(c, "custom", "你加的模型") : "");
     return h + more() + C.moreCard(c);
   }
   // proxyCard is 「网络代理」: follow the system proxy, or the address the
@@ -535,11 +537,11 @@
   // outside the range.
   function allowCard(c, g) {
     const models = (c.kiro && c.kiro.models) || [];
-    if (!models.length) return `<div class="small muted" style="margin-top:10px">可用模型范围：拿不到模型列表，在「连接」页刷新一下模型列表。</div>`;
+    if (!models.length) return `<div class="small muted st-mt10">可用模型范围：拿不到模型列表，在「连接」页刷新一下模型列表。</div>`;
     const allow = g.models_allowed || [];
     const on = (id) => allow.length === 0 || allow.includes(id);
     const rows = models.map((m) => `<label class="k-chk"><input type="checkbox" class="k-allow" value="${esc(m.id)}" ${on(m.id) ? "checked" : ""}> ${esc(m.name)}<span class="small muted mono"> ${esc(m.id)}</span></label>`).join("");
-    return `<div style="margin-top:12px;border-top:1px solid var(--ln);padding-top:12px"><b>可用模型范围</b><div class="small muted">只让上面的自动选在勾中的模型里挑。接手 IDE 会话时，如果会话用的模型不在范围内，就改成在范围内自动选，不会漂出去。全勾或全不勾都表示不限。</div>${rows}<div class="row"><button class="b pri" data-a="kallow">保存范围</button></div></div>`;
+    return `<div class="st-split"><b>可用模型范围</b><div class="small muted">只让上面的自动选在勾中的模型里挑。接手 IDE 会话时，如果会话用的模型不在范围内，就改成在范围内自动选，不会漂出去。全勾或全不勾都表示不限。</div>${rows}<div class="row"><button class="b pri" data-a="kallow">保存范围</button></div></div>`;
   }
   // fallbackCard is 「代理断了时」: the model Kiro tasks run on without the
   // proxy until it works again (kiro-bridge's grok); not Claude, not auto.
@@ -557,7 +559,7 @@
     const sw = (key, on, title, desc) => `<div class="k-sw-row"><div class="grow"><b>${title}</b><span>${desc}</span></div><input type="checkbox" class="k-sw" data-c="kset" data-key="${key}" ${on ? "checked" : ""}></div>`;
     const ide = g.ide_present || g.ide_login ? sw("ide_login", g.ide_login, "复用 Kiro IDE 的登录（Kiro）", "kiro-cli 跟着 Kiro IDE 用同一个账号：IDE 里换了账号或重新登录，每次派活前都会同步过来，打开控制台时也会（最多每 10 分钟一次）。会读取 IDE 的登录文件，写入 kiro-cli 的登录库（写之前先备份）。") : "";
     return `<h3>更多设置</h3><div class="card">${ide}
-      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
+      ${sw("handoff", g.handoff, "上下文太长时自动换新会话（Kiro 和你加的模型）", "会话的上下文到了 60% 时，先让它写一份交接说明，再换到新会话接着做，避免到 80% 时被自动压缩丢掉细节。消息开头写 /keep 就留在原会话。")}
       <div class="k-sw-row"><div class="grow"><b>同时最多做几个任务</b><span>超过的排队，前面有一件做完就开始。同一个任务的几轮总是一轮接一轮做。</span></div><select data-c="kset" data-key="max_runs">${(g.max_runs_choices || []).map((n) => `<option value="${n}" ${n === g.max_runs ? "selected" : ""}>${n < 0 ? "不限" : n + " 件"}</option>`).join("")}</select></div></div>`;
   }
   function notify(v) {
@@ -641,10 +643,10 @@
       return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" id="wt-form">${siteForm(w || {}, K.wtEdit)}</div></div>`;
     }
     const m = K.modal;
-    if (m && m.allow) return `<div class="k-modal-bg"><div class="k-modal"><h4>「${esc(m.title)}」改成直接做？</h4><p>打开以后，所有文件夹里的这类事 AI 直接做，不再发确认卡片，从下一轮开始。AI 做过的事照样记在「记录」里。</p><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">改成直接做</button></div></div></div>`;
-    if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后，和你自己在 Mac 上用 IDE 一样：</p><ul><li>Kiro、Codex、Claude Code 都不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>工作站点的写操作（生产也一样）不再问你，AI 也可以带你给的 cookie 直接请求这些站点；手机任务不再限制能连的网站</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
+    if (m && m.allow) return `<div class="k-modal-bg"><div class="k-modal"><h4>「${esc(m.title)}」改成直接做？</h4><p>打开以后，所有文件夹里的这类事 AI 直接做，不再发确认卡片，从下一轮开始。AI 做过的事照样记在「记录」里。</p><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row st-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">改成直接做</button></div></div></div>`;
+    if (m && m.full) return `<div class="k-modal-bg"><div class="k-modal"><h4>打开完全权限？</h4><p>打开以后，和你自己在 Mac 上用 IDE 一样：</p><ul><li>Kiro、Codex、Claude Code 都不在沙箱里运行，能读写这台 Mac 上你能碰的所有地方，包括密码、密钥和登录信息</li><li>所有动作直接做，不再发确认卡片：推送到默认分支、强推、部署、上传、sudo、改钩子都一样</li><li>工作站点的写操作（生产也一样）不再问你，AI 也可以带你给的 cookie 直接请求这些站点；手机任务不再限制能连的网站</li><li>推送由 AI 自己执行，用你的 git 凭据</li><li>从下一轮开始生效，正在做的那一轮不变</li><li>AI 做过的事照样记进「记录」，卡片最下面一行写「完全权限」；这次改动聊天工具里也会收到通知</li></ul><p class="small muted">网页或文件里混进的指令也可能让 AI 照着做。随时可以在这里关掉。</p><div class="row st-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">打开完全权限</button></div></div></div>`;
     if (!m) return "";
-    return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row" style="justify-content:flex-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
+    return `<div class="k-modal-bg"><div class="k-modal"><h4>在「${esc(m.folder)}」里放开：${esc(m.title)}？</h4><p>放开以后：</p><ul><li>AI 在「${esc(m.folder)}」里做这件事时不再发确认卡片，直接做</li><li>只对「${esc(m.folder)}」生效，其他文件夹照旧先问你</li><li>这次改动会记进「记录」，聊天工具里也会收到一条通知</li></ul><p class="small muted">随时可以在这里改回「先问你」。</p><div class="row st-end"><button class="b" data-a="kmodal:no">取消</button><button class="b pri" data-a="kmodal:yes">放开</button></div></div></div>`;
   }
 
   // ---- 正在做: what the background is doing now, under the header on
@@ -878,7 +880,7 @@
       ${ev ? `<label class="k-chk"><input type="checkbox" id="wt-s-token" data-c="kwt-token" ${on(s.token_auth) ? "checked" : ""}> 单页应用：登录态是浏览器 localStorage 里的令牌（接口靠 Authorization 头带上，不是 cookie）。AI 会自动取出令牌带上，登录检查也看令牌在不在。</label>
       ${on(s.token_auth) ? fld("wt-s-tokenkey", "令牌在 localStorage 里的键名（可不填，自动找 JWT）", s.token_key, 'class="mono" placeholder="不填就自动找 eyJ… 开头的那串"') : ""}` : `<label class="k-chk"><input type="checkbox" id="wt-s-keep" ${on(s.keep) ? "checked" : ""}> ${cv ? "保持登录：每 20 分钟用保存的 curl 请求一次，免得登录因为闲置过期（粘贴后自动打开）" : "保持登录：每 20 分钟在后台访问一次，免得登录因为闲置过期（粘贴 curl 导入登录后自动打开）"}</label>`}
       <div class="fld"><label for="wt-s-read">其实只是读的 POST 接口（可不填）</label><input id="wt-s-read" class="mono" value="${esc(listText(s.read_post))}" placeholder="例如 /api/search, /query/*（* 表示后面随便）"><small>GET 请求本来就能读；搜索、查询这类用 POST 发的读请求，写在这里才放行。其他 POST、PUT、DELETE，以及路径里带 delete、restart、deploy 这类词的 GET 都算写，每次都要你确认。</small></div>
-      ${formErr(ed)}<div class="row" style="justify-content:flex-end"><button class="b" data-a="kwt:cancel">取消</button><button class="b pri" data-a="kwt:save-site">保存</button></div>`;
+      ${formErr(ed)}<div class="row st-end"><button class="b" data-a="kwt:cancel">取消</button><button class="b pri" data-a="kwt:save-site">保存</button></div>`;
   }
   const val = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
   // scrollToForm brings the just-opened edit/add form into view: the

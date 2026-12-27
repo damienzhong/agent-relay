@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"agentrelay/internal/custommodel"
 	"context"
 	"strconv"
 
@@ -31,7 +32,30 @@ type Configured struct {
 	Missing   []MissingKind `json:"missing,omitempty"`
 	Channels  []ChannelOpt  `json:"add_channels,omitempty"`
 	Executors []readiness   `json:"executors"`
-	Busy      bool          `json:"-"`
+	// Models are the owner's custom models for the pickers (团队「AI 工具 →
+	// 你加的模型」, 引导页): by name, greyed out when not complete, warned
+	// (「待连接」) when their check fails. Nil when there are none.
+	Models []ModelChoice `json:"models,omitempty"`
+	// Custom is 「自定义模型」's configuration (list, tiers, the add
+	// dialog's check); nil when this AgentRelay has no custom models.
+	Custom *ModelsView `json:"custom,omitempty"`
+	Busy   bool        `json:"-"`
+}
+
+// ModelChoice is a custom model in a picker.
+type ModelChoice struct {
+	ID       string `json:"id"` // the internal ID a member or line stores
+	Name     string `json:"name"`
+	Model    string `json:"model,omitempty"` // the provider's model ID, shown in small print in the console only
+	Complete bool   `json:"complete"`
+	// Ready: complete and its last checks did not fail; a member on a
+	// model that is not ready shows 「待连接」.
+	Ready bool   `json:"ready"`
+	State string `json:"state"` // 「余额 ¥110.00」「连不上：…」
+	// Effort is the model's own thinking effort: a member that sets none
+	// shows 「沿用 名字 的设置」; Efforts are the ones it takes.
+	Effort  string   `json:"effort,omitempty"`
+	Efforts []string `json:"efforts,omitempty"`
 }
 
 // LineView is a line in the configured view.
@@ -58,6 +82,12 @@ type LineView struct {
 	// ReconfigureResult is the credential check of the last same-app
 	// 「重新配置应用」.
 	ReconfigureResult *Result `json:"reconfigure_result,omitempty"`
+	// Customs are the custom models the line can switch to (「换成 名字」,
+	// 第 6 版 01), next to 「换成 Kiro」「换成 OpenAI Codex」.
+	Customs []CustomChoice `json:"customs,omitempty"`
+	// AutoTiers is the line under a line on 按任务自动选 (第 6 版 01): which
+	// name each tier uses, 「快速 DeepSeek · 均衡 DeepSeek · 极致 DeepSeek 深度」.
+	AutoTiers string `json:"auto_tiers,omitempty"`
 }
 
 // SwitchRun is an executor switch in progress or failed.
@@ -111,16 +141,30 @@ func channelName(id string) string {
 }
 
 func (s *Service) lineView(ctx context.Context, l Line) LineView {
-	v := LineView{Line: l, ChannelName: channelName(l.Channel), ExecutorName: displayName(l.Executor)}
+	v := LineView{Line: l, ChannelName: channelName(l.Channel), ExecutorName: s.assistantName(l.Executor, l.ModelRef),
+		Customs: s.customChoices()}
+	if l.Executor == Custom && l.ModelRef == custommodel.Auto {
+		v.AutoTiers = s.autoTiers()
+	}
 	if l.State == StatePaused {
 		v.ReasonText = pauseText[l.Reason]
+		if l.Executor == Custom {
+			// Said by the model's name (第 6 版: 出错提示也按名字说).
+			n := "「" + v.ExecutorName + "」"
+			v.ReasonText = map[string]string{
+				task.PauseLoginExpired:      n + "的 API key 不对或已失效，换好 key 后再查一次",
+				task.PauseConfigCheckFailed: n + "没配完整或试跑没通过，去配置后再查一次",
+			}[l.Reason]
+		}
 		if v.ReasonText == "" {
 			v.ReasonText = "需要回到电脑前处理"
 		}
-		switch l.Reason {
-		case task.PauseLoginExpired:
+		switch {
+		case l.Executor == Custom:
+			v.Repair = "verify"
+		case l.Reason == task.PauseLoginExpired:
 			v.Repair = "login"
-		case task.PauseDependencyMissing:
+		case l.Reason == task.PauseDependencyMissing:
 			v.Repair = "auto"
 		default:
 			v.Repair = "verify"
@@ -133,7 +177,10 @@ func (s *Service) lineView(ctx context.Context, l Line) LineView {
 		v.Repairing = s.isRunning(key)
 	}
 	if d, _ := s.switchDraft(ctx, l.BindingID); d != nil {
-		sr := &SwitchRun{Draft: d.ID, Executor: d.Executor, Name: displayName(d.Executor), Running: s.isRunning(switchKey(l.BindingID))}
+		sr := &SwitchRun{Draft: d.ID, Executor: d.Executor, Name: s.assistantName(d.Executor, d.ModelRef), Running: s.isRunning(switchKey(l.BindingID))}
+		if d.Executor == Custom {
+			sr.Executor = customPrefix + d.ModelRef
+		}
 		if r, ok := s.lastResult(switchKey(l.BindingID)); ok {
 			r = withFixes(r, d.Executor)
 			sr.Result = &r
@@ -161,7 +208,13 @@ func switchKey(bindingID int64) string { return "switch/" + strconv.FormatInt(bi
 func kindKey(profileID int64) string   { return "verify/" + strconv.FormatInt(profileID, 10) }
 
 func (s *Service) configured(ctx context.Context, lines []Line) (*Configured, error) {
-	c := &Configured{Intake: "open", Home: s.cfg.Home}
+	c := &Configured{Intake: "open", Home: s.cfg.Home, Models: s.modelChoices()}
+	if s.cfg.Models != nil && s.cfg.Models.Store != nil {
+		if mv, err := s.ModelsView(ctx); err == nil {
+			c.Custom = &mv
+			c.Busy = c.Busy || mv.Adding || mv.Rechecking
+		}
+	}
 	_ = s.db.QueryRowContext(ctx, `SELECT state FROM intake_state WHERE id=1`).Scan(&c.Intake)
 	seen := map[int64]bool{}
 	for _, l := range lines {
@@ -365,7 +418,9 @@ func (s *Service) repairLine(ctx context.Context, lineID int64) error {
 	}
 	s.goCheck(repairKey(lineID), func(ctx context.Context) {
 		var r Result
-		if l.Reason == task.PauseLoginExpired {
+		// A custom model has no login: 「再查一次」 tries it again with the key
+		// the owner changed (the real run covers the key).
+		if l.Reason == task.PauseLoginExpired && l.Executor != Custom {
 			p, err := s.profile(ctx, l.ProfileID)
 			label := [][2]string{{"login", "已登录"}}
 			if err != nil {
@@ -396,4 +451,36 @@ func (s *Service) verifyMissing(profileID int64) {
 		r.At = s.nowMs()
 		_ = s.record(kindKey(profileID), r)
 	})
+}
+
+// modelChoices are the custom models for the pickers.
+func (s *Service) modelChoices() []ModelChoice {
+	m := s.cfg.Models
+	if m == nil || m.Store == nil {
+		return nil
+	}
+	st, err := m.Store.Load()
+	if err != nil || len(st.Models) == 0 {
+		return nil
+	}
+	states := map[string]custommodel.State{}
+	if m.Monitor != nil {
+		for _, x := range m.Monitor.States() {
+			states[x.ID] = x
+		}
+	}
+	var out []ModelChoice
+	for _, x := range st.Models {
+		c := ModelChoice{ID: x.ID, Name: x.Name, Model: x.Model, Complete: m.Store.Complete(x), Effort: x.Effort, Efforts: x.Caps.Efforts}
+		state, ok := states[x.ID]
+		if !ok {
+			state = custommodel.State{Complete: c.Complete}
+		}
+		c.State = state.Text()
+		c.Ready = c.Complete && state.Err == nil && (state.Balance == nil || state.Balance.Available)
+		out = append(out, c)
+	}
+	auto := ModelChoice{ID: custommodel.Auto, Name: custommodel.AutoName, Complete: m.Store.AutoComplete(), State: s.autoTiers()}
+	auto.Ready = auto.Complete
+	return append(out, auto)
 }

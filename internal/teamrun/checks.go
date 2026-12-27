@@ -64,7 +64,7 @@ func (r *Runner) passChecks() time.Time {
 			}
 		}
 		if c.Problem == "" {
-			c.Problem = r.connected(r.ctx, c.Member.Tool)
+			c.Problem = r.connected(r.ctx, c.Member.Tool, c.Member.Model)
 		}
 		var ws workspace
 		if c.Problem == "" {

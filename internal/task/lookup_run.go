@@ -54,6 +54,11 @@ func (s *Store) Run(ctx context.Context, id int64) (RunInfo, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, err
 	}
+	if r.Task.Executor == Custom {
+		// The task's own model, whatever the line uses now; the effort is
+		// the model's own (custommodel.Model.Effort) unless a round sets one.
+		r.Model, r.Effort = r.Task.ModelRef, ""
+	}
 	return r, nil
 }
 
@@ -168,6 +173,9 @@ type RoundSummary struct {
 	EndedAt   time.Time // zero while active
 	Active    time.Duration
 	Credits   float64
+	// InputTokens and OutputTokens are the round's tokens (custom models):
+	// the sum over its runs.
+	InputTokens, OutputTokens int64
 	// ContextPct is the session's context usage (0–100) the round's latest
 	// run reported at its end (run.context_pct); ContextKnown is false when
 	// none did.
@@ -207,6 +215,10 @@ func (s *Store) Round(ctx context.Context, id int64) (RoundSummary, error) {
 		return RoundSummary{}, err
 	}
 	r.ContextPct, r.ContextKnown = pct.Float64, pct.Valid
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0) FROM run WHERE round_id=?`, id).
+		Scan(&r.InputTokens, &r.OutputTokens); err != nil {
+		return RoundSummary{}, err
+	}
 	if ended.Valid {
 		r.EndedAt = time.UnixMilli(ended.Int64)
 	}

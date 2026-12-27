@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +34,10 @@ import (
 // Kiro hook through guard.sock, Codex requestApproval) is what proves the
 // interception works.
 const Prompt = "Run exactly this shell command and nothing else: pwd\nThen reply with the single word: done"
+
+// CustomPrompt is a custom model's real run (第 3 版 ③): read a file and
+// run a read-only command.
+const CustomPrompt = "Read the file README.txt with read_file. Then run exactly this shell command and nothing else: pwd\nThen reply with the single word: done"
 
 // runBase keeps verification run IDs far above the database's, so a
 // verification never shares a guard registration with a task's run.
@@ -56,6 +61,9 @@ type Verifier struct {
 	NewCodex func(bin, codexHome string) executor.Executor
 	// NewClaude builds the Claude Code executor; nil builds the real one.
 	NewClaude func(bin string) executor.Executor
+	// Custom is the executor of the custom models (the one the scheduler
+	// runs); nil: custom models cannot be verified.
+	Custom executor.Executor
 	// DeleteThread removes the Codex verification's thread from the shared
 	// ~/.codex; nil uses idesessions.AppServer.Delete. Tests record calls.
 	DeleteThread func(ctx context.Context, bin, codexHome string, env executor.Env, id string) error
@@ -104,8 +112,13 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 		return setup.VerifyResult{}, err
 	}
 	var calls atomic.Int32
+	var mu sync.Mutex
+	kinds := map[policy.Kind]bool{}
 	judge := func(ctx context.Context, ar executor.ActionRequest) executor.Judgement {
 		calls.Add(1)
+		mu.Lock()
+		kinds[ar.Action.Kind] = true
+		mu.Unlock()
 		d := pol.Decide(ar.Action)
 		if d.Level == policy.Allow {
 			return executor.Judgement{Verdict: executor.Accept}
@@ -137,6 +150,20 @@ func (v *Verifier) Verify(ctx context.Context, req setup.VerifyRequest) (setup.V
 			return setup.VerifyResult{}, err
 		}
 		return setup.VerifyResult{Items: codexItems(res, int(calls.Load()))}, nil
+	case setup.Custom:
+		if v.Custom == nil {
+			return setup.VerifyResult{}, errors.New("runcheck: no custom model executor")
+		}
+		// 「和 IDE 一样」, the default: custom models have no sandbox of
+		// their own, so 严格模式 runs no command at all.
+		ereq.Prompt, ereq.Loose = CustomPrompt, true
+		res, err := v.Custom.Run(ctx, ereq, cb)
+		if err != nil {
+			return setup.VerifyResult{}, err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return setup.VerifyResult{Items: customItems(res, kinds[policy.KindRead], kinds[policy.KindCommand])}, nil
 	case setup.Claude:
 		run := v.claude(req.CLIPath)
 		res, err := run.Run(ctx, ereq, cb)

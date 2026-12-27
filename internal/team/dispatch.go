@@ -308,6 +308,23 @@ func Prepare(ctx context.Context, db *sql.DB, env Env, id int64, dayStart int64)
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM team_run WHERE attempt_id=? AND state='not_sent'", w.Step.Attempt.ID).Scan(&j.Tries); err != nil {
 		return nil, "", err
 	}
+	if cur.Tool == "custom" {
+		// Tokens of this member's custom model runs only: the column also
+		// holds other members' credits.
+		var used, today float64
+		if err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE task_id=? AND tool='custom'", id).Scan(&used); err != nil {
+			return nil, "", err
+		}
+		if err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE member_id=? AND tool='custom' AND created_at>=?", cur.ID, dayStart).Scan(&today); err != nil {
+			return nil, "", err
+		}
+		if cur.PerTask > 0 && used >= float64(cur.PerTask) {
+			return j, fmt.Sprintf("这个任务已用 %.0f tokens，达到「%s」的单任务上限 %d tokens。要继续，请在成员配置里提高上限，再点「再试一次」。", used, cur.Name, cur.PerTask), nil
+		}
+		if cur.Daily > 0 && today >= float64(cur.Daily) {
+			return j, fmt.Sprintf("「%s」今天已用 %.0f tokens，达到每日上限 %d tokens。明天会重新计算；要今天继续，请在成员配置里提高上限。", cur.Name, today, cur.Daily), nil
+		}
+	}
 	if cur.Tool == "kiro" {
 		if cur.PerTask > 0 && j.Used >= float64(cur.PerTask) {
 			return j, fmt.Sprintf("这个任务已用 %s 额度，达到「%s」的单任务上限 %d。要继续，请在成员配置里提高上限，再点「再试一次」。", credits(j.Used), cur.Name, cur.PerTask), nil
@@ -459,11 +476,7 @@ func Claim(ctx context.Context, db *sql.DB, env Env, job *Job, p Plan) (int64, s
 }
 
 func memberWho(m Member) string {
-	model := m.Model
-	if model == "" {
-		model = "默认模型"
-	}
-	return "「" + m.Name + "」（" + toolName(m.Tool) + " · " + model + "）"
+	return "「" + m.Name + "」（" + Assistant(m.Tool, m.Model) + " · " + ModelText(m.Tool, m.Model, "") + "）"
 }
 
 // Sent records that the CLI exists and gets the prompt now.

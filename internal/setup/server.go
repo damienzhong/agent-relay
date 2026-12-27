@@ -32,6 +32,9 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 
 // ServerOptions sets the token lifetimes; zero values use the defaults.
 type ServerOptions struct {
+	// Addr is where the page listens; "" is 127.0.0.1 with a port the
+	// system picks. Only the walkthrough (serve --dev --page-addr) sets it.
+	Addr        string
 	TicketTTL   time.Duration
 	SessionIdle time.Duration
 	SessionMax  time.Duration
@@ -60,7 +63,11 @@ func Listen(svc *Service, opt ServerOptions) (*Server, error) {
 	if opt.SessionMax == 0 {
 		opt.SessionMax = DefaultSessionMax
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	addr := "127.0.0.1:0"
+	if opt.Addr != "" {
+		addr = opt.Addr
+	}
+	ln, err := net.Listen("tcp4", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +248,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, sess *session) {
 		return
 	case r.URL.Path == memoryAPI:
 		s.memory(w, r)
+		return
+	case r.URL.Path == modelsAPI:
+		s.models(w, r)
 		return
 	case r.URL.Path == configAPI:
 		s.config(w, r)

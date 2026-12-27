@@ -336,6 +336,7 @@
     if (k !== "opened") e.preventDefault();
     if (el.disabled || el.getAttribute("aria-busy") === "true") return;
     begin(el);
+    if (st.view && st.view.mode === "configured" && window.ARCM.click(k, v, el, act, render)) return;
     if (st.view && st.view.mode === "configured" && K.click(k, v, act, render)) {
       if (k === "ktab") refresh(false); // the overview and tasks refresh themselves
       return;

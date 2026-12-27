@@ -42,15 +42,23 @@
   // of its own, it passed the real run and is logged in (「/codex 内容」 works
   // without an IM line). This only says the tool is set up: P1 dispatches
   // nothing.
-  const ready = (tool, project) => {
+  const ready = (tool, project, model) => {
     const c = view.configured;
+    if (tool === "custom") return !!cmodel(model)?.ready && (c.workspaces || []).some(w => w.executor === "custom" && (w.folders || []).some(f => f.path === project));
     if (!(c.workspaces || []).some(w => w.executor === tool && (w.folders || []).some(f => f.path === project))) return false;
     const lines = (c.lines || []).filter(l => l.executor === tool);
     if (lines.length) return lines.some(l => l.state === "active");
     return (c.executors || []).some(e => e.executor === tool && e.verified && e.ready);
   };
+  // The owner's custom models (「你加的模型」): a member on one has tool
+  // custom and the model's internal ID, and is called by the model's name
+  // everywhere (第 6 版 02, 03).
+  const cmodels = () => view.configured.models || [];
+  const cmodel = id => cmodels().find(m => m.id === id);
+  const toolOf = a => !a ? "" : a.tool === "custom" ? (cmodel(a.model)?.name || "已删除的 AI 助手") : tools[a.tool] || "";
   const models = () => view.configured.kiro?.models || [];
-  const model = a => models().find(m => m.id === a.model)?.name || a.model || (a.session ? "沿用会话模型" : "工具默认模型");
+  const model = a => a.tool === "custom" ? customEffort(a) : models().find(m => m.id === a.model)?.name || a.model || (a.session ? "沿用会话模型" : "工具默认模型");
+  const customEffort = a => a.effort ? "强度 " + a.effort : "沿用 " + toolOf(a) + " 的设置" + (cmodel(a.model)?.effort ? "（" + cmodel(a.model).effort + "）" : "");
   const unit = tool => tool === "kiro" ? "credits" : "tokens";
   const btn = (id, text, cls = "", off = false) => `<button type="button" class="b ${cls}" data-team="${esc(id)}" ${busy || off ? "disabled" : ""}>${esc(busy === id ? "处理中…" : text)}</button>`;
   const input = (key, label, value, max = 64, hint = "") => `<label>${label}<input data-tf="${key}" value="${esc(value)}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
@@ -59,7 +67,7 @@
   const tip = (text, warn = "") => `<div class="tm-tip ${warn}">${esc(text)}</div>`;
   const pair = (key, value) => `<div class="tm-line tm-pair"><span>${esc(key)}</span><b>${esc(value)}</b></div>`;
   const badge = a => `<span class="tm-badge ${a.role}">${roles[a.role][4]}</span>`;
-  const person = (a, subtitle) => `<div class="tm-person">${badge(a)}<div><b>${esc(a.name || roles[a.role][0])}</b><small>${esc(subtitle)}</small></div></div>`;
+  const person = (a, subtitle) => `<div class="tm-person">${badge(a)}<div><b>${esc(a.name || roles[a.role][0])}</b><small title="${esc(subtitle)}">${esc(subtitle)}</small></div></div>`;
   const head = (crumb, title, actions) => `<header><div><small>AI 团队　›　${esc(crumb)}</small><h1>${esc(title)}</h1></div><div class="tm-row">${actions}</div></header>`;
   const foot = (text, actions) => `<footer><small>${esc(text)}</small><div class="tm-row">${actions}</div></footer>`;
   const steps = labels => `<div class="tm-steps">${labels.map((label,i) => `<div class="${i === step ? "current" : i < step ? "done" : ""}"><i>${i < step ? "✓" : i + 1}</i>${label}</div>`).join("")}</div>`;
@@ -200,10 +208,10 @@
     const menu = select("team", "我的团队", team.id, teams.map(t => [t.id,t.name]));
     const members = mod.members;
     const rows = members.map(a => `<tr>
-      <td>${person(a,a.deliverable)}</td><td>${tools[a.tool]}</td>
+      <td>${person(a,a.deliverable)}</td><td>${toolOf(a)}</td>
       <td>${esc(model(a))}<small>${esc(a.effort || (a.model ? "固定模型" : "跟随工具或会话"))}</small></td>
       <td>${a.session ? `<span title="${esc(a.session)}">已绑定 · …${esc(a.session.slice(-6))}</span>` : "专属会话"}</td>
-      <td>${ready(a.tool,team.project) ? pill("已配置","ok") : pill("待连接","wa")}</td>
+      <td>${ready(a.tool, team.project, a.model) ? pill("已配置","ok") : pill("待连接","wa")}</td>
       <td>${btn("watch:"+a.id,"看会话","link")} ${btn("member:"+a.id,"配置","link")} ${btn("copy:"+a.id,"复制","link")}</td></tr>`).join("");
     const toolbar = `<div class="tm-row">${select("module","当前模块",mod.id,team.modules.map(m => [m.id,m.name]))}<span>${members.length} 位成员</span></div>
       <div class="tm-row">${btn("renameModule","模块设置","link")}${btn("addModule","添加模块")}${btn("copyModule","复制模块配置")}${btn("member:0","添加成员","pri")}</div>`;
@@ -219,7 +227,7 @@
       box("本模块的权限", `<div class="tm-grid">${members.map(a => person(a,"仅可写入" + roles[a.role][3])).join("") || "成员的写入范围由角色决定。"}</div>`) +
       tip(team.ide_visible ? "保存成员配置不会向 AI 发消息。这个团队要求在 IDE 里实时看到过程：协作任务确认后只生成交接指令，由你在 IDE 里开始，AgentRelay 不在后台派发。" :
         "保存成员配置不会向 AI 发消息。协作任务确认后，AgentRelay 按这里的工具、模型和预算，在成员的会话里自动开始；选了在 IDE 手动开始的任务由你在 IDE 里开始。") +
-      (members.some(a => !ready(a.tool,team.project)) ? `<div>部分工具还没有连接到该项目。 <button class="b link" data-a="ktab:conn">管理连接</button></div>` : "");
+      (members.some(a => !ready(a.tool, team.project, a.model)) ? `<div>部分工具还没有连接到该项目。 <button class="b link" data-a="ktab:conn">管理连接</button></div>` : "");
   }
 
   function teamForm() {
@@ -240,7 +248,7 @@
       box("核对团队配置",pair("团队名称",draft.name)+pair("项目目录",projectOf(draft))+
         (addsProject(draft) ? tip("会把它添加为项目："+projectOf(draft)+"。确认创建时一并添加，给已添加它上级文件夹的 AI 工具用。","warn") : "")+
         pair("首个模块",draft.module_name)+pair("交接目录",draft.handoff||"未设置")+
-        draft.members.map(a=>pair(a.name,tools[a.tool]+" · 专属会话 · 默认模型")).join(""))) +
+        draft.members.map(a=>pair(a.name,toolOf(a)+" · 专属会话 · 默认模型")).join(""))) +
       foot("只保存配置，暂不启用自动协作。",btn("cancel","取消")+(step ? btn("back","上一步") : "")+btn(step===2?"submit":"next",["下一步 · 配置成员","下一步 · 确认创建","创建团队"][step],"pri"));
   }
   // releaseCfgBox is the team's release program (P3): an absolute path to
@@ -252,7 +260,7 @@
     const state = !sv ? "<small>还没有配置。没有配置时，「准备发布」只写明缺什么条件，不出计划。</small>" :
       sv.problem ? tip("现在不能调用：" + sv.problem + "重新保存后才能准备发布。", "warn") :
       pair("已记录", "SHA-256 " + sv.sha256.slice(0, 12) + "… · " + sv.size + " 字节 · " + when(sv.at));
-    const rows = rc.envs.map((e, i) => `<div class="tm-row" style="align-items:flex-end;justify-content:flex-start;gap:12px"><label style="flex:0 1 320px">环境名称<input data-rf="env-${i}" value="${esc(e.name)}" maxlength="32" placeholder="例如 生产环境" autocomplete="off"></label>${btn("rcprod:" + i, e.production ? "✓ 生产环境" : "不是生产环境", e.production ? "pri" : "")}${btn("rcdel:" + i, "删除", "link")}</div>`).join("");
+    const rows = rc.envs.map((e, i) => `<div class="tm-row st-rc"><label class="st-w320">环境名称<input data-rf="env-${i}" value="${esc(e.name)}" maxlength="32" placeholder="例如 生产环境" autocomplete="off"></label>${btn("rcprod:" + i, e.production ? "✓ 生产环境" : "不是生产环境", e.production ? "pri" : "")}${btn("rcdel:" + i, "删除", "link")}</div>`).join("");
     return box("发布执行程序", `<small>合并、部署、验证和回滚都由这个本机程序完成，AgentRelay 只编排、核对和记录。每次调用前都会核对它的 SHA-256，文件变了就停下，要你重新保存。</small>
       <label>程序路径 · 绝对路径<input data-rf="program" value="${esc(rc.program)}" maxlength="1024" placeholder="例如 /Users/you/bin/release-tool" autocomplete="off"></label>${state}
       <div class="tm-line"><b>环境</b>${btn("rcadd", "添加环境", "link", rc.envs.length >= 8)}</div>${rows || "<small>至少要有一个环境。</small>"}
@@ -282,8 +290,20 @@
   function sessionStep(a) {
     const selected = sessions.find(s=>s.id===a.session);
     const kiro = a.tool === "kiro";
-    const tool = box("选择 AI 工具",chips(Object.entries(tools).map(([k,name])=>choice("tool:"+k,name,a.tool===k)).join(""))+
-      (ready(a.tool,team.project) ? pill("已配置","ok") : tip("可先保存偏好。派发前需要在「连接」里配置此工具和项目。","warn")) +
+    // 「AI 工具」 in two groups (第 6 版 02): the AI helpers, and the owner's
+    // models by name. A name picks the model; one not configured fully is
+    // greyed and opens its configuration; one that does not connect can be
+    // picked, and the card says 待连接.
+    const mine = cmodels().map(m => {
+      const on = a.tool === "custom" && a.model === m.id;
+      if (!m.complete) return `<button class="tm-choice tm-dim" data-a="kcm:${m.id === "auto" ? "tiers" : "edit:" + esc(m.id)}" title="${esc(m.name)}：没填接口地址或 API key，去配置后再用"><i></i><span class="tm-cname">⚠ ${esc(m.name)}<small>没配完整，点了去配置</small></span></button>`;
+      return `<button class="tm-choice ${on ? "selected" : ""}" data-team="cm:${esc(m.id)}" aria-pressed="${on}" title="${esc(m.name)}" ${busy ? "disabled" : ""}><i></i><span class="tm-cname">${esc(m.name)}${m.ready ? "" : ` <em class="tm-cbad">连不上</em>`}<small>${esc(m.state)}</small></span></button>`;
+    }).join("");
+    const picked = a.tool === "custom" ? cmodel(a.model) : null;
+    const tool = box("选择 AI 工具",`<small class="tm-gt">AI 助手</small>`+chips(Object.entries(tools).map(([k,name])=>choice("tool:"+k,name,a.tool===k)).join(""))+
+      `<small class="tm-gt">你加的模型</small><div class="tm-options tm-cms">${mine}<button class="b link" data-a="kcm:add">＋ 添加自定义模型</button></div>`+
+      (picked ? `<small>${esc(picked.name)}：${esc(picked.state)} · 专属会话，第一次派活时才建。要换模型就换名字。</small>` : "")+
+      (ready(a.tool, team.project, a.model) ? pill("已配置","ok") : tip(a.tool === "custom" ? "可以先保存，成员卡片标「待连接」。派活前要让这个模型连得上，并在「连接」里给它加上这个项目。" : "可先保存偏好。派发前需要在「连接」里配置此工具和项目。","warn")) +
       "<hr><b>会话来源</b>" + chips(choice("source:existing","绑定已有会话",source==="existing","",!kiro)+choice("source:private","创建专属会话",source==="private"))+
       (source === "private" ? tip(kiro ? "首次派发任务时创建独立会话。" : "此工具当前仅支持专属会话，首次派发时创建。") :
         `<div class="tm-line">${input("query","搜索会话名称或 ID",query,128)}${btn("sessions","刷新列表","link")}</div><div id="tm-sessions">${sessionList()}</div>
@@ -296,6 +316,15 @@
       tip("绑定时不抢占 IDE 会话。保存前会再次检查，状态无法确认时请稍后刷新。")];
   }
   function modelStep(a) {
+    if (a.tool === "custom") {
+      // The name already fixed the model: only the effort, by default the
+      // model's own (「沿用 名字 的设置」).
+      const m = cmodel(a.model) || {};
+      const effs = (m.efforts || []);
+      const html = (effs.length ? select("effort","思考强度",a.effort,[["","沿用 "+toolOf(a)+" 的设置"+(m.effort ? "（"+m.effort+"）" : "")],...effs.map(v=>[v,v])]) : tip("这个模型没有可选的思考强度。")) +
+        tip("选了名字就定下了模型，要换模型就回上一步换名字。");
+      return [box("思考强度",html),box("本次配置",person(a,toolOf(a))+pair("执行模型",toolOf(a))+pair("思考强度",customEffort(a)))];
+    }
     const kiro = a.tool==="kiro";
     const picks = models().map(m=>[m.id,m.name||m.id]);
     const fixed = strategy==="fixed";
@@ -310,7 +339,7 @@
     } else if (fixed) html += input("model","Claude Code 模型 ID",a.model,128,"填写当前账号可用的模型 ID") + tip("仅检查 ID 格式，尚未验证账号可用性。");
     if (a.tool==="codex") html += tip("Codex 目前沿用工具的默认模型和思考强度。");
     const refresh = kiro && view.configured.kiro ? `<button class="b link" data-a="req" data-req="${window.ARW.req({action:"settings",args:{refresh_models:String(view.configured.kiro.profile)}})}">刷新可用模型</button>` : "";
-    return [box("如何选择模型？",html,refresh),box("本次配置",person(a,tools[a.tool])+pair("执行模型",fixed ? a.model||"待选择" : model(a))+pair("思考强度",a.effort||"默认"))+
+    return [box("如何选择模型？",html,refresh),box("本次配置",person(a,toolOf(a))+pair("执行模型",fixed ? a.model||"待选择" : model(a))+pair("思考强度",a.effort||"默认"))+
       tip("空闲时不调用模型。更换工具后需重新选择模型与强度。")];
   }
   function memberForm() {
@@ -321,7 +350,7 @@
       left = box("这个成员负责什么？",`<div class="tm-grid">${input("name","成员名称",a.name)}${select("role","角色模板",a.role,Object.entries(roles).map(([k,r])=>[k,r[0]]))}</div>
         ${input("deliverable","交付物",a.deliverable,200)}<label>角色提示词<textarea rows="6" maxlength="4000" data-tf="prompt">${esc(a.prompt)}</textarea></label>
         <small>角色模板决定写入范围，提示词不能增加权限。</small>`);
-      right = box(esc(mod.name)+" · "+mod.members.length+" 位成员",mod.members.map(m=>person(m,tools[m.tool])).join("") || "这是模块的第一位成员。") + tip("仅在当前模块生效。复制成员时保留职责和偏好，使用新会话。");
+      right = box(esc(mod.name)+" · "+mod.members.length+" 位成员",mod.members.map(m=>person(m,toolOf(m))).join("") || "这是模块的第一位成员。") + tip("仅在当前模块生效。复制成员时保留职责和偏好，使用新会话。");
     }
     if (step===1) [left,right]=sessionStep(a);
     if (step===2) [left,right]=modelStep(a);
@@ -334,7 +363,7 @@
         tip("禁止访问生产凭据、直接推送和合并。保存配置不启动执行器；协作任务按这里的权限执行，不跟随「完全权限」。")+
         (changed ? tip("保存后解除原会话的绑定，保留历史和文件。新会话不继承授权。","warn"):""));
       right=box("成员预算 · "+unit(a.tool),`<div class="tm-grid">${input("per_task","单任务上限",a.per_task||"",10,"未设置") + input("daily","每日上限",a.daily||"",10,"未设置")}</div><small>填整数，留空表示未设置。更换工具会清空预算。</small>`)+
-        box("保存前确认",person(a,tools[a.tool])+pair("模型",model(a))+pair("会话",a.session ? "…"+a.session.slice(-6) : "专属会话"));
+        box("保存前确认",person(a,toolOf(a))+pair("模型",model(a))+pair("会话",a.session ? "…"+a.session.slice(-6) : "专属会话"));
     }
     return head(team.name+"　/　"+mod.name+"　/　成员与会话",a.id ? "配置成员 · "+(mod.members.find(v=>v.id===a.id)?.name||"") : "添加成员",btn("cancel","返回成员列表"))+
       steps(titles)+`<div class="tm-split"><div>${left}</div><aside>${right}</aside></div>`+
@@ -396,7 +425,7 @@
   const when = ms => new Date(ms).toLocaleString();
   const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
   const finput = (key, label, value, max = 200, hint = "") => `<label>${label}<input data-wf="${key}" value="${esc(value ?? "")}" maxlength="${max}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
-  const memberLine = a => tools[a.tool] + " · " + (a.model || "默认模型") + (a.effort ? " · " + a.effort : "") + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
+  const memberLine = a => toolOf(a) + " · " + memberModel(a) + (a.effort ? " · " + a.effort : "") + " · " + (a.session ? "会话 …" + a.session.slice(-6) : "专属会话");
   // permBox is the reviewer's permissions: the package states them, and an
   // AgentRelay dispatch enforces what it can (the team's own rules).
   const permBox = (report, hand) => box("权限", pair("验收依据、送验单快照", "只读") + pair("验收报告", "只写这一份") +
@@ -442,9 +471,9 @@
   function workList() {
     if (!works) return `<p>${busy ? "正在读取协作任务…" : ""}</p>`;
     const rows = works.map(w => isNeed(w) ? `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>需求 · ${w.step.kind === "develop" ? "研发第 " + w.step.round + " 轮" : w.step.kind === "acceptance" ? "测试第 " + w.step.round + " 轮" : w.step.kind === "fix" ? "修复第 " + w.step.round + " 轮" : w.step.kind === "recheck" ? "复验第 " + w.step.round + " 次" : (String(w.step.input_version || "").startsWith("plan-v") ? "方案第 " : "设计第 ") + w.step.round + " 版"}</small></td>
-      <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${relLabels.includes(w.label) ? "发布执行程序<small>团队设置里配置的本机程序</small>" : esc(w.step.member.name) + "<small>" + esc(tools[w.step.member.tool] || "") + "</small>"}</td>
+      <td>${esc(w.module_name || "已删除的模块")}</td><td>${needPill(w)}${w.mode === "manual" || team.ide_visible ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${relLabels.includes(w.label) ? "发布执行程序<small>团队设置里配置的本机程序</small>" : esc(w.step.member.name) + "<small>" + esc(toolOf(w.step.member) || "") + "</small>"}</td>
       <td title="${esc(w.reason || "")}">${esc(needNext(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>` : `<tr><td><b>${esc(w.code)}</b> ${esc(w.title)}<small>${esc(w.source)} · 第 ${w.round} 轮 · ${esc(shortV(w.version))}</small></td>
-      <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(tools[w.step.member.tool] || "")}</small></td>
+      <td>${esc(w.module_name || "已删除的模块")}</td><td>${statePill(w)}${w.mode === "manual" ? "<small>在 IDE 手动开始</small>" : ""}</td><td>${esc(w.step.member.name)}<small>${esc(toolOf(w.step.member) || "")}</small></td>
       <td title="${esc(nextStep(w))}">${esc(listStep(w))}</td><td>${btn("workOpen:" + w.id, "查看", "link")}</td></tr>`).join("");
     return handoffWarn() + `<div class="tm-table"><table><thead><tr>${["任务", "模块", "当前状态", "负责人", "下一步", "操作"].map(t => `<th>${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
       ${works.length ? "" : `<p>还没有协作任务。${btn("needNew", "交给 AI 团队", "link")}　${btn("verifyNew", "验证已有成果", "link")}</p>`}</div>` +
@@ -485,7 +514,7 @@
         ${finput("version", "送验版本 · 完整提交号", f.version, 64, "留空则用送验单内容摘要")}<small>${esc(pv.version_tip || "")}</small>
         <div class="tm-grid">${finput("basis", "验收依据及版本", f.basis, 200, "例如 已批准的设计稿 v3")}${finput("round", "轮次", f.round, 3)}</div>
         <label>交付物 · 每行一项<textarea data-wf="deliverables" rows="4" maxlength="4200">${esc(f.deliverables)}</textarea></label>
-        ${pv.members.length ? select("wmember", "独立验收成员", f.member, pv.members.map(a => [a.id, a.name + " · " + tools[a.tool]])) :
+        ${pv.members.length ? select("wmember", "独立验收成员", f.member, pv.members.map(a => [a.id, a.name + " · " + toolOf(a)])) :
           `<div class="tm-tip warn">这个模块还没有独立验收成员。 ${btn("section:members", "去成员与会话", "link")}</div>`}`);
     }
     const dupe = pv?.duplicate || intake.dupe;
@@ -513,11 +542,11 @@
     const r = w.run, a = w.step.member;
     if (!r) return "";
     const st = { recorded: "正在准备", sent: "正在执行", ended: "已做完", not_sent: "没有发出去", unclear: "结果不明", stopped: "已停下" }[r.state] || r.state;
-    return box("执行情况", pair("谁在做", a.name + "（" + tools[r.tool] + " · " + (a.model || "默认模型") + "）") +
+    return box("执行情况", pair("谁在做", a.name + "（" + toolOf({ tool: r.tool, model: a.model }) + " · " + memberModel({ ...a, tool: r.tool }) + "）") +
       `<div class="tm-line tm-pair"><span>在哪个会话</span><b title="${esc(r.session)}">${esc(r.session ? "…" + r.session.slice(-12) : "新的专属会话")}</b></div>` +
       (r.tool === "kiro" && r.folder ? pair("到哪里找", "在 Kiro IDE 里打开文件夹 " + r.folder + " 的窗口，在会话列表里找「…" + r.session.slice(-6) + "」") : "") +
       pair("开始时间", clock(r.started || r.created)) + pair("最后活动", clock(r.last || r.ended)) + (r.step ? pair("最近一步", r.step) : "") +
-      pair("已用额度", credits(r) + (r.tool === "kiro" ? "" : " · " + tools[r.tool] + " 的用量统计不到")) + pair("这次派发", st + (r.auto ? " · 自动重试" : "")), pill(st, r.state === "sent" ? "ac" : r.state === "ended" ? "ok" : "wa"));
+      pair("已用额度", credits(r) + (r.tool === "kiro" ? "" : " · " + toolOf({ tool: r.tool, model: a.model }) + " 的用量统计不到")) + pair("这次派发", st + (r.auto ? " · 自动重试" : "")), pill(st, r.state === "sent" ? "ac" : r.state === "ended" ? "ok" : "wa"));
   }
   // startText is when the attempt started: the run's start, or for an
   // attempt carried by hand the time the owner marked it started; when
@@ -583,7 +612,7 @@
     const [label, tone] = showState(w);
     const r = w.run;
     const commit = w.source_kind === "commit";
-    const infoBox = `<section><div class="tm-line"><h2>验收信息</h2></div>${person(a, tools[a.tool] + " · " + (a.model || "默认模型"))}<hr>` +
+    const infoBox = `<section><div class="tm-line"><h2>验收信息</h2></div>${person(a, toolOf(a) + " · " + memberModel(a))}<hr>` +
       pair("项目", projectName(team.project)) + pair(commit ? "本地版本" : "送验版本", shortV(w.version) + (commit ? "" : w.version_kind === "digest" ? " · 内容摘要" : w.version_check === "local" ? " · 本地已找到" : " · 待核对")) +
       (commit && w.branch ? pair("分支", w.branch) : "") + pair("执行方式", hand ? "在 IDE 手动开始" : "AgentRelay 自动执行") +
       pair("会话", r?.session ? "…" + r.session.slice(-6) : a.session ? "会话 …" + a.session.slice(-6) : "验收专属会话") +
@@ -631,7 +660,7 @@
   const suffix = { code: "研发组", design: "设计组", content: "内容组", empty: "团队" };
   const autoName = d => (projectName(projectOf(d)) || "新") + (suffix[d.preset] || "研发组");
   const icon = name => `<span class="tm-ico tm-ico-${name}" aria-hidden="true"></span>`;
-  const memberModel = a => a.tool === "codex" ? "工具默认模型" : a.model ? (models().find(m => m.id === a.model)?.name || a.model) : "工具默认模型";
+  const memberModel = a => a.tool === "custom" ? customEffort(a) : a.tool === "codex" ? "工具默认模型" : a.model ? (models().find(m => m.id === a.model)?.name || a.model) : "工具默认模型";
   // readProj reads the new team's project (08-create): local, no model.
   // Its members replace the template's until the owner changes them.
   async function readProj() {
@@ -673,9 +702,9 @@
         `<small>填已添加文件夹里面的一个子文件夹，创建时会把它添加为项目（和「连接」里添加文件夹一样检查）。别的位置请先在「连接」里添加。</small>` +
         (!list.length ? `<div class="tm-tip warn">还没有添加任何项目。 <button class="b link" data-a="ktab:conn">去连接中添加项目目录</button></div>` : "") : ""}</section>`;
     const rows = d.members.map((a, i) => {
-      const ok = ready(a.tool, p);
+      const ok = ready(a.tool, p, a.model);
       const tick = a.on === undefined ? "" : `<button type="button" class="tm-tick ${a.on ? "on" : ""}" role="checkbox" aria-checked="${!!a.on}" aria-label="要不要${esc(a.name)}" data-team="mtick:${i}" ${busy ? "disabled" : ""}>${a.on ? "✓" : ""}</button>`;
-      const row = `<tr class="${a.on === false ? "tm-off" : ""}"><td><div class="tm-row ar-left ar-nowrap">${tick}${person(a, a.why || roles[a.role][5])}</div></td><td><b>${esc(tools[a.tool])}</b></td><td>${esc(memberModel(a))}</td>
+      const row = `<tr class="${a.on === false ? "tm-off" : ""}"><td><div class="tm-row ar-left ar-nowrap">${tick}${person(a, a.why || roles[a.role][5])}</div></td><td><b>${esc(toolOf(a))}</b></td><td>${esc(memberModel(a))}</td>
         <td>${ok ? pill("已配置", "ok") : pill("待连接", "wa")}</td>
         <td>${btn("madjust:" + i, d.edit === i ? "收起" : "调整", "link")}${ok ? "" : ` <button class="b link" data-a="ktab:conn">去连接</button>`}</td></tr>`;
       if (d.edit !== i) return row;
@@ -683,10 +712,10 @@
       const modelField = a.tool === "kiro" ? select("mmodel-" + i, "模型", a.model, [["", "工具默认模型"], ...picks]) :
         a.tool === "claude" ? input("mmodel-" + i, "模型 ID · 可选", a.model, 128, "留空用工具默认模型") : `<label>模型<input value="工具默认模型（Codex 目前不能指定）" disabled></label>`;
       return row + `<tr class="tm-edit"><td colspan="5"><div class="tm-grid3">${input("mname-" + i, "成员名称", a.name)}${select("preset-" + i, "AI 工具", a.tool, Object.entries(tools))}${modelField}</div>
-        ${ready(a.tool, p) ? "" : `<div class="tm-tip warn">${esc(tools[a.tool])} 还没有连接到这个项目。可以在上面换回已连接的工具，或者 <button class="b link" data-a="ktab:conn">去连接</button>。</div>`}
+        ${ready(a.tool, p, a.model) ? "" : `<div class="tm-tip warn">${esc(toolOf(a))} 还没有连接到这个项目。可以在上面换回已连接的工具，或者 <button class="b link" data-a="ktab:conn">去连接</button>。</div>`}
         <div class="tm-line"><small>每位成员使用独立的专属会话，首次派活时才创建。${a.role === "qa" ? "独立验收不沿用研发的会话。" : ""}</small>${btn("mremove:" + i, "移除这位成员", "link")}</div></td></tr>`;
     }).join("");
-    const waiting = d.members.filter(a => !ready(a.tool, p));
+    const waiting = d.members.filter(a => !ready(a.tool, p, a.model));
     const qaWaiting = waiting.some(a => a.role === "qa");
     const info = !d.members.length ? tip("空白团队：创建后再添加成员。系统会在项目外准备专用目录，首次派发时才创建会话。") :
       qaWaiting ? `<div class="tm-tip warn" role="status">独立验收成员的工具还没有连接。可以先创建团队，开始验收前到「连接」里完成。 <button class="b link" data-a="ktab:conn">去连接</button></div>` :
@@ -789,14 +818,14 @@
     const st = info?.states.find(s => s.id === v.member) || {};
     const autoOff = info?.visible ? "你要求在 IDE 中实时查看过程，已关闭后台执行。" : st.auto_problem || "";
     const manual = v.manual || !!autoOff;
-    const tool = a ? tools[a.tool] : "";
+    const tool = a ? toolOf(a) : "";
     const exec = box("执行方式", `<div class="tm-choices">` +
       `<button type="button" class="tm-choice tm-big ${!manual ? "selected" : ""}" data-team="vmode:auto" aria-pressed="${!manual}" ${busy || autoOff ? "disabled" : ""}>${autoOff ? icon("lock") : "<i></i>"}<span>由 AgentRelay 自动开始<small>${esc(autoOff || `在手机与控制台查看进度，${tool} IDE 不会实时同步。`)}</small></span></button>` +
       `<button type="button" class="tm-choice tm-big ${manual ? "selected" : ""}" data-team="vmode:manual" aria-pressed="${manual}" ${busy ? "disabled" : ""}><i></i><span>在 ${esc(tool || "IDE")}${tool === "Kiro" ? " IDE" : ""} 手动开始<small>只生成指令，由你在 IDE 里发送并查看过程。</small></span></button></div>` +
       (manual ? `<div class="tm-tip"><b>${info?.visible ? "已按你的偏好选择手动交接，不会切换到后台。" : "手动交接：复制指令不算已派发。"}</b><br>生成或复制指令不消耗额度。外部执行的用量不受 AgentRelay 控制。</div>` :
         a?.tool === "kiro" ? `<div class="tm-tip warn"><b>开始后请勿在同一 IDE 会话里发消息，以免发送失败。</b><br>完成后请在 IDE 里关闭并重新打开会话标签，查看完整记录。</div>` : ""));
     const who = box("谁来验收", a ? `<div class="tm-person">${badge(a)}<div><b>${esc(a.name)}</b><small>${esc(tool + " · " + memberModel(a))}</small></div></div>
-      ${info.members.length > 1 ? select("vmember", "换一位独立验收", v.member, info.members.map(m => [m.id, m.name + " · " + tools[m.tool]])) : ""}<hr>
+      ${info.members.length > 1 ? select("vmember", "换一位独立验收", v.member, info.members.map(m => [m.id, m.name + " · " + toolOf(m)])) : ""}<hr>
       ${pair("会话", a.session ? "会话 …" + a.session.slice(-6) : "验收专属会话")}${pair("当前状态", st.busy || "空闲")}${pair("进度查看", manual ? tool + (tool === "Kiro" ? " IDE" : "") : "手机与控制台")}
       ${st.busy ? tip(st.busy + "：这件任务会排在后面，等它做完再开始。", "warn") : ""}` :
       `<div class="tm-tip warn">这个模块还没有独立验收成员。 ${btn("members", "去成员与会话", "link")}</div>`, a ? btn("members", "更换", "link") : "");
@@ -1005,13 +1034,13 @@
         <div class="tm-row tm-attach">${files}<label class="b link tm-upl">📎 添加图片或文件<input type="file" data-up="needfile" multiple hidden ${busy ? "disabled" : ""}></label></div></div></div>
       <div class="tm-checkline">${icon("check")}<b>先和我确认设计，批准后再研发</b></div></section>
       <section><div class="tm-line"><div><h2>已经有成品了？</h2><small>可以直接交给独立验收，跳过设计和研发。</small></div>${btn("verifyNew", "验证已有成果")}</div></section>`;
-    const who = a ? `<div class="tm-person">${badge(a)}<div><b>${esc(a.name)}</b><small>${esc(tools[a.tool] + " · " + memberModel(a))}${ready(a.tool, team.project) ? "" : " · 待连接"}</small></div></div>` :
+    const who = a ? `<div class="tm-person">${badge(a)}<div><b>${esc(a.name)}</b><small>${esc(toolOf(a) + " · " + memberModel(a))}${ready(a.tool, team.project, a.model) ? "" : " · 待连接"}</small></div></div>` :
       `<div class="tm-tip warn">这个模块还没有产品成员。 ${btn("members", "去成员与会话", "link")}</div>`;
-    const pickList = n.pickMember && productsOf(m).length > 1 ? select("nmember", "换一位产品成员", n.member, productsOf(m).map(x => [x.id, x.name + " · " + tools[x.tool]])) : "";
+    const pickList = n.pickMember && productsOf(m).length > 1 ? select("nmember", "换一位产品成员", n.member, productsOf(m).map(x => [x.id, x.name + " · " + toolOf(x)])) : "";
     const steps3 = `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === 0 ? "on" : ""}"><i>${i + 1}</i>${t}</li>`).join("")}</ol>`;
     const right = `<aside><section><div class="tm-line"><h2>谁先接手</h2>${productsOf(m).length > 1 ? btn("npick", n.pickMember ? "收起" : "更换", "link") : btn("members", "更换", "link")}</div>${who}${pickList}<hr><b>接下来</b>${steps3}</section>
       <section><h2>当前设置</h2>${pair("工作范围", "只讨论需求、输出设计稿")}${pair("进度通知", hand ? "Kiro IDE（手动交接）" : "手机与控制台")}${pair("等待回复", "不调用模型")}
-      ${a && !ready(a.tool, team.project) && !hand ? tip(tools[a.tool] + " 还没有连接到这个项目。可以先交给产品成员，连上后自动开始；也可以去「连接」处理。", "warn") : ""}</section></aside>`;
+      ${a && !ready(a.tool, team.project, a.model) && !hand ? tip(toolOf(a) + " 还没有连接到这个项目。可以先交给产品成员，连上后自动开始；也可以去「连接」处理。", "warn") : ""}</section></aside>`;
     const ok = !!a && !!n.goal.trim() && !!team.handoff && !team.handoff_problem;
     return `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务</small><h1>交给 AI 团队</h1></div></header>` + handoffWarn() + near() +
       `<div class="tm-split"><div>${left}</div>${right}</div>` +
@@ -1061,8 +1090,8 @@
   }
   function memberBox(w, title) {
     const a = w.step.member, hand = manual(w), dev = stepOf(w) === "dev", test = stepOf(w) === "test";
-    return box(title, person(a, tools[a.tool] + " · " + (a.model || "默认模型")) + "<hr>" + pair("工作方式", hand ? "手动交接" : "自动执行") +
-      pair("执行位置", hand ? tools[a.tool] + (a.tool === "kiro" ? " IDE" : "") : dev ? "本地隔离副本" : test ? "测试副本（体验过的那一版）" : "交接目录里的设计文件夹") +
+    return box(title, person(a, toolOf(a) + " · " + memberModel(a)) + "<hr>" + pair("工作方式", hand ? "手动交接" : "自动执行") +
+      pair("执行位置", hand ? toolOf(a) + (a.tool === "kiro" ? " IDE" : "") : dev ? "本地隔离副本" : test ? "测试副本（体验过的那一版）" : "交接目录里的设计文件夹") +
       (dev && w.snapshot ? `<small title="${esc(w.snapshot)}">独立副本：${esc(tilde(w.snapshot))}</small>` : "") +
       pair("开始时间", startText(w, hand)) + (w.run && !hand ? pair("需求累计用量", w.run.state === "sent" ? "结束后统计" : credits(w.run) + (w.run.tool === "kiro" ? " credits" : " · 统计不到")) : ""));
   }
@@ -1079,8 +1108,8 @@
     const actions = (d && (w.designs || []).length > 1 ? btn("nhistory", history ? "收起版本记录" : "查看版本记录") : "") + (live ? btn("wact:cancel", "取消需求", "k-danger") : "") + btn("workBack", "返回任务列表");
     const headHTML = `<header><div><small>AI 团队　/　${esc(team.name)}　/　协作任务　/　${esc(w.code)}</small><div class="tm-row"><h1>${esc(w.title)}</h1>${needPill(w)}</div></div><div class="tm-row">${actions}</div></header>` + handoffWarn() + retroBox(w);
     const steps3 = (at) => `<ol class="tm-next">${["产品成员准备方案", "你审核静态设计稿", "研发成员按批准稿实现"].map((t, i) => `<li class="${i === at ? "on" : i < at ? "done" : ""}"><i>${i < at ? "✓" : i + 1}</i>${t}</li>`).join("")}</ol>`;
-    const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? tools[w.step.member.tool] + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
-    const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, tools[w.step.member.tool] + " · " + (w.step.member.model || "工具默认模型"))}<hr><b>接下来</b>${steps3(at)}</section>`;
+    const settings = box("当前设置", pair("工作范围", dev ? "按批准的设计开发" : "只讨论需求、输出设计稿") + pair("进度通知", hand ? toolOf(w.step.member) + " IDE（手动交接）" : "手机与控制台") + pair("等待回复", "不调用模型"));
+    const ownerBox = (title, at) => `<section><h2>${title}</h2>${person(w.step.member, toolOf(w.step.member) + " · " + memberModel(w.step.member))}<hr><b>接下来</b>${steps3(at)}</section>`;
     const histHTML = history ? historyBox(w) : "";
     if (["acceptance", "fix", "recheck"].includes(w.step.kind)) { const t = (!rl?.eval && releaseDetail(w, headHTML)) || loopDetail(w, headHTML) || testDetail(w, headHTML); if (t) return t; }
     if (dev && (w.products || []).length && (w.state === "pending" || pv?.view)) return productDetail(w, headHTML);
@@ -1108,7 +1137,7 @@
         return headHTML + `<div class="tm-split"><div>${planBox(w, d)}</div><aside>${listBox("研发验收要点", d.checks, "", true)}${panel}</aside></div>` + near() + histHTML +
           foot(`方案第 ${d.version} 版未批准，还不会画设计稿。`, btn("nrcancel", "取消") + btn("nrsend", "发送修改意见", "pri", !review.text.trim()));
       }
-      const next = box("批准后交给", person(w.step.member, tools[w.step.member.tool] + " · " + memberModel(w.step.member)) + `<small>按这个方案画静态设计稿。${team.gates?.design === false ? "设计稿关口关着：设计稿交上来后自动批准，交给研发。" : "设计稿仍由你审核，批准后才开发。"}</small>`);
+      const next = box("批准后交给", person(w.step.member, toolOf(w.step.member) + " · " + memberModel(w.step.member)) + `<small>按这个方案画静态设计稿。${team.gates?.design === false ? "设计稿关口关着：设计稿交上来后自动批准，交给研发。" : "设计稿仍由你审核，批准后才开发。"}</small>`);
       return headHTML + `<div class="tm-split"><div>${planBox(w, d)}</div><aside>${changes}${listBox("研发验收要点", d.checks, "", true)}${next}</aside></div>` + near() + histHTML +
         foot("批准后产品成员画设计稿，研发不会开始。", btn("nrevise", "提出修改") + btn("napprove", "批准方案", "pri", d.changed));
     }
@@ -1125,10 +1154,10 @@
         return headHTML + `<div class="tm-split"><div>${designBox(w, d)}</div><aside>${listBox("方案要点", d.points)}${panel}</aside></div>` + near() + histHTML +
           foot(`第 ${d.version} 版未批准，研发尚未开始。`, btn("nrcancel", "取消") + btn("nrsend", "发送修改意见", "pri", !review.text.trim()));
       }
-      const devA = w.next, devReady = devA && (hand || ready(devA.tool, team.project));
-      const handTo = devA ? box(hand ? "批准后手动交给" : "批准后自动交给", person(devA, tools[devA.tool] + " · " + memberModel(devA)) +
-        `<small>${hand ? "只生成交接指令。请到 " + tools[devA.tool] + " IDE 中发送，系统不会启动后台会话。" : "使用隔离副本。手机和控制台可见进度，" + tools[devA.tool] + " IDE 不实时同步。"}</small>` +
-        (!devReady ? tip(tools[devA.tool] + " 还没有连接到这个项目。批准后研发会停在「等研发开始」，连上后点「再试一次」。", "warn") : ""), hand ? `<span class="tm-link">仅限 IDE</span>` : btn("edit", "调整方式", "link")) :
+      const devA = w.next, devReady = devA && (hand || ready(devA.tool, team.project, devA.model));
+      const handTo = devA ? box(hand ? "批准后手动交给" : "批准后自动交给", person(devA, toolOf(devA) + " · " + memberModel(devA)) +
+        `<small>${hand ? "只生成交接指令。请到 " + toolOf(devA) + " IDE 中发送，系统不会启动后台会话。" : "使用隔离副本。手机和控制台可见进度，" + toolOf(devA) + " IDE 不实时同步。"}</small>` +
+        (!devReady ? tip(toolOf(devA) + " 还没有连接到这个项目。批准后研发会停在「等研发开始」，连上后点「再试一次」。", "warn") : ""), hand ? `<span class="tm-link">仅限 IDE</span>` : btn("edit", "调整方式", "link")) :
         `<section><h2>批准后交给谁</h2><div class="tm-tip warn">这个模块还没有研发成员，批准前请先添加。 ${btn("members", "去成员与会话", "link")}</div></section>`;
       return headHTML + `<div class="tm-split"><div>${designBox(w, d)}</div><aside>${changes}${listBox("研发验收要点", d.checks, "", true)}${handTo}</aside></div>` + near() + histHTML +
         foot(`只批准按第 ${d.version} 版研发，不包含推送、合并或发布。`, btn("nrevise", "提出修改") + btn("napprove", hand ? "批准并生成指令" : "批准设计并开发", "pri", !devA || d.changed || (d.screens || []).some(s => !s.file || s.problem)));
@@ -1137,7 +1166,7 @@
     if (w.state === "ready" && hand) {
       const appr = approvedOf(w);
       const headText = dev ? `第 ${appr?.version || ""} 版已批准，等待你在 IDE 发送` : w.step.round > 1 ? `第 ${w.step.round} 版的交接指令已生成，等待你在 IDE 发送` : "需求已交给产品成员，等待你在 IDE 发送";
-      const steps = `<ol class="tm-howto"><li><i>1</i><div><b>找到${dev ? "研发" : "产品"}成员的专属会话</b><small>在 ${esc(tools[w.step.member.tool])} 中打开${esc(projectName(team.project))}，选择「${esc(projectName(team.project))} · ${esc(w.step.member.name)}」。</small></div></li>
+      const steps = `<ol class="tm-howto"><li><i>1</i><div><b>找到${dev ? "研发" : "产品"}成员的专属会话</b><small>在 ${esc(toolOf(w.step.member))} 中打开${esc(projectName(team.project))}，选择「${esc(projectName(team.project))} · ${esc(w.step.member.name)}」。</small></div></li>
         <li><i>2</i><div><b>粘贴并发送交接指令</b><small>${dev ? "只包含已批准的设计、验收要求与工作范围。" : "只包含你的需求和附件。"}</small></div></li>
         <li><i>3</i><div><b>收到${dev ? "研发" : "产品"}回复后再标记开始</b><small>确认消息已经送达，避免重复派发。</small></div></li></ol>`;
       const pre = need?.preview ? needHandover(w, false) : "";
@@ -1292,10 +1321,10 @@
     const markPanel = live ? `<section><h2>反馈修改</h2><small>在左边的截图上框选或画箭头，再写一句要改什么，点「添加这条反馈」。可以加多条、换别的截图。</small>
       <label class="tm-area"><textarea data-nf="pvtext" rows="3" maxlength="500" placeholder="例如：权限说明要放在按钮上方。">${esc(st.text)}</textarea></label>
       <div class="tm-row">${btn("pvadd", "添加这条反馈", "", !st.pending.length && !st.text.trim())}</div></section>` + feedbackList(p, "这一版的反馈（" + drafts.length + " 条未发送）", false) : "";
-    const send = st.send ? `<section class="tm-sendbox" role="dialog" aria-label="发送前预览"><h2>发送前预览</h2>${pair("接收人", devA ? devA.name + "（研发成员 · " + tools[devA.tool] + "）" : "这个模块没有研发成员")}
+    const send = st.send ? `<section class="tm-sendbox" role="dialog" aria-label="发送前预览"><h2>发送前预览</h2>${pair("接收人", devA ? devA.name + "（研发成员 · " + toolOf(devA) + "）" : "这个模块没有研发成员")}
       ${pair("要带的材料", drafts.length + " 条标注（原图与 SHA-256、按原图比例的坐标、文字）" + (st.overall.trim() ? " + 一段整体意见" : ""))}${pair("不带", "需求讨论、产品成员的私聊、其他会话记录")}${pair("下一步", "研发在原需求下出第 " + (p.n + 1) + " 版，第 " + p.n + " 版和反馈都保留")}
       <label class="tm-area"><textarea data-nf="pvoverall" rows="3" maxlength="1000" placeholder="整体意见（可选）">${esc(st.overall)}</textarea></label><div class="tm-row">${btn("pvsendcancel", "返回")}${btn("pvsend", "发送给研发", "pri", !devA || (!drafts.length && !st.overall.trim()))}</div></section>` : "";
-    const passBox = live ? box(hand ? "通过后手动交给" : "通过后自动交给", qa ? person(qa, tools[qa.tool] + " · " + memberModel(qa)) + `<small>${hand ? "只生成测试交接指令，由你在 IDE 里发送，不启动任何 AI。" : "质量成员在自己的独立会话里测试，不用研发的会话。"}测试的是你体验的这一版（摘要 ${esc(dg(p.digest))}），不是项目当前的代码。</small>` :
+    const passBox = live ? box(hand ? "通过后手动交给" : "通过后自动交给", qa ? person(qa, toolOf(qa) + " · " + memberModel(qa)) + `<small>${hand ? "只生成测试交接指令，由你在 IDE 里发送，不启动任何 AI。" : "质量成员在自己的独立会话里测试，不用研发的会话。"}测试的是你体验的这一版（摘要 ${esc(dg(p.digest))}），不是项目当前的代码。</small>` :
       tip("这个模块还没有质量成员，通过体验前请先添加。", "warn") + btn("members", "去成员与会话", "link")) : "";
     const state = !live ? tip("这一版现在是「" + w.label + "」。", "") : "";
     return headHTML + productHead(w, p) + `<div class="tm-split"><div>${mediaBox(w, p, live)}${cmp}${report}</div><aside>${summary}${live ? tryBox(p) : ""}${orig}${selfBox(p)}${markPanel}${send}${passBox}${state}</aside></div>` + hist +
@@ -1783,7 +1812,7 @@
       btn("workOpen:" + r.task_id, "打开任务", "link")) : box("它手上的活", `<p class="tm-muted">还没有派给它的活。</p>`);
     const last = box("上一轮做到哪了", r && r.step ? `<p>${esc(r.step)}</p><small>${esc(ago(r.last || r.ended))}</small>` : `<p class="tm-muted">还没有记下步骤。</p>`) +
       `<small class="tm-muted">换成员、换会话、重启后都从这里接着做。</small>`;
-    const tag = `<span class="tm-wtag">${esc(tools[m.tool] || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
+    const tag = `<span class="tm-wtag">${esc(toolOf(m) || m.tool)}${v.bound ? " · 收编" : ""}</span>`;
     return head(m.team + "　/　" + m.module + "　/　成员", m.name + " 的会话", btn("watchRefresh", "↻ 刷新") + btn("watchBack", "返回成员列表")) +
       `<div class="tm-row">${tag}${state}</div>` +
       tip("你在旁观。插一句话不会打断它当前这一步：它做完这一步就会读到，读完团队才往下走；它没在做时，下次开工读到。" + (v.running ? "它正在做，每 4 秒刷新一次。" : "")) +
@@ -2092,6 +2121,13 @@
           strategy="default"; source="private"; sessions=[];query="";
         }
         break;
+      case "cm":
+        if (member.tool!=="custom" || member.model!==val) {
+          if (member.tool!=="custom") Object.assign(member,{daily:0,per_task:0});
+          Object.assign(member,{tool:"custom",model:val,effort:"",session:""});
+          strategy="default"; source="private"; sessions=[];query="";
+        }
+        break;
       case "strategy":
         strategy=val;
         if(val==="default") { member.model="";member.effort=""; }
@@ -2268,8 +2304,17 @@
     const [dot, st, desc] = waiting ? ["o", digestRow(waiting).label, `${waiting.title}：${digestRow(waiting).next}`]
       : busyW ? ["c2", "在做", `${busyW.title}：${digestRow(busyW).next}`] : ["g", "空闲", a.deliverable || ""];
     const [t, cls] = ROLE_AV[a.role] || ROLE_AV.custom;
-    return `<div class="card ar-mem"><div class="ar-row"><span class="av ${cls}">${t}</span><b>${esc(a.name)}</b><span class="ar-tool ${esc(a.tool)}">${esc(TOOL_CHIP[a.tool] || a.tool)}</span></div>
-      <div class="ar-memst"><span class="dot ${dot}"></span>${esc(st)}</div><div class="ar-memd">${esc(desc)}</div>
+    // A member on a custom model: the chip is the model's name; the model ID
+    // and effort in small print; one that does not connect says so by name
+    // (第 6 版 03).
+    const cm = a.tool === "custom" ? cmodel(a.model) : null;
+    const chip = a.tool === "custom" ? toolOf(a) : TOOL_CHIP[a.tool] || a.tool;
+    const tok = n => n >= 1e6 ? (Math.round(n / 1e5) / 10) + "M" : n >= 1e3 ? (Math.round(n / 100) / 10) + "k" : String(n);
+    const sub = a.tool !== "custom" ? "" : `<div class="ar-memd">${esc([cm?.model, customEffort(a), "今天用了 " + tok(a.today || 0) + " token"].filter(Boolean).join(" · "))}</div>` +
+      (!cm ? `<div class="ar-memd tm-cbadl">这位成员选的 AI 助手已经删掉了。<button type="button" class="b link" data-team="member:${a.id}">去处理</button></div>`
+        : !cm.ready ? `<div class="ar-memd tm-cbadl">待连接：「${esc(cm.name)}」${esc(cm.state)}。<button type="button" class="b link" data-a="kcm:${cm.complete ? "close" : "edit:" + esc(cm.id)}">去处理</button></div>` : "");
+    return `<div class="card ar-mem"><div class="ar-row"><span class="av ${cls}">${t}</span><b>${esc(a.name)}</b><span class="ar-tool ${esc(a.tool)} tm-chipname" title="${esc(chip)}">${esc(chip)}</span></div>
+      ${sub}<div class="ar-memst"><span class="dot ${dot}"></span>${esc(st)}</div><div class="ar-memd">${esc(desc)}</div>
       <button type="button" class="b sm" data-team="member:${a.id}">${svg("set")} 配置</button></div>`;
   }
   // 长期团队 on the team's page (09b-team-long): the goal and its key

@@ -259,3 +259,21 @@ button.is-done:after,a.is-done:after{content:" ✓"}
 .k-act-i .spin{width:10px;height:10px}
 
 .k-gl{margin:8px 0 0}.k-gl dt{font-weight:600;margin-top:8px}.k-gl dd{margin:2px 0 0}
+/* 自定义模型 (models.js): names may be long; the full name shows on hover. */
+.cm-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%;display:inline-block;vertical-align:bottom}
+.cm-row{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.cm-row .cm-name{max-width:280px;font-weight:600}
+.cm-ic{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:var(--ac);color:#fff;font-size:11px;font-weight:700;flex:none}
+.cm-bad{color:var(--bad);width:100%}
+.cm-wait{color:var(--warn-ink)}
+.cm-tiers{margin:12px 0 4px;padding-top:10px;border-top:1px solid var(--ln)}
+.cm-tiers .fld-row{flex-wrap:wrap;align-items:flex-end}
+.ct .cm-name{flex:1 1 auto}
+.ws > .grow{flex:1;min-width:0}
+/* Former inline styles (style-src 'self' drops style attributes). */
+.st-mt10{margin-top:10px}
+.st-split{margin-top:12px;border-top:1px solid var(--ln);padding-top:12px}
+.row.st-end{justify-content:flex-end}
+.tm-row.st-rc{align-items:flex-end;justify-content:flex-start;gap:12px}
+.st-w320{flex:0 1 320px}
+.row.st-mt0{margin-top:0}

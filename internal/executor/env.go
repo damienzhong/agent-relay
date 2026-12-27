@@ -119,6 +119,12 @@ func (r Request) ClaudeEnv() []string {
 	return list(r.Env.shared())
 }
 
+// CustomEnv returns the whole environment of a command a custom model
+// runs: the shared variables only. The model's API key is never in it.
+func (r Request) CustomEnv() []string {
+	return list(r.Env.shared())
+}
+
 func (e Env) shared() map[string]string {
 	vars := map[string]string{}
 	set(vars, "PATH", e.Path)

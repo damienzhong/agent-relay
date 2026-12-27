@@ -89,7 +89,7 @@ func (s *Service) Resume() {
 	}
 	_ = s.Check(stepAI)
 	f := s.flow()
-	if f.Executor != "" {
+	if f.Executor != "" && f.Executor != Custom {
 		_ = s.Check(stepInstall)
 		if _, ok := s.lastResult(stepLogin); ok {
 			_ = s.Check(stepLogin)

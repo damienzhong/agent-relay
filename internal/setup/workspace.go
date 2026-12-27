@@ -207,7 +207,9 @@ func folderTaken(ctx context.Context, q querier, exec, real string) (bool, error
 	return n > 0, err
 }
 
-func validExecutor(exec string) bool { return exec == Kiro || exec == Codex || exec == Claude }
+func validExecutor(exec string) bool {
+	return exec == Kiro || exec == Codex || exec == Claude || exec == Custom
+}
 
 // AnalyseFolder checks a picked folder for a workspace of exec (into: one
 // more folder of that Kiro workspace): real path, read and write access,

@@ -171,7 +171,10 @@ const (
 func (s *Scheduler) handoff(ctx context.Context, rs *runState, ex executor.Executor, req *executor.Request, d directives) (ended *executor.Result, credits float64) {
 	info := rs.info
 	opts := s.options()
-	if opts.NoHandoff || d.keep || info.Task.Executor != task.Kiro || req.SessionID == "" || info.Kind != task.RunKindResume {
+	// Kiro and the custom models (design 第 3 版: 和 Kiro 一样); Codex and
+	// Claude Code compact their own sessions.
+	if opts.NoHandoff || d.keep || (info.Task.Executor != task.Kiro && info.Task.Executor != task.Custom) ||
+		req.SessionID == "" || info.Kind != task.RunKindResume {
 		return nil, 0
 	}
 	db := context.WithoutCancel(ctx)
@@ -188,6 +191,7 @@ func (s *Scheduler) handoff(ctx context.Context, rs *runState, ex executor.Execu
 	h := *req
 	h.Prompt, h.Images = handoffPrompt(pct, rs.msg), nil
 	res, err := ex.Run(ctx, h, s.callbacks(rs))
+	rs.handoffIn, rs.handoffOut = res.InputTokens, res.OutputTokens
 	failed := func() {
 		s.editRound(info.RoundID, func(m *roundMem) {
 			m.notes = dropNote(m.notes, NoteHandoffPrefix+n)

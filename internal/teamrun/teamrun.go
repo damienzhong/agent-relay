@@ -39,6 +39,10 @@ const Limit = 2 * time.Hour
 type Config struct {
 	DB        *sql.DB
 	Executors *executor.Registry
+	// ModelReady is a custom model's name and whether it is complete, by
+	// its internal ID ("" when deleted); nil: custom members are checked
+	// like the CLIs.
+	ModelReady func(id string) (name string, complete bool)
 	// Env is a team's task environment: handoff folder, the places it
 	// keeps out of, the clock and the member check.
 	Env func(ctx context.Context, teamID int64) (team.Env, error)
@@ -285,7 +289,21 @@ func (r *Runner) workspaceOf(ctx context.Context, tool, project string) (workspa
 }
 
 // connected says what to do when the member's tool is not ready to run.
-func (r *Runner) connected(ctx context.Context, tool string) string {
+// A custom model member is ready when its model is complete (第 6 版:
+// 连不上的能选，卡片标「待连接」): said by the model's name.
+func (r *Runner) connected(ctx context.Context, tool, model string) string {
+	if tool == "custom" && r.cfg.ModelReady != nil {
+		name, ok := r.cfg.ModelReady(model)
+		switch {
+		case name == "":
+			return "这位成员选的 AI 助手已经删掉了。请在「配置成员」里重新选一个，再点「再试一次」。"
+		case !ok:
+			return "「" + name + "」还没配完整：没填接口地址或 API key。请在「连接」里点它的「去配置」，再点「再试一次」。"
+		}
+		if _, ok := r.cfg.Executors.Get(executor.ID(tool)); ok {
+			return ""
+		}
+	}
 	if _, ok := r.cfg.Executors.Get(executor.ID(tool)); !ok {
 		return "这台电脑上的 AgentRelay 不支持 " + toolName(tool) + "。"
 	}
@@ -297,7 +315,7 @@ func (r *Runner) connected(ctx context.Context, tool string) string {
 }
 
 func toolName(t string) string {
-	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[t]
+	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code", "custom": "你加的模型"}[t]
 }
 
 func dayStart(t time.Time) int64 {
@@ -335,7 +353,7 @@ func (r *Runner) start(ctx context.Context, id int64) bool {
 		}
 		var ws workspace
 		if problem == "" {
-			problem = r.connected(ctx, job.Member.Tool)
+			problem = r.connected(ctx, job.Member.Tool, job.Member.Model)
 		}
 		if problem == "" {
 			ws, problem = r.workspaceOf(ctx, job.Member.Tool, job.Project)
@@ -630,7 +648,15 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 		r.notSent(bg, env, job, run, code, reason, hold)
 		return outcome{claimed: true, retry: retry && !hold, reason: reason}
 	}
-	credits, tookIDE := res.Credits, res.TookFromIDE
+	// A custom model's use is its tokens (design: 预算按 tokens 计), kept in
+	// the same column the CLIs' credits go to.
+	used := func(res executor.Result) float64 {
+		if m.Tool == "custom" {
+			return float64(res.InputTokens + res.OutputTokens)
+		}
+		return res.Credits
+	}
+	credits, tookIDE := used(res), res.TookFromIDE
 	if runErr == nil && res.Outcome == executor.Succeeded && !stopNow && rctx.Err() == nil {
 		// The owner said something to the member while it worked (插一句话):
 		// the same session reads it in one more turn before the report is
@@ -649,7 +675,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
 			first := res
 			res, runErr = ex.Run(rctx, again, cb2)
-			credits += res.Credits
+			credits += used(res)
 			tookIDE = tookIDE || res.TookFromIDE
 			_, stopNow, _ = team.Flags(bg, db, run)
 			if runErr == nil && res.Outcome != executor.Succeeded && !stopNow && rctx.Err() == nil {
@@ -680,7 +706,7 @@ func (r *Runner) dispatch(ctx context.Context, env team.Env, job *team.Job, ws w
 			cb2.Started = func(pid int, at time.Time) error { return team.Resent(context.WithoutCancel(ctx), db, run, pid, at) }
 			first := res
 			res, runErr = ex.Run(rctx, again, cb2)
-			credits += res.Credits
+			credits += used(res)
 			tookIDE = tookIDE || res.TookFromIDE
 			_, stopNow, _ = team.Flags(bg, db, run)
 			if runErr == nil && res.Outcome != executor.Succeeded && !stopNow && rctx.Err() == nil {
@@ -770,12 +796,8 @@ func (r *Runner) started(ctx context.Context, job *team.Job, folder string, at t
 	if job.Session != "" {
 		where = "会话 " + job.Session
 	}
-	model := m.Model
-	if model == "" {
-		model = "默认模型"
-	}
 	text := "AI 团队 · " + job.Work.Code + " 开始了\n" + job.Work.Title +
-		"\n**谁在做**：" + m.Name + "（" + toolName(m.Tool) + " · " + model + "）" +
+		"\n**谁在做**：" + m.Name + "（" + team.Assistant(m.Tool, m.Model) + " · " + team.ModelText(m.Tool, m.Model, "") + "）" +
 		"\n**在哪个会话**：" + where +
 		"\n**开始时间**：" + at.In(time.Local).Format("01-02 15:04")
 	if m.Tool == "kiro" {
@@ -848,7 +870,10 @@ func (r *Runner) ended(ctx context.Context, env team.Env, job *team.Job, out tea
 		head = "结束了"
 	}
 	text := "AI 团队 · " + job.Work.Code + " " + head + "\n" + job.Work.Title + "\n" + out.Text
-	if e.Credits > 0 {
+	switch {
+	case e.Credits > 0 && job.Member.Tool == "custom":
+		text += "\n**已用 token**：" + strconv.FormatFloat(e.Credits, 'f', 0, 64)
+	case e.Credits > 0:
 		text += "\n**已用额度**：" + strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(e.Credits, 'f', 2, 64), "0"), ".")
 	}
 	if refused > 0 {
@@ -875,7 +900,7 @@ func durationText(d time.Duration) string {
 // whether it waits for the owner (hold) and whether it may be tried again
 // by itself (retry: a passing problem).
 func notSentReason(res executor.Result, runErr error, m team.Member) (code, reason string, hold, retry bool) {
-	tool := toolName(m.Tool)
+	tool := team.Assistant(m.Tool, m.Model)
 	if runErr != nil {
 		return "start_failed", tool + " 没能启动", false, true
 	}

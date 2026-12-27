@@ -186,6 +186,9 @@ type Config struct {
 	// dependencies; ops.Ops.StatusLines), labels in **bold**; nil or ""
 	// leaves them out.
 	StatusLines func(ctx context.Context) string
+	// ModelName is a custom model's name by its internal ID, read each
+	// time /status is shown (第 6 版: 只出现名字). Nil or "": 已删除的 AI 助手.
+	ModelName func(id string) string
 	// ProxyState tells whether that proxy is down now (netproxy.Watch);
 	// with Options.ProxyFallback set, Kiro runs then go out without it on
 	// that model. Nil: never down.

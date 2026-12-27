@@ -133,6 +133,7 @@ func (s *Scheduler) roundEnded(ctx context.Context, taskID, roundID int64, e end
 		Kind: t.Kind, State: state, FollowUp: r.Kind == "follow_up", Reply: reply, Files: files, Git: git, Test: e.test,
 		Proxies: r.Proxies, Skipped: r.Declined, NotSent: notSent, Reason: reason, ErrorCode: e.errorCode,
 		Kept: true, Notes: m.notes, Elapsed: spent, Credits: r.Credits, Result: result,
+		InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 		Model: m.model, Effort: m.effort, Route: m.route, FullAccess: m.full,
 		ContextPct: r.ContextPct, ContextKnown: r.ContextKnown, Quota: s.quota(t.Executor), EndedAt: s.now(),
 		PlanRound: planRound(e.plan, roundID), PlanTeam: e.planTeam})

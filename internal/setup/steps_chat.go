@@ -215,6 +215,18 @@ func (s *Service) chatScreen(ctx context.Context, f Flow) ([]StepView, error) {
 		return out, nil
 	}
 	p, _ := s.wizardProfile(ctx)
+	if f.Executor == Custom {
+		// No CLI to install or log in: the key was checked when the model
+		// was added; the real run proves the rest.
+		rc := s.viewRunCheck(ctx, p)
+		rc.Stage, rc.Optional = StageChat, true
+		if p != nil && p.Login == "passed" && !rc.Done && !rc.Running && rc.Block == "" && rc.Result == nil {
+			if s.Check(stepRunCheck) == nil {
+				rc.Running = true
+			}
+		}
+		return append(out, rc), nil
+	}
 	inst := s.viewInstall(ctx, f.Executor)
 	inst.Stage = StageChat
 	if _, offered := s.installSource(f.Executor); offered && !inst.Done && !inst.Running && inst.Result != nil &&

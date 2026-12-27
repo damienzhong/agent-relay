@@ -123,6 +123,9 @@ func (s *Service) View(ctx context.Context) (View, error) {
 	if s.anyLoginRunning() {
 		v.Waiting = true
 	}
+	if s.isRunning(addKey) || s.isRunning(recheckKey) {
+		v.Busy = true
+	}
 	if v.Resume == "" {
 		last := v.Stages[len(v.Stages)-1]
 		v.Resume = last.Steps[len(last.Steps)-1].Key

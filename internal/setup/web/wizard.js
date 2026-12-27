@@ -166,11 +166,50 @@
       const tick = id === sel && e.ready ? "✓ " : "";
       return `<button class="${id === sel ? "sel" : ""}" data-a="z:exec" data-v="${esc(id)}">${name}<small class="${tick ? "ok" : ""}">${tick}${state}${recent}</small></button>`;
     }).join("");
-    return `<div class="dlg ai">${rows}<div class="dlgmore">${link("装好了，再找一次", "redetect")}</div></div>`;
+    return `<div class="dlg ai">${rows}${modelRows(d, sel)}${addCard(d)}<div class="dlgmore">${link("装好了，再找一次", "redetect")}</div></div>`;
+  }
+
+  // modelRows are the owner's custom models, each an AI helper by its name
+  // (第 6 版 04), with 「改名字」 in place; addCard is 「添加自定义模型」: a
+  // DeepSeek key and 「检查并保存」 (or another provider's address).
+  const cmIc = (n) => `<span class="cm-ic">${esc((n || "?").slice(0, 1).toUpperCase())}</span>`;
+  function modelRows(d, sel) {
+    const z = L();
+    return (d.models || []).filter((m) => m.id !== "auto").map((m) => {
+      const id = "custom:" + m.id;
+      if (z.rename === m.id) return `<div class="cmrn">${cmIc(m.name)}<input id="z-rn" value="${esc(m.name)}" maxlength="24" aria-label="新名字">${btn("保存", "cmrename", "sm", `data-v="${esc(m.id)}"`)}${link("取消", "cmrenameoff")}</div>`;
+      const st = !m.complete ? "没配完整" : m.ready ? "已连上" : "连不上";
+      return `<div class="cmrow"><button class="${id === sel ? "sel" : ""}" data-a="z:exec" data-v="${esc(id)}" ${m.complete ? "" : "disabled"}>${cmIc(m.name)}<b class="cm-name" title="${esc(m.name)}">${esc(m.name)}</b><small class="${m.ready ? "ok" : ""}">${id === sel ? "✓ " : ""}${st}</small></button>${link("改名字", "cmrenameon", `data-v="${esc(m.id)}"`)}</div>`;
+    }).join("");
+  }
+  function addCard(d) {
+    const z = L(), p = z.prov || "deepseek", at = (d.added && d.added.at) || 0;
+    // Added: the form folds away, the new name card is selected above it.
+    if (z.cmsent && d.added && !d.adding && (d.added.items || []).every((i) => i.status === "pass")) { z.cmopen = false; z.cmsent = false; }
+    const head = `<button class="cmadd" data-a="z:cmopen">${cmIc("+")}<span><b>添加自定义模型</b><small>DeepSeek 等模型的 API key，或本机的 Ollama，不用安装别的。只支持 OpenAI 兼容协议 API</small></span></button>`;
+    if (!z.cmopen) return head;
+    const provs = [["deepseek", "DeepSeek"], ["local", "本机模型"], ["custom", "自定义"]].map(([k, t]) => `<button class="btn sm ${k === p ? "" : "ghost"}" data-a="z:cmprov" data-v="${k}">${t}</button>`).join("");
+    let f = `<div class="acts">${provs}</div>`;
+    if (p !== "local") f += `<input id="z-cmkey-${at}" type="password" autocomplete="off" placeholder="API key，例如 sk-…">`;
+    if (p !== "deepseek") f += `<input id="z-cmurl" placeholder="${p === "local" ? "http://localhost:11434/v1（留空用这个）" : "接口地址，例如 https://api.example.com/v1"}"><input id="z-cmmodel" placeholder="${p === "local" ? "模型名，留空用列表里的第一个" : "模型名"}">`;
+    f += `<div class="acts">${btn(d.adding ? "检查中…" : "检查并保存", "cmadd", "sm", d.adding ? "disabled" : "")}${p === "deepseek" ? ext("去哪里拿 key", "https://platform.deepseek.com/api_keys", "ghost") : ""}</div>`;
+    f += `<small class="cmnote">key 只存在这台 Mac 的钥匙串里。</small>`;
+    const r = d.added;
+    if (r && !d.adding) {
+      const fail = (r.items || []).find((i) => i.status === "fail");
+      f += fail ? fixRow(`<b>${esc((fail.fix && fail.fix.title) || fail.label)}</b> ${esc((fail.fix && fail.fix.text) || "")}${fail.detail ? `<details><summary>详细说明</summary>${esc(fail.detail)}</details>` : ""}`, "", true) : note(esc(r.note || "已添加"), "ok");
+    }
+    return head + `<div class="cmform">${f}</div>`;
   }
 
   function aiPart(d) {
     const sel = envSel(d).exec, z = L();
+    if (sel.startsWith("custom:")) {
+      const m = (d.models || []).find((x) => "custom:" + x.id === sel);
+      const open = z.open === "ai", list = open ? aiList(d, sel) : "", chg = change("ai", open);
+      if (!m) return { item: `<span class="x">选的 AI 助手已经删掉了${chg}</span>`, block: list, ok: false };
+      return { item: `<span class="${m.complete ? "ok" : "x"}"><span class="cm-name" title="${esc(m.name)}">${esc(m.name)}</span>${m.complete ? "" : " 还没配完整"}${chg}</span>`, block: list, ok: m.complete };
+    }
     const r = (d.executors || []).find((e) => e.executor === sel);
     const open = z.open === "ai";
     const list = open ? aiList(d, sel) : "";
@@ -403,7 +442,7 @@
     if (at === 2 && hasBtn && pass("button")) at = 3;
     let h = "";
     if (d.ask_seen) {
-      h += `<div class="who"><div class="row" style="margin-top:0">${btn("看到了", "act", "sm", 'data-step="t-first" data-v="seen"')}${btn("没看到", "act", "sm ghost", 'data-step="t-first" data-v="not_seen"')}</div></div>`;
+      h += `<div class="who"><div class="row st-mt0">${btn("看到了", "act", "sm", 'data-step="t-first" data-v="seen"')}${btn("没看到", "act", "sm ghost", 'data-step="t-first" data-v="not_seen"')}</div></div>`;
       if (d.not_seen) h += fixRow("<b>这边显示卡片已经更新了</b> 在手机上下拉刷新一下聊天。还是没有，点「重试」换一条重新验证，或者点「复制诊断信息」发给帮你安装的人。", ways(btn("重试", "act", "sm", 'data-step="t-first" data-v="restart"')));
       at = labels.length - 1;
     } else {
@@ -581,6 +620,19 @@
       case "toggle": z.open = z.open === value ? "" : value; return Z.render();
       case "chat": z.chat = value; z.open = ""; return Z.render();
       case "exec": z.open = ""; return Z.act({ action: "choose", step: "ai", value });
+      case "cmopen": z.cmopen = !z.cmopen; return Z.render();
+      case "cmprov": z.prov = value; return Z.render();
+      case "cmrenameon": z.rename = value; return Z.render();
+      case "cmrenameoff": z.rename = ""; return Z.render();
+      case "cmrename": { await Z.act({ action: "models", args: { op: "rename", id: value, name: val("#z-rn") } }); if (!Z.st.error) { z.rename = ""; Z.render(); } return; }
+      case "cmadd": {
+        const p = z.prov || "deepseek", at = (d.added && d.added.at) || 0;
+        const args = { op: "add", provider: p, select: "1" };
+        if (p !== "local") args.key = val("#z-cmkey-" + at);
+        if (p !== "deepseek") { args.url = val("#z-cmurl"); args.models = val("#z-cmmodel"); }
+        z.cmsent = true;
+        return Z.act({ action: "models", args });
+      }
       case "folder": z.open = ""; z.dirtyOK = false; return Z.act({ action: "act", step: "env", value: "folder", args: { path: value } });
       case "pick": z.open = ""; return Z.act({ action: "act", step: "env", value: "pick", args: { executor: envSel(d).exec } });
       case "pickpath": z.open = ""; return Z.act({ action: "act", step: "env", value: "pickpath", args: { executor: envSel(d).exec, path: val("#z-path") } });

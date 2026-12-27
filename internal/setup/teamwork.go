@@ -252,7 +252,7 @@ func (s *Service) isolation(ctx context.Context, m team.Member) string {
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed'
  AND (plain_run_check='passed' OR git_run_check='passed'))`, m.Tool).Scan(&ok)
 	if err != nil || !ok {
-		return "这台 Mac 上 " + map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[m.Tool] + " 的写目录隔离还没有经过真实运行检查"
+		return "这台 Mac 上 " + team.Assistant(m.Tool, m.Model) + " 的写目录隔离还没有经过真实运行检查"
 	}
 	return ""
 }

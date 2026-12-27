@@ -662,22 +662,16 @@ func versionNote(w *Work) string {
 }
 
 func toolName(t string) string {
-	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[t]
+	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code", "custom": "你加的模型"}[t]
 }
 
 func memberLine(a Member) string {
-	model := a.Model
-	if model == "" {
-		model = "默认模型"
-	}
-	if a.Effort != "" {
-		model += " · " + a.Effort
-	}
+	model := ModelText(a.Tool, a.Model, a.Effort)
 	session := "专属会话"
 	if a.Session != "" {
 		session = "会话 " + a.Session
 	}
-	return toolName(a.Tool) + " · " + model + " · " + session
+	return Assistant(a.Tool, a.Model) + " · " + model + " · " + session
 }
 
 // packageText is the acceptance package. project (an AgentRelay attempt)

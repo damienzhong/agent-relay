@@ -162,6 +162,37 @@ func assistantOf(exec task.Executor) string {
 	return execName(string(exec)) + " 的"
 }
 
+// statusName is the AI assistant of a /status line or task: a custom
+// model's name (set by the scheduler), else the CLI's.
+func statusName(exec task.Executor, name string) string {
+	if exec == task.Custom {
+		if name == "" {
+			return scheduler.DeletedModel
+		}
+		return name
+	}
+	return execName(string(exec))
+}
+
+// pauseTextOf is pauseText for a line whose assistant may be a custom
+// model: its reasons are said by the model's name (「DeepSeek 主力」的 API
+// key 不对…).
+func pauseTextOf(reason string, exec task.Executor, name string) string {
+	if exec != task.Custom {
+		return pauseText(reason, exec)
+	}
+	n := "「" + statusName(exec, name) + "」"
+	switch reason {
+	case task.PauseLoginExpired:
+		return n + "的 API key 不对或已失效"
+	case task.PauseConfigCheckFailed:
+		return n + "没配完整或试跑没通过"
+	case "":
+		return "这条线路还没配置好"
+	}
+	return n + "现在用不了（" + reason + "）"
+}
+
 // pauseText is a line pause reason for /status and the paused-line reply;
 // exec is the line's executor.
 func pauseText(reason string, exec task.Executor) string {
@@ -204,7 +235,7 @@ func status(st *task.Status, ch im.ID) string {
 		var ts []string
 		for _, t := range st.Tasks {
 			s := fmt.Sprintf("#%d %s", t.Number, roundStates[t.State])
-			if name := execName(string(t.Executor)); name != "" {
+			if name := statusName(t.Executor, t.Name); name != "" {
 				s = fmt.Sprintf("#%d（%s）%s", t.Number, name, roundStates[t.State])
 			}
 			if t.Queued > 0 {
@@ -228,9 +259,9 @@ func status(st *task.Status, ch im.ID) string {
 			s = l.State
 		}
 		if l.State == "paused" {
-			s += "（" + pauseText(l.Reason, l.Executor) + "）"
+			s += "（" + pauseTextOf(l.Reason, l.Executor, l.Name) + "）"
 		}
-		ls = append(ls, "线路："+channelName(l.Channel)+" · "+execName(string(l.Executor))+" "+s)
+		ls = append(ls, "线路："+channelName(l.Channel)+" · "+statusName(l.Executor, l.Name)+" "+s)
 	}
 	return strings.Join(ls, "\n")
 }

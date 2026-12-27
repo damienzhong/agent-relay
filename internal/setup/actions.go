@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"agentrelay/internal/ops"
 	"agentrelay/internal/task"
@@ -115,6 +116,8 @@ func (s *Service) Do(ctx context.Context, a ActionRequest) error {
 		return s.settings(ctx, a.Args)
 	case "workspace":
 		return s.workspaceAction(ctx, a.Args)
+	case "models":
+		return s.ChangeModel(ctx, modelChangeOf(a.Args))
 	case "line":
 		return s.lineAction(ctx, a.Args)
 	case "approve", "stop_task", "perm", "console_setting", "test_notify", "doctor", "health_recheck", "wt", "stop_bridge":
@@ -131,10 +134,17 @@ func (s *Service) choose(ctx context.Context, step, value string) error {
 		}
 		return s.setFlow(func(f *Flow) { f.Channel = value })
 	case stepAI:
+		if ref, ok := strings.CutPrefix(value, customPrefix); ok {
+			if err := s.chooseCustom(ref); err != nil {
+				return err
+			}
+			_, _ = s.wizardProfile(ctx)
+			return nil
+		}
 		if !validExecutor(value) {
 			return ErrWorkspace{"没有这个 AI 助手"}
 		}
-		if err := s.setFlow(func(f *Flow) { f.Executor = value }); err != nil {
+		if err := s.setFlow(func(f *Flow) { f.Executor, f.ModelRef = value, "" }); err != nil {
 			return err
 		}
 		_, _ = s.wizardProfile(ctx)
@@ -479,6 +489,9 @@ func (s *Service) lineAction(ctx context.Context, args map[string]string) error 
 	id, _ := strconv.ParseInt(args["id"], 10, 64)
 	switch args["op"] {
 	case "switch":
+		if ref, ok := strings.CutPrefix(args["executor"], customPrefix); ok {
+			return s.switchCustom(ctx, id, ref)
+		}
 		return s.switchExecutor(ctx, id, args["executor"])
 	case "cancel_switch":
 		d, err := s.switchDraft(ctx, id)

@@ -124,10 +124,13 @@ type taskView struct {
 	Notes     []string    `json:"notes,omitempty"`
 	ElapsedMs int64       `json:"elapsed_ms,omitempty"`
 	Credits   float64     `json:"credits,omitempty"`
-	Model     string      `json:"model,omitempty"`
-	Effort    string      `json:"effort,omitempty"`
-	Route     string      `json:"route,omitempty"` // why that model
-	Full      bool        `json:"full,omitempty"`  // the round ran with the owner's 完全权限
+	// TokensIn and TokensOut are a custom model round's tokens.
+	TokensIn  int64  `json:"tokens_in,omitempty"`
+	TokensOut int64  `json:"tokens_out,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Route     string `json:"route,omitempty"` // why that model
+	Full      bool   `json:"full,omitempty"`  // the round ran with the owner's 完全权限
 	// The end's small print: context usage (nil: not reported), the
 	// account's credits text and the end time.
 	// PlanRound: the reply is a proposal to hand the job to an AI team
@@ -319,6 +322,7 @@ func (v *taskView) mergeTask(in scheduler.TaskCard, screen func(string) string) 
 	v.Reason, v.ErrorCode = in.Reason, in.ErrorCode
 	v.Notes = append([]string(nil), in.Notes...)
 	v.ElapsedMs, v.Credits = in.Elapsed.Milliseconds(), in.Credits
+	v.TokensIn, v.TokensOut = in.InputTokens, in.OutputTokens
 	v.Model, v.Effort, v.Route = in.Model, in.Effort, oneLine(screen(in.Route), 16)
 	v.Full = in.FullAccess
 	v.PlanRound, v.PlanTeam = in.PlanRound, in.PlanTeam

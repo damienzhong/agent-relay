@@ -32,10 +32,13 @@ type Line struct {
 	Verified  bool   `json:"verified"` // the channel verification passed
 	State     string `json:"state"`
 	Reason    string `json:"reason,omitempty"`
+	// ModelRef is the custom model's internal ID (executor custom).
+	ModelRef string `json:"model_ref,omitempty"`
 }
 
 const lineSelect = `SELECT p.id, COALESCE(p.binding_id, 0), COALESCE(b.channel, ''), COALESCE(p.executor_profile_id, 0),
-	COALESCE(e.executor, ''), p.effective, p.verify_state, p.line_state, COALESCE(p.pause_reason, '')
+	COALESCE(e.executor, ''), p.effective, p.verify_state, p.line_state, COALESCE(p.pause_reason, ''),
+	CASE WHEN e.executor='custom' THEN e.model ELSE '' END
 	FROM setup_profile p LEFT JOIN binding b ON b.id = p.binding_id LEFT JOIN executor_profile e ON e.id = p.executor_profile_id`
 
 func scanLines(rows *sql.Rows) ([]Line, error) {
@@ -45,7 +48,7 @@ func scanLines(rows *sql.Rows) ([]Line, error) {
 		var l Line
 		var eff int
 		var verify string
-		if err := rows.Scan(&l.ID, &l.BindingID, &l.Channel, &l.ProfileID, &l.Executor, &eff, &verify, &l.State, &l.Reason); err != nil {
+		if err := rows.Scan(&l.ID, &l.BindingID, &l.Channel, &l.ProfileID, &l.Executor, &eff, &verify, &l.State, &l.Reason, &l.ModelRef); err != nil {
 			return nil, err
 		}
 		l.Effective, l.Verified = eff == 1, verify == verifiedChannel
