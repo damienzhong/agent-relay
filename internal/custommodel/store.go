@@ -114,19 +114,24 @@ func (s *Store) save(st Settings) error {
 	return os.Rename(tmp, s.path)
 }
 
-// update loads, applies f and saves when f returns nil.
+// update loads, applies f and saves when f returns nil. The cached keys
+// are dropped after mu is released: Keys holds keysMu while it loads, so
+// taking keysMu under mu would deadlock with it.
 func (s *Store) update(f func(*Settings) error) (Settings, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	st, err := s.load()
-	if err != nil {
-		return st, err
+	changed := false
+	if err == nil {
+		if err = f(&st); err == nil {
+			changed = true
+			err = s.save(st)
+		}
 	}
-	if err := f(&st); err != nil {
-		return st, err
+	s.mu.Unlock()
+	if changed {
+		s.dropKeys()
 	}
-	s.dropKeys()
-	return st, s.save(st)
+	return st, err
 }
 
 // Name is the name the model with the internal ID is shown by, "" when

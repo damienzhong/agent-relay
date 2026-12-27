@@ -185,14 +185,25 @@ func SuggestName(p Provider, model string, models []Model) string {
 	}
 	name := base
 	for i := 2; CheckName(name, models, "") != nil; i++ {
-		name = fmt.Sprintf("%s %d", base, i)
+		// The base gives way to the number, so the name stays within
+		// MaxNameLen however many there are.
+		suffix := fmt.Sprintf(" %d", i)
+		b := []rune(base)
+		if n := MaxNameLen - len(suffix); len(b) > n {
+			b = b[:n]
+		}
+		name = string(b) + suffix
 	}
 	return name
 }
 
-// CleanKey trims a pasted key and drops a leading "Bearer ".
+// CleanKey trims a pasted key and drops a leading "Bearer "; a lone
+// "Bearer" is no key.
 func CleanKey(s string) string {
 	s = strings.TrimSpace(s)
+	if strings.EqualFold(s, "bearer") {
+		return ""
+	}
 	if len(s) >= 7 && strings.EqualFold(s[:7], "bearer ") {
 		s = strings.TrimSpace(s[7:])
 	}
@@ -251,7 +262,10 @@ func IsLocalURL(raw string) bool {
 // model ID prefix, used when the model list does not carry them.
 func knownCaps(p Provider, model string) (Caps, bool) {
 	if p == DeepSeek && strings.HasPrefix(model, "deepseek") {
-		return Caps{Tools: true, Images: true, Thinking: true, Efforts: []string{"off", "low", "high", "max"}}, true
+		// DeepSeek's Models & Pricing: 1M context for both; only the
+		// flash model takes images (deepseek-v4-pro: Vision not supported).
+		return Caps{Tools: true, Images: strings.Contains(model, "flash"), Thinking: true,
+			Efforts: []string{"off", "low", "high", "max"}, Context: 1_000_000}, true
 	}
 	return Caps{}, false
 }
