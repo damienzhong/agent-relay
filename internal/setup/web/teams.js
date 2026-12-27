@@ -1470,7 +1470,7 @@
     return box(a.rounds.length > 1 ? a.rounds.length + " 轮修复记录" : "修复前后对照", rows + `<small>修复者自测和独立复验分开列；原测试报告和证据保持不变。</small>`);
   }
   function decideBox(a) {
-    const is = a.issues.find(x => x.kind === "decide" && !x.choice);
+    const is = a.issues.find(x => x.kind === "decide" && !x.choice && !x.stale);
     if (!is) return "";
     const st = lpOf();
     if (!st.opt) st.opt = (is.options.find(o => o.recommended) || is.options[0] || {}).label || "";
@@ -1732,7 +1732,7 @@
     const a = work?.assessment;
     if (!a) return false;
     switch (key) {
-      case "lpopt": { const is = a.issues.find(x => x.kind === "decide" && !x.choice); lpOf().opt = is.options[Number(val)].label; return true; }
+      case "lpopt": { const is = a.issues.find(x => x.kind === "decide" && !x.choice && !x.stale); lpOf().opt = is.options[Number(val)].label; return true; }
       case "lpmode": lpOf().mode = val; return true;
       case "lpev": document.getElementById("tm-lpev")?.scrollIntoView({ block: "start" }); return true;
       case "lpchoose": {

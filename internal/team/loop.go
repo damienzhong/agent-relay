@@ -80,6 +80,9 @@ type Issue struct {
 	Channel    string `json:"channel,omitempty"`
 	ChoiceAt   int64  `json:"choice_at,omitempty"`
 	Handed     int64  `json:"handed,omitempty"`
+	// Stale: a decide problem no later report lists again. It is not
+	// asked any more (it is not open).
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Carried is a check a recheck report keeps from an earlier version
@@ -1179,6 +1182,12 @@ func ActLoop(ctx context.Context, db *sql.DB, env Env, teamID int64, a LoopAct) 
 		if w.State != "pending" && w.State != "unclear" {
 			return Decided{Text: "现在还有一步在进行，等它结束再交研发。"}, nil
 		}
+		// Only decide problems left: the developer is not given them without
+		// a choice and could only send the version back as it was (T-1: six
+		// rounds, no code changed).
+		if as, err := Assess(ctx, db, w, env.Handoff); err == nil && as != nil && as.Label == "等你决定" {
+			return Decided{Text: "这一版测试没有别的问题，只剩要你决定的「" + clip(as.Head, 40) + "」。先在它下面选一个选项再交研发；现在直接交研发，研发拿不到你的选择，只会原样交回。"}, nil
+		}
 		return toDeveloper(ctx, db, env, w, a.Step, a.Request, a.Channel, "你把测试结果交给研发处理")
 	case "supplement":
 		return supplement(ctx, db, env, w, a)
@@ -1590,11 +1599,12 @@ func Assess(ctx context.Context, q querier, w *Work, handoff string) (*Assessmen
 			targetIssues = append(targetIssues, is)
 		}
 	}
+	markStaleDecides(a, chain, target)
 	a.Problems = problemStates(a, chain, target)
 	waiting := map[string]bool{}
 	var decideOpen, fixOpen, devOpen, missingOpen []Issue
 	for _, is := range a.Issues {
-		if is.Kind == "decide" && is.Choice == "" {
+		if is.Kind == "decide" && is.Choice == "" && !is.Stale {
 			decideOpen = append(decideOpen, is)
 		}
 	}
@@ -1669,6 +1679,39 @@ func Assess(ctx context.Context, q querier, w *Work, handoff string) (*Assessmen
 		a.Reason = strings.Join(r.Summary, "；") + "。还缺：" + strings.Join(a.Missing, "、") + "。"
 	}
 	return a, nil
+}
+
+// markStaleDecides marks the decide problems the owner has not chosen on
+// that the latest report no longer lists. A report lists a decide problem
+// again each round while it stands (T-1: the same question five rounds in
+// a row), so only the latest test's problems are open: those of the
+// target step, and those of the full test a fix and its rechecks came
+// from (a recheck only retests what the fix touched). Older ones stayed
+// open for ever, came first in the list and hid the question being asked.
+func markStaleDecides(a *Assessment, chain []loopStep, target loopStep) {
+	live := map[int64]bool{target.ID: true}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if chain[i].ID <= target.ID && chain[i].Kind == StepTest {
+			live[chain[i].ID] = true
+			break
+		}
+	}
+	for i := range a.Issues {
+		if is := &a.Issues[i]; is.Kind == "decide" && is.Choice == "" && !live[is.Step] {
+			is.Stale = true
+		}
+	}
+}
+
+// openDecides are the decide problems of a still waiting for a choice.
+func openDecides(a *Assessment) []Issue {
+	out := []Issue{}
+	for _, is := range a.Issues {
+		if is.Kind == "decide" && is.Choice == "" && !is.Stale {
+			out = append(out, is)
+		}
+	}
+	return out
 }
 
 func orWord(a, b string) string {
@@ -1893,6 +1936,8 @@ func problemStates(a *Assessment, chain []loopStep, target loopStep) []Problem {
 			p.Status, p.Tone = "已决定「"+is.Choice+"」 · 已交研发", "ok"
 		case is.Kind == "decide" && is.Choice != "":
 			p.Status, p.Tone = "已决定「"+is.Choice+"」 · 等交研发", "wa"
+		case is.Kind == "decide" && is.Stale:
+			p.Status, p.Tone = "已关闭", "ok"
 		case is.Kind == "decide":
 			p.Status, p.Tone = "等你决定", "wa"
 		case !open && is.Kind == "fix":
