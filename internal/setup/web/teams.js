@@ -3017,7 +3017,7 @@
       // connect says so by name (第 6 版 03).
       const cm = a.tool === "custom" ? cmodel(a.model) : null, chip = toolOf(a) || a.tool;
       const tok = n => n >= 1e6 ? (Math.round(n / 1e5) / 10) + "M" : n >= 1e3 ? (Math.round(n / 100) / 10) + "k" : String(n);
-      const small = a.tool === "custom" ? [cm?.model, customEffort(a), "今天用了 " + tok(a.today || 0) + " token"].filter(Boolean).join(" · ") : memberModel(a);
+      const small = a.tool !== "custom" ? memberModel(a) : [cm?.model, cm && customEffort(a), "今天用了 " + tok(a.today || 0) + " token"].filter(Boolean).join(" · ");
       const cwarn = a.tool !== "custom" ? "" : !cm ? `<small class="wb-one w tm-cbadl">这位成员选的 AI 助手已经删掉了。<button type="button" class="b link" data-team="wbmem:${a.id}">去处理</button></small>`
         : !cm.ready ? `<small class="wb-one w tm-cbadl">待连接：「${esc(cm.name)}」${esc(cm.state)}。<button type="button" class="b link" data-a="kcm:${cm.complete ? "close" : "edit:" + esc(cm.id)}">去处理</button></small>` : "";
       return `<div class="card wb-mc"><div class="wb-mch">${av(a)}<div><b>${esc(a.name)}</b><small><span class="tm-chipname" title="${esc(chip)}">${esc(chip)}</span> · ${esc(roles[a.role]?.[0] || "")}</small><small>${esc(small)}</small></div></div>
