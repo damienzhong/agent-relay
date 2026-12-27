@@ -177,3 +177,74 @@ func TestSetButler(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+// 别再参考这条：照办过的推荐被标成别再参考后，下一次提示词不再带它；
+// 恢复后又带上；没处理的和先不办的本来就不参考，标不了。
+func TestForgetRec(t *testing.T) {
+	f := newWorkFx(t)
+	now := time.Date(2026, 12, 25, 21, 0, 0, 0, time.Local)
+	b := Butler{Team: f.team.ID, Tool: "kiro"}
+	r, _, err := AskButler(f.ctx, f.db, f.team.ID, "把字号改成蓝色了啊打错的", "req-forget-1", b, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ForgetRec(f.ctx, f.db, r.ID, true); err == nil {
+		t.Fatal("forgot a recommendation still thinking")
+	}
+	if _, err := EndRec(f.ctx, f.db, r.ID, Ended{OK: true, Reply: `{"flow":"small"}`}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecideRec(f.ctx, f.db, r.ID, "accepted", NeedSmall, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	next := func(req string) string {
+		t.Helper()
+		n, _, err := AskButler(f.ctx, f.db, f.team.ID, "下一件", req, b, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn, err := PrepareRec(f.ctx, f.db, n.ID, now, nil)
+		if err != nil || turn == nil {
+			t.Fatal(turn, err)
+		}
+		if _, err := DecideRec(f.ctx, f.db, n.ID, "dropped", "", 0, now); err != nil {
+			t.Fatal(err)
+		}
+		return turn.Prompt
+	}
+	if p := next("req-forget-2"); !strings.Contains(p, "把字号改成蓝色了啊打错的") {
+		t.Fatalf("taken one missing:\n%s", p)
+	}
+	if got, err := ForgetRec(f.ctx, f.db, r.ID, true); err != nil || !got.Forgotten {
+		t.Fatalf("forget %+v %v", got, err)
+	}
+	if p := next("req-forget-3"); strings.Contains(p, "把字号改成蓝色了啊打错的") {
+		t.Fatalf("forgotten one still in the prompt:\n%s", p)
+	}
+	if recs, _ := Recs(f.ctx, f.db, f.team.ID, 6); len(recs) != 3 {
+		t.Fatalf("the record is gone: %d", len(recs))
+	}
+	if got, err := ForgetRec(f.ctx, f.db, r.ID, false); err != nil || got.Forgotten {
+		t.Fatalf("remember %+v %v", got, err)
+	}
+	if p := next("req-forget-4"); !strings.Contains(p, "把字号改成蓝色了啊打错的") {
+		t.Fatalf("remembered one missing:\n%s", p)
+	}
+	recs, _ := Recs(f.ctx, f.db, f.team.ID, 6)
+	if _, err := ForgetRec(f.ctx, f.db, recs[0].ID, true); err == nil {
+		t.Fatal("forgot a dropped recommendation")
+	}
+}
+
+// 「运维&支持」成员（ops）能加进团队，存下来的角色还是 ops。
+func TestOpsMemberCanJoin(t *testing.T) {
+	f := newWorkFx(t)
+	ops := Member{Name: "运维与支持", Role: "ops", Tool: "kiro", Deliverable: "巡检报告", Prompt: "巡检日志", Model: "synthetic-model"}
+	if _, err := Apply(f.ctx, f.db, Change{Action: "create", Name: "运维团队", Project: f.env.Places.Project, Handoff: f.env.Handoff, ModuleName: "运维", Members: []Member{ops}}, f.ok); err != nil {
+		t.Fatalf("ops member: %v", err)
+	}
+	var n int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM team_member WHERE role='ops'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("ops members %d %v", n, err)
+	}
+}

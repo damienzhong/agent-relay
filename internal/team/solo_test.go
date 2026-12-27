@@ -218,3 +218,53 @@ func TestFlowPrefs(t *testing.T) {
 		t.Fatalf("odd guesses kept %v %q", p, guess)
 	}
 }
+
+// 忘掉学到的流程偏好：忘掉之后只有之后换的才算，之前的活留着不动；
+// 两次换同一种才会再记下来。
+func TestForgetPrefs(t *testing.T) {
+	n := newNeedFx(t, false)
+	give := func(goal string) {
+		t.Helper()
+		n.need(goal, func(in *NeedIntake) { in.Flow, in.Guess, in.MemberID = NeedFeature, NeedSmall, n.product.ID })
+	}
+	prefs := func() map[string]string {
+		t.Helper()
+		ts, err := List(n.ctx, n.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range ts {
+			if x.ID == n.team.ID {
+				return x.FlowPrefs
+			}
+		}
+		return nil
+	}
+	give("首页的字改大一点")
+	give("设置页加个开关")
+	if p := prefs(); p[NeedSmall] != NeedFeature {
+		t.Fatalf("not remembered %v", p)
+	}
+	if err := ForgetPrefs(n.ctx, n.db, n.team.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p := prefs(); len(p) != 0 {
+		t.Fatalf("still remembered %v", p)
+	}
+	give("登录页按钮挪一下")
+	if p := prefs(); len(p) != 0 {
+		t.Fatalf("one change after forgetting remembered %v", p)
+	}
+	give("关于页的文案")
+	if p := prefs(); p[NeedSmall] != NeedFeature {
+		t.Fatalf("two changes after forgetting not remembered %v", p)
+	}
+	var tasks int
+	n.db.QueryRow("SELECT COUNT(*) FROM team_task WHERE need_guess<>''").Scan(&tasks)
+	if tasks != 4 {
+		t.Fatalf("tasks changed: %d", tasks)
+	}
+	if err := ForgetPrefs(n.ctx, n.db, 999999); err == nil {
+		t.Fatal("forgot a team that is not there")
+	}
+}

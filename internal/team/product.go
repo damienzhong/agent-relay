@@ -399,16 +399,21 @@ func mediaLine(line string) (Media, bool) {
 	}
 	var m Media
 	var rest []string
-	for _, c := range cs {
-		c = bare(strings.Trim(c, "`"))
-		// evidence//01-home.png is evidence/01-home.png; a backslash is
-		// not a separator here (it is said so, and not shown).
-		back := strings.Contains(c, "\\") && mediaFileRE.MatchString(strings.ReplaceAll(c, "\\", "/"))
-		if back {
-			c = strings.ReplaceAll(c, "\\", "/")
+	// A row can name a path in its description (「docs/images/x.png 现在用的图」)
+	// and the screenshot in its own cell: the cell that is only a path is
+	// the file, the other cells are text.
+	pure := -1
+	for i, c := range cs {
+		c, _ = mediaCell(c)
+		if loc := mediaFileRE.FindStringIndex(c); loc != nil && strings.Trim(c[:loc[0]]+c[loc[1]:], "/~.\\ ") == "" {
+			pure = i
+			break
 		}
-		c = slashesRE.ReplaceAllString(c, "/")
-		if loc := mediaFileRE.FindStringIndex(c); loc != nil && m.File == "" {
+	}
+	for i, c := range cs {
+		var back bool
+		c, back = mediaCell(c)
+		if loc := mediaFileRE.FindStringIndex(c); loc != nil && m.File == "" && (pure < 0 || i == pure) {
 			f := c[loc[0]:loc[1]]
 			m.File = f
 			if back {
@@ -442,6 +447,18 @@ func mediaLine(line string) (Media, bool) {
 		m.Name = strings.TrimSuffix(filepath.Base(m.File), filepath.Ext(m.File))
 	}
 	return m, true
+}
+
+// mediaCell cleans one cell of a 截图与录屏 row: evidence//01-home.png is
+// evidence/01-home.png; a backslash is not a separator here (back says so,
+// and the file is not shown).
+func mediaCell(c string) (string, bool) {
+	c = bare(strings.Trim(c, "`"))
+	back := strings.Contains(c, "\\") && mediaFileRE.MatchString(strings.ReplaceAll(c, "\\", "/"))
+	if back {
+		c = strings.ReplaceAll(c, "\\", "/")
+	}
+	return slashesRE.ReplaceAllString(c, "/"), back
 }
 
 // streamSum is the SHA-256 and size of a regular file inside root, not

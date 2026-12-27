@@ -154,6 +154,8 @@ type Rec struct {
 	// From is the task it was asked about (任务详情页里补的一句; 0 from
 	// the bench).
 	From int64 `json:"from,omitempty"`
+	// Forgotten: the owner said not to look at it again (别再参考这条).
+	Forgotten bool `json:"forgotten,omitempty"`
 }
 
 // FlowRoles are the roles each need flow needs, in order.
@@ -168,12 +170,12 @@ var roleWhy = map[string]string{"product": "出方案和设计稿", "dev": "照�
 // efforts are the efforts a recommendation may pick.
 var efforts = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 
-const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at,source,posted_at,task_from"
+const recCols = "id,team_id,request,goal,state,tool,model,effort,plan,fallback,error,reply,credits,chosen,task_id,created_at,ended_at,decided_at,source,posted_at,task_from,forgotten"
 
 func scanRec(row interface{ Scan(...any) error }) (Rec, error) {
 	var r Rec
 	var plan string
-	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided, &r.Source, &r.Posted, &r.From)
+	err := row.Scan(&r.ID, &r.Team, &r.Request, &r.Goal, &r.State, &r.Tool, &r.Model, &r.Effort, &plan, &r.Fallback, &r.Error, &r.Reply, &r.Credits, &r.Chosen, &r.Task, &r.At, &r.Ended, &r.Decided, &r.Source, &r.Posted, &r.From, &r.Forgotten)
 	if err == nil && plan != "" {
 		var p RecPlan
 		if json.Unmarshal([]byte(plan), &p) == nil {
@@ -181,6 +183,41 @@ func scanRec(row interface{ Scan(...any) error }) (Rec, error) {
 		}
 	}
 	return r, err
+}
+
+// ForgetRec sets whether the next recommendations still look at what the
+// owner did with recommendation id (别再参考这条). Only a recommendation the
+// owner took (照办、自己配) is ever looked at, so only those can be set.
+func ForgetRec(ctx context.Context, db *sql.DB, id int64, forget bool) (Rec, error) {
+	r, err := RecByID(ctx, db, id)
+	if err != nil {
+		return r, err
+	}
+	if r.State != "accepted" && r.State != "manual" {
+		return r, Invalid("这条管家本来就不会参考。")
+	}
+	v := 0
+	if forget {
+		v = 1
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE butler_rec SET forgotten=? WHERE id=?", v, id); err != nil {
+		return r, err
+	}
+	return RecByID(ctx, db, id)
+}
+
+// ForgetPrefs makes the team's FlowPrefs start over: only the flows the
+// owner changes from now on count (忘掉学到的流程偏好). The tasks stay as
+// they are.
+func ForgetPrefs(ctx context.Context, db *sql.DB, teamID int64) error {
+	res, err := db.ExecContext(ctx, "UPDATE ai_team SET prefs_after=(SELECT COALESCE(MAX(id),0) FROM team_task WHERE team_id=?) WHERE id=?", teamID, teamID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Invalid("找不到这个团队，请刷新。")
+	}
+	return nil
 }
 
 // RecByID is recommendation id.
@@ -944,7 +981,7 @@ func butlerPrompt(ctx context.Context, db *sql.DB, t *Team, r Rec, now time.Time
 		}
 		w("\n")
 	}
-	if rs, err := db.QueryContext(ctx, "SELECT goal,plan,state,chosen FROM butler_rec WHERE team_id=? AND id<>? AND state IN ('accepted','manual') ORDER BY id DESC LIMIT 5", t.ID, r.ID); err == nil {
+	if rs, err := db.QueryContext(ctx, "SELECT goal,plan,state,chosen FROM butler_rec WHERE team_id=? AND id<>? AND state IN ('accepted','manual') AND forgotten=0 ORDER BY id DESC LIMIT 5", t.ID, r.ID); err == nil {
 		var past []string
 		for rs.Next() {
 			var goal, plan, state, chosen string

@@ -831,3 +831,54 @@ func TestAssessEvidenceRecipient(t *testing.T) {
 		t.Fatalf("supplement steps %d", n.steps(id, StepRecheck))
 	}
 }
+
+// 测试每轮都会重新列出还没决定的问题。旧一轮留下的、没选过的决定不再算「等你决定」，
+// 否则它们排在前面挡住真正在问的那个，永远关不掉（T-1：同一个问题连问 5 轮）。
+func TestStaleDecides(t *testing.T) {
+	chain := []loopStep{{ID: 14, Kind: StepTest}, {ID: 15, Kind: StepFix}, {ID: 17, Kind: StepTest}, {ID: 18, Kind: StepFix}, {ID: 19, Kind: StepRecheck}}
+	mk := func(step int64, choice string) Issue {
+		return Issue{ID: step, Step: step, Code: "Q1", Kind: "decide", Choice: choice}
+	}
+	a := &Assessment{Issues: []Issue{mk(14, ""), mk(17, ""), {ID: 99, Step: 17, Code: "Q2", Kind: "fix"}}}
+	// A recheck of the fix: the full test it came from (17) is still the
+	// latest report of the question; the one before it (14) is not.
+	markStaleDecides(a, chain, chain[4])
+	if !a.Issues[0].Stale || a.Issues[1].Stale || a.Issues[2].Stale {
+		t.Fatalf("recheck: %+v", a.Issues)
+	}
+	if open := openDecides(a); len(open) != 1 || open[0].Step != 17 {
+		t.Fatalf("open %+v", open)
+	}
+	// A new full test lists the question again: only that one is open.
+	chain = append(chain, loopStep{ID: 20, Kind: StepTest})
+	a.Issues = append(a.Issues, mk(20, ""))
+	markStaleDecides(a, chain, chain[5])
+	if open := openDecides(a); len(open) != 1 || open[0].Step != 20 {
+		t.Fatalf("open %+v", open)
+	}
+	// A choice is never stale.
+	a.Issues[0].Choice = "选项一"
+	a.Issues[0].Stale = false
+	markStaleDecides(a, chain, chain[5])
+	if a.Issues[0].Stale {
+		t.Fatal("chosen marked stale")
+	}
+}
+
+// 测试通过、只剩要你决定的问题时，「交给研发处理」不会把一版原样退给研发：
+// 研发拿不到没选的决定，只会原样交回（T-1：6 轮代码一行没改）。
+func TestHandoffWaitsForDecision(t *testing.T) {
+	n := newNeedFx(t, false)
+	id, _ := n.tested("加一个邀请家人的入口")
+	n.deliver(id, loopReport("通过", rows("实测通过", "实测通过", "实测通过", "实测通过"), []string{"Q2|新成员能否查看加入前的账目|需要决定|成员权限与跨账号访问|用只读账号打开"},
+		map[string][]string{"Q2": {"仅可查看加入后的账目（推荐）：历史账目保持私密", "可查看全部历史账目：需要明确提示"}}, nil))
+	w := n.state(id, "pending")
+	if w.Label != "等你决定" {
+		t.Fatalf("label %q", w.Label)
+	}
+	steps := n.steps(id, StepDevelop)
+	r, err := ActLoop(n.ctx, n.db, n.env, 0, LoopAct{Task: id, Step: w.Step.ID, Kind: "handoff", Request: "handoff-1", Channel: "console"})
+	if err != nil || r.Done || !strings.Contains(r.Text, "先在它下面选一个选项") || n.steps(id, StepDevelop) != steps {
+		t.Fatalf("handoff %+v %v develop steps %d→%d", r, err, steps, n.steps(id, StepDevelop))
+	}
+}
