@@ -18,32 +18,55 @@ import (
 	"unicode/utf8"
 )
 
-// Provider is where a model is served.
+// Provider is where a model is served. Every custom model is added the
+// same way, over an OpenAI compatible API (an address, a key, a model
+// name); the provider is read from the address (ProviderOf), only for
+// what one service has more of: DeepSeek's balance, links and known
+// capabilities, and no key on this Mac.
 type Provider string
 
 const (
-	// DeepSeek is the first preset provider: fixed address, model list
-	// and capabilities read from it, only an API key to fill in.
+	// DeepSeek: the address is DeepSeek's (DeepSeekHost).
 	DeepSeek Provider = "deepseek"
 	// Local is Ollama or another OpenAI compatible service on this Mac: no
-	// key.
+	// key needed.
 	Local Provider = "local"
-	// Custom is any other address, with a key and a model name typed in.
+	// Custom is any other address.
 	Custom Provider = "custom"
 )
 
-// Preset addresses.
+// DeepSeek's addresses.
 const (
 	DeepSeekBase = "https://api.deepseek.com"
-	LocalBase    = "http://localhost:11434/v1"
-	// DeepSeekRecommended is the model chosen by default once a DeepSeek
-	// key is checked (design: 默认选中 deepseek-flash).
-	DeepSeekRecommended = "deepseek-flash"
+	DeepSeekHost = "api.deepseek.com"
 	// DeepSeekKeyPage is where the owner gets a key.
 	DeepSeekKeyPage = "https://platform.deepseek.com/api_keys"
 	// DeepSeekTopUp is DeepSeek's top-up page, linked when the balance runs out.
 	DeepSeekTopUp = "https://platform.deepseek.com/top_up"
 )
+
+// ProviderOf reads the provider from a cleaned address (CleanURL).
+func ProviderOf(base string) Provider {
+	u, err := url.Parse(base)
+	switch {
+	case err == nil && strings.EqualFold(u.Hostname(), DeepSeekHost):
+		return DeepSeek
+	case IsLocalURL(base):
+		return Local
+	}
+	return Custom
+}
+
+// Where is where a model is served, as the console writes it next to the
+// model ID: DeepSeek, 本机, or the address's host.
+func Where(m Model) string {
+	if m.Provider == Custom {
+		if u, err := url.Parse(m.BaseURL); err == nil && u.Host != "" {
+			return u.Host
+		}
+	}
+	return ProviderName(m.Provider)
+}
 
 // ProviderName is how a provider is written in the console and on cards.
 func ProviderName(p Provider) string {
@@ -51,7 +74,7 @@ func ProviderName(p Provider) string {
 	case DeepSeek:
 		return "DeepSeek"
 	case Local:
-		return "本机模型"
+		return "本机"
 	}
 	return "自定义"
 }
@@ -74,11 +97,10 @@ type Model struct {
 	// changes.
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Provider, BaseURL and CustomProtocol say where requests go: see
-	// Endpoint.
-	Provider       Provider `json:"provider"`
-	BaseURL        string   `json:"base_url"`
-	CustomProtocol bool     `json:"custom_protocol,omitempty"`
+	// BaseURL is where requests go (see Endpoint); Provider is read from
+	// it (ProviderOf).
+	Provider Provider `json:"provider"`
+	BaseURL  string   `json:"base_url"`
 	// Model is the provider's model ID, for example deepseek-flash. It is
 	// shown in the console only (第 6 版: 模型 ID 只在控制台显示).
 	Model string `json:"model"`
@@ -89,21 +111,14 @@ type Model struct {
 	MaxOutput int    `json:"max_output,omitempty"`
 }
 
-// Endpoint is the URL chat requests go to: with CustomProtocol the address
-// as typed, otherwise the base address with /chat/completions.
+// Endpoint is the URL chat requests go to: the base address with
+// /chat/completions (the OpenAI protocol).
 func (m Model) Endpoint() string {
-	if m.CustomProtocol {
-		return m.BaseURL
-	}
 	return strings.TrimSuffix(m.BaseURL, "/") + "/chat/completions"
 }
 
-// Base is the address /models and /user/balance hang off, "" with
-// CustomProtocol (the address is not known to be a base).
+// Base is the address /models and /user/balance hang off.
 func (m Model) Base() string {
-	if m.CustomProtocol {
-		return ""
-	}
 	return strings.TrimSuffix(m.BaseURL, "/")
 }
 
@@ -214,10 +229,10 @@ func CleanKey(s string) string {
 var ErrBadURL = errors.New("接口地址不对：要写成 https://api.example.com/v1 这样的网址")
 
 // CleanURL tidies a typed address. Without a scheme https:// is added
-// (http:// for this Mac's addresses). Without CustomProtocol a trailing
-// /chat/completions is dropped (Endpoint adds it back), so the base and
-// the full address both work; with it the address is kept as typed.
-func CleanURL(raw string, customProtocol bool) (string, error) {
+// (http:// for this Mac's addresses). A trailing /chat/completions, the
+// query and the fragment are dropped (Endpoint adds the path back), so the
+// base and the full address both work.
+func CleanURL(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return "", ErrBadURL
@@ -234,9 +249,6 @@ func CleanURL(raw string, customProtocol bool) (string, error) {
 		return "", ErrBadURL
 	}
 	u.Fragment = ""
-	if customProtocol {
-		return u.String(), nil
-	}
 	u.RawQuery = ""
 	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/chat/completions")
 	u.RawPath = ""

@@ -254,14 +254,18 @@ func (r *run) loop(ctx context.Context) (executor.Result, error) {
 	for {
 		msgs := append([]custommodel.Message{{Role: "system", Content: sys}}, sess.wire(r.model.Caps.Images, r.economy)...)
 		resp, err := r.client.Chat(ctx, r.model.Endpoint(), custommodel.ChatRequest{Model: r.model.Model, Messages: msgs,
-			Tools: tools, Effort: r.effort(), Provider: r.model.Provider, MaxTokens: r.model.MaxOutput})
+			Tools: tools, Effort: r.effort(), MaxTokens: r.model.MaxOutput})
 		if ctx.Err() != nil {
 			return r.result(executor.Cancelled, "", ""), nil
 		}
 		var ce *custommodel.Error
 		if errors.As(err, &ce) {
 			r.e.logf("custom: %s: %s", r.model.ID, ce.Detail)
-			res := r.result(executor.Failed, ce.Message(r.model.Name), CodePrefix+string(ce.Kind))
+			msg := ce.Message(r.model.Name)
+			if ce.Kind == custommodel.ErrBalance && r.model.Provider == custommodel.DeepSeek {
+				msg += "充值：" + custommodel.DeepSeekTopUp
+			}
+			res := r.result(executor.Failed, msg, CodePrefix+string(ce.Kind))
 			if ce.Kind == custommodel.ErrKey {
 				res.NeedsOwner = executor.LoginExpired
 			}

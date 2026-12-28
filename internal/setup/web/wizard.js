@@ -170,8 +170,9 @@
   }
 
   // modelRows are the owner's custom models, each an AI helper by its name
-  // (第 6 版 04), with 「改名字」 in place; addCard is 「添加自定义模型」: a
-  // DeepSeek key and 「检查并保存」 (or another provider's address).
+  // (第 6 版 04), with 「改名字」 in place; addCard is 「添加自定义模型」: the
+  // address, key and model name of an OpenAI compatible API (DeepSeek and
+  // Ollama the same way) and 「检查并保存」.
   const cmIc = (n) => `<span class="cm-ic">${esc((n || "?").slice(0, 1).toUpperCase())}</span>`;
   function modelRows(d, sel) {
     const z = L();
@@ -183,17 +184,15 @@
     }).join("");
   }
   function addCard(d) {
-    const z = L(), p = z.prov || "deepseek", at = (d.added && d.added.at) || 0;
+    const z = L(), at = (d.added && d.added.at) || 0;
     // Added: the form folds away, the new name card is selected above it.
     if (z.cmsent && d.added && !d.adding && (d.added.items || []).every((i) => i.status === "pass")) { z.cmopen = false; z.cmsent = false; }
-    const head = `<button class="cmadd" data-a="z:cmopen">${cmIc("+")}<span><b>添加自定义模型</b><small>DeepSeek 等模型的 API key，或本机的 Ollama，不用安装别的。只支持 OpenAI 兼容协议 API</small></span></button>`;
+    const head = `<button class="cmadd" data-a="z:cmopen">${cmIc("+")}<span><b>添加自定义模型</b><small>OpenAI 兼容协议的 API：填接口地址、API key 和模型名。DeepSeek、本机的 Ollama 都这样加，不用安装别的</small></span></button>`;
     if (!z.cmopen) return head;
-    const provs = [["deepseek", "DeepSeek"], ["local", "本机模型"], ["custom", "自定义"]].map(([k, t]) => `<button class="btn sm ${k === p ? "" : "ghost"}" data-a="z:cmprov" data-v="${k}">${t}</button>`).join("");
-    let f = `<div class="acts">${provs}</div>`;
-    if (p !== "local") f += `<input id="z-cmkey-${at}" type="password" autocomplete="off" placeholder="API key，例如 sk-…">`;
-    if (p !== "deepseek") f += `<input id="z-cmurl" placeholder="${p === "local" ? "http://localhost:11434/v1（留空用这个）" : "接口地址，例如 https://api.example.com/v1"}"><input id="z-cmmodel" placeholder="${p === "local" ? "模型名，留空用列表里的第一个" : "模型名"}">`;
-    f += `<div class="acts">${btn(d.adding ? "检查中…" : "检查并保存", "cmadd", "sm", d.adding ? "disabled" : "")}${p === "deepseek" ? ext("去哪里拿 key", "https://platform.deepseek.com/api_keys", "ghost") : ""}</div>`;
-    f += `<small class="cmnote">key 只存在这台 Mac 的钥匙串里。</small>`;
+    let f = `<input id="z-cmkey-${at}" type="password" autocomplete="off" placeholder="API key，例如 sk-…（本机的 Ollama 不用填）">`;
+    f += `<input id="z-cmurl" placeholder="接口地址，例如 https://api.deepseek.com"><input id="z-cmmodel" placeholder="模型名，例如 deepseek-flash">`;
+    f += `<div class="acts">${btn(d.adding ? "检查中…" : "检查并保存", "cmadd", "sm", d.adding ? "disabled" : "")}${ext("DeepSeek 的 key 去哪里拿", "https://platform.deepseek.com/api_keys", "ghost")}</div>`;
+    f += `<small class="cmnote">本机的 Ollama 填 http://localhost:11434/v1。key 只存在这台 Mac 的钥匙串里。</small>`;
     const r = d.added;
     if (r && !d.adding) {
       const fail = (r.items || []).find((i) => i.status === "fail");
@@ -621,15 +620,12 @@
       case "chat": z.chat = value; z.open = ""; return Z.render();
       case "exec": z.open = ""; return Z.act({ action: "choose", step: "ai", value });
       case "cmopen": z.cmopen = !z.cmopen; return Z.render();
-      case "cmprov": z.prov = value; return Z.render();
       case "cmrenameon": z.rename = value; return Z.render();
       case "cmrenameoff": z.rename = ""; return Z.render();
       case "cmrename": { await Z.act({ action: "models", args: { op: "rename", id: value, name: val("#z-rn") } }); if (!Z.st.error) { z.rename = ""; Z.render(); } return; }
       case "cmadd": {
-        const p = z.prov || "deepseek", at = (d.added && d.added.at) || 0;
-        const args = { op: "add", provider: p, select: "1" };
-        if (p !== "local") args.key = val("#z-cmkey-" + at);
-        if (p !== "deepseek") { args.url = val("#z-cmurl"); args.models = val("#z-cmmodel"); }
+        const at = (d.added && d.added.at) || 0;
+        const args = { op: "add", select: "1", key: val("#z-cmkey-" + at), url: val("#z-cmurl"), models: val("#z-cmmodel") };
         z.cmsent = true;
         return Z.act({ action: "models", args });
       }

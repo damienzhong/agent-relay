@@ -99,14 +99,20 @@ func TestCustomModelAddGuards(t *testing.T) {
 	ctx := context.Background()
 	store := f.cfg.Models.Store
 
-	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "openai"}), "先选一个供应商")
-	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "deepseek", Key: "  Bearer  "}), "先填 API key")
-	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "custom", URL: "https://api.example.invalid/v1", Key: "k"}), "先填模型名")
-	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "custom", URL: "  ", Key: "k", Pick: []string{"m"}}), "接口地址不对")
+	// One form for every model: the address is required, a key unless the
+	// service is on this Mac, and a model name.
+	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Key: "k", Pick: []string{"m"}}), "接口地址不对")
+	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "api.deepseek.com", Key: "  Bearer  ", Pick: []string{"deepseek-flash"}}), "先填 API key")
+	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "https://api.example.invalid/v1", Key: "k"}), "先填模型名")
+	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "  ", Key: "k", Pick: []string{"m"}}), "接口地址不对")
+	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "localhost:1/v1", Pick: []string{"m"}}); err != nil {
+		t.Errorf("a service on this Mac asks for a key: %v", err)
+	}
+	f.wait()
 
 	// A wrong key: the check fails and keeps neither the model nor the key.
 	gw := fakeChat(t, "sk-synthetic-right")
-	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "custom", URL: gw, Key: "sk-synthetic-wrong", Pick: []string{"gw-model"}}); err != nil {
+	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: gw, Key: "sk-synthetic-wrong", Pick: []string{"gw-model"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.wait()
@@ -120,7 +126,7 @@ func TestCustomModelAddGuards(t *testing.T) {
 
 	// The right key: added once; the same model again adds nothing.
 	for i := 0; i < 2; i++ {
-		if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "custom", URL: gw, Key: "sk-synthetic-right", Pick: []string{"gw-model"}}); err != nil {
+		if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: gw, Key: "sk-synthetic-right", Pick: []string{"gw-model"}}); err != nil {
 			t.Fatal(err)
 		}
 		f.wait()
@@ -130,7 +136,7 @@ func TestCustomModelAddGuards(t *testing.T) {
 		t.Fatalf("after adding twice: %d models, key %q", len(st.Models), store.Key(st.Models[0]))
 	}
 	// With the key kept, the next model of the same address needs none.
-	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", Provider: "custom", URL: gw + "/chat/completions", Pick: []string{"gw-model-2"}}); err != nil {
+	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: gw + "/chat/completions", Pick: []string{"gw-model-2"}}); err != nil {
 		t.Errorf("a second model of a known address asks for the key again: %v", err)
 	}
 	f.wait()
@@ -153,9 +159,9 @@ func TestCustomModelAddGuards(t *testing.T) {
 }
 
 func TestModelChangeOf(t *testing.T) {
-	c := modelChangeOf(map[string]string{"op": "add", "provider": "local", "models": " a, ,b ,", "custom_protocol": "1", "images": "0",
+	c := modelChangeOf(map[string]string{"op": "add", "models": " a, ,b ,", "images": "0",
 		"max_output": "x", "context": "-5", "economy": "0", "select": "1"})
-	if c.Op != "add" || strings.Join(c.Pick, "|") != "a|b" || !c.CustomProtocol || c.Images || c.MaxOutput != 0 || c.Context != 0 || !c.Select {
+	if c.Op != "add" || strings.Join(c.Pick, "|") != "a|b" || c.Images || c.MaxOutput != 0 || c.Context != 0 || !c.Select {
 		t.Errorf("parsed %+v", c)
 	}
 	if c.Economy == nil || *c.Economy {

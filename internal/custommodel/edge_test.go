@@ -22,6 +22,9 @@ import (
 // Edge cases of the store, the names, the addresses, the request body and
 // the monitor: data that must stay right, limits, errors and interruptions.
 
+// localBase is Ollama's address.
+const localBase = "http://localhost:11434/v1"
+
 func newTestStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -84,7 +87,7 @@ func TestStoreFileRoundTrip(t *testing.T) {
 	s, dir := newTestStore(t)
 	a := mustAdd(t, s, Model{Name: "DeepSeek 主力", Provider: DeepSeek, BaseURL: DeepSeekBase, Model: "deepseek-flash",
 		Caps: CapsFor(DeepSeek, "deepseek-flash"), MaxOutput: 8192})
-	b := mustAdd(t, s, Model{Name: "本机 Qwen", Provider: Local, BaseURL: LocalBase, Model: "qwen3:8b"})
+	b := mustAdd(t, s, Model{Name: "本机 Qwen", Provider: Local, BaseURL: localBase, Model: "qwen3:8b"})
 	if err := s.SetKey(a, "  Bearer sk-synthetic-roundtrip  "); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +144,7 @@ func TestStoreDamagedFile(t *testing.T) {
 	if _, err := s.Load(); err == nil {
 		t.Fatal("Load of a damaged file gave no error")
 	}
-	if _, err := s.Add(Model{Name: "x", Provider: Local, BaseURL: LocalBase, Model: "m"}); err == nil {
+	if _, err := s.Add(Model{Name: "x", Provider: Local, BaseURL: localBase, Model: "m"}); err == nil {
 		t.Fatal("Add over a damaged file gave no error")
 	}
 	if b, _ := os.ReadFile(path); string(b) != `{"models": [` {
@@ -158,7 +161,7 @@ func TestStoreDeleteReassigns(t *testing.T) {
 	s, _ := newTestStore(t)
 	a := mustAdd(t, s, Model{Name: "A", Provider: DeepSeek, BaseURL: DeepSeekBase, Model: "deepseek-flash"})
 	b := mustAdd(t, s, Model{Name: "B", Provider: DeepSeek, BaseURL: DeepSeekBase, Model: "deepseek-v4-pro"})
-	c := mustAdd(t, s, Model{Name: "C", Provider: Local, BaseURL: LocalBase, Model: "qwen"})
+	c := mustAdd(t, s, Model{Name: "C", Provider: Local, BaseURL: localBase, Model: "qwen"})
 	if err := s.SetKey(a, "sk-synthetic-shared"); err != nil {
 		t.Fatal(err)
 	}
@@ -215,8 +218,8 @@ func TestStoreDeleteReassigns(t *testing.T) {
 
 func TestStoreRenameEditTiersErrors(t *testing.T) {
 	s, _ := newTestStore(t)
-	a := mustAdd(t, s, Model{Name: "Alpha", Provider: Local, BaseURL: LocalBase, Model: "m1"})
-	mustAdd(t, s, Model{Name: "Beta", Provider: Local, BaseURL: LocalBase, Model: "m2"})
+	a := mustAdd(t, s, Model{Name: "Alpha", Provider: Local, BaseURL: localBase, Model: "m1"})
+	mustAdd(t, s, Model{Name: "Beta", Provider: Local, BaseURL: localBase, Model: "m2"})
 
 	if _, err := s.Rename(a.ID, "  ALPHA  "); err != nil {
 		t.Errorf("renaming to its own name in other case: %v", err)
@@ -265,7 +268,7 @@ func TestStoreRenameEditTiersErrors(t *testing.T) {
 	}
 
 	// A model without a model ID is refused and nothing is saved.
-	if _, err := s.Add(Model{Name: "Empty", Provider: Local, BaseURL: LocalBase, Model: "  "}); err == nil {
+	if _, err := s.Add(Model{Name: "Empty", Provider: Local, BaseURL: localBase, Model: "  "}); err == nil {
 		t.Error("Add without a model ID gave no error")
 	}
 	if st, _ := s.Load(); len(st.Models) != 2 {
@@ -315,24 +318,22 @@ func TestSuggestNameLimits(t *testing.T) {
 
 func TestCleanURLMore(t *testing.T) {
 	for _, c := range []struct {
-		in     string
-		custom bool
-		want   string
-		bad    bool
+		in   string
+		want string
+		bad  bool
 	}{
 		{in: "HTTPS://API.Example.com/V1/", want: "https://API.Example.com/V1"},
 		{in: "localhost:11434/v1", want: "http://localhost:11434/v1"},
 		{in: "127.0.0.1:8080/v1/chat/completions?x=1#frag", want: "http://127.0.0.1:8080/v1"},
 		{in: "[::1]:11434", want: "http://[::1]:11434"},
 		{in: "api.example.com/v1/chat/completions/", want: "https://api.example.com/v1"},
-		{in: "https://gw.example.com/openai/deployments/x/chat?api-version=2", custom: true, want: "https://gw.example.com/openai/deployments/x/chat?api-version=2"},
 		{in: "https://u:p@api.example.com", bad: true},
 		{in: "ftp://api.example.com", bad: true},
 		{in: "https://", bad: true},
 		{in: " \t ", bad: true},
 		{in: "http://exa mple.com", bad: true},
 	} {
-		got, err := CleanURL(c.in, c.custom)
+		got, err := CleanURL(c.in)
 		if c.bad {
 			if err == nil {
 				t.Errorf("CleanURL(%q) = %q, want an error", c.in, got)
@@ -340,17 +341,34 @@ func TestCleanURLMore(t *testing.T) {
 			continue
 		}
 		if err != nil || got != c.want {
-			t.Errorf("CleanURL(%q, %v) = %q, %v; want %q", c.in, c.custom, got, err, c.want)
+			t.Errorf("CleanURL(%q) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
-	// A cleaned address with the endpoint added is a valid request URL.
 	m := Model{BaseURL: "https://api.example.com/v1"}
 	if m.Endpoint() != "https://api.example.com/v1/chat/completions" || m.Base() != "https://api.example.com/v1" {
 		t.Errorf("Endpoint %q Base %q", m.Endpoint(), m.Base())
 	}
-	m.CustomProtocol = true
-	if m.Endpoint() != m.BaseURL || m.Base() != "" {
-		t.Errorf("custom protocol: Endpoint %q Base %q", m.Endpoint(), m.Base())
+}
+
+// The provider is read from the address: one form for every model.
+func TestProviderOf(t *testing.T) {
+	for in, want := range map[string]Provider{
+		"https://api.deepseek.com":     DeepSeek,
+		"https://API.DeepSeek.com/v1":  DeepSeek,
+		"http://localhost:11434/v1":    Local,
+		"http://127.0.0.1:8000/v1":     Local,
+		"https://api.example.com/v1":   Custom,
+		"https://deepseek.example.com": Custom,
+	} {
+		if got := ProviderOf(in); got != want {
+			t.Errorf("ProviderOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := Where(Model{Provider: Custom, BaseURL: "https://dashscope.example.com/compatible-mode/v1"}); got != "dashscope.example.com" {
+		t.Errorf("Where custom = %q", got)
+	}
+	if Where(Model{Provider: DeepSeek, BaseURL: DeepSeekBase}) != "DeepSeek" || Where(Model{Provider: Local, BaseURL: "http://localhost:11434/v1"}) != "本机" {
+		t.Error("Where of DeepSeek or a local service")
 	}
 }
 
@@ -363,7 +381,7 @@ func TestKeyAccountAndNeedsKey(t *testing.T) {
 		{Model{Provider: DeepSeek, BaseURL: "https://other.example"}, "deepseek", true},
 		{Model{Provider: Custom, BaseURL: "https://API.Example.com:8443/v1"}, "custom:api.example.com:8443", true},
 		{Model{Provider: Custom, BaseURL: "http://localhost:8000/v1"}, "custom:localhost:8000", false},
-		{Model{Provider: Local, BaseURL: LocalBase}, "custom:localhost:11434", false},
+		{Model{Provider: Local, BaseURL: localBase}, "custom:localhost:11434", false},
 		{Model{Provider: Custom, BaseURL: "::bad"}, "", true},
 	} {
 		if got := c.m.KeyAccount(); got != c.acct {
@@ -401,8 +419,9 @@ func TestDeepSeekCapsMatchTheDocs(t *testing.T) {
 	}
 }
 
-// The request body follows DeepSeek's chat completion reference: thinking
-// {type} switches the mode, reasoning_effort only takes low, high, max.
+// The request body is OpenAI's: reasoning_effort only ("none" turns
+// thinking off, as DeepSeek's reference documents), never DeepSeek's own
+// thinking object.
 func TestChatBodyFields(t *testing.T) {
 	body := func(r ChatRequest) map[string]any {
 		t.Helper()
@@ -418,25 +437,17 @@ func TestChatBodyFields(t *testing.T) {
 	}
 	msgs := []Message{{Role: "user", Content: "hi"}}
 	for _, c := range []struct {
-		r        ChatRequest
-		thinking string // "" none
-		effort   string // "" none
+		effort string
+		want   string // "" none
 	}{
-		{ChatRequest{Model: "deepseek-flash", Provider: DeepSeek, Effort: "off"}, "disabled", ""},
-		{ChatRequest{Model: "deepseek-flash", Provider: DeepSeek, Effort: "high"}, "enabled", "high"},
-		{ChatRequest{Model: "deepseek-flash", Provider: DeepSeek, Effort: "max"}, "enabled", "max"},
-		{ChatRequest{Model: "deepseek-flash", Provider: DeepSeek}, "", ""},
-		{ChatRequest{Model: "qwen", Provider: Custom, Effort: "high"}, "", "high"},
-		{ChatRequest{Model: "qwen", Provider: Local, Effort: "off"}, "", ""},
+		{"off", "none"}, {"low", "low"}, {"high", "high"}, {"max", "max"}, {"", ""},
 	} {
-		c.r.Messages = msgs
-		m := body(c.r)
-		th, _ := m["thinking"].(map[string]any)
-		if got, _ := th["type"].(string); got != c.thinking {
-			t.Errorf("%s/%s effort %q: thinking = %v, want %q", c.r.Provider, c.r.Model, c.r.Effort, m["thinking"], c.thinking)
+		m := body(ChatRequest{Model: "deepseek-flash", Effort: c.effort, Messages: msgs})
+		if got, _ := m["reasoning_effort"].(string); got != c.want {
+			t.Errorf("effort %q: reasoning_effort = %v, want %q", c.effort, m["reasoning_effort"], c.want)
 		}
-		if got, _ := m["reasoning_effort"].(string); got != c.effort {
-			t.Errorf("%s effort %q: reasoning_effort = %v, want %q", c.r.Provider, c.r.Effort, m["reasoning_effort"], c.effort)
+		if _, ok := m["thinking"]; ok {
+			t.Errorf("effort %q: a thinking object was sent", c.effort)
 		}
 		if m["stream"] != false {
 			t.Errorf("stream = %v", m["stream"])

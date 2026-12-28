@@ -52,7 +52,6 @@ type CustomModelView struct {
 	ProviderName string           `json:"provider_name"`
 	Model        string           `json:"model"` // the provider's model ID: shown in the console only
 	BaseURL      string           `json:"base_url"`
-	Custom       bool             `json:"custom_protocol,omitempty"`
 	Caps         custommodel.Caps `json:"caps"`
 	Effort       string           `json:"effort,omitempty"`
 	MaxOutput    int              `json:"max_output,omitempty"`
@@ -95,15 +94,14 @@ type ModelsView struct {
 type ModelChange struct {
 	Op string `json:"op"`
 	ID string `json:"id,omitempty"`
-	// add: the provider, its key or address, the models to add and the
-	// first one's name ("" suggests one).
-	Provider       string   `json:"provider,omitempty"`
-	Key            string   `json:"key,omitempty"`
-	URL            string   `json:"url,omitempty"`
-	CustomProtocol bool     `json:"custom_protocol,omitempty"`
-	Pick           []string `json:"models,omitempty"`
-	Images         bool     `json:"images,omitempty"` // custom: probe images too
-	Name           string   `json:"name,omitempty"`
+	// add: the address of the OpenAI compatible API, its key (none for a
+	// service on this Mac), the models to add and the first one's name (""
+	// suggests one).
+	Key    string   `json:"key,omitempty"`
+	URL    string   `json:"url,omitempty"`
+	Pick   []string `json:"models,omitempty"`
+	Images bool     `json:"images,omitempty"` // probe images too
+	Name   string   `json:"name,omitempty"`
 	// Select makes the first model added the wizard's AI helper (引导页:
 	// 加好后出现名字卡片并默认选中).
 	Select bool `json:"select,omitempty"`
@@ -210,8 +208,8 @@ func (s *Service) ModelsView(ctx context.Context) (ModelsView, error) {
 		}
 	}
 	for _, x := range st.Models {
-		mv := CustomModelView{ID: x.ID, Name: x.Name, Provider: string(x.Provider), ProviderName: custommodel.ProviderName(x.Provider),
-			Model: x.Model, BaseURL: x.BaseURL, Custom: x.CustomProtocol, Caps: x.Caps, Effort: x.Effort, MaxOutput: x.MaxOutput,
+		mv := CustomModelView{ID: x.ID, Name: x.Name, Provider: string(x.Provider), ProviderName: custommodel.Where(x),
+			Model: x.Model, BaseURL: x.BaseURL, Caps: x.Caps, Effort: x.Effort, MaxOutput: x.MaxOutput,
 			Complete: m.Store.Complete(x), UsedBy: used[x.ID]}
 		state, ok := states[x.ID]
 		if !ok {
@@ -343,11 +341,11 @@ func (s *Service) editModel(c ModelChange) error {
 		return nameErr(custommodel.ErrNotFound)
 	}
 	if c.URL != "" {
-		u, err := custommodel.CleanURL(c.URL, c.CustomProtocol)
+		u, err := custommodel.CleanURL(c.URL)
 		if err != nil {
 			return ErrWorkspace{err.Error()}
 		}
-		m.BaseURL, m.CustomProtocol = u, c.CustomProtocol
+		m.BaseURL, m.Provider = u, custommodel.ProviderOf(u)
 	}
 	if c.Caps != nil {
 		m.Caps = *c.Caps
@@ -380,37 +378,23 @@ func (s *Service) editModel(c ModelChange) error {
 	return nil
 }
 
-// addModels is 「检查并保存」 (引导页) and 「检查并添加」 (控制台): the
-// input is tidied, the provider's model list read (a custom address is
-// probed instead), the key kept, and the picked models added — DeepSeek's
-// recommended one when none is picked. It runs in the background; the
-// result shows next to the button. The key never goes into the result.
+// addModels is 「检查并保存」 (引导页) and 「检查并添加」 (控制台): every model
+// is added the same way, over an OpenAI compatible API. The input is
+// tidied, each model is probed with a small request, the key kept and the
+// models added. It runs in the background; the result shows next to the
+// button. The key never goes into the result.
 func (s *Service) addModels(c ModelChange) error {
-	p := custommodel.Provider(c.Provider)
-	switch p {
-	case custommodel.DeepSeek, custommodel.Local, custommodel.Custom:
-	default:
-		return ErrWorkspace{"先选一个供应商。"}
-	}
-	base := custommodel.DeepSeekBase
-	if p != custommodel.DeepSeek {
-		raw := c.URL
-		if raw == "" && p == custommodel.Local {
-			raw = custommodel.LocalBase
-		}
-		u, err := custommodel.CleanURL(raw, c.CustomProtocol)
-		if err != nil {
-			return ErrWorkspace{err.Error()}
-		}
-		base = u
+	base, err := custommodel.CleanURL(c.URL)
+	if err != nil {
+		return ErrWorkspace{err.Error()}
 	}
 	key := custommodel.CleanKey(c.Key)
-	probe := custommodel.Model{Provider: p, BaseURL: base, CustomProtocol: c.CustomProtocol && p != custommodel.DeepSeek}
+	probe := custommodel.Model{Provider: custommodel.ProviderOf(base), BaseURL: base}
 	if key == "" && probe.NeedsKey() && s.cfg.Models.Store.Key(probe) == "" {
 		return ErrWorkspace{"先填 API key。"}
 	}
-	if p == custommodel.Custom && len(c.Pick) == 0 {
-		return ErrWorkspace{"先填模型名。"}
+	if len(c.Pick) == 0 {
+		return ErrWorkspace{"先填模型名，例如 deepseek-flash。"}
 	}
 	name := c.Name
 	_ = s.forget(addKey)
@@ -424,7 +408,7 @@ func (s *Service) addModels(c ModelChange) error {
 	return nil
 }
 
-var addLabels = [][2]string{{"connect", "连上了供应商"}, {"models", "读到了模型列表"}, {"saved", "保存好了"}}
+var addLabels = [][2]string{{"connect", "连上了接口"}, {"models", "模型能用"}, {"saved", "保存好了"}}
 
 func (s *Service) checkAdd(ctx context.Context, probe custommodel.Model, key string, pick []string, name string, images, sel bool) Result {
 	store := s.cfg.Models.Store
@@ -432,14 +416,14 @@ func (s *Service) checkAdd(ctx context.Context, probe custommodel.Model, key str
 		key = store.Key(probe)
 	}
 	cl := &custommodel.Client{HTTP: s.cfg.Models.HTTP, Key: key, Retry: custommodel.DefaultRetry}
-	who := custommodel.ProviderName(probe.Provider)
+	who := custommodel.Where(probe)
 	fail := func(at int, err error) Result {
 		var e *custommodel.Error
 		item := Item{ID: addLabels[at][0], Label: addLabels[at][1], Status: Fail, Code: "check_failed"}
 		if errors.As(err, &e) {
 			item.Code, item.Detail = "custom_"+string(e.Kind), e.Detail
 			item.Fix = &Fix{Title: e.Short(), Text: addNext(e)}
-			if e.Kind == custommodel.ErrKey {
+			if e.Kind == custommodel.ErrKey && probe.Provider == custommodel.DeepSeek {
 				item.Fix.URL = custommodel.DeepSeekKeyPage
 			}
 		} else {
@@ -451,37 +435,30 @@ func (s *Service) checkAdd(ctx context.Context, probe custommodel.Model, key str
 	}
 	var ids []string
 	caps := map[string]custommodel.Caps{}
-	if base := probe.Base(); base != "" && probe.Provider != custommodel.Custom {
-		list, err := cl.Models(ctx, base)
+	for _, id := range pick {
+		c, err := cl.Probe(ctx, probe.Endpoint(), id, images)
 		if err != nil {
+			var e *custommodel.Error
+			if errors.As(err, &e) && e.Kind == custommodel.ErrModel {
+				return fail(1, err)
+			}
 			return fail(0, err)
 		}
-		ids = list
-		for _, id := range ids {
-			caps[id] = custommodel.CapsFor(probe.Provider, id)
+		// What is known of a service's models (DeepSeek's) adds to what the
+		// probe found.
+		if k := custommodel.CapsFor(probe.Provider, id); k.Tools || k.Images || k.Thinking {
+			c = k
 		}
+		ids, caps[id] = append(ids, id), c
+	}
+	// The service's other models, offered next to the result; a list that
+	// cannot be read is no failure.
+	if list, err := cl.Models(ctx, probe.Base()); err == nil {
+		s.offers.set(list)
 	} else {
-		for _, id := range pick {
-			c, err := cl.Probe(ctx, probe.Endpoint(), id, images)
-			if err != nil {
-				return fail(0, err)
-			}
-			ids, caps[id] = append(ids, id), c
-		}
+		s.offers.set(ids)
 	}
-	s.offers.set(ids)
-	if len(ids) == 0 {
-		return fail(1, errors.New("the model list is empty"))
-	}
-	if len(pick) == 0 {
-		switch {
-		case slices.Contains(ids, custommodel.DeepSeekRecommended):
-			pick = []string{custommodel.DeepSeekRecommended}
-		default:
-			pick = []string{ids[0]}
-		}
-	}
-	if key != "" && probe.KeyAccount() != "" && probe.Provider != custommodel.Local {
+	if key != "" && probe.KeyAccount() != "" {
 		if err := store.SetKey(probe, key); err != nil {
 			s.logf("custom models: keep the key: %v", err)
 			return fail(2, errors.New("the key could not be kept"))
@@ -520,7 +497,7 @@ func (s *Service) checkAdd(ctx context.Context, probe custommodel.Model, key str
 	if s.cfg.Models.Monitor != nil {
 		s.cfg.Models.Monitor.Check(ctx, true)
 	}
-	return Result{Items: chain(addLabels, len(addLabels), Pass, ""), Note: "已连上 " + who + "，可用 " + strconv.Itoa(len(ids)) + " 个模型"}
+	return Result{Items: chain(addLabels, len(addLabels), Pass, ""), Note: "已连上 " + who + "，" + strings.Join(ids, "、") + " 能用"}
 }
 
 // modelName is the name of a custom model by its internal ID, for lines.
@@ -695,8 +672,7 @@ func (s *Service) customComplete(id string) bool {
 // wizard get the busy marks and the errors next to the button as every
 // other action does. models is a comma list; flags are "1".
 func modelChangeOf(a map[string]string) ModelChange {
-	c := ModelChange{Op: a["op"], ID: a["id"], Provider: a["provider"], Key: a["key"], URL: a["url"],
-		CustomProtocol: a["custom_protocol"] == "1", Images: a["images"] == "1", Name: a["name"], Effort: a["effort"],
+	c := ModelChange{Op: a["op"], ID: a["id"], Key: a["key"], URL: a["url"], Images: a["images"] == "1", Name: a["name"], Effort: a["effort"],
 		Default: a["default"], HelperID: a["helper"], Fast: a["fast"], Balanced: a["balanced"], Max: a["max"],
 		Select: a["select"] == "1"}
 	for _, m := range strings.Split(a["models"], ",") {
@@ -732,7 +708,7 @@ func addNext(e *custommodel.Error) string {
 		}
 		return "检查接口地址、网络和「网络代理」设置，再点「检查并添加」。"
 	case custommodel.ErrIncompatible:
-		return "返回的不是 OpenAI 兼容的格式：检查接口地址，或打开「自定义协议」，再点「检查并添加」。"
+		return "返回的不是 OpenAI 兼容的格式：检查接口地址（一般以 /v1 结尾），再点「检查并添加」。"
 	}
 	return "供应商拒绝了这次请求，原始错误在「详细说明」里。改好后再点「检查并添加」。"
 }

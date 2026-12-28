@@ -38,35 +38,27 @@ func serve(t *testing.T, h http.HandlerFunc) string {
 var fast = Retry{Times: 3, Wait: func(int) time.Duration { return time.Millisecond }}
 
 func TestCleanURL(t *testing.T) {
-	for _, c := range []struct {
-		in     string
-		custom bool
-		want   string
-	}{
-		{"api.deepseek.com", false, "https://api.deepseek.com"},
-		{" https://api.example.com/v1/ ", false, "https://api.example.com/v1"},
-		{"https://api.example.com/v1/chat/completions", false, "https://api.example.com/v1"},
-		{"localhost:11434/v1", false, "http://localhost:11434/v1"},
-		{"127.0.0.1:8000/v1", false, "http://127.0.0.1:8000/v1"},
-		{"https://gw.example.com/openai/chat?ver=2", true, "https://gw.example.com/openai/chat?ver=2"},
+	for _, c := range []struct{ in, want string }{
+		{"api.deepseek.com", "https://api.deepseek.com"},
+		{" https://api.example.com/v1/ ", "https://api.example.com/v1"},
+		{"https://api.example.com/v1/chat/completions", "https://api.example.com/v1"},
+		{"localhost:11434/v1", "http://localhost:11434/v1"},
+		{"127.0.0.1:8000/v1", "http://127.0.0.1:8000/v1"},
+		{"https://gw.example.com/openai/v1?ver=2", "https://gw.example.com/openai/v1"},
 	} {
-		got, err := CleanURL(c.in, c.custom)
+		got, err := CleanURL(c.in)
 		if err != nil || got != c.want {
-			t.Errorf("CleanURL(%q, %v) = %q, %v; want %q", c.in, c.custom, got, err, c.want)
+			t.Errorf("CleanURL(%q) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
 	for _, bad := range []string{"", "ftp://x.example.com", "https://", "https://user:pw@x.example.com"} {
-		if _, err := CleanURL(bad, false); err == nil {
+		if _, err := CleanURL(bad); err == nil {
 			t.Errorf("CleanURL(%q) accepted", bad)
 		}
 	}
 	m := Model{BaseURL: "https://api.example.com/v1"}
 	if m.Endpoint() != "https://api.example.com/v1/chat/completions" || m.Base() != "https://api.example.com/v1" {
-		t.Errorf("preset endpoint %q base %q", m.Endpoint(), m.Base())
-	}
-	m = Model{BaseURL: "https://gw.example.com/openai/chat", CustomProtocol: true}
-	if m.Endpoint() != "https://gw.example.com/openai/chat" || m.Base() != "" {
-		t.Errorf("custom protocol endpoint %q base %q", m.Endpoint(), m.Base())
+		t.Errorf("endpoint %q base %q", m.Endpoint(), m.Base())
 	}
 }
 
@@ -152,7 +144,7 @@ func TestStore(t *testing.T) {
 	if err != nil || s.Key(pro) != key {
 		t.Fatalf("second DeepSeek model shares the key: %v %q", err, s.Key(pro))
 	}
-	local, err := s.Add(Model{Name: "本机 Qwen", Provider: Local, BaseURL: LocalBase, Model: "qwen3:8b"})
+	local, err := s.Add(Model{Name: "本机 Qwen", Provider: Local, BaseURL: localBase, Model: "qwen3:8b"})
 	if err != nil || !s.Complete(local) {
 		t.Fatalf("a local model needs no key: %v %v", err, s.Complete(local))
 	}
@@ -290,12 +282,12 @@ func TestModelsBalanceAndBody(t *testing.T) {
 	if err != nil || b.Text() != "DeepSeek 余额 ¥110.00" || !b.Available {
 		t.Fatalf("Balance = %+v %v", b, err)
 	}
-	res, err := c.Chat(context.Background(), base+"/chat/completions", ChatRequest{Model: "deepseek-flash", Provider: DeepSeek, Effort: "max",
+	res, err := c.Chat(context.Background(), base+"/chat/completions", ChatRequest{Model: "deepseek-flash", Effort: "max",
 		Messages: []Message{{Role: "user", Content: "hi", Images: []string{"data:image/png;base64,AAAA"}}}})
 	if err != nil || res.Reasoning != "think" || len(res.ToolCalls) != 1 {
 		t.Fatalf("Chat = %+v %v", res, err)
 	}
-	if body["reasoning_effort"] != "max" || body["thinking"].(map[string]any)["type"] != "enabled" {
+	if body["reasoning_effort"] != "max" || body["thinking"] != nil {
 		t.Errorf("thinking fields %v %v", body["reasoning_effort"], body["thinking"])
 	}
 	parts := body["messages"].([]any)[0].(map[string]any)["content"].([]any)
@@ -303,8 +295,8 @@ func TestModelsBalanceAndBody(t *testing.T) {
 		t.Errorf("image parts %v", parts)
 	}
 	body = nil
-	_, _ = c.Chat(context.Background(), base+"/chat/completions", ChatRequest{Model: "m", Provider: DeepSeek, Effort: "off"})
-	if body["thinking"].(map[string]any)["type"] != "disabled" || body["reasoning_effort"] != nil {
+	_, _ = c.Chat(context.Background(), base+"/chat/completions", ChatRequest{Model: "m", Effort: "off"})
+	if body["thinking"] != nil || body["reasoning_effort"] != "none" {
 		t.Errorf("effort off: %v %v", body["thinking"], body["reasoning_effort"])
 	}
 }

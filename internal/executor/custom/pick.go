@@ -45,7 +45,7 @@ func (e *Executor) Pick(ctx context.Context, prompt string) (answer string, fall
 			effort = x
 		}
 	}
-	res, err := c.Chat(ctx, m.Endpoint(), custommodel.ChatRequest{Model: m.Model, Provider: m.Provider, Effort: effort, MaxTokens: 200,
+	res, err := c.Chat(ctx, m.Endpoint(), custommodel.ChatRequest{Model: m.Model, Effort: effort, MaxTokens: 200,
 		Messages: []custommodel.Message{{Role: "user", Content: prompt}}})
 	if err != nil {
 		return "", fallback, err
@@ -96,7 +96,7 @@ func (e *Executor) describeImages(ctx context.Context, paths []string, tmp strin
 		if u == "" {
 			continue
 		}
-		res, err := c.Chat(ctx, m.Endpoint(), custommodel.ChatRequest{Model: m.Model, Provider: m.Provider, MaxTokens: 1000,
+		res, err := c.Chat(ctx, m.Endpoint(), custommodel.ChatRequest{Model: m.Model, MaxTokens: 1000,
 			Messages: []custommodel.Message{{Role: "user", Content: "把这张图片的内容详细写成文字：上面的文字原样抄下来，界面、图表和照片描述清楚。只输出描述。", Images: []string{u}}}})
 		if err != nil {
 			return "", "", false

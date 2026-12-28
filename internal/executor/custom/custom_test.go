@@ -497,7 +497,7 @@ func TestPickAndEfforts(t *testing.T) {
 	if err != nil || fallback || ans != "answered by deepseek-flash" {
 		t.Fatalf("default as helper: %q %v %v", ans, fallback, err)
 	}
-	if b := f.requests()[0]; b["tools"] != nil || b["thinking"].(map[string]any)["type"] != "disabled" {
+	if b := f.requests()[0]; b["tools"] != nil || b["reasoning_effort"] != "none" {
 		t.Errorf("triage request %v", b)
 	}
 	helper, _ := s.ex.Models.Add(custommodel.Model{Name: "没配完", Provider: custommodel.Custom, BaseURL: "https://api.example.invalid/v1", Model: "x"})

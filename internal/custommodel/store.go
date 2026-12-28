@@ -304,10 +304,10 @@ func (s *Store) SetKey(m Model, key string) error {
 	return s.secrets.Set(KeyService, acct, key)
 }
 
-// Key returns the model's key, "" when it has none. Local models never
-// have one.
+// Key returns the model's key, "" when it has none (a service on this Mac
+// may have none).
 func (s *Store) Key(m Model) string {
-	if m.Provider == Local || m.KeyAccount() == "" || s.secrets == nil {
+	if m.KeyAccount() == "" || s.secrets == nil {
 		return ""
 	}
 	k, err := s.secrets.Get(KeyService, m.KeyAccount())

@@ -95,7 +95,6 @@ type ChatRequest struct {
 	Messages  []Message
 	Tools     []Tool
 	Effort    string // "" model default, "off", or an effort of Caps.Efforts
-	Provider  Provider
 	MaxTokens int
 }
 
@@ -107,13 +106,13 @@ func (r ChatRequest) body() ([]byte, error) {
 	if r.MaxTokens > 0 {
 		b["max_tokens"] = r.MaxTokens
 	}
-	switch {
-	case r.Effort == "off" && r.Provider == DeepSeek:
-		b["thinking"] = map[string]string{"type": "disabled"}
-	case r.Effort != "" && r.Effort != "off":
-		if r.Provider == DeepSeek {
-			b["thinking"] = map[string]string{"type": "enabled"}
-		}
+	// OpenAI's reasoning_effort only: "none" turns thinking off (DeepSeek
+	// takes none, low, high and max the same way).
+	switch r.Effort {
+	case "":
+	case "off":
+		b["reasoning_effort"] = "none"
+	default:
 		b["reasoning_effort"] = r.Effort
 	}
 	return json.Marshal(b)
@@ -172,7 +171,7 @@ func (e *Error) Message(name string) string {
 	case ErrKey:
 		return n + "的 API key 不对或已失效。回到电脑前，在控制台「连接」里换 API key。"
 	case ErrBalance:
-		return n + "所在账号余额不足。充值后再发一次：" + DeepSeekTopUp
+		return n + "所在账号余额不足。充值后再发一次。"
 	case ErrModel:
 		return n + "用的模型在供应商那里不存在。在控制台「连接」里给它换个模型。"
 	case ErrBusy:

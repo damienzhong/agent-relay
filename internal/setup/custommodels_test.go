@@ -32,6 +32,10 @@ func fakeModels(t *testing.T, key string, list ...string) (string, *atomic.Int32
 			io.WriteString(w, `{"error":"synthetic: bad key"}`)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/user/balance") {
 			io.WriteString(w, `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}`)
 			return
@@ -100,7 +104,7 @@ func TestCustomModelsConsole(t *testing.T) {
 	// A custom gateway that wants a key gets a wrong one: nothing is kept.
 	gw, _ := fakeModels(t, "sk-synthetic-console-key", "qwen3:8b")
 	gwAddr := strings.TrimPrefix(strings.TrimSuffix(gw, "/v1"), "http://")
-	post(map[string]any{"op": "add", "provider": "custom", "url": gwAddr + "/v1/chat/completions", "key": "Bearer sk-wrong", "models": []string{"qwen3:8b"}}, 200)
+	post(map[string]any{"op": "add", "url": gwAddr + "/v1/chat/completions", "key": "Bearer sk-wrong", "models": []string{"qwen3:8b"}}, 200)
 	v := get()
 	if v.Added == nil || v.Added.Passed() || v.Added.Items[0].Code != "custom_key" || v.Added.Items[0].Fix == nil || len(v.Models) != 0 {
 		t.Fatalf("wrong key: %+v", v.Added)
@@ -111,9 +115,9 @@ func TestCustomModelsConsole(t *testing.T) {
 	// A local service: no key; the address without a scheme gets http://.
 	base, _ := fakeModels(t, "", "qwen3:8b", "qwen3:32b")
 	addr := strings.TrimPrefix(strings.TrimSuffix(base, "/v1"), "http://")
-	post(map[string]any{"op": "add", "provider": "local", "url": addr + "/v1", "models": []string{"qwen3:8b"}, "name": "  本机   Qwen "}, 200)
+	post(map[string]any{"op": "add", "url": addr + "/v1", "models": []string{"qwen3:8b"}, "name": "  本机   Qwen "}, 200)
 	v = get()
-	if v.Added == nil || !v.Added.Passed() || v.Added.Note != "已连上 本机模型，可用 2 个模型" || len(v.Models) != 1 {
+	if v.Added == nil || !v.Added.Passed() || v.Added.Note != "已连上 本机，qwen3:8b 能用" || len(v.Models) != 1 {
 		t.Fatalf("local add: %+v %+v", v.Added, v.Models)
 	}
 	qwen := v.Models[0]
@@ -124,11 +128,11 @@ func TestCustomModelsConsole(t *testing.T) {
 		t.Fatalf("offers %v default %q", v.Offers, v.Default)
 	}
 	// A second one from the offers.
-	post(map[string]any{"op": "add", "provider": "local", "url": addr + "/v1", "models": []string{"qwen3:32b"}, "name": "本机 Qwen"}, 200)
+	post(map[string]any{"op": "add", "url": addr + "/v1", "models": []string{"qwen3:32b"}, "name": "本机 Qwen"}, 200)
 	if v = get(); v.Added.Passed() || v.Added.Items[2].Fix == nil || !strings.Contains(v.Added.Items[2].Fix.Text, "已经有一个叫这个名字") {
 		t.Fatalf("duplicate name: %+v", v.Added)
 	}
-	post(map[string]any{"op": "add", "provider": "local", "url": addr + "/v1", "models": []string{"qwen3:32b"}, "name": "本机 Qwen 大"}, 200)
+	post(map[string]any{"op": "add", "url": addr + "/v1", "models": []string{"qwen3:32b"}, "name": "本机 Qwen 大"}, 200)
 	v = get()
 	if len(v.Models) != 2 {
 		t.Fatalf("models %+v", v.Models)
@@ -302,7 +306,7 @@ func TestWizardCustomModel(t *testing.T) {
 		t.Fatalf("models before any was added: %+v", e.Models)
 	}
 	base, _ := fakeModels(t, "", "qwen3-coder")
-	f.do(ActionRequest{Action: "models", Args: map[string]string{"op": "add", "provider": "local", "url": base, "select": "1"}})
+	f.do(ActionRequest{Action: "models", Args: map[string]string{"op": "add", "url": base, "models": "qwen3-coder", "select": "1"}})
 	v = f.settled()
 	e := env(v)
 	if len(e.Models) != 2 || e.Models[0].Name != "qwen3-coder" || !e.Models[0].Ready || e.Executor != "custom:"+e.Models[0].ID || e.Added == nil || !e.Added.Passed() {
