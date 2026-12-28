@@ -266,6 +266,10 @@ button.is-done:after,a.is-done:after{content:" ✓"}
 .cm-ic{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:5px;background:var(--ac);color:#fff;font-size:11px;font-weight:700;flex:none}
 .cm-bad{color:var(--bad);width:100%}
 .cm-wait{color:var(--warn-ink)}
+/* The add and edit dialogs of 自定义模型: one gap between the fields. */
+.cm-form{display:flex;flex-direction:column;gap:14px}
+.cm-form .k-chk{margin:0}
+.cm-form .row.st-end{margin-top:4px}
 .cm-tiers{margin:12px 0 4px;padding-top:10px;border-top:1px solid var(--ln)}
 .cm-tiers .fld-row{flex-wrap:wrap;align-items:flex-end}
 .ct .cm-name{flex:1 1 auto}

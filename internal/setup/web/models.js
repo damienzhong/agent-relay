@@ -100,14 +100,14 @@
     f += `<div class="fld"><label>API key</label><input id="cm-key-${at}" type="password" autocomplete="off" placeholder="sk-…"><small>粘贴时前后的空格和开头的 Bearer 会自动去掉；只存在这台 Mac 的钥匙串里。本机的服务（例如 Ollama）可以不填。DeepSeek 的 key 在 <a href="${esc(v.key_page)}" target="_blank" rel="noopener">DeepSeek 开放平台</a> 拿。</small></div>`;
     f += `<div class="fld"><label>接口地址</label><input id="cm-url" placeholder="https://api.example.com/v1"><small>OpenAI 兼容协议的地址。DeepSeek 填 https://api.deepseek.com，本机的 Ollama 填 http://localhost:11434/v1。没写 https:// 会自动补上；末尾的 /chat/completions 会自动补。</small></div>`;
     f += `<div class="fld"><label>模型名</label><input id="cm-model" placeholder="例如 deepseek-flash、qwen-max"></div>`;
-    f += `<label class="switch"><input type="checkbox" id="cm-img"> <span><b>也检查图片输入</b><br><span class="small muted">多发一次带小图的请求。DeepSeek 的模型不用勾，已经知道哪个能看图片。</span></span></label>`;
+    f += `<label class="k-chk"><input type="checkbox" id="cm-img"><span><b>也检查图片输入</b><br><span class="small muted">多发一次带小图的请求。DeepSeek 的模型不用勾，已经知道哪个能看图片。</span></span></label>`;
     f += `<div class="fld"><label>名字</label><input id="cm-name" maxlength="24" placeholder="例如 DeepSeek 主力"><small>在线路、团队和手机上都按这个名字显示。留空自动起名，以后随时能改。</small></div>`;
     const ins = `key=#cm-key-${at},url=#cm-url,models=#cm-model,name=#cm-name`;
     const btn = `<button class="b pri" data-a="kcmadd" data-in="${esc(ins)}"${v.adding ? " disabled" : ""}>${v.adding ? "检查中…" : "检查并添加"}</button>`;
     const res = v.added ? result(v.added) : "";
     const left = (v.offers || []).filter((o) => !(v.models || []).some((m) => m.model === o));
     const more = v.added && passed(v.added) && left.length ? `<div class="small muted">这个接口还有这些模型，可以一起加：</div><div class="row">${left.slice(0, 8).map((o) => `<button class="b" data-a="kcmadd" data-in="url=#cm-url" data-offer="${esc(o)}">加上 ${esc(o)}</button>`).join("")}</div>` : "";
-    return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" role="dialog" aria-label="添加自定义模型"><h4>添加自定义模型</h4>${f}<div class="row">${btn}${go("close", v.added && passed(v.added) ? "完成" : "取消")}</div>${res}${more}</div></div>`;
+    return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" role="dialog" aria-label="添加自定义模型"><h4>添加自定义模型</h4><div class="cm-form">${f}${res}${more}<div class="row st-end"><button class="b" data-a="kcm:close">${v.added && passed(v.added) ? "完成" : "取消"}</button>${btn}</div></div></div></div>`;
   }
 
   function editDialog(v, id) {
@@ -120,7 +120,7 @@
     if (effs.length) f += `<div class="fld"><label>思考强度</label><select id="cm-eeff"><option value="default">模型默认</option>${effs.map((e) => `<option ${e === m.effort ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></div>`;
     f += `<div class="fld-row"><div class="fld"><label>上下文长度（tokens）</label><input id="cm-ectx" inputmode="numeric" value="${esc(String((m.caps && m.caps.context) || ""))}" placeholder="例如 128000"><small>填了才显示上下文占比、到 60% 换新会话。</small></div><div class="fld"><label>最大输出长度</label><input id="cm-eout" inputmode="numeric" value="${esc(String(m.max_output || ""))}" placeholder="模型默认"></div></div>`;
     const ins = ["key=#cm-ekey", "url=#cm-eurl", effs.length && "effort=#cm-eeff", "context=#cm-ectx", "max_output=#cm-eout"].filter(Boolean).join(",");
-    return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" role="dialog" aria-label="编辑「${esc(m.name)}」"><h4>编辑「${esc(m.name)}」</h4><p>${esc(m.provider_name)} · ${esc(m.model)} · ${statePill(m)}</p>${f}<div class="row"><button class="b pri" data-a="kcmedit" data-id="${esc(m.id)}" data-in="${esc(ins)}">保存</button>${go("close", "关闭")}</div></div></div>`;
+    return `<div class="k-modal-bg"><div class="k-modal k-modal-wide" role="dialog" aria-label="编辑「${esc(m.name)}」"><h4>编辑「${esc(m.name)}」</h4><p>${esc(m.provider_name)} · ${esc(m.model)} · ${statePill(m)}</p><div class="cm-form">${f}<div class="row st-end"><button class="b" data-a="kcm:close">取消</button><button class="b pri" data-a="kcmedit" data-id="${esc(m.id)}" data-in="${esc(ins)}">保存</button></div></div></div></div>`;
   }
 
   // click handles kcm:… (open and close the dialogs) and the
