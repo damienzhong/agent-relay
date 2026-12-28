@@ -251,7 +251,7 @@ func TestClientUnreachableAndIncompatible(t *testing.T) {
 	}
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>gateway</html>") })
 	_, err = (&Client{}).Chat(context.Background(), base+"/chat/completions", ChatRequest{Model: "m"})
-	if !errors.As(err, &e) || e.Kind != ErrIncompatible || !strings.Contains(e.Message("x"), "自定义协议") {
+	if !errors.As(err, &e) || e.Kind != ErrIncompatible || !strings.Contains(e.Message("x"), "接口地址") {
 		t.Fatalf("html answer: %v", err)
 	}
 }
