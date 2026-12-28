@@ -477,6 +477,7 @@ type Answer struct {
 var (
 	screenFileRE = regexp.MustCompile(`(?i)([\p{L}\p{N}._-]+\.(png|jpe?g|webp|gif|svg))`)
 	screenExts   = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml"}
+	linkOnlyRE   = regexp.MustCompile(`^\[[^\]]*\]\([^)]*\)$`)
 	numberRE     = regexp.MustCompile(`^\d{1,2}[.、)）]\s*`)
 	recommendRE  = regexp.MustCompile(`[（(]\s*推荐\s*[)）]|【推荐】|\s+推荐$`)
 )
@@ -618,7 +619,9 @@ func screenLine(line string) (Screen, bool) {
 			}
 			continue
 		}
-		if c != "" {
+		// A column that is only a link (the source of the screen, say a
+		// design file's node) is not a name.
+		if c != "" && !linkOnlyRE.MatchString(c) {
 			rest = append(rest, c)
 		}
 	}

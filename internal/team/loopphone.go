@@ -155,22 +155,13 @@ func countFixed(a *Assessment) int {
 }
 
 func firstOpenDecide(a *Assessment) Issue {
-	for _, is := range a.Issues {
-		if is.Kind == "decide" && is.Choice == "" {
-			return is
-		}
+	if open := openDecides(a); len(open) > 0 {
+		return open[0]
 	}
 	return Issue{}
 }
-
 func oneDecide(a *Assessment) bool {
-	n := 0
-	for _, is := range a.Issues {
-		if is.Kind == "decide" && is.Choice == "" {
-			n++
-		}
-	}
-	return n == 1
+	return len(openDecides(a)) == 1
 }
 
 // loopPhone answers a result card's button.
@@ -248,12 +239,10 @@ func loopPhone(ctx context.Context, db *sql.DB, env Env, w *Work, title, option,
 		return title, r.Text, true, nil
 	case "rule":
 		var only *Issue
-		n := 0
-		for i := range a.Issues {
-			if is := a.Issues[i]; is.Kind == "decide" && is.Choice == "" {
-				n++
-				only = &a.Issues[i]
-			}
+		open := openDecides(a)
+		n := len(open)
+		if n == 1 {
+			only = &open[0]
 		}
 		if n != 1 || only == nil || pick > len(only.Options) {
 			if n == 0 {

@@ -232,6 +232,8 @@ type butlerPost struct {
 	Choice  int    `json:"choice"`
 	// About is the task the sentence is said about (its page, v28 18a).
 	About int64 `json:"about"`
+	// Forget: for op forget, true to stop looking at rec, false to look again.
+	Forget bool `json:"forget"`
 }
 
 // SayAnswer is what the butler made of a sentence: a question answered
@@ -376,6 +378,12 @@ func (s *Server) teamButler(w http.ResponseWriter, r *http.Request) {
 	case "decide":
 		v, err := team.DecideRec(ctx, s.svc.db, in.Rec, in.State, in.Flow, in.Task, s.svc.now())
 		s.teamAnswer(w, v, err)
+	case "forget":
+		v, err := team.ForgetRec(ctx, s.svc.db, in.Rec, in.Forget)
+		s.teamAnswer(w, v, err)
+	case "forgetprefs":
+		err := team.ForgetPrefs(ctx, s.svc.db, in.Team)
+		s.teamAnswer(w, map[string]bool{"ok": err == nil}, err)
 	case "set":
 		err := team.SetButler(ctx, s.svc.db, team.Butler{Team: in.Team, Tool: in.Tool, Model: in.Model, Effort: in.Effort}, s.svc.now())
 		if err != nil {

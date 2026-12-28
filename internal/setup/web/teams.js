@@ -974,14 +974,17 @@
   function screensOf(w, d) {
     if (!d.screens?.length) return `<div class="tm-screens tm-empty"><small>${d.kind === "question" ? "产品成员先问了问题，还没有设计稿。" : "这一版只有文字方案，没有设计稿。"}</small></div>`;
     return `<div class="tm-screens">${d.screens.map(s => `<figure>${s.file && !s.problem ? `<a data-zoom href="${esc(fileURL(w, s.file))}" target="_blank" rel="noopener"><img src="${esc(fileURL(w, s.file))}" alt="${esc(s.n + " " + s.name)}" loading="lazy"></a>` :
-      `<div class="tm-missing">${!s.file ? "找不到这张设计稿的文件" : s.problem === "replaced" ? "这张图在交付后被替换了" : "这张图没有交付记录，无法核对"}</div>`}<figcaption><b>${esc(s.n)}</b>　${esc(s.name)}</figcaption></figure>`).join("")}</div>`;
+      `<div class="tm-missing">${!s.file ? "这张设计稿没有图片文件（产品成员没有交出这张图）" : s.problem === "replaced" ? "这张图在交付后被替换了" : "这张图没有交付记录，无法核对"}</div>`}<figcaption><b>${esc(s.n)}</b>　${esc(s.name)}</figcaption></figure>`).join("")}</div>`;
   }
+  // The screens a design version lists with no image file, and those whose file is not what was delivered.
+  const noFile = bad => { const l = bad.filter(s => !s.file); return l.length ? l : null; };
+  const changedFile = bad => { const l = bad.filter(s => s.file); return l.length ? l : null; };
   function designBox(w, d, old) {
     const meta = `<span class="pill ac">第 ${d.version} 版</span><small>${esc(d.member)}　·　${esc(dayText(d.at))}</small>`;
     const first = d.screens?.find(s => s.file && !s.problem);
     const bad = (d.screens || []).filter(s => !s.file || s.problem);
     return `<section class="tm-design"><div class="tm-line"><div class="tm-row"><h2>设计稿</h2>${meta}</div>${first ? `<a class="b link" data-zoom href="${esc(fileURL(w, first.file))}" target="_blank" rel="noopener">⤢ 查看原图</a>` : ""}</div>
-      ${d.changed ? tip("设计报告在交付后改过或不见了，下面是现在文件里的内容，不能按它批准。", "warn") : ""}${bad.length && !d.decision ? tip("设计稿「" + bad.map(s => s.name).join("」「") + "」和交付时不一致（被替换、不见了或没有交付记录），不能按这一版批准。请提出修改，让产品成员重新交一版。", "warn") : ""}${old ? tip("这是第 " + d.version + " 版，已经有第 " + curDesign(w).version + " 版。旧版不能再批准。", "warn") : ""}${screensOf(w, d)}</section>`;
+      ${d.changed ? tip("设计报告在交付后改过或不见了，下面是现在文件里的内容，不能按它批准。", "warn") : ""}${noFile(bad) && !d.decision ? tip("设计稿「" + noFile(bad).map(s => s.name).join("」「") + "」没有图片文件：产品成员只在报告里写了名字，没有把图交出来，不能按这一版批准。请提出修改，让产品成员把图画好、存好后重新交一版。", "warn") : ""}${changedFile(bad) && !d.decision ? tip("设计稿「" + changedFile(bad).map(s => s.name).join("」「") + "」和交付时不一致（被替换或没有交付记录），不能按这一版批准。请提出修改，让产品成员重新交一版。", "warn") : ""}${old ? tip("这是第 " + d.version + " 版，已经有第 " + curDesign(w).version + " 版。旧版不能再批准。", "warn") : ""}${screensOf(w, d)}</section>`;
   }
   // A plan version (方案这一关): what to do, what not, the flow.
   function planBox(w, d, old) {
@@ -1231,13 +1234,13 @@
     return box("研发自测", `<b>已实测 ${p.tested.length} 项</b><ul class="tm-points check">${p.tested.map(c => li(c, c.result === "failed")).join("") || "<li>没有</li>"}</ul>
       <b>尚未实测 ${p.untested.length} 项</b><ul class="tm-points">${p.untested.map(c => li(c, true)).join("") || "<li>没有</li>"}</ul><small>${work?.need_flow === "solo" ? "没有单独验收：尚未实测的项会在评估里列出来，不会被记成通过。" : "尚未实测的项会原样交给质量成员，不会被记成通过。"}</small>`);
   }
-  function productHead(w, p, old) {
+  function productHead(w, p, old, quiet) {
     const latest = latestProduct(w);
     return `<section class="tm-banner ${p.verdict === "已完成" && !p.changed ? "ok" : "wa"} tm-wide">${icon(p.verdict === "已完成" ? "check" : "warn")}<div><h2>${p.verdict === "超出设计" ? `成品第 ${p.n} 版超出了已批准的设计，等你决定` : p.verdict === "已完成" ? (old ? `成品第 ${p.n} 版（旧版）` : `成品第 ${p.n} 版已交付，等你体验`) : `成品第 ${p.n} 版没有做完`}</h2>
       <p>${p.design ? "按设计第 " + p.design + " 版" : "按「" + (FLOWS[work?.need_flow]?.name || "小改动") + "」，没有设计稿"}　·　交付人 ${esc(p.member)}　·　${esc(dayText(p.at))}${p.digest ? "　·　版本摘要 " + esc(dg(p.digest)) : ""}</p>
       ${p.changed ? `<div class="tm-tip warn" role="alert">研发副本在交付后改过（现在 ${esc(dg(p.now || ""))}），和你体验的不是同一版，不能按它送测。请反馈修改，让研发重新交一版。</div>` : ""}
       ${old ? `<div class="tm-tip warn">这是第 ${p.n} 版，已经有第 ${latest.n} 版。旧版的「通过体验，交给测试」已失效。 ${btn("pvview:0", "看第 " + latest.n + " 版", "link")}</div>` : ""}
-      ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
+      ${p.verdict === "超出设计" && p.note ? `<small>研发的说明：${esc(p.note)}</small>` : ""}${quiet ? "" : near()}</div><div class="tm-row">${btn("report", showReport ? "收起交付说明" : "查看交付说明")}${(w.products || []).length > 1 ? btn("pvhist", "版本记录", "link") : ""}</div></section>`;
   }
   function productHistory(w) {
     const rows = [...(w.products || [])].reverse().map(p => `<div class="tm-line tm-pair"><span>成品第 ${p.n} 版<small>${esc(p.member)} · ${esc(dayText(p.at))}${p.digest ? " · " + esc(dg(p.digest)) : ""} · ${(p.marks || []).filter(k => k.sent).length} 条反馈</small></span>
@@ -1400,8 +1403,8 @@
         <section><button type="button" class="b" disabled>通过体验，交给测试（第 ${p.n} 版，已失效）</button><small>已经有第 ${latest.n} 版，旧版不能送测。</small>${btn("pvview:0", "去第 " + latest.n + " 版", "link")}</section></aside></div>` + hist;
     }
     if (p.verdict === "超出设计") {
-      return headHTML + productHead(w, p) + `<div class="tm-split"><div>${summary}${report}</div><aside>${selfBox(p)}<section><h2>交回产品改设计</h2><label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="补充说明（可选），例如：短信渠道先不做。">${esc(st.overall)}</textarea></label><small>研发不会继续；产品成员按你的意见出下一版设计，仍由你审核。</small></section></aside></div>` + hist +
-        foot("这一版不当成新版，不能送测。", btn("pvrevise", "让研发按已批准的设计重做") + btn("pvredesign", "交回产品改设计", "pri"));
+      return headHTML + productHead(w, p, false, true) + `<div class="tm-split"><div>${summary}${report}</div><aside>${selfBox(p)}<section><h2>交回产品改设计</h2><label class="tm-area"><textarea data-nf="pvoverall" rows="4" maxlength="1000" placeholder="补充说明（可选），例如：短信渠道先不做。">${esc(st.overall)}</textarea></label><small>上面写的话两个按钮都会带上。交回产品：研发不会继续，产品成员按你的意见出下一版设计，仍由你审核。让研发重做：研发在已批准的设计上缩小改动，出下一版。</small></section></aside></div>` + hist +
+        near() + foot("这一版不当成新版，不能送测。", btn("pvrevise", "让研发按已批准的设计重做") + btn("pvredesign", "交回产品改设计", "pri"));
     }
     const drafts = (p.marks || []).filter(k => !k.sent);
     const qa = w.tester, devA = w.next, hand = manual(w) || !!team.ide_visible;
@@ -1498,7 +1501,7 @@
     return box(a.rounds.length > 1 ? a.rounds.length + " 轮修复记录" : "修复前后对照", rows + `<small>修复者自测和独立复验分开列；原测试报告和证据保持不变。</small>`);
   }
   function decideBox(a) {
-    const is = a.issues.find(x => x.kind === "decide" && !x.choice);
+    const is = a.issues.find(x => x.kind === "decide" && !x.choice && !x.stale);
     if (!is) return "";
     const st = lpOf();
     if (!st.opt) st.opt = (is.options.find(o => o.recommended) || is.options[0] || {}).label || "";
@@ -1760,7 +1763,7 @@
     const a = work?.assessment;
     if (!a) return false;
     switch (key) {
-      case "lpopt": { const is = a.issues.find(x => x.kind === "decide" && !x.choice); lpOf().opt = is.options[Number(val)].label; return true; }
+      case "lpopt": { const is = a.issues.find(x => x.kind === "decide" && !x.choice && !x.stale); lpOf().opt = is.options[Number(val)].label; return true; }
       case "lpmode": lpOf().mode = val; return true;
       case "lpev": document.getElementById("tm-lpev")?.scrollIntoView({ block: "start" }); return true;
       case "lpchoose": {
@@ -1825,7 +1828,14 @@
       }
       case "pvsendcancel": st.send = false; return true;
       case "pvsend": return productDecide("revise", { text: st.overall });
-      case "pvrevise": st.send = true; return true;
+      case "pvrevise": {
+        const p = latestProduct(work);
+        if (p.verdict !== "超出设计") { st.send = true; return true; }
+        // 超出设计: no marks to send, the words go to the developer as they are.
+        if (!confirm(`让研发按已批准的设计重做第 ${p.n + 1} 版？研发会缩小改动、不超出设计，会用到研发成员的额度；第 ${p.n} 版的副本和说明都保留。`)) return true;
+        const more = st.overall.trim().slice(0, 900);
+        return productDecide("revise", { text: "按已批准的设计重做，改动不要超出设计。" + (more ? "\n" + more : "") });
+      }
       case "pvredesign": if (!confirm("把这一版交回产品成员改设计？研发不会继续，下一版设计仍由你审核。")) return true; return productDecide("redesign", { text: st.overall });
       case "pvpass": {
         const p = latestProduct(work), hand = manual(work) || !!team.ide_visible;
@@ -1929,8 +1939,13 @@
         <div class="tm-wside">${other}${hand}${last}</div></div>`;
   }
 
+  // 管家和任务页的输入框随内容长高（最多 200px）。页面重画会把它打回一行，所以每次重画后重算。
+  const fitBox = ta => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + ta.offsetHeight - ta.clientHeight, 200) + "px"; };
+  const fitBoxes = () => document.querySelectorAll('.tm [data-tf="btext"],.tm [data-tf="ttext"]').forEach(fitBox);
+  window.addEventListener("resize", fitBoxes);
   function page(v) {
     view=v;
+    setTimeout(fitBoxes, 0);
     if (mode === "need" && need && teams) return `<div class="tm">${needNew()}</div>`;
     if ((mode === "workView" && work) || mode === "workNew") return `<div class="tm">${!teams ? "" : mode === "workNew" ? newWork() : isNeed(work) ? needDetail() : workDetail()}${job && team && !job.quiet ? jobDialog() : ""}${blSee && team ? blSeeDialog() : ""}</div>`;
     if (mode === "verify" && verify && teams) return `<div class="tm">${verify.step === 1 ? verifyPick() : verifyConfirm()}</div>`;
@@ -1981,6 +1996,10 @@
       case "members": reset(); section="members"; break;
       case "wbjob": startJob(false); break;
       case "blask": return blAsk();
+      // 都不对，我补一句: opens the box under the options that wait.
+      case "blsay": { const r = blCur(); if (!bl || r?.state !== "ready") break; bl.say = r.id; setTimeout(() => document.querySelector('.tm [data-tf="btext"]')?.focus(), 0); break; }
+      case "blforget": return perform("blforget:" + val, async () => { await request(api + "/butler", { op: "forget", rec: Number(val), forget: extra === "1" }); await loadButler(); });
+      case "blforgetprefs": return perform("blforgetprefs", async () => { await request(api + "/butler", { op: "forgetprefs", team: team.id }); await load(team.id, mod?.id); await loadButler(); });
       case "blchip": { const c = blChips(digestOf())[Number(val)]; if (c) return blAsk("q", c); break; }
       case "blwork": { const n = (bl?.v?.notes || []).find(x => x.id === Number(val)); if (n) return blAsk("work", n.text); break; }
       case "blpick": return perform("blpick:" + val + ":" + extra, async () => { const r = await request(api + "/butler", { op: "choose", team: team.id, note: Number(val), choice: Number(extra), request: rid() }); note = r.text; await loadButler(); refreshDigest(); });
@@ -2371,8 +2390,8 @@
     }
     const key=el.dataset.tf;
     if(!key||el.tagName==="SELECT") return;
-    if(key==="btext"){ if(bl) bl.text=el.value; return; }
-    if(key==="ttext"){ tk.text=el.value; return; }
+    if(key==="btext"){ if(bl) bl.text=el.value; fitBox(el); return; }
+    if(key==="ttext"){ tk.text=el.value; fitBox(el); return; }
     if(key==="blmodel"&&blSet){ blSet.model=el.value; return; }
     if(key==="wbgoal"){ goal=el.value; if(job&&!job.chosen&&!job.change&&!job.butler){ const r=guessFlow(goal), g=prefer(r); job.raw=r; if(g!==job.flow){ job.flow=job.guess=g; const c=document.getElementById("wb-flowcard"); if(c) c.innerHTML=flowCard(job); } } return; }
     if(rulesOf&&key==="ruletext"){ rulesOf.text=el.value; return; }
@@ -2471,8 +2490,8 @@
   }, 2000);
   // Enter sends to the butler; Shift+Enter is a new line.
   document.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target?.dataset?.tf === "ttext" && e.target.closest(".tm")) { e.preventDefault(); tk.text = e.target.value; handle("tsay"); return; }
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target?.dataset?.tf === "ttext" && e.target.closest(".tm")) { e.preventDefault(); tk.text = e.target.value; handle("tsay"); return; }
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229 || e.target?.dataset?.tf !== "btext" || !e.target.closest(".tm")) return;
     e.preventDefault();
     if (bl) bl.text = e.target.value;
     handle("blask");
@@ -2651,7 +2670,7 @@
   const BL_NAME = { product: "产品", dev: "研发", qa: "验收", research: "调研" };
   // mm: the models the owner changed on the card, by role; mmOpen the
   // member whose model picker is open.
-  function ensureButler() { if (team && (!bl || bl.team !== team.id)) { bl = { team: team.id, v: null, error: "", text: "", req: rid(), flow: "", change: false, mm: {}, mmOpen: "" }; loadButler(); } }
+  function ensureButler() { if (team && (!bl || bl.team !== team.id)) { bl = { team: team.id, v: null, error: "", text: "", say: 0, req: rid(), flow: "", change: false, mm: {}, mmOpen: "" }; loadButler(); } }
   async function loadButler() {
     const id = team?.id;
     if (!id) return;
@@ -2751,7 +2770,7 @@
       <div class="bt-card">${r.fallback ? `<small class="wb-one w">管家没想出来，按字挑的${r.error ? "（" + esc(r.error) + "）" : ""}。</small>` : ""}<small class="bt-k">按这件事推荐的</small>
         <div class="bt-flow"><b>${f.name}</b>${btn("blchange", bl.change ? "收起 ▴" : "换一种 ▾", "")}</div>${opts}<p class="bt-why">${esc(why)}</p>${flowSteps(flow)}
         <div class="bt-mems">${rows}</div><div class="bt-meta">${meta}</div>
-        <div class="tm-row bt-acts">${btn("blok", go, "pri")}${btn("blmanual", "我来配")}${btn("bldrop", "先不办", "link")}<small class="wb-push">管家自己想用 ${esc(bl.v?.short || "最好的模型")}；干活的模型按活挑</small></div></div>`);
+        <div class="tm-row bt-acts">${btn("blok", go, "pri")}${btn("blmanual", "我来配")}${btn("blsay", "都不对，我补一句")}${btn("bldrop", "先不办", "link")}<small class="wb-push">管家自己想用 ${esc(bl.v?.short || "最好的模型")}；干活的模型按活挑</small></div></div>`);
   }
   // 管家直接答 (17a-answer): what it read and answered by itself, with
   // the table copyable, then the ways to do the part it did not do. live:
@@ -2763,10 +2782,10 @@
     const first = blMsg(`<p>${blMd(p.say)}</p><div class="bt-ans bt-md">${blMdFull(p.answer || "")}</div>${foot}`);
     const os = p.options || [];
     if (!live) return first + (os.length ? blMsg(`<small class="wb-em">${r.state === "accepted" ? "你选过做法了" : "这次没有往下做"}。</small>`) : "");
-    if (!os.length) return first + blMsg(`<div class="tm-row bt-acts">${btn("blopt:" + r.id + ":-1", "知道了", "pri")}${btn("blflow:research", "要一份完整报告", "link")}</div>`);
+    if (!os.length) return first + blMsg(`<div class="tm-row bt-acts">${btn("blopt:" + r.id + ":-1", "知道了", "pri")}${btn("blsay", "我补一句")}${btn("blflow:research", "要一份完整报告", "link")}</div>`);
     const card = (o, i) => `<div class="bt-opt"><b>${esc(o.title)}</b>${o.tag ? `<span class="bt-tg ${o.tone}">${esc(o.tag)}</span>` : ""}<small>${esc(o.desc || "")}</small>
       <div>${btn("blopt:" + r.id + ":" + i, o.button || (o.goal ? "按这个做" : "就这样"), i === 0 && o.goal ? "pri" : "")}</div></div>`;
-    return first + blMsg(`<p>${esc(p.ask || "剩下的怎么做？选一个，我再推荐谁来做。")}</p><div class="bt-opts3">${os.map(card).join("")}</div>`);
+    return first + blMsg(`<p>${esc(p.ask || "剩下的怎么做？选一个，我再推荐谁来做。")}</p><div class="bt-opts3">${os.map(card).join("")}<div class="bt-opt"><b>都不对</b><small>你自己说怎么做，管家按你说的再推荐。</small><div>${btn("blsay", "我补一句")}</div></div></div>`);
   }
   // blOption is a way chosen on an answer: the answer is done with; a way
   // with a sentence is recommended for next (i -1: 知道了).
@@ -2798,10 +2817,12 @@
       r ? blPast() + `<div class="bt-me">${esc(r.goal)}</div>` + (r.state === "thinking" ? blThinking(r) : blRecCard(r)) : blGreeting(d) + blPast() + blQA(bl.v.notes || []);
     const qThinking = (bl?.v?.notes || []).some(n => n.kind === "qa" && n.state === "thinking");
     const chips = !r && bl?.v && !qThinking ? `<div class="tm-row bt-chips">${blChips(d).map((c, i) => `<button type="button" class="bt-chip q" data-team="blchip:${i}" ${busy ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>` : "";
-    const off = !!r || busy || qThinking;
+    // 都不对，我补一句: the box is open for the one that waits.
+    const say = r?.state === "ready" && bl?.say === r.id;
+    const off = (!!r && !say) || busy || qThinking;
     return `<div class="card bt ${full ? "full" : ""}"><div class="bt-head">${blAv()}<div><b>管家</b><small>团队常驻 · 推荐成员和流程、帮你盯着卡住的活</small></div><span class="wb-push"></span>${blTag()}${btn("blsee", "看会话", "link")}</div>
       <div class="bt-log">${body}${chips}</div>
-      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${r ? "先处理上面这件，再说下一件" : "跟管家说要做什么，或者问问现在怎么样…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
+      <div class="bt-in"><textarea data-tf="btext" rows="1" maxlength="2000" placeholder="${say ? (r.plan?.flow === "answer" ? "写你想怎么做。发出后上面的选项就不用选了" : "补一句。管家连上面这件的原话一起重新推荐，这条作废") : r ? "先处理上面这件，或点「我补一句」" : "跟管家说要做什么，或者问问现在怎么样…"}" aria-label="跟管家说要做什么" ${off ? "disabled" : ""}>${esc(bl?.text || "")}</textarea>
         <button type="button" class="b pri bt-send" data-team="blask" aria-label="发给管家" ${off ? "disabled" : ""}>${busy === "blask" ? "…" : svg("send")}</button></div></div>`;
   }
   // blAsk is a sentence to the butler: the server answers a question and
@@ -2809,10 +2830,19 @@
   async function blAsk(op = "say", said, about = 0) {
     const text = (said ?? bl?.text ?? "").trim();
     if (!text) { error = "先写一句要团队做什么，或者要问的。"; return draw(); }
+    // 补一句 on the one that waits: an answer is taken as it is, a recommendation is dropped and asked again with the sentence.
+    const cur = said === undefined && bl?.say ? blCur() : null, rest = cur && cur.id === bl.say && cur.state === "ready" ? cur : null;
+    if (rest) about = mode === "workView" && work && rest.from === work.id ? work.id : 0;
     await perform("blask", async () => {
-      const a = await request(api + "/butler", { op, team: team.id, goal: text, request: bl.req, about });
-      if (about) { bl.req = rid(); await loadButler(); return; }
+      let goal = text;
+      if (rest) {
+        if (rest.plan?.flow === "answer") await blDecide(rest, "accepted", "answer");
+        else { await blDecide(rest, "dropped"); goal = Array.from(rest.goal).slice(0, 200).join("") + "（补充：" + text + "）"; }
+        bl.say = 0;
+      }
+      const a = await request(api + "/butler", { op, team: team.id, goal, request: bl.req, about });
       if (said === undefined) bl.text = "";
+      if (about) { bl.req = rid(); await loadButler(); return; }
       bl.req = rid(); bl.flow = ""; bl.change = false; bl.mm = {}; bl.mmOpen = "";
       if (a.kind === "rec") bl.v = { ...bl.v, recs: [a.rec, ...(bl.v?.recs || []).filter(x => x.id !== a.rec.id)] };
       else bl.v = { ...bl.v, notes: [...(bl.v?.notes || []).filter(x => x.id !== a.note.id), a.note] };
@@ -2849,10 +2879,14 @@
   function blSeeDialog() {
     const recs = (bl?.v?.recs || []).filter(r => r.state !== "thinking");
     const st = { ready: "等你定", accepted: "照办了", manual: "你自己配的", dropped: "先不办" };
-    const items = recs.map(r => `<div class="bt-see"><div class="tm-row"><b>${esc(r.goal)}</b><span class="wb-push wb-em">${esc(hm(r.at))} · ${st[r.state] || ""}</span></div>
+    const kept = r => r.state === "accepted" || r.state === "manual";
+    const items = recs.map(r => `<div class="bt-see"><div class="tm-row"><b>${esc(r.goal)}</b><span class="wb-push wb-em">${esc(hm(r.at))} · ${st[r.state] || ""}${r.forgotten ? " · 不再参考" : ""}</span></div>
+      ${kept(r) ? `<div class="tm-row">${btn("blforget:" + r.id + ":" + (r.forgotten ? "0" : "1"), r.forgotten ? "恢复参考" : "别再参考这条", "link")}<small>${r.forgotten ? "管家下次推荐不再看这一条，记录还留在这里。" : "输错了的话，点它，管家下次推荐就不会把这句当成你做过的事。"}</small></div>` : ""}
       ${r.reply ? `<pre>${esc(r.reply)}</pre>` : `<p class="wb-em">${esc(r.error || "没有回答")}${r.fallback ? "，按字挑的" : ""}</p>`}</div>`).join("");
+    const pf = Object.entries(team?.flow_prefs || {});
+    const prefs = pf.length ? `<div class="tm-tip">管家记住了你换过的流程：${esc(pf.map(([a, b]) => "按字像「" + (FLOWS[a]?.name || a) + "」的活，你都换成了「" + (FLOWS[b]?.name || b) + "」").join("；"))}。<div class="tm-row">${btn("blforgetprefs", "忘掉这些")}<small>只清掉记住的偏好，已经交出去的活不动。</small></div></div>` : "";
     return `<div class="k-modal-bg"><div class="k-modal wb-dlg bt-dlg" role="dialog" aria-label="管家的会话"><div class="wb-dh"><h4>管家的会话</h4>${btn("blseeclose", "✕", "link")}</div>
-      <p class="wb-note">每次推荐是一轮只读的对话：管家读项目、看成员和最近的活，不改任何文件。下面是它最近几次的回答。</p>${items || `<p class="wb-em">还没有推荐过。</p>`}</div></div>`;
+      ${error ? `<div class="tm-tip warn" role="alert">${esc(error)}</div>` : ""}<p class="wb-note">每次推荐是一轮只读的对话：管家读项目、看成员和最近的活，不改任何文件。下面是它最近几次的回答。</p>${prefs}${items || `<p class="wb-em">还没有推荐过。</p>`}</div></div>`;
   }
   // 成员页的管家 (16a-member): its model, its week and what it may do.
   function butlerCard() {
@@ -2861,7 +2895,7 @@
     const since = team.created_at ? "来了 " + Math.max(0, Math.floor((Date.now() - team.created_at) / 864e5)) + " 天" : "";
     const model = v ? `<b>${esc(v.label)}</b><small>${v.auto ? "默认用这台 Mac 上最好的" : "你指定的"}（${esc(tools[v.tool] || "还没有连好的工具")}）；推荐和拿不准的事才用模型，例行的事照规矩办，不花额度</small>` : `<small>正在读…</small>`;
     const wk = w ? `<b>推荐 ${w.recs} 次</b><small>${w.credits ? "花了 " + esc(blCost(w.credits).replace("约 ", "")) + " 额度" : "还没花额度"}</small>` : "";
-    const acc = w ? w.decided ? `<b>${w.decided} 次里你接受了 ${w.accepted} 次</b><small>你改过的会记住，下次先这么推荐</small>` : `<b>还没有</b><small>跟管家说一件事，它推荐过才算</small>` : "";
+    const acc = w ? w.decided ? `<b>${w.decided} 次里你接受了 ${w.accepted} 次</b><small>你改过的会记住，下次先这么推荐；记错了，在「看会话」里清掉</small>` : `<b>还没有</b><small>跟管家说一件事，它推荐过才算</small>` : "";
     const ok = ["会话被占着：等空出来重派", "报告格式不对：让成员改了重交", "结果不明：换一次尝试", "派活卡住超过平时两倍：去看一眼，告诉你"];
     const ask = ["取消一件活、换流程", "招人、请走成员", "两件活抢同一位成员时排先后", "同一个问题重试两次还没好"];
     const no = ["写代码、替成员干活", "批设计稿、合进 main（关口还是你点）", "改红线和权限"];

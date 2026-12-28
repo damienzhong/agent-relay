@@ -165,3 +165,39 @@ func TestStepText(t *testing.T) {
 		t.Error(fileStep(3))
 	}
 }
+
+// An AI team step's own folder (Request.MoreWritable) is writable like the
+// workspace, so the member's patches to its report and screens are not
+// outside the profile; the folder beside it is still not.
+func TestLayoutMoreWritable(t *testing.T) {
+	env := newTestEnv(t, executor.WorkspaceGit)
+	step := filepath.Join(env.root, "handoff", "T-3", "design-v2")
+	req := env.request("")
+	req.MoreWritable = []string{step}
+	l, err := newLayout(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := access(l.entries(), filepath.Join(step, "report-a1.md")); got != Write {
+		t.Errorf("report in the step folder = %q", got)
+	}
+	if got := access(l.entries(), filepath.Join(env.root, "handoff", "T-3", "design-v1", "x.png")); got == Write {
+		t.Errorf("a sibling folder is writable")
+	}
+	if roots := strings.Join(l.writableRoots(), ","); !strings.Contains(roots, step) {
+		t.Errorf("writable roots %s lack %s", roots, step)
+	}
+	in := []fileChange{{Path: filepath.Join(step, "01-home.png")}}
+	out := []fileChange{{Path: filepath.Join(env.root, "handoff", "T-3", "x.png")}}
+	if outsideWritable(l.entries(), in, l.workspace) || !outsideWritable(l.entries(), out, l.workspace) {
+		t.Errorf("outsideWritable: step folder %v, beside it %v", outsideWritable(l.entries(), in, l.workspace), outsideWritable(l.entries(), out, l.workspace))
+	}
+	req.MoreWritable = []string{"relative/dir"}
+	if _, err := newLayout(req); err == nil {
+		t.Error("a relative writable folder accepted")
+	}
+	plain := env.layout()
+	if got := access(plain.entries(), filepath.Join(step, "report-a1.md")); got == Write {
+		t.Errorf("without MoreWritable the step folder is writable")
+	}
+}

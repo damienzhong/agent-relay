@@ -76,6 +76,11 @@ type Request struct {
 	// Kiro workspace with several folders): the AI changes them like
 	// Workspace, by absolute path. Codex workspaces have none.
 	MoreFolders []string
+	// MoreWritable are the real paths of folders outside Workspace the run
+	// may write (an AI team step's own folder in the handoff folder, where
+	// the report and the design screens go). Codex only: its sandbox lists
+	// them as writable; Kiro and Claude Code get theirs from the policy.
+	MoreWritable []string
 	// Inbox is the task's inbox directory inbox/<n>/. The AI may read it
 	// but never write it.
 	Inbox string

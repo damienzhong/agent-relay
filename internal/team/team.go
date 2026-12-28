@@ -207,7 +207,7 @@ func List(ctx context.Context, db *sql.DB) ([]Team, error) {
 // from the words, the flow the owner changed it to on both of the last two
 // needs it picked that flow for.
 func flowPrefs(ctx context.Context, db *sql.DB) (map[int64]map[string]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT team_id,need_guess,need_flow FROM team_task WHERE source_kind='need' AND need_guess<>'' ORDER BY id DESC`)
+	rows, err := db.QueryContext(ctx, `SELECT team_id,need_guess,need_flow FROM team_task WHERE source_kind='need' AND need_guess<>'' AND id>(SELECT prefs_after FROM ai_team WHERE ai_team.id=team_task.team_id) ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
