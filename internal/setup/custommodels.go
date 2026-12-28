@@ -394,7 +394,7 @@ func (s *Service) addModels(c ModelChange) error {
 		return ErrWorkspace{"先填 API key。"}
 	}
 	if len(c.Pick) == 0 {
-		return ErrWorkspace{"先填模型名，例如 deepseek-flash。"}
+		return ErrWorkspace{"先填模型 ID，例如 deepseek-flash。"}
 	}
 	name := c.Name
 	_ = s.forget(addKey)
@@ -701,7 +701,7 @@ func addNext(e *custommodel.Error) string {
 	case custommodel.ErrBalance:
 		return "账号余额不足：充值后再点「检查并添加」。"
 	case custommodel.ErrModel:
-		return "供应商那里没有这个模型：检查模型名，再点「检查并添加」。"
+		return "供应商那里没有这个模型：检查模型 ID，再点「检查并添加」。"
 	case custommodel.ErrUnreachable:
 		if e.Local {
 			return "打开 Ollama（或你用的本机服务），再点「检查并添加」。"

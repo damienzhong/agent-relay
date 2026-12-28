@@ -60,7 +60,7 @@
       return `<div class="ws"><div class="grow"><div class="cm-row">${longName(m.name)} ${statePill(m)}</div><div class="small muted">${esc(m.provider_name)} · ${esc(m.model)}${capText(m.caps || {}) ? " · " + esc(capText(m.caps)) : ""}${m.effort ? " · 强度 " + esc(m.effort) : ""} · ${esc(used)}</div>${rn}</div>${go("rename:" + m.id, "改名字")}${go("edit:" + m.id, "编辑")}<button class="b link k-danger" data-a="kcmdel" data-id="${esc(m.id)}" data-confirm="${esc(del)}">删除</button></div>`;
     }).join("");
     let h = `<div class="card" id="cm-card"><div class="ct"><span>自定义模型</span>${go("add", "添加自定义模型", "pri")}</div>`;
-    h += `<div class="small muted">只要 OpenAI 兼容协议的 API：填接口地址、API key 和模型名。DeepSeek、本机的 Ollama 都这样加，不用安装别的。每个模型按你起的名字成为一个 AI 助手；API key 只存在这台 Mac 的钥匙串里。</div>`;
+    h += `<div class="small muted">只要 OpenAI 兼容协议的 API：填接口地址、API key 和模型 ID。DeepSeek、本机的 Ollama 都这样加，不用安装别的。每个模型按你起的名字成为一个 AI 助手；API key 只存在这台 Mac 的钥匙串里。</div>`;
     h += list || `<div class="small muted">还没有加模型。</div>`;
     if ((v.models || []).length) {
       const opts = (sel, none) => `${none ? `<option value="">${esc(none)}</option>` : ""}${v.models.map((m) => `<option value="${esc(m.id)}" ${m.id === sel ? "selected" : ""}>${esc(m.name)}</option>`).join("")}`;
@@ -99,9 +99,9 @@
     let f = "";
     f += `<div class="fld"><label>API key</label><input id="cm-key-${at}" type="password" autocomplete="off" placeholder="sk-…"><small>粘贴时前后的空格和开头的 Bearer 会自动去掉；只存在这台 Mac 的钥匙串里。本机的服务（例如 Ollama）可以不填。DeepSeek 的 key 在 <a href="${esc(v.key_page)}" target="_blank" rel="noopener">DeepSeek 开放平台</a> 拿。</small></div>`;
     f += `<div class="fld"><label>接口地址</label><input id="cm-url" placeholder="https://api.example.com/v1"><small>OpenAI 兼容协议的地址。DeepSeek 填 https://api.deepseek.com，本机的 Ollama 填 http://localhost:11434/v1。没写 https:// 会自动补上；末尾的 /chat/completions 会自动补。</small></div>`;
-    f += `<div class="fld"><label>模型名</label><input id="cm-model" placeholder="例如 deepseek-flash、qwen-max"></div>`;
+    f += `<div class="fld"><label for="cm-model">模型 ID</label><input id="cm-model" placeholder="例如 deepseek-flash、qwen-max"><small>接口里的 model 值，不是版本号，供应商会对到它当前的版本。</small></div>`;
     f += `<label class="k-chk"><input type="checkbox" id="cm-img"><span><b>也检查图片输入</b><br><span class="small muted">多发一次带小图的请求。DeepSeek 的模型不用勾，已经知道哪个能看图片。</span></span></label>`;
-    f += `<div class="fld"><label>名字</label><input id="cm-name" maxlength="24" placeholder="例如 DeepSeek 主力"><small>在线路、团队和手机上都按这个名字显示。留空自动起名，以后随时能改。</small></div>`;
+    f += `<div class="fld"><label>名字</label><input id="cm-name" maxlength="24" placeholder="例如 DeepSeek 主力"><small>你自己起的，只用来显示：线路、团队和手机上都按这个名字写。留空自动起名，以后随时能改。</small></div>`;
     const ins = `key=#cm-key-${at},url=#cm-url,models=#cm-model,name=#cm-name`;
     const btn = `<button class="b pri" data-a="kcmadd" data-in="${esc(ins)}"${v.adding ? " disabled" : ""}>${v.adding ? "检查中…" : "检查并添加"}</button>`;
     const res = v.added ? result(v.added) : "";

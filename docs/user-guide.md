@@ -590,10 +590,10 @@ AgentRelay 把所选提交导出到任务目录（`agentrelay/T-<编号>/r<轮�
 
 不用装 Kiro 或 Codex，也不用登录任何 CLI：AgentRelay 自己和模型对话，自己执行它要读的文件、要跑的命令，每一步照样先经过「直接做、先问你、不做」的判定。
 
-- **在哪里配**：控制台「连接」里的「自定义模型」分区，或引导页「用哪个 AI 助手」。点「添加自定义模型」，所有模型都用同一个表单，只支持 OpenAI 兼容协议的 API：
+- **在哪里配**：控制台「连接」里的「自定义模型」分区，或引导页「用哪个 AI 助手」。点「添加自定义模型」，所有模型都用同一个表单，只支持 OpenAI 兼容协议的 API，填接口地址、API key 和模型 ID：
   - **API key**：粘贴时前后的空格和开头的 `Bearer` 会自动去掉。本机的服务（例如 Ollama）可以不填。DeepSeek 的 key 在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 拿。
   - **接口地址**：DeepSeek 填 `https://api.deepseek.com`，本机的 Ollama 填 `http://localhost:11434/v1`，别的服务填它文档里的 OpenAI 兼容地址。没写 `https://` 的会自动补上，末尾的 `/chat/completions` 由 AgentRelay 补。
-  - **模型名**：例如 `deepseek-flash`、`qwen3:8b`。
+  - **模型 ID**：接口里的 `model` 值，例如 `deepseek-flash`、`qwen3:8b`。不是版本号，供应商会对到它当前的版本，例如 DeepSeek 的 `deepseek-flash` 现在对的是 DeepSeek-V4.1-Flash-1214，升级后不用改。
   - 点「检查并添加」：按钮变成「检查中…」，AgentRelay 用这个模型发一个很小的请求，通过后写「已连上 …，… 能用」。这个接口还有别的模型时，下面列出来，可以一起加。
   - 接口地址是 DeepSeek 的时，AgentRelay 认得它：自动知道哪个模型能看图片、能思考，显示余额，余额不足时附上充值链接。
 - **名字**：每个加好的模型要起一个名字（必填，24 个字以内，不能和别的 AI 助手重名），留空时自动起一个（DeepSeek 的接口第一次是「DeepSeek」），之后随时可以改。改名后各处立刻显示新名字，用它的线路和成员不受影响。

@@ -103,7 +103,7 @@ func TestCustomModelAddGuards(t *testing.T) {
 	// service is on this Mac, and a model name.
 	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", Key: "k", Pick: []string{"m"}}), "接口地址不对")
 	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "api.deepseek.com", Key: "  Bearer  ", Pick: []string{"deepseek-flash"}}), "先填 API key")
-	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "https://api.example.invalid/v1", Key: "k"}), "先填模型名")
+	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "https://api.example.invalid/v1", Key: "k"}), "先填模型 ID")
 	modelErr(t, f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "  ", Key: "k", Pick: []string{"m"}}), "接口地址不对")
 	if err := f.svc.ChangeModel(ctx, ModelChange{Op: "add", URL: "localhost:1/v1", Pick: []string{"m"}}); err != nil {
 		t.Errorf("a service on this Mac asks for a key: %v", err)

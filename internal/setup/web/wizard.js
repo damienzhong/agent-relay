@@ -187,10 +187,10 @@
     const z = L(), at = (d.added && d.added.at) || 0;
     // Added: the form folds away, the new name card is selected above it.
     if (z.cmsent && d.added && !d.adding && (d.added.items || []).every((i) => i.status === "pass")) { z.cmopen = false; z.cmsent = false; }
-    const head = `<button class="cmadd" data-a="z:cmopen">${cmIc("+")}<span><b>添加自定义模型</b><small>OpenAI 兼容协议的 API：填接口地址、API key 和模型名。DeepSeek、本机的 Ollama 都这样加，不用安装别的</small></span></button>`;
+    const head = `<button class="cmadd" data-a="z:cmopen">${cmIc("+")}<span><b>添加自定义模型</b><small>OpenAI 兼容协议的 API：填接口地址、API key 和模型 ID。DeepSeek、本机的 Ollama 都这样加，不用安装别的</small></span></button>`;
     if (!z.cmopen) return head;
     let f = `<input id="z-cmkey-${at}" type="password" autocomplete="off" placeholder="API key，例如 sk-…（本机的 Ollama 不用填）">`;
-    f += `<input id="z-cmurl" placeholder="接口地址，例如 https://api.deepseek.com"><input id="z-cmmodel" placeholder="模型名，例如 deepseek-flash">`;
+    f += `<input id="z-cmurl" placeholder="接口地址，例如 https://api.deepseek.com"><input id="z-cmmodel" placeholder="模型 ID，例如 deepseek-flash">`;
     f += `<div class="acts">${btn(d.adding ? "检查中…" : "检查并保存", "cmadd", "sm", d.adding ? "disabled" : "")}${ext("DeepSeek 的 key 去哪里拿", "https://platform.deepseek.com/api_keys", "ghost")}</div>`;
     f += `<small class="cmnote">本机的 Ollama 填 http://localhost:11434/v1。key 只存在这台 Mac 的钥匙串里。</small>`;
     const r = d.added;
