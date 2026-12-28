@@ -184,7 +184,7 @@ func (e *Error) Message(name string) string {
 		}
 		return n + "连不上。检查网络，或在控制台「网络和代理」里看代理设置。"
 	case ErrIncompatible:
-		return n + "返回的内容不是 OpenAI 兼容的格式。在控制台检查它的接口地址和「自定义协议」开关。"
+		return n + "返回的内容不是 OpenAI 兼容的格式。在控制台「连接」里检查它的接口地址（一般以 /v1 结尾）。"
 	}
 	return n + "拒绝了这次请求。原始错误在「详细说明」里。"
 }

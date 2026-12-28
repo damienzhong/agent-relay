@@ -63,7 +63,7 @@ func (e *Error) Short() string {
 		}
 		return "连不上：检查网络和代理"
 	case ErrIncompatible:
-		return "返回格式不对：检查接口地址和「自定义协议」"
+		return "返回格式不对：检查接口地址"
 	}
 	return "供应商那边出错了"
 }
