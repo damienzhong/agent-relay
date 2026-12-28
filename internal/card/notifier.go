@@ -86,6 +86,10 @@ type Config struct {
 	// task's cards as their conversation the way Kiro IDE lists it; nil or
 	// "" shows the start of the task's first message instead.
 	SessionTitle func(ctx context.Context, exec task.Executor, session string) string
+	// ModelName is the name of a custom model by its internal ID, read
+	// when a card is drawn, so a rename shows on the next card (第 6 版).
+	// Nil or "" shows 「已删除的 AI 助手」.
+	ModelName func(id string) string
 	// Logf gets diagnostics: card IDs and codes, never content.
 	Logf func(format string, args ...any)
 }
@@ -362,7 +366,7 @@ func (n *Notifier) pen(ch im.ID, chatID string) pen {
 			d.buttons = true
 		}
 	}
-	return pen{d: d, loc: n.loc}
+	return pen{d: d, loc: n.loc, name: n.cfg.ModelName}
 }
 
 // newKey is a random UUID (version 4): a card's Lark uuid or DingTalk

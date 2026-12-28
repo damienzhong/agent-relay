@@ -138,7 +138,8 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 		v.Block = "先在「连接 AI 助手」里装好并登录"
 		return finish(v)
 	}
-	v.OK = displayName(p.Executor) + " 可以干活了。"
+	name := s.assistantName(p.Executor, p.Model)
+	v.OK = name + " 可以干活了。"
 	kinds, _ := s.runKinds(ctx)
 	type kindState struct {
 		Kind  string `json:"kind"`
@@ -149,7 +150,7 @@ func (s *Service) viewRunCheck(ctx context.Context, p *profile) StepView {
 	for _, k := range kinds {
 		ks = append(ks, kindState{Kind: k, Label: runLabel, State: p.Checks[k]})
 	}
-	v.Data = map[string]any{"executor": p.Executor, "name": displayName(p.Executor), "kinds": ks}
+	v.Data = map[string]any{"executor": p.Executor, "name": name, "kinds": ks}
 	if len(kinds) == 0 {
 		v.Block = "先添加一个工作文件夹"
 		return finish(v)

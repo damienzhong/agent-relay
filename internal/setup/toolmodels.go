@@ -41,11 +41,11 @@ func (s *Service) toolModels(ctx context.Context, tool string, refresh bool) Too
 	}
 	name := displayName(tool)
 	var on bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed')`, tool).Scan(&on); err != nil || !on || s.cfg.Models == nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed')`, tool).Scan(&on); err != nil || !on || s.cfg.ListModels == nil {
 		v.Error = "还没有连接 " + name + "，读不到模型列表。先去「连接」里接上它，或者手动填模型 ID。"
 		return v
 	}
-	list, err := s.cfg.Models(ctx, tool)
+	list, err := s.cfg.ListModels(ctx, tool)
 	if err != nil {
 		s.logf("models of %s: %v", tool, err)
 		v.Error = "没能从 " + name + " 读到模型列表，可能是网络或代理没连上。可以再试一次，或者手动填模型 ID。"

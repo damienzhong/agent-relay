@@ -130,7 +130,7 @@ func DesignCard(ctx context.Context, db *sql.DB, env Env, id int64) (Card, error
 	_ = db.QueryRowContext(ctx, "SELECT ide_visible FROM ai_team WHERE id=?", w.TeamID).Scan(&visible)
 	manual = visible || w.Mode == "manual"
 	if dev != nil {
-		line("**%s** · %s · %s", dev.Name, toolName(dev.Tool), dev.ModelText())
+		line("**%s** · %s · %s", dev.Name, Assistant(dev.Tool, dev.Model), dev.ModelText())
 		if manual {
 			line("批准后只生成交接指令，仍需你在 IDE 发送。不会在后台启动会话。")
 		} else {

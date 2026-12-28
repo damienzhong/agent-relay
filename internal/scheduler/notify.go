@@ -138,9 +138,11 @@ type TaskCard struct {
 	Notes     []string
 	Elapsed   time.Duration // wall time of the round so far
 	Credits   float64       // Kiro credits of the round
-	Model     string        // the run's model and effort; empty for the defaults
-	Effort    string
-	Route     string // why that model (自动选的原因, 你指定的); "" without a choice
+	// InputTokens and OutputTokens are a custom model round's tokens.
+	InputTokens, OutputTokens int64
+	Model                     string // the run's model and effort; empty for the defaults
+	Effort                    string
+	Route                     string // why that model (自动选的原因, 你指定的); "" without a choice
 	// FullAccess: the round ran with the owner's 完全权限 (no sandbox,
 	// nothing asked); the card says so.
 	FullAccess bool

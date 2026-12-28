@@ -114,6 +114,9 @@ type Facts struct {
 	// WorkSites is the work sites' logins in words (wt.StatusLine), ""
 	// when 工作站点 is off.
 	WorkSites string
+	// Models are the owner's custom models (「你加的模型」), each as
+	// 「名字 · 状态」, for example 「DeepSeek 主力 · 余额 ¥110.00」 (第 6 版 05).
+	Models []string
 }
 
 // Ops is safe for concurrent use; Run drives it.
@@ -599,6 +602,9 @@ func (o *Ops) status(ctx context.Context, now time.Time, lines []line) (string, 
 					b.WriteString("**Kiro IDE**：没开\n")
 				}
 			}
+		}
+		for _, m := range f.Models {
+			b.WriteString("**你加的模型**：" + m + "\n")
 		}
 		if f.Power != "" {
 			b.WriteString("**电源**：" + f.Power + "\n")

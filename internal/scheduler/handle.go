@@ -517,6 +517,24 @@ func (h handler) status(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	name := func(id string) string {
+		if h.s.cfg.ModelName != nil {
+			if n := h.s.cfg.ModelName(id); n != "" {
+				return n
+			}
+		}
+		return DeletedModel
+	}
+	for i := range st.Lines {
+		if st.Lines[i].Executor == task.Custom {
+			st.Lines[i].Name = name(st.Lines[i].ModelRef)
+		}
+	}
+	for i := range st.Tasks {
+		if st.Tasks[i].Executor == task.Custom {
+			st.Tasks[i].Name = name(st.Tasks[i].ModelRef)
+		}
+	}
 	r := Reply{Kind: ReplyStatus, Status: &st}
 	if h.s.cfg.StatusLines != nil {
 		r.Text = h.s.cfg.StatusLines(ctx)
@@ -598,3 +616,6 @@ func (h handler) sessions(ctx context.Context, a router.Action) error {
 	}
 	return h.reply(ctx, Reply{Kind: ReplySessions, Text: text})
 }
+
+// DeletedModel is what a custom model the owner deleted is called.
+const DeletedModel = "已删除的 AI 助手"

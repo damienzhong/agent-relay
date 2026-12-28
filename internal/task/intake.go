@@ -378,11 +378,15 @@ func createTask(ctx context.Context, tx *sql.Tx, spec taskSpec, now int64) (Inta
 		RETURNING next_number - 1`).Scan(&number); err != nil {
 		return Intake{}, err
 	}
+	ref, err := modelRef(ctx, tx, spec.bindingID, spec.exec)
+	if err != nil {
+		return Intake{}, err
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO task (number, channel, binding_id, binding_version, executor,
-		executor_config_version, workspace_id, source, session_id, last_activity_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
+		executor_config_version, workspace_id, source, session_id, last_activity_at, created_at, model_ref)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?)`,
 		number, channel, spec.bindingID, bindingVersion, string(spec.exec), spec.configVersion, spec.ws.id, spec.source,
-		spec.sessionID, now, now)
+		spec.sessionID, now, now, ref)
 	if err != nil {
 		return Intake{}, err
 	}
@@ -420,4 +424,22 @@ func duplicateIntake(ctx context.Context, tx *sql.Tx, ev event) (Intake, error) 
 		}
 	}
 	return out, nil
+}
+
+// modelRef is the custom model a new task of the binding runs on: the
+// model of the line's profile when the line is a custom model's, else the
+// newest custom profile's (a task asked for with another word than the
+// line's). "" for the CLIs.
+func modelRef(ctx context.Context, tx *sql.Tx, bindingID int64, exec Executor) (string, error) {
+	if exec != Custom {
+		return "", nil
+	}
+	var ref string
+	err := tx.QueryRowContext(ctx, `SELECT e.model FROM executor_profile e WHERE e.executor='custom'
+		ORDER BY EXISTS (SELECT 1 FROM setup_profile p WHERE p.binding_id=? AND p.effective=1 AND p.executor_profile_id=e.id) DESC,
+		e.id DESC LIMIT 1`, bindingID).Scan(&ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return ref, err
 }

@@ -54,7 +54,7 @@ func (r *Runner) passRetros() {
 			problem = "成员正好在忙，这次复盘只有本机算的数。"
 		}
 		if problem == "" {
-			problem = r.connected(r.ctx, j.Member.Tool)
+			problem = r.connected(r.ctx, j.Member.Tool, j.Member.Model)
 		}
 		var ws workspace
 		if problem == "" {

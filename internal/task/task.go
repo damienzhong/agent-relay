@@ -20,12 +20,16 @@ const (
 	Kiro   Executor = "kiro"
 	Codex  Executor = "codex"
 	Claude Executor = "claude"
+	// Custom is every custom model (design 第 3–6 版): AgentRelay talks to
+	// the model itself. Which model a task runs on is TaskInfo.ModelRef.
+	Custom Executor = "custom"
 )
 
 // WaitsInProcess reports whether the executor's judge call blocks until the
-// owner decides (Codex, Claude Code): the approval is answered in the same
-// run. Kiro instead ends the run paused and goes on in a continuation run.
-func (e Executor) WaitsInProcess() bool { return e == Codex || e == Claude }
+// owner decides (Codex, Claude Code, custom models): the approval is
+// answered in the same run. Kiro instead ends the run paused and goes on in
+// a continuation run.
+func (e Executor) WaitsInProcess() bool { return e == Codex || e == Claude || e == Custom }
 
 var (
 	// ErrConflict means the conditional update matched no row: the record

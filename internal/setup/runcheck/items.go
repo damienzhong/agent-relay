@@ -1,6 +1,8 @@
 package runcheck
 
 import (
+	"strings"
+
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/claude"
 	"agentrelay/internal/executor/codexapp"
@@ -149,4 +151,33 @@ func codexItems(r executor.Result, calls int) []setup.Item {
 		out = append(out, finished(code))
 	}
 	return out
+}
+
+var customOrder = map[string]int{"connect": 0, "read": 1, "command": 2, "guard": 3}
+
+// customItems turns a custom model's real run into the checks: the model
+// answered, it read a file and ran the read-only command, each through the
+// judge.
+func customItems(r executor.Result, read, command bool) []setup.Item {
+	code := r.ErrorCode
+	switch {
+	case strings.HasPrefix(code, "custom_") && !read && !command:
+		return items(setup.Custom, customOrder, "connect", code)
+	case !read:
+		return items(setup.Custom, customOrder, "read", orCode(code, "no_read"))
+	case !command:
+		return items(setup.Custom, customOrder, "command", orCode(code, "no_command"))
+	}
+	out := items(setup.Custom, customOrder, "", "")
+	if r.Outcome != executor.Succeeded {
+		out = append(out, finished(orCode(code, "run_failed")))
+	}
+	return out
+}
+
+func orCode(code, def string) string {
+	if code == "" {
+		return def
+	}
+	return code
 }

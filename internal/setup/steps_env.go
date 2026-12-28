@@ -98,12 +98,18 @@ func (s *Service) banners(ctx context.Context) (out []Banner, known bool) {
 type EnvView struct {
 	// Scanning: a detection has not finished; the page shows the rows as
 	// they come.
-	Scanning  bool          `json:"scanning"`
-	IM        IMApps        `json:"im"`
-	Channel   string        `json:"channel"` // the selected chat app; "" until the owner picks one
-	Channels  []envChoice   `json:"channels"`
-	Executor  string        `json:"executor"` // the selected AI helper
-	Executors []readiness   `json:"executors"`
+	Scanning  bool        `json:"scanning"`
+	IM        IMApps      `json:"im"`
+	Channel   string      `json:"channel"` // the selected chat app; "" until the owner picks one
+	Channels  []envChoice `json:"channels"`
+	Executor  string      `json:"executor"` // the selected AI helper
+	Executors []readiness `json:"executors"`
+	// Models are the owner's custom models, each an AI helper of its own
+	// (第 6 版 04); a custom one selected is Executor "custom:<ID>".
+	Models []ModelChoice `json:"models,omitempty"`
+	// Adding is 「检查并保存」 of a custom model running; Added its result.
+	Adding    bool          `json:"adding,omitempty"`
+	Added     *Result       `json:"added,omitempty"`
 	Folders   []Recent      `json:"folders"` // recently used, newest first
 	Folder    *FolderGlance `json:"folder,omitempty"`
 	OldBridge string        `json:"old_bridge,omitempty"`
@@ -382,6 +388,14 @@ func (s *Service) viewEnv(ctx context.Context, f Flow) StepView {
 		}
 	}
 	ev.Executor = envExecutor(f, execs)
+	ev.Models = s.modelChoices()
+	ev.Adding = s.isRunning(addKey)
+	if r, ok := s.lastResult(addKey); ok {
+		ev.Added = &r
+	}
+	if f.Executor == Custom {
+		ev.Executor = customPrefix + f.ModelRef
+	}
 	if ev.Executor != "" {
 		recent := recents[ev.Executor] // what the chosen AI helper was used in
 		ev.Folders = recent
@@ -504,6 +518,12 @@ func (s *Service) confirmEnv(ctx context.Context, args map[string]string) error 
 	if s.chans[channel] == nil {
 		return ErrWorkspace{"先选一个聊天工具"}
 	}
+	if ref, ok := strings.CutPrefix(exec, customPrefix); ok {
+		if err := s.chooseCustom(ref); err != nil {
+			return err
+		}
+		exec = Custom
+	}
 	if !validExecutor(exec) {
 		return ErrWorkspace{"先选一个 AI 助手"}
 	}
@@ -563,7 +583,12 @@ func (s *Service) confirmEnv(ctx context.Context, args map[string]string) error 
 		}
 		s.cancelPending()
 	}
-	if err := s.setFlow(func(f *Flow) { f.Channel, f.Executor = channel, exec }); err != nil {
+	if err := s.setFlow(func(f *Flow) {
+		if exec != Custom {
+			f.ModelRef = ""
+		}
+		f.Channel, f.Executor = channel, exec
+	}); err != nil {
 		return err
 	}
 	for _, k := range []string{stepWelcome, stepRules, stepEnv} {

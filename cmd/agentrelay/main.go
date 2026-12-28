@@ -126,7 +126,7 @@ func usage() {
                               --now 不等，马上停：先停接单，再结束正在做的任务
   agentrelay status           后台、线路和任务的状态
   agentrelay doctor           检查后台、数据库、登录项、应用位置和文件权限
-  agentrelay serve [--foreground [--dev [--dev-addr 127.0.0.1:<端口>]]]
+  agentrelay serve [--foreground [--dev [--dev-addr 127.0.0.1:<端口>] [--page-addr 127.0.0.1:<端口>]]]
                               后台主程序，由 launchd 启动；--foreground 用于开发，
                               --dev 再用本机模拟渠道代替 Lark 和钉钉
                               以上命令都接受 --data-dir <目录>（或环境变量 AGENTRELAY_DATA_DIR）

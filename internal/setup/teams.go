@@ -63,6 +63,7 @@ func (s *Server) teams(w http.ResponseWriter, r *http.Request) {
 					// saved; reads and writes pause until it is chosen again.
 					ts[i].HandoffProblem = team.HandoffProblem(ts[i].Handoff, s.svc.places(ts[i].Project))
 				}
+				s.svc.memberToday(ctx, &ts[i])
 				if l := ts[i].Long; l != nil {
 					if at, kind := l.NextCheck(time.Now()); kind != "" {
 						l.Next, l.NextKind = at.UnixMilli(), kind
@@ -448,4 +449,21 @@ func (s *Service) checkBinding(ctx context.Context, tx *sql.Tx, project string, 
 		return nil
 	}
 	return team.Invalid("会话不存在、正在使用或状态无法确认。请刷新会话或选择专属会话。")
+}
+
+// memberToday fills in the tokens each custom model member used today.
+func (s *Service) memberToday(ctx context.Context, t *team.Team) {
+	y, m, d := s.now().Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, s.now().Location()).UnixMilli()
+	for i := range t.Modules {
+		for k := range t.Modules[i].Members {
+			a := &t.Modules[i].Members[k]
+			if a.Tool != "custom" {
+				continue
+			}
+			var used float64
+			_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(credits),0) FROM team_run WHERE member_id=? AND tool='custom' AND created_at>=?`, a.ID, start).Scan(&used)
+			a.Today = int64(used)
+		}
+	}
 }

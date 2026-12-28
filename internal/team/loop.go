@@ -743,14 +743,26 @@ func fixerOf(ctx context.Context, q querier, w *Work, s loopStep) (*Member, erro
 // budgetProblem says why member's budget does not allow another round ("":
 // it does, or the tool cannot be metered: no hard budget is promised).
 func budgetProblem(ctx context.Context, q querier, task int64, m Member, env Env) string {
-	if m.Tool != "kiro" {
+	if m.Tool != "kiro" && m.Tool != "custom" {
 		return ""
 	}
 	var used, today float64
-	_ = q.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE task_id=?", task).Scan(&used)
 	t := time.UnixMilli(env.now())
 	y, mo, d := t.Date()
 	start := time.Date(y, mo, d, 0, 0, 0, 0, t.Location()).UnixMilli()
+	if m.Tool == "custom" {
+		// Tokens (design: 预算按 tokens 计), of custom model runs only.
+		_ = q.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE task_id=? AND tool='custom'", task).Scan(&used)
+		_ = q.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE member_id=? AND tool='custom' AND created_at>=?", m.ID, start).Scan(&today)
+		switch {
+		case m.PerTask > 0 && used >= float64(m.PerTask):
+			return fmt.Sprintf("这个需求已用 %.0f tokens，达到「%s」的单任务上限 %d tokens，不再自动修复，也不会换成别的收费工具。", used, m.Name, m.PerTask)
+		case m.Daily > 0 && today >= float64(m.Daily):
+			return fmt.Sprintf("「%s」今天已用 %.0f tokens，达到每日上限 %d tokens，不再自动修复，也不会换成别的收费工具。", m.Name, today, m.Daily)
+		}
+		return ""
+	}
+	_ = q.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE task_id=?", task).Scan(&used)
 	_ = q.QueryRowContext(ctx, "SELECT COALESCE(SUM(credits),0) FROM team_run WHERE member_id=? AND created_at>=?", m.ID, start).Scan(&today)
 	switch {
 	case m.PerTask > 0 && used >= float64(m.PerTask):

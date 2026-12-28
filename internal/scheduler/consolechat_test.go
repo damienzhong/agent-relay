@@ -36,10 +36,14 @@ func TestSendConsole(t *testing.T) {
 	c, err := f.store.Chat(f.ctx, 1)
 	checkf(t, err == nil && c.CurrentTaskID == phone.ID, "current task %+v %v", c, err)
 
-	ms, live, err := f.store.ConvMessages(f.ctx, sent.TaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The answer is saved after the round is done (with the result card):
+	// wait for it rather than read it the moment the round ends.
+	var ms []task.ConvMessage
+	var live *task.ConvRound
+	f.eventually("the console answer", func() bool {
+		ms, live, err = f.store.ConvMessages(f.ctx, sent.TaskID)
+		return err == nil && len(ms) == 2
+	})
 	checkf(t, live == nil && len(ms) == 2 && ms[0].Role == "owner" && ms[0].Source == task.ConvConsole && ms[0].Text == "整理一下周报草稿" &&
 		ms[1].Role == "ai" && ms[1].State == task.RoundDone && ms[1].Text == "做完了", "messages %+v", ms)
 	var ev answerEvidence

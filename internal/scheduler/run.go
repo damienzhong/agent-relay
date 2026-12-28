@@ -53,7 +53,10 @@ type runState struct {
 	routeReason  string
 	routeTier    string
 	routeCredits float64
-	handedOff    bool
+	// handoffIn and handoffOut are the tokens the handoff notes cost (a
+	// custom model), added to the run's.
+	handoffIn, handoffOut int64
+	handedOff             bool
 	// full: the run has the owner's 完全权限 (executor.Request.FullAccess).
 	full bool
 }
@@ -226,7 +229,9 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	rs.full = req.FullAccess
 	s.editRound(info.RoundID, func(m *roundMem) { m.full = req.FullAccess })
 	rs.model, rs.effort = req.Model, req.Effort
-	if !s.fallback(ctx, rs, &req) {
+	if info.Task.Executor == task.Custom {
+		s.routeCustom(ctx, rs, ex, &req)
+	} else if !s.fallback(ctx, rs, &req) {
 		s.route(ctx, rs, ex, &req)
 	}
 	if a, ok := ex.(Asker); ok && req.Model == "" && info.Task.Executor == task.Kiro {
@@ -247,6 +252,8 @@ func (s *Scheduler) execute(ctx context.Context, rs *runState) {
 	} else {
 		res, runErr = ex.Run(ctx, req, s.callbacks(rs))
 		res.Credits += extra
+		res.InputTokens += rs.handoffIn
+		res.OutputTokens += rs.handoffOut
 	}
 	if s.isClosed() {
 		return // left running in the database: the next Recover replays it
@@ -440,7 +447,7 @@ func (s *Scheduler) finish(ctx context.Context, rs *runState, res executor.Resul
 		}
 	}
 	in := task.FinishInput{State: runOutcome(res.Outcome, info.Task.Executor), ErrorCode: res.ErrorCode,
-		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits + rs.routeCredits,
+		NeedsOwner: res.NeedsOwner != "", Credits: res.Credits + rs.routeCredits, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens,
 		Model: rs.model, Effort: rs.effort, RouteReason: rs.routeReason, RouteTier: rs.routeTier, RouteCredits: rs.routeCredits,
 		ContextPct: res.ContextPct, ContextKnown: res.ContextKnown, Handoff: rs.handedOff}
 	if res.NeedsOwner != "" {

@@ -17,7 +17,9 @@
   }
 
   function line(l, c) {
-    let h = `<div class="card"><div class="ct"><span>${esc(l.channel_name)} → ${esc(l.executor_name)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : l.reconfigure_text ? pill("连不上" + (l.channel === "lark" ? " " : "") + l.channel_name, "bad") : l.no_workspace ? pill("还没有文件夹，不接活", "bad") : c.intake === "open" ? pill("正常", "ok") : pill("正常，已暂停接活")}</div>`;
+    const title = l.channel_name + " → " + l.executor_name;
+    let h = `<div class="card"><div class="ct"><span class="cm-name" title="${esc(title)}">${esc(title)}</span>${l.state !== "active" ? pill("已暂停：" + (l.reason_text || l.reason), "bad") : l.reconfigure_text ? pill("连不上" + (l.channel === "lark" ? " " : "") + l.channel_name, "bad") : l.no_workspace ? pill("还没有文件夹，不接活", "bad") : c.intake === "open" ? pill("正常", "ok") : pill("正常，已暂停接活")}</div>`;
+    if (l.auto_tiers) h += `<div class="small muted">${esc(l.auto_tiers)} <button class="b link" data-a="kcm:tiers">改三档</button></div>`;
     const reconf = { action: "line", args: { op: "reconfigure", id: String(l.id) } };
     if (l.reconfigure_text) h += `<div class="fix"><b>要重新配置应用</b>${esc(l.reconfigure_text)}</div><div class="row">${btn("重新配置应用", reconf, "pri")}</div>`;
     if (l.reconfigure_result) h += itemsHTML(l.reconfigure_result);
@@ -29,11 +31,14 @@
       h += itemsHTML(l.repair_result);
     }
     if (l.switch) {
-      h += `<div class="pend">${l.switch.running ? `<span class="spin"></span>&nbsp; 正在试跑 ${esc(l.switch.name)}，通过后换过去。换好之前，新消息仍由 ${esc(l.executor_name)} 处理。` : `换成 ${esc(l.switch.name)} 没有成功，仍由 ${esc(l.executor_name)} 处理。`}</div>${itemsHTML(l.switch.result)}`;
+      // The button stays where it was, greyed while the trial runs, and says
+      // why next to it (第 6 版 01).
+      h += l.switch.running ? `<div class="row"><button class="b" disabled>换成 ${esc(l.switch.name)}</button><span class="small cm-wait"><span class="spin"></span> 在试跑… 换好之前新消息仍按原来的处理</span></div>` : `<div class="pend">换成 ${esc(l.switch.name)} 没有成功，仍由 ${esc(l.executor_name)} 处理。</div>`;
+      h += itemsHTML(l.switch.result);
       if (!l.switch.running) h += `<div class="row">${btn("再试一次", { action: "line", args: { op: "switch", id: String(l.binding), executor: l.switch.executor } })}${btn("不换了", { action: "line", args: { op: "cancel_switch", id: String(l.binding) } }, "link")}</div>`;
     } else {
       const others = (c.executors || []).filter((e) => e.executor !== l.executor);
-      h += `<div class="row">${others.map((e) => e.ready ? btn("换成 " + e.name, { action: "line", args: { op: "switch", id: String(l.binding), executor: e.executor } }) : btn("先安装并登录 " + e.name, { action: "flow", value: "setup_executor", args: { executor: e.executor } }, "link")).join("")}<span class="small muted">换 AI 助手不用重新连接聊天工具。</span></div>`;
+      h += `<div class="row">${others.map((e) => e.ready ? btn("换成 " + e.name, { action: "line", args: { op: "switch", id: String(l.binding), executor: e.executor } }) : btn("先安装并登录 " + e.name, { action: "flow", value: "setup_executor", args: { executor: e.executor } }, "link")).join("")}${window.ARCM.switchButtons(l)}</div><div class="small muted">换 AI 助手不用重新连接聊天工具；先用新助手试跑一次，通过才换。</div>`;
     }
     if (l.can_reconfigure && !l.reconfigure_text) h += `<div class="row">${btn("重新配置应用", reconf, "link")}<span class="small muted">密钥换过，或者想换一个${esc(l.channel_name)}应用时用。</span></div>`;
     return h + `</div>`;
@@ -91,7 +96,8 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
   // and given a folder.
   function othersCard(c) {
     const others = (c.executors || []).filter((e) => !e.in_line);
-    if (!others.length) return "";
+    const mine = window.ARCM.otherRows(c);
+    if (!others.length && !mine) return "";
     const def = ((c.lines || [])[0] || {}).executor_name || "线路上的助手";
     const rows = others.map((e) => {
       const word = "/" + e.executor;
@@ -121,7 +127,7 @@ ${btn("移除", { action: "workspace", args: { op: "remove", id: String(w.id) } 
       const fail = e.verify_result && (e.verify_result.items || []).some((i) => i.status === "fail") ? itemsHTML(e.verify_result) : "";
       return `<div class="ws"><div class="grow"><b>${esc(e.name)}</b> ${st}${note ? `<div class="small muted">${note}</div>` : ""}${fail}</div>${act}</div>`;
     }).join("");
-    return `<div class="card"><div class="ct"><span>其他 AI 助手</span></div><div class="small muted">聊天里不写前缀时由 ${esc(def)} 做；消息开头写 /codex、/claude、/kiro，就换成对应的助手开一个新任务，几个助手可以同时干活。</div>${rows}</div>`;
+    return `<div class="card"><div class="ct"><span>其他 AI 助手</span></div><div class="small muted">聊天里不写前缀时由 ${esc(def)} 做；消息开头写 /codex、/claude、/kiro，就换成对应的助手开一个新任务，几个助手可以同时干活。团队成员也从这里选。</div>${rows}${mine}</div>`;
   }
   function missingCards(c) {
     return (c.missing || []).map((m) => `<div class="card"><div class="ct"><span>${esc(m.name)} 还没在${esc(m.label)}上试跑过</span>${btn(m.running ? "正在试跑…" : "试跑一次", { action: "line", args: { op: "verify", id: String(m.profile) } }, "pri")}</div><div class="small muted">试跑通过之前，${esc(m.label)}上的任务不会接。</div>${itemsHTML(m.result)}</div>`).join("");

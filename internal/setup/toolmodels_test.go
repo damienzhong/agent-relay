@@ -18,7 +18,7 @@ func TestToolModels(t *testing.T) {
 	f, p, project := teamFixture(t)
 	asked := map[string]int{}
 	var fail error
-	f.svc.cfg.Models = func(_ context.Context, tool string) ([]executor.Model, error) {
+	f.svc.cfg.ListModels = func(_ context.Context, tool string) ([]executor.Model, error) {
 		asked[tool]++
 		return []executor.Model{
 			{ID: "", Name: "Opus 5.6", Default: true, Efforts: []executor.Effort{{ID: "low"}, {ID: "max"}}},

@@ -18,9 +18,11 @@ import (
 	"agentrelay/internal/card"
 	"agentrelay/internal/confchange"
 	"agentrelay/internal/control"
+	"agentrelay/internal/custommodel"
 	"agentrelay/internal/doctor"
 	"agentrelay/internal/evolve"
 	"agentrelay/internal/executor"
+	"agentrelay/internal/executor/custom"
 	"agentrelay/internal/idesessions"
 	"agentrelay/internal/im"
 	"agentrelay/internal/im/devchat"
@@ -63,6 +65,9 @@ type Assembly struct {
 	// port the system picks.
 	Dev     bool
 	DevAddr string
+	// PageAddr is where the setup page listens with Dev (a walkthrough on
+	// the ports it was given); "" lets the system pick.
+	PageAddr string
 	// Secrets replaces the secret file (tests).
 	Secrets SecretStore
 	// Keychain is where secrets of an earlier version are moved from at
@@ -88,6 +93,8 @@ type Assembly struct {
 
 // System is everything Build made, for tests and the components.
 type System struct {
+	Models    *custommodel.Store // the custom models
+	Monitor   *custommodel.Monitor
 	Conf      *confchange.Service // 写回项目文件
 	Evolve    *evolve.Service     // 进化
 	DataDir   string              // the real path of the application data directory
@@ -182,6 +189,18 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	// typed in 「网络代理」, else the system proxy.
 	proxy := func(ctx context.Context) netproxy.Settings { return setup.ProxyFor(ctx, settings(), netproxy.System) }
 
+	// The custom models (第 6 版): their keys are screened out of
+	// everything sent, their names shown on cards.
+	sys.Models = custommodel.NewStore(appData, secrets)
+	team.SetModelNames(sys.Models.Name)
+	modelHTTP := custommodel.NewHTTPClient(func() netproxy.Settings { return proxy(context.Background()) })
+	// Model lists every minute, DeepSeek's balance every 10 minutes, for
+	// /status, the daily status and the console.
+	sys.Monitor = &custommodel.Monitor{Store: sys.Models, HTTP: modelHTTP, Logf: logf}
+	monCtx, monStop := context.WithCancel(context.Background())
+	go sys.Monitor.Run(monCtx)
+	sys.closers = append(sys.closers, monStop)
+
 	sys.Registry = im.NewRegistry()
 	reg := sys.Registry
 	sys.fullAccess = func() bool { return settings().FullAccess }
@@ -230,7 +249,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 			}
 			return nil
 		},
-		Secrets: sys.secrets, Logf: logf,
+		Secrets: sys.secrets, Logf: logf, ModelName: sys.Models.Name,
 		// The sessions are wired below; a card drawn before that shows the
 		// task's first message instead.
 		SessionTitle: func(ctx context.Context, exec task.Executor, id string) string {
@@ -301,6 +320,12 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}
 		claudeEx = &profileClaude{db: d.DB, logf: logf}
 		if err := execs.Register(claudeEx); err != nil {
+			return nil, err
+		}
+		// No API key leaves this process: the custom executor talks to the
+		// model itself, through AgentRelay's proxy settings.
+		if err := execs.Register(&custom.Executor{Models: sys.Models, Sessions: filepath.Join(appData, "custom-sessions"),
+			HTTP: modelHTTP, Logf: logf}); err != nil {
 			return nil, err
 		}
 	}
@@ -650,6 +675,7 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Egress:     sys.wtEgress,
 		// /status shows the daily status's facts (ops is built after the
 		// scheduler, before anything runs).
+		ModelName: sys.Models.Name,
 		StatusLines: func(ctx context.Context) string {
 			if sys.Ops == nil {
 				return ""
@@ -710,7 +736,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	}
 	verifier := a.Verifier
 	if verifier == nil {
-		verifier = &runcheck.Verifier{Guard: d.Guard, Logf: logf}
+		v := &runcheck.Verifier{Guard: d.Guard, Logf: logf}
+		if ex, ok := execs.Get(custom.ID); ok {
+			v.Custom = ex
+		}
+		verifier = v
 	}
 	var providers []setup.ChannelProvider
 	for _, ch := range sys.Channels {
@@ -762,7 +792,8 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		}}
 
 	sys.Setup, err = setup.New(setup.Config{DB: d.DB, Tasks: store, DataDir: appData, Home: home, User: userName, TmpDir: tmp,
-		Conf: sys.Conf, Evolve: sys.Evolve, Quota: credits,
+		Models: &setup.Models{Store: sys.Models, HTTP: modelHTTP, Monitor: sys.Monitor},
+		Conf:   sys.Conf, Evolve: sys.Evolve, Quota: credits,
 		PlanNow: func() string {
 			if sys.TeamRun == nil {
 				return "AgentRelay 还在启动，请稍后再点。"
@@ -772,11 +803,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Version: d.Version, Executable: d.Executable, Who: ownerAndComputer,
 		Proxy: netproxy.System,
 		GUI:   gui, Secrets: secrets, Channels: providers, Verifier: verifier,
-		Models:   threads.toolModels,
-		IDELogin: setup.KiroIDELogin(syncer),
-		Usage:    usage.Get,
-		Hooks:    hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},
-		WT:       sys.WT,
+		ListModels: threads.toolModels,
+		IDELogin:   setup.KiroIDELogin(syncer),
+		Usage:      usage.Get,
+		Hooks:      hookFiles{idesessions.Hooks{DB: d.DB, Executable: d.Executable, Global: ideHook(home)}},
+		WT:         sys.WT,
 		LineResumed: func(_ context.Context, r task.Resumed) {
 			sys.Memory.Reset()
 			sched.StartRuns(r.Runs)
@@ -817,7 +848,11 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	sys.closers = append(sys.closers, func() { team.OnMemberProposal(nil) })
 	sys.closers = append(sys.closers, func() { team.OnMemoryChange(nil) })
 	syncRules(context.Background())
-	if sys.Page, err = setup.Listen(sys.Setup, setup.ServerOptions{}); err != nil {
+	pageOpt := setup.ServerOptions{}
+	if a.Dev {
+		pageOpt.Addr = a.PageAddr
+	}
+	if sys.Page, err = setup.Listen(sys.Setup, pageOpt); err != nil {
 		return nil, err
 	}
 	sys.closers = append(sys.closers, func() { sys.Page.Close() })
@@ -845,6 +880,9 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 		Facts: func(ctx context.Context) ops.Facts {
 			f := statusFacts(ctx, d.DB, settings())
 			f.WorkSites = sys.WT.StatusLine()
+			for _, st := range sys.Monitor.States() {
+				f.Models = append(f.Models, st.Name+" · "+st.Text())
+			}
 			return f
 		},
 		Probe:         ops.Prober{GitPath: sys.Git, Path: settings().LoginPath, Home: home},
@@ -901,6 +939,17 @@ func (a Assembly) build(d Deps) (sys *System, err error) {
 	evoCtx, evoStop := context.WithCancel(context.Background())
 	sys.closers = append(sys.closers, evoStop)
 	trc := teamrun.Config{DB: d.DB, Executors: execs, Env: setupSvc.TeamEnv, KiroSession: setupSvc.KiroSession, OwnFolder: setupSvc.OwnFolder, Models: setupSvc.ButlerModels,
+		ModelReady: func(id string) (string, bool) {
+			st, err := sys.Models.Load()
+			if err != nil {
+				return "", false
+			}
+			m, ok := st.Model(id)
+			if !ok {
+				return "", false
+			}
+			return m.Name, sys.Models.Complete(m)
+		},
 		Home: home, User: userName, TmpDir: tmp, Lang: settings().Lang, AppData: appData, AppBundle: bundle, Proxy: proxy,
 		Notice:   func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeam, text) },
 		Progress: func(ctx context.Context, text string) { sys.Ops.Notice(ctx, scheduler.NoticeTeamProgress, text) },
@@ -1194,6 +1243,9 @@ func (sys *System) secrets() []string {
 		if ch.Secrets != nil {
 			out = append(out, ch.Secrets()...)
 		}
+	}
+	if sys.Models != nil {
+		out = append(out, sys.Models.Keys()...)
 	}
 	return out
 }

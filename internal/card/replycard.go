@@ -651,7 +651,7 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 		var ts []string
 		for _, t := range st.Tasks {
 			s := fmt.Sprintf("&#35;%d %s", t.Number, roundStates[t.State])
-			if name := execName(string(t.Executor)); name != "" {
+			if name := statusName(t.Executor, t.Name); name != "" {
 				s = fmt.Sprintf("&#35;%d（%s）%s", t.Number, e(name), roundStates[t.State])
 			}
 			if t.Queued > 0 {
@@ -679,9 +679,9 @@ func statusCard(st *task.Status, ch im.ID, e func(string) string) im.Card {
 			s = lark.Font("green", s)
 		}
 		if l.State == "paused" {
-			s = lark.Font("orange", s) + "（" + e(pauseText(l.Reason, l.Executor)) + "）"
+			s = lark.Font("orange", s) + "（" + e(pauseTextOf(l.Reason, l.Executor, l.Name)) + "）"
 		}
-		ls = append(ls, label("线路", channelName(l.Channel)+" · "+execName(string(l.Executor))+" "+s))
+		ls = append(ls, label("线路", channelName(l.Channel)+" · "+e(statusName(l.Executor, l.Name))+" "+s))
 	}
 	return im.Card{Title: "当前状态", Status: status, Body: strings.Join(ls, "\n")}
 }

@@ -138,18 +138,19 @@ func (c *cli) call(dir string, req control.Request) (control.Reply, error) {
 // cmdServe is the background itself, as launchd starts it.
 func (c *cli) cmdServe(args []string) int {
 	var foreground, dev bool
-	var devAddr string
+	var devAddr, pageAddr string
 	var pilot int64
 	dir, ok := c.flags("serve", args, func(fs *flag.FlagSet) {
 		fs.Int64Var(&pilot, "pilot", 0, "进化用：作为试用中的下一代，只接这次试用（编号）的团队；由正在用的这一代启动")
 		fs.BoolVar(&foreground, "foreground", false, "日志写到 stderr，不写日志文件（开发和测试用，不经 launchd）")
 		fs.BoolVar(&dev, "dev", false, "用本机模拟渠道（devchat）代替真实渠道，并由它代答选文件夹等窗口请求；只能和 --foreground 一起用")
 		fs.StringVar(&devAddr, "dev-addr", "", "模拟渠道的监听地址，默认 127.0.0.1 上系统分配的端口")
+		fs.StringVar(&pageAddr, "page-addr", "", "引导页和控制台的监听地址（只和 --dev 一起用），默认 127.0.0.1 上系统分配的端口")
 	})
 	if !ok {
 		return 2
 	}
-	if (dev || devAddr != "") && !foreground {
+	if (dev || devAddr != "" || pageAddr != "") && !foreground || pageAddr != "" && !dev {
 		c.errorf("--dev 只能和 --foreground 一起用：模拟渠道只给开发和走查用，不随 launchd 启动。\n")
 		return 2
 	}
@@ -177,7 +178,7 @@ func (c *cli) cmdServe(args []string) int {
 	}
 	ctx, stop := c.signals()
 	defer stop()
-	build := app.Assembly{Dev: dev, DevAddr: devAddr}
+	build := app.Assembly{Dev: dev, DevAddr: devAddr, PageAddr: pageAddr}
 	err := c.serve(ctx, app.Options{DataDir: dir, Version: version, Log: logger, Build: build.Build})
 	var already *app.AlreadyRunningError
 	switch {

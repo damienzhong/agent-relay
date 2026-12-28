@@ -58,7 +58,7 @@ func (r *Runner) recommend(ctx context.Context, id int64) {
 		return
 	}
 	m := team.Member{Name: "管家", Role: "butler", Tool: t.Rec.Tool, Model: t.Rec.Model, Effort: t.Rec.Effort}
-	if problem := r.connected(ctx, m.Tool); problem != "" {
+	if problem := r.connected(ctx, m.Tool, m.Model); problem != "" {
 		end(team.Ended{Error: problem}, "")
 		return
 	}
@@ -202,7 +202,7 @@ func (r *Runner) answer(ctx context.Context, id int64) {
 		return
 	}
 	m := team.Member{Name: "管家", Role: "butler", Tool: t.Note.Tool, Model: t.Note.Model, Effort: t.Note.Effort}
-	if problem := r.connected(ctx, m.Tool); problem != "" {
+	if problem := r.connected(ctx, m.Tool, m.Model); problem != "" {
 		end(team.Ended{Error: problem}, "")
 		return
 	}

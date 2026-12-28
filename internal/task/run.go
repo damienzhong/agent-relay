@@ -154,6 +154,8 @@ type FinishInput struct {
 	// config check failed) instead of mapping State.
 	NeedsOwner bool
 	Credits    float64 // Kiro credits of this run, the routing and the handoff included
+	// InputTokens and OutputTokens are a custom model run's tokens.
+	InputTokens, OutputTokens int64
 	// What the run ran with (run.model, effort, route_reason,
 	// route_credits, context_pct, handoff; migration 0007).
 	Model, Effort, RouteReason, RouteTier string
@@ -215,9 +217,10 @@ func (s *Store) FinishRun(ctx context.Context, runID int64, in FinishInput) (Fin
 			pct = in.ContextPct
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE run SET state=?, ended_at=?, error_code=NULLIF(?, ''), credits=?,
-			model=NULLIF(?, ''), effort=NULLIF(?, ''), route_reason=NULLIF(?, ''), route_tier=NULLIF(?, ''), route_credits=?, context_pct=?, handoff=?
+			model=NULLIF(?, ''), effort=NULLIF(?, ''), route_reason=NULLIF(?, ''), route_tier=NULLIF(?, ''), route_credits=?, context_pct=?, handoff=?,
+			input_tokens=?, output_tokens=?
 			WHERE id=? AND state='running'`, string(final), now, in.ErrorCode, in.Credits,
-			in.Model, in.Effort, in.RouteReason, in.RouteTier, in.RouteCredits, pct, in.Handoff, runID)
+			in.Model, in.Effort, in.RouteReason, in.RouteTier, in.RouteCredits, pct, in.Handoff, in.InputTokens, in.OutputTokens, runID)
 		if err := affectedOne(res, err); err != nil {
 			return err
 		}

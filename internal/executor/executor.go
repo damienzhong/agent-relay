@@ -369,6 +369,10 @@ type Result struct {
 	// contextUsagePercentage; ContextKnown is false when none was reported.
 	ContextPct   float64
 	ContextKnown bool
+	// InputTokens and OutputTokens are the run's tokens (custom models,
+	// whose budgets and cards count tokens); 0 for the CLIs.
+	InputTokens  int64
+	OutputTokens int64
 	// Undelivered are Judgement messages the model never got (Codex:
 	// turn/steer failed). The scheduler adds them to the task's next
 	// prompt.

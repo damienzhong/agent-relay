@@ -76,7 +76,16 @@ func (s *Service) wizardProfile(ctx context.Context) (*profile, error) {
 		return nil, nil
 	}
 	var p *profile
-	if d, ok := s.lastDetection(f.Executor); ok {
+	if f.Executor == Custom {
+		id, err := s.ensureCustomProfile(ctx, f.ModelRef)
+		if err != nil {
+			return nil, err
+		}
+		_ = s.setLoginState(ctx, id, s.customComplete(f.ModelRef))
+		if p, err = s.profile(ctx, id); err != nil {
+			return nil, err
+		}
+	} else if d, ok := s.lastDetection(f.Executor); ok {
 		b := d.Best()
 		if b == nil || !b.Verified {
 			return nil, nil

@@ -80,10 +80,13 @@ type Config struct {
 	Secrets  SecretStore
 	Channels []ChannelProvider
 	Verifier RunVerifier
-	// Models asks Claude Code or Codex which models the owner's account can
-	// use and the efforts each takes; it sends no message. Nil: the member
-	// page takes a typed model ID.
-	Models func(ctx context.Context, tool string) ([]executor.Model, error)
+	// Models are the owner's custom models (「连接 → 自定义模型」); nil
+	// hides them.
+	Models *Models
+	// ListModels asks Claude Code or Codex which models the owner's account
+	// can use and the efforts each takes; it sends no message. Nil: the
+	// member page takes a typed model ID.
+	ListModels func(ctx context.Context, tool string) ([]executor.Model, error)
 	// IDELogin offers 「复用 Kiro IDE 登录」; nil hides it.
 	IDELogin IDELogin
 	// Usage is the Kiro account's credits for the console's overview
@@ -148,6 +151,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	running map[string]bool // step keys whose check is running
+	offers  modelOffers     // the custom models the last add check read
 	ide     ConsoleIDE      // the IDE sessions 对话 lists (SetIDE)
 	logins  map[string]*loginProc
 	models  map[string][]Model    // executor profile ID key → cached model list

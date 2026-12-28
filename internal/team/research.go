@@ -81,6 +81,14 @@ func taskModel(ctx context.Context, q querier, task int64, role string) (RoleMod
 // memberCheck is env.Member for m as it runs task: with the model the
 // task picked for its role ("" when usable, or with no check).
 func memberCheck(ctx context.Context, q querier, env Env, task int64, m Member) string {
+	if m.Tool == "custom" {
+		// A custom model has no IDE (design 第 3 版): in a team that wants
+		// the work seen in the IDE the member cannot take it.
+		var visible bool
+		if err := q.QueryRowContext(ctx, `SELECT a.ide_visible FROM ai_team a JOIN team_task t ON t.team_id=a.id WHERE t.id=?`, task).Scan(&visible); err == nil && visible {
+			return CustomNoIDE(Assistant(m.Tool, m.Model))
+		}
+	}
 	if env.Member == nil {
 		return ""
 	}
@@ -635,4 +643,10 @@ func TalkOf(ctx context.Context, db *sql.DB, teamID, task int64) (Talk, error) {
 // recommends for: what it is about first.
 func TaskGoal(w *Work, said string) string {
 	return clipRunes(oneLine(fmt.Sprintf("接着 %s（%s）：%s", Code(w.ID), clipRunes(oneLine(w.Goal), 60), said)), MaxGoal)
+}
+
+// CustomNoIDE says why a member on the custom model name cannot work in a
+// team that wants the work seen in the IDE, and the two ways out.
+func CustomNoIDE(name string) string {
+	return "这个团队要求在 IDE 里实时看到过程，「" + name + "」没有 IDE，这位成员接不了活。请在「团队设置」里关掉「要求在 IDE 里实时看到过程」，或把这位成员换成 Kiro。"
 }

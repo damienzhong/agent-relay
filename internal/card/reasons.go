@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"agentrelay/internal/custommodel"
 	"agentrelay/internal/executor"
 	"agentrelay/internal/executor/codexapp"
 	"agentrelay/internal/executor/kiro"
@@ -96,11 +97,12 @@ const isolation = "程序可能被安全软件隔离了，请先联系安全团�
 
 // noteTexts are the card notes the scheduler sends (scheduler.Note*).
 var noteTexts = map[string]string{
-	scheduler.NoteResumeLost:  "原会话无法恢复，已重新开始。",
-	scheduler.NotePushUnknown: "推送结果不明，回到电脑看一下。",
-	scheduler.NoteRequeued:    "后台停止了，重启后接着做。",
-	scheduler.NoteWaitingSlot: "同时在做的事已经到了上限，前面有一件做完就开始。",
-	scheduler.NoteReplyAgain:  "",
+	scheduler.NoteResumeLost:     "原会话无法恢复，已重新开始。",
+	scheduler.NotePushUnknown:    "推送结果不明，回到电脑看一下。",
+	scheduler.NoteRequeued:       "后台停止了，重启后接着做。",
+	scheduler.NoteWaitingSlot:    "同时在做的事已经到了上限，前面有一件做完就开始。",
+	scheduler.NoteReplyAgain:     "",
+	scheduler.NoteHelperFallback: "辅助任务模型不可用，已改用默认模型来判断用哪一档。",
 }
 
 // noteTextAt is noteText with the offline note (scheduler.
@@ -295,4 +297,35 @@ func splitCommand(c string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// customReason is why a custom model's round failed, by the model's name
+// (第 6 版: 出错提示也按名字说), with what to do next.
+func customReason(code, name string) string {
+	n := "「" + name + "」"
+	switch code {
+	case "custom_no_model":
+		return "这个 AI 助手已经删掉了。在控制台给这条线路换一个 AI 助手。"
+	case "custom_incomplete":
+		return n + "还没配完整：没填接口地址或 API key。回到电脑前，在控制台「连接」里点它的「去配置」。"
+	case "custom_tool_limit":
+		return n + "这一轮已经用了 200 次工具还没做完，先停下了。看看做到哪了，再发一句让它接着做。"
+	case "custom_session":
+		return n + "的对话记录读不出来。发「/new」开个新会话再说一次。"
+	}
+	e := &custommodel.Error{Kind: custommodel.Kind(strings.TrimPrefix(code, "custom_"))}
+	return e.Message(name)
+}
+
+// customOwnerReason is ownerReason for a custom model, in a few words
+// before 「，这一轮没能做。」.
+func customOwnerReason(reason, code, name string) string {
+	n := "「" + name + "」"
+	switch {
+	case code == "custom_incomplete" || reason == task.PauseConfigCheckFailed:
+		return n + "还没配完整：没填接口地址或 API key"
+	case code == "custom_key" || reason == task.PauseLoginExpired:
+		return n + "的 API key 不对或已失效"
+	}
+	return n + "现在用不了"
 }

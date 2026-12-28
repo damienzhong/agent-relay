@@ -336,7 +336,7 @@ func (s *Service) intakeInfo(ctx context.Context, t teamRow, module int64) (any,
 		_ = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executor_profile WHERE executor=? AND login_state='passed')", a.Tool).Scan(&logged)
 		_ = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_root r JOIN workspace w ON r.workspace_id=w.id
  WHERE w.removed_at IS NULL AND r.removed_at IS NULL AND r.real_path=? AND w.executor=?)`, t.Project, a.Tool).Scan(&added)
-		name := map[string]string{Kiro: "Kiro", Codex: "Codex", "claude": "Claude Code"}[a.Tool]
+		name := team.Assistant(a.Tool, a.Model)
 		switch {
 		case !logged:
 			st.AutoProblem = name + " 还没有连上，AgentRelay 现在不能自动开始。可以先在 IDE 里手动开始，或去「连接」完成登录检查。"

@@ -28,6 +28,14 @@ var verifyLabels = map[string][][2]string{
 		{"sandbox", "沙箱核对通过（thread/start）"},
 		{"approval", "要你确认的动作会停下来等你"},
 	},
+	// A custom model: no CLI, AgentRelay talks to the model itself
+	// (第 3 版 ③: 读一个文件、跑一条只读命令).
+	Custom: {
+		{"connect", "连上了模型"},
+		{"read", "读到了文件"},
+		{"command", "跑了一条只读命令"},
+		{"guard", "AI 的每个动作都先经过 AgentRelay"},
+	},
 	Claude: {
 		{"version", "版本在已验证的范围内"},
 		{"login", "登录有效"},

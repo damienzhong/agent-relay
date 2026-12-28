@@ -66,7 +66,7 @@ func (r *Runner) passEvo(force bool) string {
 		problem = "产品成员正好在忙，这次没出计划。"
 	}
 	if problem == "" {
-		problem = r.connected(r.ctx, j.Member.Tool)
+		problem = r.connected(r.ctx, j.Member.Tool, j.Member.Model)
 	}
 	var ws workspace
 	if problem == "" {
@@ -196,7 +196,7 @@ func (r *Runner) JudgeReplay(ctx context.Context, id int64, promptOf func(team.T
 	if working {
 		return team.Ended{}, true
 	}
-	if problem := r.connected(ctx, m.Tool); problem != "" {
+	if problem := r.connected(ctx, m.Tool, m.Model); problem != "" {
 		return team.Ended{Error: problem}, false
 	}
 	ws, problem := r.workspaceOf(ctx, m.Tool, t.Project)

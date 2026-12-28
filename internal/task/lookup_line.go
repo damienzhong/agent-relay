@@ -85,6 +85,10 @@ type TaskStatus struct {
 	Executor Executor
 	State    string // the active round's state (accepted, running, waiting_approval), or queued
 	Queued   int    // queued rounds behind it
+	ModelRef string // the custom model's internal ID (Custom only)
+	// Name is the custom model's name, set by the scheduler when it shows
+	// the status ("" for the CLIs).
+	Name string
 }
 
 // LineStatus is one line in /status.
@@ -93,6 +97,10 @@ type LineStatus struct {
 	Executor Executor
 	State    string // line_state
 	Reason   string // pause reason code when paused
+	ModelRef string // the custom model's internal ID (Custom only)
+	// Name is the custom model's name, set by the scheduler when it shows
+	// the status ("" for the CLIs).
+	Name string
 }
 
 // Status is the /status reply of one chat (R5.12).
@@ -123,7 +131,7 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 			return out, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.number, t.executor,
+	rows, err := s.db.QueryContext(ctx, `SELECT t.number, t.executor, t.model_ref,
 		COALESCE((SELECT state FROM round WHERE task_id=t.id AND state IN `+activeRound+`), 'queued'),
 		(SELECT COUNT(*) FROM round WHERE task_id=t.id AND state='queued')
 		FROM task t WHERE t.binding_id=? AND EXISTS (SELECT 1 FROM round r WHERE r.task_id=t.id
@@ -133,7 +141,7 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 	}
 	for rows.Next() {
 		var ts TaskStatus
-		if err := rows.Scan(&ts.Number, &ts.Executor, &ts.State, &ts.Queued); err != nil {
+		if err := rows.Scan(&ts.Number, &ts.Executor, &ts.ModelRef, &ts.State, &ts.Queued); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -148,7 +156,7 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 		return out, err
 	}
 	out.IntakePaused = intake == "paused"
-	rows, err = s.db.QueryContext(ctx, `SELECT b.channel, e.executor, p.line_state, COALESCE(p.pause_reason, '')
+	rows, err = s.db.QueryContext(ctx, `SELECT b.channel, e.executor, e.model, p.line_state, COALESCE(p.pause_reason, '')
 		FROM setup_profile p JOIN binding b ON b.id = p.binding_id JOIN executor_profile e ON e.id = p.executor_profile_id
 		WHERE p.effective=1 ORDER BY b.channel, p.id`)
 	if err != nil {
@@ -158,10 +166,13 @@ func (s *Store) Status(ctx context.Context, bindingID int64) (Status, error) {
 	for rows.Next() {
 		var l LineStatus
 		var exec string
-		if err := rows.Scan(&l.Channel, &exec, &l.State, &l.Reason); err != nil {
+		if err := rows.Scan(&l.Channel, &exec, &l.ModelRef, &l.State, &l.Reason); err != nil {
 			return out, err
 		}
 		l.Executor = Executor(exec)
+		if l.Executor != Custom {
+			l.ModelRef = ""
+		}
 		out.Lines = append(out.Lines, l)
 	}
 	return out, rows.Err()

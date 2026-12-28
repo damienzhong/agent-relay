@@ -683,28 +683,20 @@ func versionNote(w *Work) string {
 }
 
 func toolName(t string) string {
-	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code"}[t]
+	return map[string]string{"kiro": "Kiro", "codex": "Codex", "claude": "Claude Code", "custom": "你加的模型"}[t]
 }
 
 // ModelText is the member's model and effort as the cards and records say
-// them: 「默认模型」, 「opus · high」.
-func (a Member) ModelText() string {
-	model := a.Model
-	if model == "" {
-		model = "默认模型"
-	}
-	if a.Effort != "" {
-		model += " · " + a.Effort
-	}
-	return model
-}
+// them: 「默认模型」, 「opus · high」; for a custom model 「沿用 名字 的设置」
+// or 「强度 high」 (ModelText).
+func (a Member) ModelText() string { return ModelText(a.Tool, a.Model, a.Effort) }
 
 func memberLine(a Member) string {
 	session := "专属会话"
 	if a.Session != "" {
 		session = "会话 " + a.Session
 	}
-	return toolName(a.Tool) + " · " + a.ModelText() + " · " + session
+	return Assistant(a.Tool, a.Model) + " · " + a.ModelText() + " · " + session
 }
 
 // packageText is the acceptance package. project (an AgentRelay attempt)

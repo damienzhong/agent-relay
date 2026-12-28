@@ -283,6 +283,19 @@ section .tm-pre,.tm-split .tm-pre{margin:0}
 .tm .tm-tick.on{background:var(--ok);border-color:var(--ok)}
 .tm tr.tm-off td{opacity:.5}
 .tm .tm-ok{color:var(--ok);font-weight:700}
+/* 「你加的模型」 (第 6 版 02): long names end in an ellipsis, the full name on hover. */
+.tm-gt{display:block;margin:8px 0 4px;color:var(--mu)}
+.tm-choice.tm-dim{opacity:.55}
+.tm-cname{min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-cbad{font-style:normal;font-size:11px;color:var(--bad);background:var(--bad-bg);border-radius:6px;padding:0 5px}
+.tm-person small{display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar-tool.custom{background:var(--blue-bg);color:var(--blue);font-family:inherit}
+.tm-chipname{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+.ar-mem .ar-memd.tm-cbadl{color:var(--bad)}
+.wb-mch .tm-chipname{display:inline-block;white-space:nowrap;vertical-align:bottom}
+.wb-mc .tm-cbadl{color:var(--bad)}
+.tm .tm-options.tm-cms{display:flex;flex-wrap:wrap;gap:8px}
+.tm .tm-options.tm-cms .tm-choice{flex:0 1 auto;width:auto;min-width:150px;max-width:260px}
 
 /* 团队工作台 (v24 14b) */
 .wb-head{display:flex;align-items:center;gap:14px;min-width:0}

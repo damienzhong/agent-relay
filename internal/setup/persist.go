@@ -19,6 +19,8 @@ type Flow struct {
 	Channel string `json:"channel,omitempty"`
 	// Executor is the executor chosen on 「选 AI 助手」.
 	Executor string `json:"executor,omitempty"`
+	// ModelRef is the custom model chosen (Executor custom): its internal ID.
+	ModelRef string `json:"model_ref,omitempty"`
 	// ExecutorOnly: the configured view sent the owner to 「连接 AI 助手」 to
 	// install or log in another executor; only that stage is shown.
 	ExecutorOnly bool `json:"executor_only,omitempty"`

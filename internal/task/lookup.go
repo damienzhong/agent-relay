@@ -52,6 +52,9 @@ type TaskInfo struct {
 	LatestRoundID         int64 // 0 when the task has no round yet (an imported session)
 	LatestCardID          int64 // the latest round's task card, 0 when none
 	CreatedAt             time.Time
+	// ModelRef is the internal ID of the custom model the task runs on
+	// (Custom only), fixed at intake.
+	ModelRef string
 }
 
 const taskInfoQuery = `SELECT t.id, t.number, t.binding_id, t.channel, t.executor, t.executor_config_version, t.workspace_id,
@@ -60,7 +63,7 @@ const taskInfoQuery = `SELECT t.id, t.number, t.binding_id, t.channel, t.executo
 	(SELECT COUNT(*) FROM round WHERE task_id=t.id AND state='queued'),
 	COALESCE((SELECT MAX(id) FROM round WHERE task_id=t.id), 0),
 	COALESCE((SELECT card_id FROM round WHERE task_id=t.id ORDER BY id DESC LIMIT 1), 0),
-	t.created_at
+	t.created_at, t.model_ref
 	FROM task t JOIN workspace w ON w.id = t.workspace_id `
 
 func scanTask(row *sql.Row) (TaskInfo, error) {
@@ -69,7 +72,7 @@ func scanTask(row *sql.Row) (TaskInfo, error) {
 	var created int64
 	err := row.Scan(&t.ID, &t.Number, &t.BindingID, &t.Channel, &exec, &t.ExecutorConfigVersion, &t.WorkspaceID,
 		&t.Kind, &t.WorkspaceRemoved, &t.Source,
-		&t.SessionID, &t.Active, &t.Queued, &t.LatestRoundID, &t.LatestCardID, &created)
+		&t.SessionID, &t.Active, &t.Queued, &t.LatestRoundID, &t.LatestCardID, &created, &t.ModelRef)
 	t.Executor, t.CreatedAt = Executor(exec), time.UnixMilli(created)
 	return t, notFound(err)
 }

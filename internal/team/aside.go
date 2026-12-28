@@ -206,7 +206,7 @@ type MemberRef struct {
 // Members are the members of the AI teams (not the long-term ones), with
 // what each does now.
 func Members(ctx context.Context, db *sql.DB) ([]MemberRef, error) {
-	rows, err := db.QueryContext(ctx, `SELECT m.id,m.name,t.name,m.tool,
+	rows, err := db.QueryContext(ctx, `SELECT m.id,m.name,t.name,m.tool,m.model,
  COALESCE((SELECT tk.id||' '||tk.title FROM team_run r JOIN team_task tk ON tk.id=r.task_id WHERE r.member_id=m.id AND r.state IN ('recorded','sent') ORDER BY r.id DESC LIMIT 1),'')
  FROM team_member m JOIN team_module md ON md.id=m.module_id JOIN ai_team t ON t.id=md.team_id ORDER BY t.id,md.id,m.id`)
 	if err != nil {
@@ -216,11 +216,11 @@ func Members(ctx context.Context, db *sql.DB) ([]MemberRef, error) {
 	var out []MemberRef
 	for rows.Next() {
 		var r MemberRef
-		var doing string
-		if err := rows.Scan(&r.ID, &r.Name, &r.Team, &r.Tool, &doing); err != nil {
+		var model, doing string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Team, &r.Tool, &model, &doing); err != nil {
 			return nil, err
 		}
-		r.Tool, r.State = toolName(r.Tool), "空闲"
+		r.Tool, r.State = Assistant(r.Tool, model), "空闲"
 		if id, title, ok := strings.Cut(doing, " "); ok {
 			r.State = "在做 · T-" + id + " " + clipRunes(title, 20)
 		}

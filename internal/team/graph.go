@@ -97,7 +97,7 @@ func GraphOf(ctx context.Context, q querier, w *Work) (*TaskGraph, error) {
 		}
 		var m Member
 		_ = json.Unmarshal([]byte(snap), &m)
-		s.Member, s.Tool = m.Name, toolName(m.Tool)
+		s.Member, s.Tool = m.Name, Assistant(m.Tool, m.Model)
 		if s.Started == 0 {
 			s.Started = created
 		}
